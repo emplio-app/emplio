@@ -2,6 +2,84 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.23 (2026-11-28)
+
+### What's new
+
+- Removing, archiving or deleting a client, contact, project, service, process, meeting, stage or field, and making any of them private or shared, now always asks you to Allow first. An automation asks once, when it's set up.
+- Contacts linked to a client no longer show as private when nothing is private.
+- Services: a long price no longer squeezes the name, and "Runs" is now "Starts process".
+- Emplio starts on your message sooner in a long chat, and sending from a page's message box no longer waits for the chat to open.
+
+### For developers
+
+- `sandbox.ts` `recordAsk`/`askFirst`: archive, remove, delete and private/shared changes on records go through `approve` with `alwaysAsk` (unless an automation, allowed at setup).
+- `records.ts` `q()`: columns of the outer table inside raw privacy subqueries are named in full; bare `"id"` bound to the subquery's own table (every linked contact read as private; a handler of any client saw every private project).
+- `chat.ts` `loadMessages(id, from)`: a reply reads parts only from where its notes end; versions grouped once instead of per message; attachments from a jsonb query. A 3,400-message chat: about 1 s to 0.1 s.
+- `api.ts` `fetchChatEarly`: PageBox fetches the main chat while typing; ChatPage takes it.
+
+## 1.4.22 (2026-11-28)
+
+### What's new
+
+- Allow cards have an Edit button: change the wording of an email or message before allowing it, and Emplio is told exactly what you changed.
+- The card under a reply that suggests your next step now comes up whenever there's a clear one, even if you weren't watching when the reply ended, and stays until you answer or close it.
+- It guesses your next move better: once an invoice or quote you asked for is ready, it offers to send it; while an agent is busy on one part of your request, it can offer to start another part.
+- No more "Should I go ahead?" card while an agent is already doing that work, and no card in agents' own chats.
+
+### For developers
+
+- Approvals: an `editable` card takes changed string fields with the decision (`POST /approvals/:id` `input`); the new wording is saved on the card and a note of the changes goes back to Emplio with the result.
+- Next-step card (`next-step.ts`): written by the reply's own model as a fork of the reply's request (Claude Code style), cache marked on the reply's last message so the ask itself is never cache-written; made on the server at each reply's end and kept in `messages.next_step` (new migration), sent live as `nextStep`. Skipped for silent, failed or stopped replies, non-web channels and job/background chats.
+- `models.ts`: a cache mark on an assistant message is moved inside its text, where OpenRouter passes it on.
+- `jobs.ts`: a carried-on job is marked working at once, not when its run begins.
+- Evals: next-step-card 62 cases, right_call 94.9% on Haiku (Sonnet 100% on the new "meanwhile" cases).
+
+## 1.4.21 (2026-11-28)
+
+### What's new
+
+- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work.
+- Processes: write down work done the same steps every time (onboarding, a yearly filing, a monthly report) once, and start it for a client. Each step becomes a task for the right person when the one before is done, with due dates, and the Processes page shows where every client stands.
+- Projects, Contacts, Services and Meetings: each has its own page. Tell Emplio about a call and it keeps the meeting with its notes, adds new people and work, and ticks off the step it belonged to.
+- A Today page, a shorter sidebar (the rest is under More), and Emplio's message box at the foot of every page.
+- Private clients: owners and admins can keep a client, with its projects, meetings, tasks and notes, to themselves and whoever handles it.
+- Search on every list page, and notes link to the clients, people and projects they're about.
+- Photos sent from a computer reach WhatsApp as photos, not files.
+- Emplio's instructions are about 13% shorter, so each reply costs a little less.
+
+### For developers
+
+- Records (`records.ts`, `contacts.ts`, `projects.ts`, `services.ts`, `meetings.ts`, `fields.ts`, `private.ts`): clients, contacts, projects, services and meetings in the database with fields, history, archive and privacy; notes files hold only words, linked with `[[folder/slug]]`. 13 new migrations (clients through meetings).
+- Processes (`processes.ts`): files in `company/processes/`, runs in `process_runs`, each step a task; inputs per run (`emplio processes set`), OK steps sent back, started by hand, for each new client or on a schedule.
+- Jobs keep their checklist current (one step doing, ticked as each finishes); scripts run from tmp are kept as tools.
+- `attachFiles`: a file's type comes from its extension in any case (IMG_1234.JPG is image/jpeg).
+- Prompt: records and notes merged into one section, manager rules tightened; meetings converted to Python calls in code mode.
+- Evals: client-records, client-work and process-steps at 90%+ on Haiku; `EVAL_CASES` reruns named cases.
+
+## 1.4.20 (2026-11-28)
+
+### What's new
+
+- After logging out (or deleting your account), the sign-in page starts fresh with an empty email box, instead of the old code screen with the last code still filled in.
+
+### For developers
+
+- `login/page.tsx`: with `cacheComponents` the page stays mounted (hidden) after sign-in, so its email, code and code-sent state came back on the next visit; they are cleared once signed in.
+
+## 1.4.19 (2026-11-27)
+
+### What's new
+
+- In the iPhone and Android apps, a paused business now just says Emplio is paused, without talk of picking a plan. Plans are still chosen on the website.
+- The app refreshes only what changed instead of reloading every list, and the chat glides to new lines while a reply comes in.
+- The Android app no longer closes right after you allow notifications.
+
+### For developers
+
+- `first-run.tsx` and `settings-dialog.tsx`: in the store apps (`inApp()`), no plan wording or See plans link when paused or on the trial's model lock (Apple 3.1.3(f)). Cloud: `pausedNote` gives the plain paused line in the apps, and the paused chat post no longer links to Billing.
+- Also ships #384: `/events` nudges name what changed (`{type: changed, what}`), the app refetches only those; push registration is iPhone-only.
+
 ## 1.4.18 (2026-11-26)
 
 ### What's new
