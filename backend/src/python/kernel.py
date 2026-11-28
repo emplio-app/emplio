@@ -6,7 +6,7 @@
 # Standard library only: it runs on the cloud computer, a Mac and Windows alike.
 import ast, builtins, json, linecache, os, re, signal, socket, subprocess, sys, threading, time, traceback, _thread
 
-VERSION = "5"  # 2: sessions remember what they define, for emplio.tools.save; 3: tools that use tools pass the check; 4: skills in skillset/; 5: /work in answers is this computer's own folder
+VERSION = "6"  # 2: sessions remember what they define, for emplio.tools.save; 3: tools that use tools pass the check; 4: skills in skillset/; 5: /work in answers is this computer's own folder; 6: Stop stops what the code started
 HERE = os.path.dirname(os.path.abspath(__file__))
 W = os.environ.get("EMPLIO_WORK") or "/work"
 SESSIONS = os.path.join(W, "tmp", ".emplio", "sessions")
@@ -232,11 +232,12 @@ def serve(key):
                         pass
                     if running.is_set():
                         gone.set()
-                        # a real signal, so a wait inside a program it started (sh, subprocess) is cut short too
+                        # a real signal, to the session's whole process group (it leads its own, start()): the programs
+                        # the code started stop too, not just Python (sh("npm i && npm run build") kept building)
                         if os.name == "nt":
                             _thread.interrupt_main()
                         else:
-                            os.kill(os.getpid(), signal.SIGINT)
+                            os.killpg(os.getpgid(0), signal.SIGINT)
 
                 watcher = threading.Thread(target=watch, daemon=True)
                 watcher.start()
