@@ -6,6 +6,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
+- Brain: everything Emplio knows about your business on one map. Clients, people, projects, meetings and notes are dots, and the lines show how they connect. Search for anyone, tap a dot to see what it's linked to, and choose what to show. Find it under Memory. ![](frontend/public/whats-new/1.4.24-company-brain.webp)
 - Edit on an Allow card now opens a window where everything in it can be changed, not just the wording: lists can gain or lose items, groups of details show in their own boxes, yes/no choices are switches. It works for connected apps like Swiggy too.
 - Switches no longer flicker when you turn them on or off in dark mode.
 - Allow cards wait 24 hours for your answer instead of 2.
@@ -58,7 +59,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work.
+- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work. ![](frontend/public/whats-new/1.4.21-clients-processes.webp)
 - Processes: write down work done the same steps every time (onboarding, a yearly filing, a monthly report) once, and start it for a client. Each step becomes a task for the right person when the one before is done, with due dates, and the Processes page shows where every client stands.
 - Projects, Contacts, Services and Meetings: each has its own page. Tell Emplio about a call and it keeps the meeting with its notes, adds new people and work, and ticks off the step it belonged to.
 - A Today page, a shorter sidebar (the rest is under More), and Emplio's message box at the foot of every page.
