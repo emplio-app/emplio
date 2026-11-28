@@ -133,7 +133,7 @@ test("a message in the chat a job's card is shown in skips that card too, not on
   }
 });
 
-test("an editable card's text fields can be changed before allowing, and the action runs what was allowed", async () => {
+test("anything on an editable card, nested too, can be changed before allowing, and the action runs what was allowed", async () => {
   const tag = crypto.randomUUID().slice(0, 8);
   const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
   const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com` }).returning();
@@ -144,19 +144,23 @@ test("an editable card's text fields can be changed before allowing, and the act
     const shown: Approval[] = [];
     const s = { conversationId: chat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, notify: (a: Approval) => shown.push(a) } as unknown as Session;
     const own = { title: "Send the email", readOnly: false, appName: "Mail", run: async () => {} };
-    const input: Record<string, unknown> = { to: "sarah@northwind.com", body: "Hi Sarah", count: 2 };
+    const input: Record<string, unknown> = { to: "sarah@northwind.com", body: "Hi Sarah", items: [{ skuId: "A1", quantity: 1 }], urgent: false };
     const notes: string[] = [];
     const asked = approve(s, "mail.send", input, { own, editable: (n) => notes.push(n) });
     while (!shown.length) await new Promise((r) => setTimeout(r, 10));
     expect(shown[0]!.editable).toBe(true);
-    // text fields change; a number, or a field that wasn't there, doesn't
-    await decide(shown[0]!.id, ws!.id, user!.id, "once", { body: "Hi Sarah, see you Monday", count: "9", bcc: "x@y.com" });
+    // anything can change, nested values and lists too; the same object the action runs with
+    const edited = { to: "sarah@northwind.com", body: "Hi Sarah, see you Monday", items: [{ skuId: "A1", quantity: 3 }, { skuId: "B2", quantity: 1 }], urgent: true };
+    await decide(shown[0]!.id, ws!.id, user!.id, "once", edited);
     expect(await asked).toBeNull();
-    expect(input).toEqual({ to: "sarah@northwind.com", body: "Hi Sarah, see you Monday", count: 2 });
+    expect(input).toEqual(edited);
     // Emplio is told what they changed, and only that
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain("body: Hi Sarah, see you Monday");
-    expect(notes[0]).not.toContain("count");
+    expect(notes[0]).toContain("items.0.quantity: 3");
+    expect(notes[0]).toContain('items.1: {"skuId":"B2","quantity":1}');
+    expect(notes[0]).toContain("urgent: true");
+    expect(notes[0]).not.toContain("to:");
     const row = await db.query.approvals.findFirst({ where: eq(approvals.id, shown[0]!.id) });
     expect((row!.card as Approval).input).toEqual(input);
   } finally {
