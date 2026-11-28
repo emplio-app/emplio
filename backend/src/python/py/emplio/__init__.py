@@ -269,6 +269,24 @@ def map(fn, items, limit=5):
         pool.shutdown(wait=False, cancel_futures=True)
 
 
+
+def wait_until(check, every=10, timeout=300):
+    """Wait for something (a status, a file, a reply): calls check() every `every` seconds (5 at least, so a site or app
+    isn't hammered) until it returns something truthy, and returns that. Gives up after `timeout` seconds with
+    TimeoutError. Give the step a timeout a little longer than this one."""
+    import time
+    every = max(5, every)
+    end = time.monotonic() + timeout
+    tries = 0
+    while True:
+        tries += 1
+        got = check()
+        if got:
+            return got
+        if time.monotonic() + every > end:
+            raise TimeoutError(f"still not ready after {round(timeout)}s ({tries} checks)")
+        time.sleep(every)
+
 # ---- tools: functions kept one file per area in toolset/ folders (_toolset.py) ----
 
 from . import _toolset  # noqa: E402 -- needs EmplioError above
