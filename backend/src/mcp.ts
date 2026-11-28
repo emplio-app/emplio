@@ -396,12 +396,17 @@ export async function mcpCommand(s: Session, args: string[], park: (name: string
         record({ ...who, conversationId: s.conversationId, kind: "app", summary: `${action}${result.isError ? ": failed" : ""}`, detail: { input } });
         return scrub(answerText(result as Parameters<typeof answerText>[0]));
       };
-      const refused = tool.readOnly ? null : await approve(s, action, input, { own: { title: tool.name.replaceAll("_", " "), readOnly: false, appName: row.name, logo: mcpLogo(row.url) || undefined, run } });
+      // what the person changed on the Allow card, said after the result (approvals.ts editable)
+      const edits: string[] = [];
+      const refused = tool.readOnly
+        ? null
+        : await approve(s, action, input, { own: { title: tool.name.replaceAll("_", " "), readOnly: false, appName: row.name, logo: mcpLogo(row.url) || undefined, run }, editable: (note) => edits.push(note) });
       if (refused) return refused;
       const text = await run();
-      if (text.length <= 4000) return text;
+      const said = edits.length ? `\n\n${edits.join("\n")}` : "";
+      if (text.length <= 4000) return text + said;
       const path = await park(action.replaceAll(".", "-"), text);
-      return `Result is ${text.length} characters, saved in full to ${path}. Start:\n${text.slice(0, 1000)}`;
+      return `Result is ${text.length} characters, saved in full to ${path}. Start:\n${text.slice(0, 1000)}${said}`;
     }
     return USAGE;
   } catch (error) {

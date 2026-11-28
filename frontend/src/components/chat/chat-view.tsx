@@ -16,7 +16,6 @@ import {
   CornerDownRightIcon,
   PaperclipIcon,
   PencilIcon,
-  RefreshCcwIcon,
   SendIcon,
   TriangleAlertIcon,
   Undo2Icon,  XIcon,
@@ -1020,11 +1019,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
           <MessageActions className="-ml-1.5 gap-0.5 text-muted-foreground [&_button]:size-7 [&_svg]:size-3.5! opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
             <CopyButton text={text} />
             <ReportButton messageId={message.id} />
-            {isLast && (
-              <MessageAction tooltip="Regenerate" onClick={() => handlers.current.regenerate()}>
-                <RefreshCcwIcon />
-              </MessageAction>
-            )}
           </MessageActions>
         )}
       </Message>
@@ -1040,8 +1034,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const firstName = me?.user.name?.split(" ")[0];
 
   // for the memoized message list below: its buttons call the latest of these, without redrawing it
-  const handlers = useRef({ send, sendText, dispatch, saveEdit, showVersion, regenerate });
-  handlers.current = { send, sendText, dispatch, saveEdit, showVersion, regenerate };
+  const handlers = useRef({ send, sendText, dispatch, saveEdit, showVersion });
+  handlers.current = { send, sendText, dispatch, saveEdit, showVersion };
   // the same function every render, so the cards that send (connect, ask) aren't drawn again on each key
   const sendLatest = useCallback((text: string) => handlers.current.sendText(text), []);
 
