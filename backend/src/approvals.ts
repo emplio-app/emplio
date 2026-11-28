@@ -25,7 +25,7 @@ import type { Session } from "./sandbox";
 // The command waits this long for the answer; the card stays answerable until VALID_MS, then it expires.
 // An answer in between is carried out here and its result added to the chat (the agent has moved on).
 const WAIT_MS = 10 * 60_000;
-const VALID_MS = 2 * 60 * 60_000;
+const VALID_MS = 24 * 60 * 60_000;
 
 type Waiting = { workspaceId: string; userId: string; conversationId: string; showIn: string | null; card: Approval; edited?: (note: string) => void; decide: (d: NonNullable<Approval["decision"]>) => void };
 // ponytail: in memory, so a server restart drops pending asks (their rows are closed at the next start, approvalRoutes);

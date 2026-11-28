@@ -8,6 +8,9 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 - Edit on an Allow card now opens a window where everything in it can be changed, not just the wording: lists can gain or lose items, groups of details show in their own boxes, yes/no choices are switches. It works for connected apps like Swiggy too.
 - Switches no longer flicker when you turn them on or off in dark mode.
+- Allow cards wait 24 hours for your answer instead of 2.
+- The redo button under Emplio's replies is gone; Try again still shows when a reply fails.
+- A new paid plan starts on the Smarter quality, unless you already picked one.
 
 ### For developers
 
@@ -15,6 +18,8 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - `mcp.ts`: MCP tools' cards are editable; the change note is added to the tool result.
 - `input-editor.tsx`: recursive form for any JSON value, used in the Edit dialog (`approval-card.tsx`).
 - `ui/switch.tsx`: the thumb keeps one colour in dark mode and transitions.
+- `approvals.ts` `VALID_MS`: 24 hours. `chat-view.tsx`: Regenerate action removed from replies.
+- Cloud `purchases.ts` `smarterOnceTheyPay`: a first plan payment sets `modelSet: "default"` when none is saved.
 
 ## 1.4.23 (2026-11-28)
 
