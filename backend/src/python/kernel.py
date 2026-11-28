@@ -167,6 +167,25 @@ def run_code(ns, code, interrupted=None):
 
 # ---- the session ----
 
+def ended(running, seconds):
+    for _ in range(int(seconds * 10)):
+        if not running.is_set():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def group_others():
+    # the other processes in the session's process group: the programs the code started (ps: on the computer, and a Mac)
+    me, group = os.getpid(), os.getpgid(0)
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,pgid="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pairs = (line.split() for line in listed.splitlines())
+    return {int(pid) for pid, pgid in pairs if int(pgid) == group and int(pid) != me}
+
+
 def serve(key):
     # started from a background command, SIGINT may come ignored: the stop below needs it
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -234,10 +253,22 @@ def serve(key):
                         gone.set()
                         # a real signal, to the session's whole process group (it leads its own, start()): the programs
                         # the code started stop too, not just Python (sh("npm i && npm run build") kept building)
+                        # ponytail: Windows gets the interrupt only; the desktop app ends the client's tree itself
                         if os.name == "nt":
-                            _thread.interrupt_main()
-                        else:
-                            os.killpg(os.getpgid(0), signal.SIGINT)
+                            return _thread.interrupt_main()
+                        # what ignores the interrupt is killed after a grace, as hermes and openclaw do: the programs
+                        # running now (not ones a next step starts meanwhile), then, if Python itself is stuck inside
+                        # C code, the session (the next run starts a fresh one)
+                        started = group_others()
+                        os.killpg(os.getpgid(0), signal.SIGINT)
+                        python_done = ended(running, 3)
+                        for pid in started & group_others():
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except OSError:
+                                pass
+                        if not python_done and not ended(running, 2):
+                            os._exit(1)
 
                 watcher = threading.Thread(target=watch, daemon=True)
                 watcher.start()
