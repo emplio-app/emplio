@@ -22,7 +22,7 @@ import { timezoneOf } from "./time";
 import { http, loginsCommand } from "./logins";
 import { setupCommand } from "./setup";
 import { settingsCommand } from "./settings";
-import { isReport, type Approval, type AskCard, type ConnectCard, type PlanStep, type SaveLoginCard, type Settings } from "@emplio/shared";
+import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type PlanStep, type SaveLoginCard, type Settings } from "@emplio/shared";
 import { appsCommand } from "./integrations";
 import { askToAllow, automationsCommand, syncAutomations } from "./automations";
 import { exportRows, historyCommand } from "./search";
@@ -30,7 +30,7 @@ import { approve, Deferred } from "./approvals";
 import type { FastifyInstance } from "fastify";
 import { mcpCommand, mcpViaApps } from "./mcp";
 import { dbCommand } from "./database";
-import { EMPLIO, jobsCommand, type Caller } from "./jobs";
+import { EMPLIO, jobsCommand, wake, type Caller } from "./jobs";
 import { reportProblem } from "./activity";
 import { planCommand } from "./plan";
 import { webCommand } from "./exa";
@@ -77,6 +77,9 @@ export type Session = {
   role: "owner" | "admin" | "member";
   attachments: { url: string; filename?: string }[];
   settings: Settings;
+  // this command's own time limit in seconds (commandLimit), and its label, for the note when a background one ends
+  limit?: number;
+  label?: string;
   // started by an automation or the background agent: nobody is watching, so app changes need "Always allow" (approvals.ts)
   automation?: boolean;
   // Emplio talking with the person in their own chat, not a run on its own or a job (jobs.ts, `emplio threads wait`)
@@ -190,6 +193,42 @@ async function attachBrowser(s: Session, text: string) {
 // (python/kernel.py), with Emplio's commands as a Python library (python/py/emplio) that gets answers straight back
 // (liveRoutes). Off: the bash tool, as before.
 export const codeMode = () => process.env.CODE_MODE !== "0";
+
+// How long one command may run, as hermes does it: the setting by default, longer when the AI asks for it (finishing
+// early returns at once). Up to 10 minutes it waits for it, never past what's left of the reply (leftS); asked for
+// more, it runs in the background, up to an hour, and the chat hears when it ends.
+export const FOREGROUND_MAX_S = 600;
+export const BACKGROUND_MAX_S = 3600;
+export function commandLimit(o: { asked?: number; setting: number; background: boolean; leftS: number }) {
+  const promoted = !o.background && (o.asked ?? 0) > FOREGROUND_MAX_S;
+  const background = o.background || promoted;
+  const want = o.asked ?? (background ? BACKGROUND_MAX_S : o.setting);
+  const seconds = Math.max(10, Math.round(background ? Math.min(want, BACKGROUND_MAX_S) : Math.min(want, FOREGROUND_MAX_S, o.leftS)));
+  return { seconds, background, promoted };
+}
+
+// What keeps each cloud computer awake past its usual IDLE_MS after the last command: a long command, or a background
+// run, until it ends or its time is up. Each wake-up asks for the longest of them, so a short command's never cuts a
+// long one off (a computer used to go to sleep 5 minutes into a 10-minute command).
+// ponytail: in memory; after a server restart a running background run keeps the computer awake only until its next command
+const holds = new Map<string, Map<string, number>>();
+export function hold(boxId: string, key: string, until: number) {
+  holds.set(boxId, (holds.get(boxId) ?? new Map()).set(key, until));
+}
+export const release = (boxId: string, key: string) => void holds.get(boxId)?.delete(key);
+export function awakeMs(boxId: string, now = Date.now()) {
+  let until = 0;
+  for (const [key, u] of holds.get(boxId) ?? []) if (u <= now) holds.get(boxId)!.delete(key);
+    else until = Math.max(until, u);
+  return Math.max(IDLE_MS, until - now + IDLE_MS);
+}
+// tells the computer how long to stay awake now (a person's own computer is awake anyway)
+const keepFor = (box: Box, s: Session) => {
+  if (box.local) return;
+  const ms = awakeMs(box.id);
+  meter(s, ms);
+  return box.keepAwake(ms).catch(() => {});
+};
 const KERNEL = readFileSync(new URL("./python/kernel.py", import.meta.url), "utf8");
 const LIBRARY = readFileSync(new URL("./python/py/emplio/__init__.py", import.meta.url), "utf8");
 const TOOLSET = readFileSync(new URL("./python/py/emplio/_toolset.py", import.meta.url), "utf8");
@@ -228,9 +267,10 @@ type Bag = {
   // the chat's browser, when code got it mid-command (BROWSER below)
   browserId?: string;
 };
-type Live = { s: Session; box: Box; key: string; job: boolean; bag: Bag };
+type Live = { s: Session; box: Box; key: string; job: boolean; bag: Bag; ran?: { log: string; seconds: number } };
 const lives = new Map<string, Live>();
-const LIVE_MS = 60 * 60_000;
+// a background run's token lasts as long as the longest one may run, and a little more for its last calls
+const LIVE_MS = BACKGROUND_MAX_S * 1000 + 10 * 60_000;
 function liveFor(s: Session, box: Box, key: string, job: boolean, background: boolean) {
   const base = process.env.WEBHOOK_URL ?? process.env.PUBLIC_API_URL;
   if (!codeMode() || !base || /\/\/(localhost|127\.)/.test(base)) return null;
@@ -245,12 +285,36 @@ const liveDone = (token?: string) => {
   if (token) lives.delete(token);
   return l?.bag;
 };
+// a background run's last line in its log (kernel.py once writes it): how it ended
+export const ENDED = "[background run ended";
+const minutes = (seconds: number) => (seconds >= 120 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`);
+// Who hears when a background run ends: Emplio in a person's chat. A job (it has two hours, and waits on the log's last
+// line itself), a check-in, a task or the background agent: nobody's there to wake.
+const wakes = (s: Session, job: boolean) => !job && !s.background && !s.task && !s.thinker;
+async function tellEnded(s: Session, tail: string) {
+  const { quiet } = await import("./chat");
+  const label = s.label ? ` "${s.label}"` : "";
+  await quiet(s.conversationId);
+  await wake(
+    { id: `background:${s.conversationId}`, workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId },
+    `[Your background run${label} has ended. The end of its output:\n\n${tail.slice(-4000).trim() || "(no output)"}\n\nCarry on with what it was for. If you already dealt with it, write nothing and end with exactly ${SILENT}.]`,
+  );
+}
+
 export async function liveRoutes(app: FastifyInstance) {
   app.post<{ Params: { token: string; tag: string } }>("/live/:token/:tag", { bodyLimit: 64 * 1024 * 1024 }, async (req, reply) => {
     const l = lives.get(req.params.token);
     if (!l) return reply.code(404).send("");
     const tag = req.params.tag;
     if (!/^[A-Z]+$/.test(tag) || tag === "WORK") return reply.code(202).send("");
+    // a background run ended (kernel.py once): the computer may sleep, and the chat that started it hears how it went
+    if (tag === "FINISHED" && l.ran) {
+      lives.delete(req.params.token);
+      release(l.box.id, req.params.token);
+      void keepFor(l.box, l.s);
+      if (wakes(l.s, l.job) && (req.query as { quiet?: string }).quiet !== "1") void tellEnded(l.s, String(req.body ?? "")).catch((error) => console.error("background run's end not told:", error));
+      return reply.code(202).send("");
+    }
     // `emplio browser` in a command whose code never said so (a saved tool, a function from an earlier step):
     // this chat's browser, started now, as KEY=value lines the command keeps for the rest of this run
     if (tag === "BROWSER") {
@@ -1477,7 +1541,8 @@ const codeModeNote = (name: string, admin: boolean, agent: boolean, seconds: num
       ? [
           `- Each emplio call is a server request: many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`emplio.map(fn, items, limit=5)\`; a failure comes back in its place as Failed (falsy, .item, .error).`,
           `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; use one with \`from tools.<area> import <name>\`; \`emplio.tools.show("<area>.<name>")\` shows what it takes and returns without its code. Keep one you wrote: \`emplio.tools.save(fn, area="<area>", risk="reads" | "changes" | "spends")\`${admin ? ` (\`bucket="me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a session value that should be an input). Each one step, generic, with a docstring saying what it does and returns; never customer data or keys. One that fails: fix it and save it again.`,
-          `- A run stops after ${seconds} seconds. Longer work (many pages, a big download, OCR): background: true (its own process, no session variables, returns at once). Waiting for a reply, file or page: never sleep in one run; check again in a later step.`,
+          `- A run stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous): up to ${FOREGROUND_MAX_S / 60} minutes it waits for it; more, and it runs in the background, up to ${BACKGROUND_MAX_S / 60} minutes. Background: true for work that needn't hold the step (many pages, a big download, OCR, servers): its own process, no session variables, returns at once.`,
+          `- Waiting for something (a status, a file, a reply): \`emplio.wait_until(check, every=10, timeout=300)\` calls check() until it returns something truthy, at most every 5 seconds; give the step a timeout a little longer. Never bare sleeps. Longer than this run can wait: in the background; hours or days: a task or an automation, not a waiting computer.`,
         ]
       : []),
   ].join("\n");
@@ -1885,7 +1950,7 @@ async function findOrCreate(s: Session, fromLocal = false): Promise<Box> {
 const live = new Map<string, Box>();
 async function sandboxFor(s: Session): Promise<Box> {
   const known = live.get(boxKey(s));
-  const awakeFor = IDLE_MS;
+  const awakeFor = known ? awakeMs(known.id) : IDLE_MS;
   // The person's own computer whenever it's connected, the cloud's whenever it isn't: a box of the other kind is let go
   // (the cloud's sleeps by itself) and the right one is looked up. Files are saved to git after every command, so nothing is lost either way.
   const mine = deviceFor(s.user.id, true);
@@ -2950,11 +3015,21 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     env = { ...env, ...gitAuthor(s, await looked.github) };
 
     if (background) {
-      // code mode: its emplio calls are answered live for an hour (nothing collects them after)
+      // code mode: its emplio calls are answered live while it may run (nothing collects them after)
       const answering = liveFor(s, box, crypto.randomUUID(), job, true);
-      if (answering) env = { ...env, ...answering.env, EZ_KEY: crypto.randomUUID() };
-      // detached in its own process group; the agent checks and stops it with plain bash
       const log = `${LOG_DIR}/${Date.now()}.log`;
+      const seconds = s.limit ?? BACKGROUND_MAX_S;
+      // the Python run stops itself at its limit, writes how it ended as the log's last line, and tells the server (FINISHED)
+      env = { ...env, EMPLIO_LIMIT: String(seconds), EMPLIO_LOG: log };
+      if (answering) {
+        env = { ...env, ...answering.env, EZ_KEY: crypto.randomUUID() };
+        lives.get(answering.token)!.ran = { log, seconds };
+        hold(box.id, answering.token, Date.now() + (seconds + 10) * 1000);
+        // no link back (a server on localhost): held to its limit, since nothing says when it ends. Bash's (code mode off)
+        // has no limit of its own: it keeps the old wait
+      } else if (codeMode()) hold(box.id, log, Date.now() + (seconds + 10) * 1000);
+      await keepFor(box, s);
+      // detached in its own process group; the agent checks and stops it with plain bash
       const done = await exec(
         box,
         `mkdir -p ${LOG_DIR}; setsid nohup bash -c ${quote(command)} > ${log} 2>&1 < /dev/null & echo $!`,
@@ -2965,7 +3040,11 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       const result: BoxResult = {
         pid,
         log,
-        note: `Started in the background. Check with \`tail -n 50 ${log}\` or \`kill -0 ${pid}\` (running if exit 0); stop with \`kill -- -${pid}\`.`,
+        note: `Started in the background, for up to ${minutes(seconds)}: don't run it again. ${
+          answering && wakes(s, job)
+            ? "When it ends, its output comes to this chat and you carry on then: don't wait for it."
+            : `Check with \`tail -n 50 ${log}\`; it has ended once its last line starts with "${ENDED}" (to wait for that: emplio.wait_until).`
+        } Stop it with \`kill -- -${pid}\`.`,
       };
       return { box, switched, browserId, result };
     }
@@ -2984,7 +3063,14 @@ async function runInBox(s: Session, command: string, background: boolean, signal
   let ended: ReturnType<typeof splitAfter> | undefined;
   if (!result) {
     const answering = liveFor(s, box, key, job, false);
-    const done = await exec(box, `${command}${requestsTrailer(key, afterTrailer(key, !isAdmin(s), await writableFor(s)))}`, { ...ran.env, EZ_KEY: key, ...answering?.env }, s.settings.commandSeconds, WORK, signal).finally(() => commandEnded(boxKey(s)));
+    const seconds = s.limit ?? s.settings.commandSeconds;
+    // a long one keeps the computer awake till it's done, then back to the usual wait
+    const long = seconds * 1000 > IDLE_MS / 2;
+    if (long) hold(box.id, key, Date.now() + seconds * 1000 + 60_000), await keepFor(box, s);
+    const done = await exec(box, `${command}${requestsTrailer(key, afterTrailer(key, !isAdmin(s), await writableFor(s)))}`, { ...ran.env, EZ_KEY: key, ...answering?.env }, seconds, WORK, signal).finally(() => {
+      commandEnded(boxKey(s));
+      if (long) release(box.id, key), void keepFor(box, s);
+    });
     if (done.exitCode === 124 || done.exitCode === 125) console.warn(`command in chat ${s.conversationId} ended ${done.exitCode} on ${box.id} after ${Math.round((Date.now() - ready) / 1000)}s`);
     const bag = liveDone(answering?.token);
     browserId ??= bag?.browserId;

@@ -134,3 +134,9 @@ test("Stop ends a session whose Python won't stop, so the computer is freed", as
   const { alive } = await stopMidway(`import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(30)`, 7000);
   expect(alive).toBe(false);
 }, 15_000);
+
+test("Stop ends a wait_until mid-wait: no more checks after it", async () => {
+  const { work, alive } = await stopMidway(`emplio.wait_until(lambda: open("WORK/checks", "a").write("x") and False, every=5, timeout=60)`, 6000);
+  expect(readFileSync(join(work, "checks"), "utf8")).toBe("x");
+  expect(alive).toBe(true);
+}, 15_000);

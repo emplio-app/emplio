@@ -34,7 +34,7 @@ import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
 import { recordUploads } from "./made";
 import { listTeam } from "./team";
 import { onboarding } from "./setup";
-import { businessInstructions, codeMode, computerNote, inPython, personalFiles, pythonCommand, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
+import { BACKGROUND_MAX_S, FOREGROUND_MAX_S, businessInstructions, commandLimit, codeMode, computerNote, inPython, personalFiles, pythonCommand, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
 import { model, modelForJob } from "./models";
@@ -103,6 +103,15 @@ export const FAILED_NOTE =
   "[That failed. Working out why and getting past it is an agent's work, not yours: hand it off now with `emplio hand <agent>`, the brief saying what you were doing, the exact error and what you've found so far.]";
 export const failed = (result: { exitCode?: unknown }, python: boolean) =>
   typeof result.exitCode === "number" && result.exitCode !== 0 && (python || result.exitCode !== 1);
+// A step that starts by sleeping (inspired by Claude Code's guard): it holds the computer and the reply for nothing.
+// Only a leading sleep of 5 seconds or more; a short pause between calls is fine.
+const BARE_SLEEP = /^(?:\s*(?:import time|from time import sleep)\s*[;\n])*\s*(?:(?:time\.)?sleep\(\s*|sh\(\s*["']sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
+export const sleepRefusal = (text: string, python: boolean) =>
+  Number(BARE_SLEEP.exec(text)?.[1] ?? 0) >= 5
+    ? python
+      ? "[Not run: it starts by sleeping. To wait for something, check for it: emplio.wait_until(check, every=10, timeout=300), with the step's timeout a little longer. To wait for a background run, its end comes to you (or wait_until on its log's last line).]"
+      : "[Not run: it starts by sleeping. Check for what you're waiting on in a loop with a limit instead, and give the command a timeout a little longer.]"
+    : null;
 export const NO_BROWSER =
   "[Not run: you have no browser; your agents do, each in its own one the person can watch. Hand this to an agent now with `emplio hand <agent>`: the brief says which site, what to do there and what to bring back.]";
 
@@ -502,10 +511,18 @@ export const BASH_DESCRIPTION =
   "a text file you make for them (a draft, notes, a message) is .md, not .txt, so it opens formatted. " +
   "Returns the exit code and combined output (long output is cut to the last 8000 characters). " +
   "Output is text; to actually see an image or PDF, run `emplio view <file>`. " +
-  "Commands time out after 120s: for anything long-running (servers, watchers, big runs) set background: true instead of using & or nohup yourself.";
+  "Commands stop at their time limit (timeout, or the default in your instructions): for servers, watchers and big runs set background: true instead of using & or nohup yourself.";
 export const bashInput = z.object({
   description: commandLabel.describe("Write this first, before command: what you're doing in 3-5 plain words, starting with an -ing verb, shown to the user instead of the command, e.g. \"Counting rows in sales.csv\", \"Searching mail for Pratham\""),
   command: z.string().describe("The bash command or script to run"),
+  timeout: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      `Seconds this may run (default: the limit in your instructions). Finishing early returns at once, so be generous. Up to ${FOREGROUND_MAX_S} it waits for it; more, and it runs in the background (up to ${BACKGROUND_MAX_S}) and you hear when it ends: don't run it again.`,
+    ),
   background: z
     .boolean()
     .optional()
@@ -523,10 +540,18 @@ export const bashInput = z.object({
 // The python tool, in code mode (sandbox.ts codeMode), in place of bash
 export const PYTHON_DESCRIPTION =
   "Run Python in this chat's own computer, starting in /work, in a session kept between steps (what you define stays). `emplio` is imported; sh(\"...\") runs a shell command. " +
-  "Only what you print comes back (cut to the last 8000 characters). A run stops after 120s, keeping what was set: anything long (servers, watchers, big runs) gets background: true.";
+  "Only what you print comes back (cut to the last 8000 characters). A run stops at its time limit (timeout, or the default in your instructions), keeping what was set: servers, watchers and work that needn't hold the step get background: true.";
 export const pythonInput = z.object({
   description: commandLabel.describe("Write this first, before code: what you're doing in 3-5 plain words, starting with an -ing verb, shown to the user instead of the code, e.g. \"Counting rows in sales.csv\", \"Searching mail for Pratham\""),
   code: z.string().describe("The Python to run"),
+  timeout: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      `Seconds this may run (default: the limit in your instructions). Finishing early returns at once, so be generous. Up to ${FOREGROUND_MAX_S} it waits for it; more, and it runs in the background (up to ${BACKGROUND_MAX_S}) and you hear when it ends: don't run it again.`,
+    ),
   restart: z.boolean().optional().describe("Start a fresh session first (everything defined before is dropped): when it's stuck or in a bad state"),
   background: z.boolean().optional().describe("Run in a process of its own for long runs or servers (none of the session's variables). Returns at once with a pid and a log file; check later with tail on the log, stop with kill -- -<pid>."),
   step: z.number().int().optional().describe("When there's a checklist (emplio plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
@@ -1035,14 +1060,17 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     async *execute(input, { abortSignal }) {
       // how long it took, shown on its line in the chat (tool-calls.tsx); kept from the model (toModelOutput)
       const began = Date.now();
-      const { description, background, step } = input;
+      const { description, step } = input;
+      // its time limit: asked for over 10 minutes, it goes to the background (commandLimit)
+      const limit = commandLimit({ asked: (input as { timeout?: number }).timeout, setting: settings.commandSeconds, background: !!input.background, leftS: Math.floor((until - Date.now()) / 1000) - 60 });
+      const { background } = limit;
       // code mode: the checks read the code as commands; the computer runs it in this chat's Python session
       const code = (input as unknown as { code?: string }).code;
       const command = code !== undefined ? asCommand(code) : input.command;
       const run = code !== undefined ? pythonCommand(session, code, { restart: (input as { restart?: boolean }).restart, background }) : command;
       // counted as it starts: several commands in one step run side by side
       const nth = notCounted(command) ? 0 : ++byHand;
-      const refusedWith = !caller.jobId && !automation ? refusal(command, nth) : null;
+      const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && !automation ? refusal(command, nth) : null);
       const refused = !!refusedWith;
       if (!refused) steps.push(description);
       record({
@@ -1089,7 +1117,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         changed = true;
         wake();
       };
-      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal }, run, background, abortSignal, caller);
+      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal, limit: limit.seconds, label: description }, run, background, abortSignal, caller).then((r) =>
+        limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
+      );
       done.finally(() => ((finished = true), wake())).catch(() => {});
       while (!finished) {
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));

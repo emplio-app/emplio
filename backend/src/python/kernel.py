@@ -175,6 +175,25 @@ def ended(running, seconds):
     return False
 
 
+def descendants():
+    # every process this one started, and theirs
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    children = {}
+    for line in listed.splitlines():
+        pid, ppid = (int(n) for n in line.split())
+        children.setdefault(ppid, []).append(pid)
+    found, todo = set(), [os.getpid()]
+    while todo:
+        for pid in children.get(todo.pop(), []):
+            if pid not in found:
+                found.add(pid)
+                todo.append(pid)
+    return found
+
+
 def group_others():
     # the other processes in the session's process group: the programs the code started (ps: on the computer, and a Mac)
     me, group = os.getpid(), os.getpgid(0)
@@ -381,8 +400,86 @@ def client(key, restart):
 
 
 def once():
-    # a background run: its own process, the same helpers, nothing kept
-    sys.exit(run_code(fresh_namespace(), sys.stdin.read()))
+    # a background run: its own process, the same helpers, nothing kept. The server gives it a time limit
+    # (EMPLIO_LIMIT), its log (EMPLIO_LOG) and a link back (EMPLIO_LIVE): at its end the log's last line says how it
+    # ended, for the AI to wait on, and the server hears it, to let the computer sleep and tell the chat
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # line by line into its log, so a look at it shows how far it got
+    sys.stdout.reconfigure(line_buffering=True)
+    limit = float(os.environ.get("EMPLIO_LIMIT") or 0)
+    timed_out, killed, done = threading.Event(), threading.Event(), threading.Event()
+    running = threading.Event()
+    running.set()
+
+    # stopped by the AI (kill -- -<pid>): it ends as Stop would, and the server only lets the computer sleep
+    def on_term(*_):
+        killed.set()
+        raise KeyboardInterrupt
+
+    if os.name != "nt":
+        signal.signal(signal.SIGTERM, on_term)
+
+    def stop_at_limit():
+        if done.wait(limit):
+            return
+        timed_out.set()
+        if os.name == "nt":
+            return _thread.interrupt_main()
+        # the programs it started (not its process group: a wrapper's group can hold more than this run)
+        started = descendants()
+        for pid in [os.getpid(), *started]:
+            try:
+                os.kill(pid, signal.SIGINT)
+            except OSError:
+                pass
+        ended(running, 3)
+        for pid in started & descendants():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if not ended(running, 2):
+            # Python itself stuck (inside C code): it ends here, saying so
+            print(f"\n[background run ended: stopped at its time limit of {span(limit)}]", flush=True)
+            finished(False)
+            os._exit(1)
+
+    if limit > 0:
+        threading.Thread(target=stop_at_limit, daemon=True).start()
+    try:
+        status = run_code(fresh_namespace(), sys.stdin.read(), timed_out.is_set)
+    except KeyboardInterrupt:
+        status = 130
+    running.clear()
+    done.set()
+    how = f"stopped at its time limit of {span(limit)}" if timed_out.is_set() else "stopped" if killed.is_set() else f"exit {status}"
+    print(f"\n[background run ended: {how}]", flush=True)
+    finished(killed.is_set())
+    sys.exit(status)
+
+
+def span(seconds):
+    return f"{round(seconds / 60)} minutes" if seconds >= 120 else f"{round(seconds)} seconds"
+
+
+def finished(quiet):
+    # the end of the log, for the chat to read; quiet: the AI stopped it itself, so nobody needs telling
+    url, log = os.environ.get("EMPLIO_LIVE"), os.environ.get("EMPLIO_LOG")
+    if not url:
+        return
+    tail = ""
+    try:
+        with open(log, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4000))
+            tail = f.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        pass
+    import urllib.request
+    try:
+        urllib.request.urlopen(urllib.request.Request(url + "/FINISHED" + ("?quiet=1" if quiet else ""), data=tail.encode(), headers={"Content-Type": "text/plain"}), timeout=20).close()
+    except Exception:  # noqa: BLE001 -- the log still says how it ended
+        pass
 
 
 if __name__ == "__main__":
