@@ -2,6 +2,26 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.24 (2026-11-29)
+
+### What's new
+
+- Brain: everything Emplio knows about your business on one map. Clients, people, projects, meetings and notes are dots, and the lines show how they connect. Search for anyone, tap a dot to see what it's linked to, and choose what to show. Find it under Memory. ![](frontend/public/whats-new/1.4.24-company-brain.webp)
+- Edit on an Allow card now opens a window where everything in it can be changed, not just the wording: lists can gain or lose items, groups of details show in their own boxes, yes/no choices are switches. It works for connected apps like Swiggy too.
+- Switches no longer flicker when you turn them on or off in dark mode.
+- Allow cards wait 24 hours for your answer instead of 2.
+- The redo button under Emplio's replies is gone; Try again still shows when a reply fails.
+- A new paid plan starts on the Smarter quality, unless you already picked one.
+
+### For developers
+
+- Approvals: `POST /approvals/:id` `input` is now the whole edited input (any depth); `applyEdits` replaces the waiting action's input in place and tells Emplio each changed path (`items.0.quantity: 3`, `cc.1: removed`).
+- `mcp.ts`: MCP tools' cards are editable; the change note is added to the tool result.
+- `input-editor.tsx`: recursive form for any JSON value, used in the Edit dialog (`approval-card.tsx`).
+- `ui/switch.tsx`: the thumb keeps one colour in dark mode and transitions.
+- `approvals.ts` `VALID_MS`: 24 hours. `chat-view.tsx`: Regenerate action removed from replies.
+- Cloud `purchases.ts` `smarterOnceTheyPay`: a first plan payment sets `modelSet: "default"` when none is saved.
+
 ## 1.4.23 (2026-11-28)
 
 ### What's new
@@ -39,7 +59,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work.
+- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work. ![](frontend/public/whats-new/1.4.21-clients-processes.webp)
 - Processes: write down work done the same steps every time (onboarding, a yearly filing, a monthly report) once, and start it for a client. Each step becomes a task for the right person when the one before is done, with due dates, and the Processes page shows where every client stands.
 - Projects, Contacts, Services and Meetings: each has its own page. Tell Emplio about a call and it keeps the meeting with its notes, adds new people and work, and ticks off the step it belonged to.
 - A Today page, a shorter sidebar (the rest is under More), and Emplio's message box at the foot of every page.

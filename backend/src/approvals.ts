@@ -25,7 +25,7 @@ import type { Session } from "./sandbox";
 // The command waits this long for the answer; the card stays answerable until VALID_MS, then it expires.
 // An answer in between is carried out here and its result added to the chat (the agent has moved on).
 const WAIT_MS = 10 * 60_000;
-const VALID_MS = 2 * 60 * 60_000;
+const VALID_MS = 24 * 60 * 60_000;
 
 type Waiting = { workspaceId: string; userId: string; conversationId: string; showIn: string | null; card: Approval; edited?: (note: string) => void; decide: (d: NonNullable<Approval["decision"]>) => void };
 // ponytail: in memory, so a server restart drops pending asks (their rows are closed at the next start, approvalRoutes);
@@ -104,7 +104,7 @@ export class Deferred extends Error {}
 // ask that waits is redone whole after the command (Deferred), and the redo would do that something twice.
 // editable: the person can change the card's text fields (an email's body) before allowing; the changes are made to
 // `input` itself, so the caller runs what they allowed, and it's handed a note saying what they changed, for Emplio.
-// Only for callers that run that same object (sandbox.ts apps).
+// Only for callers that run that same object (sandbox.ts apps, mcp.ts); not saved tools, whose card shows other words.
 export async function approve(s: Session, action: string, input: unknown, { account, own, wait = true, editable }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void } = {}): Promise<string | null> {
   // "Just do it" counts only where someone is watching; background runs change things only when "Always allow"ed
   const asks = !!own?.alwaysAsk;
@@ -195,19 +195,34 @@ export function moveOn(conversationId: string | null) {
 
 // The person's answer to an ask, from whichever channel showed it: true when the waiting command takes it, how it
 // went when the command had stopped waiting (done here), false if it expired or isn't theirs.
-// The person's edits to an editable card's text fields, made to its input (the object the action runs with) and kept
-// on the card. Only fields that were already text: nothing can be added or change type. A note for Emplio with
+// The person's edits to an editable card, made to its input (the object the action runs with) and kept
+// on the card. Anything in it can change, nested values and lists too. A note for Emplio with
 // what they changed, so it doesn't go by its own draft; empty when nothing did.
 const nameOf = async (userId: string) => (await db.query.users.findFirst({ where: eq(users.id, userId), columns: { name: true } }))?.name || "They";
 
-async function applyEdits(card: Approval, changes: Record<string, unknown>, name: string) {
-  const input = card.input as Record<string, unknown>;
+// "items.0.quantity: 3" for each value that differs, "cc.1: removed" for one taken out
+function differences(was: unknown, now: unknown, path: string, out: string[]) {
+  if (JSON.stringify(was) === JSON.stringify(now)) return;
+  if (was && now && typeof was === "object" && typeof now === "object" && Array.isArray(was) === Array.isArray(now)) {
+    for (const k of new Set([...Object.keys(was), ...Object.keys(now)]))
+      differences((was as Record<string, unknown>)[k], (now as Record<string, unknown>)[k], path ? `${path}.${k}` : k, out);
+    return;
+  }
+  const said = now === undefined ? "removed" : typeof now === "string" ? now : JSON.stringify(now);
+  out.push(`${path}: ${said.length > 2000 ? `${said.slice(0, 2000)}…` : said}`);
+}
+
+async function applyEdits(card: Approval, next: unknown, name: string) {
+  const input = card.input;
+  // the whole input as they left it; changed in place, as the waiting action holds this same object
+  if (!input || typeof input !== "object" || Array.isArray(input) || !next || typeof next !== "object" || Array.isArray(next)) return "";
   const changed: string[] = [];
-  for (const [k, v] of Object.entries(changes))
-    if (typeof v === "string" && typeof input[k] === "string" && input[k] !== v) (input[k] = v), changed.push(`${k}: ${v.length > 2000 ? `${v.slice(0, 2000)}…` : v}`);
+  differences(input, next, "", changed);
   if (!changed.length) return "";
+  for (const k of Object.keys(input)) delete (input as Record<string, unknown>)[k];
+  Object.assign(input, next);
   await db.update(approvals).set({ card }).where(eq(approvals.id, card.id));
-  return `${name} edited the card before allowing it, so ${card.title} was done with their wording, not your draft. What they changed:\n${changed.join("\n")}`;
+  return `${name} edited the card before allowing it, so ${card.title} was done with their version, not your draft. What they changed:\n${changed.join("\n")}`;
 }
 
 export async function decide(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>): Promise<boolean | string> {
