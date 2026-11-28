@@ -100,3 +100,37 @@ test("Stop ends what the code started, not just Python", async () => {
   process.kill(pid); // the session lives on for the next step, as it should
   expect(existsSync(join(work, "ran"))).toBe(false);
 });
+
+// what the runner does on Stop: ends the client, so the session hears it gone
+async function stopMidway(code: string, waitMs: number) {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {
+    stdin: new Blob([code.replaceAll("WORK", work)]),
+    env: { PATH: process.env.PATH!, EMPLIO_WORK: work },
+  });
+  await Bun.sleep(1000);
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/stop.json"), "utf8"));
+  p.kill("SIGTERM");
+  await Bun.sleep(waitMs);
+  const alive = (() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (alive) process.kill(pid);
+  return { work, alive };
+}
+
+test("Stop force-ends a program that ignores the interrupt, after a short grace", async () => {
+  const { work, alive } = await stopMidway(`sh("python3 -c \\"import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(5); open('WORK/ran', 'w')\\" && true")`, 6000);
+  expect(existsSync(join(work, "ran"))).toBe(false);
+  expect(alive).toBe(true); // Python stopped by itself: the session is kept
+}, 15_000);
+
+test("Stop ends a session whose Python won't stop, so the computer is freed", async () => {
+  const { alive } = await stopMidway(`import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(30)`, 7000);
+  expect(alive).toBe(false);
+}, 15_000);
