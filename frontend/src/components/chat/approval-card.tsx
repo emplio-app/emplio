@@ -10,7 +10,8 @@ import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InputEditor, type Json } from "./input-editor";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 
@@ -107,30 +108,16 @@ function Fields({ approval }: { approval: Approval }) {
 
 // An app action Emplio wants to run that sends or changes something, waiting for the person's tap. It sits just
 // above the chat box (chat-view.tsx), not in the scroll, so it's in view whatever was written after it.
-// the card's text fields, the ones Edit lets them change before allowing (approvals.ts applyEdits takes only these)
-const texts = (input: unknown) => Object.entries(input && typeof input === "object" ? input : {}).filter((e): e is [string, string] => typeof e[1] === "string");
-
-function EditFields({ draft, setDraft }: { draft: Record<string, string>; setDraft: (d: Record<string, string>) => void }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {Object.entries(draft).map(([k, v]) => (
-        <label key={k} className="flex flex-col gap-1 text-xs">
-          <span className="text-muted-foreground">{k.replaceAll("_", " ")}</span>
-          <Textarea value={v} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className="min-h-9 text-xs" />
-        </label>
-      ))}
-    </div>
-  );
-}
-
 export function ApprovalAsk({ approval }: { approval: Approval }) {
   const queryClient = useQueryClient();
-  // null: not editing; otherwise the text fields as they're being changed, sent with Allow
-  const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const canEdit = !!approval.editable && texts(approval.input).length > 0;
+  // null: not editing; otherwise the whole input as it's being changed, in a dialog, sent with Allow
+  const [draft, setDraft] = useState<Json | null>(null);
+  const input = approval.input;
+  const canEdit = !!approval.editable && !!input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length > 0;
   const answer = useMutation({
-    mutationFn: (decision: "once" | "always" | "deny") => api(`/approvals/${approval.id}`, { decision, ...(draft && decision !== "deny" && { input: draft }) }),
-    onMutate: (decision) => haptic(decision === "deny" ? "tap" : "success"),
+    mutationFn: ({ decision, edited }: { decision: "once" | "always" | "deny"; edited?: Json }) =>
+      api(`/approvals/${approval.id}`, { decision, ...(edited !== undefined && decision !== "deny" && { input: edited }) }),
+    onMutate: ({ decision }) => (setDraft(null), haptic(decision === "deny" ? "tap" : "success")),
     onSettled: () => queryClient.invalidateQueries({ queryKey: approvalsQueryKey }),
   });
   // "Always allow" turns this card off for good, so a misclick could let an email or payment go out unchecked (#209)
@@ -146,15 +133,15 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
       </div>
       {/* the card shrinks to the room above the chat box: what it'll do scrolls, the buttons stay in view */}
       <div className="-mx-3 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3">
-        {draft ? <EditFields draft={draft} setDraft={setDraft} /> : <Fields approval={approval} />}
+        <Fields approval={approval} />
       </div>
       {answer.isPending || answer.isSuccess ? (
         <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Spinner className="size-3" /> {answer.variables === "deny" ? "Denying…" : "Running…"}
+          <Spinner className="size-3" /> {answer.variables?.decision === "deny" ? "Denying…" : "Running…"}
         </div>
       ) : (
         <div className="flex shrink-0 flex-wrap items-center gap-2" data-tip="approve">
-          <Button size="sm" onClick={() => answer.mutate("once")}>
+          <Button size="sm" onClick={() => answer.mutate({ decision: "once" })}>
             Allow
           </Button>
           {!approval.oneOff && (
@@ -167,7 +154,7 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
                   description: `${titleOf(approval)} in ${approval.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
                   action: "Confirm",
                   safe: true,
-                  onConfirm: () => answer.mutate("always"),
+                  onConfirm: () => answer.mutate({ decision: "always" }),
                 })
               }
             >
@@ -175,17 +162,36 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
             </Button>
           )}
           {canEdit && (
-            <Button size="sm" variant="ghost" onClick={() => setDraft(draft ? null : Object.fromEntries(texts(approval.input)))}>
-              {draft ? "Cancel edit" : "Edit"}
+            <Button size="sm" variant="ghost" onClick={() => setDraft(structuredClone(input) as Json)}>
+              Edit
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => answer.mutate("deny")}>
+          <Button size="sm" variant="ghost" onClick={() => answer.mutate({ decision: "deny" })}>
             Deny
           </Button>
           {answer.error && <span className="w-full text-xs text-destructive">{answer.error.message}</span>}
         </div>
       )}
       {confirmDialog}
+      <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
+        <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit before allowing</DialogTitle>
+            <DialogDescription>
+              {titleOf(approval)} in {approval.appName} runs with what you leave here.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
+            {draft !== null && <InputEditor value={draft} onChange={setDraft} />}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => answer.mutate({ decision: "once", edited: draft! })}>Allow with changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

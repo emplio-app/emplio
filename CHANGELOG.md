@@ -2,6 +2,20 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.24 (2026-11-29)
+
+### What's new
+
+- Edit on an Allow card now opens a window where everything in it can be changed, not just the wording: lists can gain or lose items, groups of details show in their own boxes, yes/no choices are switches. It works for connected apps like Swiggy too.
+- Switches no longer flicker when you turn them on or off in dark mode.
+
+### For developers
+
+- Approvals: `POST /approvals/:id` `input` is now the whole edited input (any depth); `applyEdits` replaces the waiting action's input in place and tells Emplio each changed path (`items.0.quantity: 3`, `cc.1: removed`).
+- `mcp.ts`: MCP tools' cards are editable; the change note is added to the tool result.
+- `input-editor.tsx`: recursive form for any JSON value, used in the Edit dialog (`approval-card.tsx`).
+- `ui/switch.tsx`: the thumb keeps one colour in dark mode and transitions.
+
 ## 1.4.23 (2026-11-28)
 
 ### What's new
