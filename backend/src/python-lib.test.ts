@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -67,4 +67,19 @@ test("a tool that uses another tool passes the after-run check; emplio.skill say
   expect(p.stdout.toString().trim()).toBe("None");
   const { err } = py(`emplio.skill("github-issues")`, { EMPLIO_WORK: work });
   expect(err).toContain("from tools.github_issues import");
+});
+
+test("Stop ends what the code started, not just Python", async () => {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {
+    // the program writes the file itself: a shell that ran it is killed by Python either way
+    stdin: new Blob([`sh("python3 -c \\"import time; time.sleep(2); open('${work}/ran', 'w')\\" && true")`]),
+    env: { PATH: process.env.PATH!, EMPLIO_WORK: work },
+  });
+  await Bun.sleep(1000);
+  p.kill("SIGTERM"); // what the runner does on Stop
+  await Bun.sleep(2500);
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/stop.json"), "utf8"));
+  process.kill(pid); // the session lives on for the next step, as it should
+  expect(existsSync(join(work, "ran"))).toBe(false);
 });
