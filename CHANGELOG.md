@@ -2,6 +2,22 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.25 (2026-11-29)
+
+### What's new
+
+- Agents cost much less on long work. An agent that you keep giving new work no longer pays to re-read its whole conversation each time, and agents you're following keep their place for an hour between messages instead of five minutes.
+- Agents keep going instead of stopping early: an agent that stops with work left and nothing in its way is told to carry on, so you and Emplio don't have to push it.
+- If Emplio's AI credit runs out, an agent's work now pauses and says so in its chat, then carries on by itself once credit is back, instead of stopping quietly.
+- Each agent now works on the model it was set up with. Emplio no longer moves single pieces of work to the costlier model, and an agent that uses the chat model shows "Chat model" on the Team page.
+
+### For developers
+
+- `chat.ts`: a job's card (`jobs.ts jobCard`) moved from the system messages into the message's context note (`current.card`, sent every time); ahead of the chat it changed with every ask and checklist tick and broke the provider cache for the whole history. The job's rules and agent prompt are kept with the system prompt in `prompts` for the cache window. Jobs a person follows (`!job.unattended`) cache for an hour.
+- `checks.ts partlyProblem`: a "Partly done" report with no OK card waiting and a last command that worked is sent back once to carry on.
+- `chat.ts outOfCredit` / `creditAlert`: an out-of-credit error on our key mails `PROBLEMS_EMAIL` (once in 30 min); `jobs.ts creditBack` posts "Paused" in the job's chat, checks `models.ts creditLeft` every 2 minutes for up to 12 hours, then carries on with `CREDIT_BACK`.
+- `jobs.ts`: `emplio hand --level` is refused; a job's model is its agent's level only (`jobs.level` no longer read). Prompt: light is the default for nearly every agent.
+
 ## 1.4.24 (2026-11-29)
 
 ### What's new

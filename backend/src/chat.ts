@@ -118,7 +118,7 @@ const cacheMs = (people: boolean) => (people ? 60 : 5) * 60_000;
 // AGENT.md, a skill or the apps would make the provider re-read the whole chat at full price. The agent made
 // those edits itself or sees them with a look; the prompt takes them in after a pause, on a new day, or when
 // setup moves on. ponytail: in memory; a restart only means one rebuild per chat
-const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[] }>();
+const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[]; job?: SystemModelMessage[] }>();
 
 // Teaches the model OpenUI Lang so replies render as UI. Generated from the frontend's component
 // library by `bun run openui:generate`; the frontend renders with that same library.
@@ -416,7 +416,7 @@ const GONE: Record<string, string> = {
   unfinished: "The checklist is finished or cleared: nothing is unfinished now.",
 };
 // sent on every message while it holds, however often it's been said: it has to outlast a long side topic
-const EVERY_TIME = new Set(["unfinished"]);
+const EVERY_TIME = new Set(["unfinished", "card"]);
 export function contextNote(current: Record<string, string>, earlier: UIMessage[]): ContextData | null {
   const noteOf = (m: UIMessage) => (m.parts.find((p) => p.type === NOTE_PART) as { data?: ContextData } | undefined)?.data;
   const lastFull = earlier.map((m) => !!noteOf(m)?.full).lastIndexOf(true);
@@ -842,8 +842,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     return saveChanges(session, summary).catch((error) => log.error(error, "saving files failed"));
   };
   const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(ui));
-  // human chats keep the provider's cache an hour, everything else 5 minutes (cacheFor)
-  const people = !automation && !job;
+  // human chats keep the provider's cache an hour, runs nobody types into 5 minutes (cacheFor). A job someone
+  // is following counts as human: it carries on with each new ask (jobs.ts carryOn), often after a pause past 5
+  // minutes (Nov 28: one bookkeeping job re-wrote its ~80k-token chat on most of its 89 asks)
+  const people = !automation && !job?.unattended;
   const cache = cacheFor(people);
   // "/name ..." from the chat box's / menu: that SKILL.md (or which app to use) goes along with this message;
   // so does what each @mention in it points at. Saved with it (hidden in the app), like the context note below,
@@ -882,6 +884,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       (error) => (log.error(error, "listing agents failed"), "Your agents: unavailable right now; emplio agents list"),
     ),
     threads: await threadsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId }, id, job?.caller ?? EMPLIO).catch((error) => (log.error(error, "listing threads failed"), "")),
+    // a job's card (jobs.ts) goes with the message, after the chat: it changes with every ask and checklist tick,
+    // and ahead of the chat it made the provider re-read all of it each time
+    ...(job && { card: await job.card().catch((error) => (log.error(error, "reading the job card failed"), "")) }),
     ...(!automation && !job && { unfinished: unfinishedNote(chat.plan) }),
   };
   // the message being answered, as saved: a regenerate's old note and extras are worked out again
@@ -895,7 +900,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const turn = await toModel(sent.slice(-1));
   const promptKey = JSON.stringify([automation, visual, !!job]);
   const kept = prompts.get(id);
-  const system: SystemModelMessage[] = kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people) ? kept.system : [
+  const fresh = !!kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people);
+  const system: SystemModelMessage[] = fresh ? kept!.system : [
     // static and large: cached by the provider so it isn't re-billed in full every message
     ...(visual
       ? [
@@ -938,16 +944,15 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       }),
     },
   ];
+  // a job's rules and agent go after the shared prompt, so it stays cached for Emplio and every job alike. Kept
+  // like the system prompt: the agent's lessons and tools change as it works (it made those changes itself)
+  const asJob: SystemModelMessage[] = fresh && kept!.job ? kept!.job : job ? [{ role: "system" as const, content: job.prompt }] : [];
   prompts.delete(id);
-  prompts.set(id, { key: promptKey, at: Date.now(), system });
+  prompts.set(id, { key: promptKey, at: Date.now(), system, job: asJob });
   if (prompts.size > 2000) prompts.delete(prompts.keys().next().value!);
   const main = chat.kind === "main" ? [{ role: "system" as const, content: mainChatNote(ctx) }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
-  // a job's rules and agent go after the shared prompt, so it stays cached for Emplio and every job alike
-  const asJob = job ? [{ role: "system" as const, content: job.prompt }] : [];
-  // its job card (jobs.ts): last, so the shared prompt and its rules stay cached; read again after each fold
-  let card = job ? await job.card().catch((error) => (log.error(error, "reading the job card failed"), "")) : "";
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
   const maxSteps = job ? JOB_MAX_STEPS : settings.maxSteps;
   // a job whose checklist doesn't move is reminded about it (stuck.ts)
@@ -955,11 +960,13 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
   const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...asJob, ...(card ? [{ role: "system" as const, content: card }] : [])].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...asJob].map(python);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
   let announce: (chunk: UIMessageChunk) => void = () => {};
+  // the reply failed for lack of AI credit on our account (onError below): a job waits for it (jobs.ts)
+  let noCredit = false;
   const bill = { workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: id };
   const folding = foldingStep({
     settings,
@@ -971,7 +978,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     withNotes,
     // the notes end just before the first of their messages kept word for word (the last `kept` of them)
     onFold: async (n, kept) => {
-      if (job) card = await job.card().catch(() => card);
       const asks = history.flatMap((m, i) => (m.role === "user" ? [i] : []));
       const upto = history[(asks[asks.length - kept] ?? history.length - 1) - 1]?.id ?? null;
       session.notesUpto = upto;
@@ -1209,6 +1215,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     generateMessageId: generateId,
     onError: (error) => {
       log.error(error, "chat stream failed");
+      // our AI account ran dry (not a business's own key): we hear at once, and a job waits for it (jobs.ts)
+      if (outOfCredit(error) && !settings.openrouterKey) (noCredit = true), creditAlert();
       return replyError(error);
     },
     // the chat stops showing as working only once the whole reply is saved, so a reload then shows all of it
@@ -1265,7 +1273,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
                 // it asked the person with a card (emplio ask), which waits for their answer
                 (responseMessage.parts as unknown as ScreenPart[]).flatMap((p) => (p.output?.asks as AskCard[] | undefined) ?? []),
                 // how its last step ended, for the checks on it (checks.ts)
-                { text: report, reasoned: responseMessage.parts.slice(lastStep).some((p) => p.type === "reasoning"), finishReason: steps.at(-1)?.finishReason },
+                { text: report, reasoned: responseMessage.parts.slice(lastStep).some((p) => p.type === "reasoning"), finishReason: steps.at(-1)?.finishReason, noCredit },
               ),
             )
             .catch((error) => log.error(error, "ending the job failed"));
@@ -1340,6 +1348,20 @@ export function steer(conversationId: string) {
   return true;
 }
 
+// The AI provider refused for lack of credit: OpenRouter's 402, or its "requires more credits" / "insufficient" text
+export const outOfCredit = (error: unknown) =>
+  (APICallError.isInstance(error) && error.statusCode === 402) ||
+  /insufficient (credits|balance)|out of credits?|requires more credits/i.test(error instanceof Error ? `${error.message} ${APICallError.isInstance(error) ? (error.responseBody ?? "") : ""}` : String(error));
+// Mailed to the people running this install, once in CREDIT_GAP: every reply and job fails until it's topped up
+const CREDIT_GAP = 30 * 60_000;
+let creditMailed = 0;
+function creditAlert() {
+  console.error("the AI provider account is out of credit");
+  if (!process.env.PROBLEMS_EMAIL || Date.now() - creditMailed < CREDIT_GAP) return;
+  creditMailed = Date.now();
+  void sendEmail(process.env.PROBLEMS_EMAIL, "Emplio: the OpenRouter account is out of credit", "Replies and jobs are failing for lack of AI credit. Top up at https://openrouter.ai/settings/credits; waiting jobs carry on by themselves once there's credit again.");
+}
+
 // What the card under a failed reply says: the common reasons in plain words (never the provider's raw text, which
 // can carry ids and internals), else the general line.
 export function replyError(error: unknown) {
@@ -1348,7 +1370,7 @@ export function replyError(error: unknown) {
   if (/context length|context window|maximum context|too many tokens|prompt is too long|input is too long/i.test(text))
     return "This chat got too long for the model. Start a new chat, or pick a model that takes more in Settings.";
   if (status === 429 || /rate.?limit|too many requests/i.test(text)) return "The AI model is busy right now. Try again in a minute.";
-  if (status === 402 || /insufficient (credits|balance)|out of credits/i.test(text))
+  if (outOfCredit(error))
     return "The AI provider account is out of credit. If you added your own OpenRouter key in Settings, top it up there.";
   // before the key check: OpenRouter refuses a model its account has blocked with a 403 ("Model … is banned")
   if (status === 404 || /no endpoints found|model .*not (found|available)|is not a valid model|is banned/i.test(text))
