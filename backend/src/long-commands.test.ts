@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sleepRefusal } from "./chat";
-import { awakeMs, BACKGROUND_MAX_S, commandLimit, FOREGROUND_MAX_S, hold, release } from "./sandbox";
+import type { Box } from "./computer";
+import { awakeMs, BACKGROUND_MAX_S, commandLimit, FOREGROUND_MAX_S, hold, release, stopWithReply } from "./sandbox";
 
 // Long commands (#387) and waiting (#388): how long a command may run, the computer kept awake for it, and the
 // background run that stops itself at its limit and says how it ended.
@@ -88,4 +89,18 @@ test("wait_until returns what the check found, checking no faster than every 5 s
 test("wait_until gives up at its time limit and says so", () => {
   const { err } = py(`emplio.wait_until(lambda: None, every=5, timeout=12)`);
   expect(err).toContain("TimeoutError: still not ready after 12s (3 checks)");
+});
+
+test("Stop on the reply that started a background run ends it, and quietly", () => {
+  const ran: string[] = [];
+  const box = { id: "box-y", run: async (command: string) => (ran.push(command), { exitCode: 0, result: "" }) } as unknown as Box;
+  const stop = new AbortController();
+  const run: { stopped?: boolean } = {};
+  hold("box-y", "t", Date.now() + 60 * 60_000);
+  stopWithReply(box, 4242, stop.signal, "t", run);
+  expect(ran).toEqual([]);
+  stop.abort();
+  expect(run.stopped).toBe(true);
+  expect(ran[0]).toContain("kill -TERM -- -4242");
+  expect(awakeMs("box-y")).toBe(5 * 60_000);
 });

@@ -6,7 +6,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Pressing Stop now stops everything Emplio's step started, like an install or a build, not just Emplio itself. Anything that ignores it is stopped a few seconds later.
+- Pressing Stop now stops everything Emplio's step started, like an install or a build, not just Emplio itself. Anything that ignores it is stopped a few seconds later. A server an earlier step started keeps running, and Stop also ends any background run that reply started, so Emplio doesn't pick it back up later.
 - Emplio can give a slow command more time when it knows it needs it: up to 10 minutes, or up to an hour running in the background. When a background run ends, Emplio picks the chat back up with the result.
 - Emplio can wait for something to happen, like a status changing or a file arriving, by checking every few seconds instead of sleeping blindly.
 - The cloud computer stays awake while a long command or background run is still going, instead of going to sleep 5 minutes in.
@@ -14,10 +14,11 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### For developers
 
-- `kernel.py` session: on Stop, SIGINT to the session's process group, SIGKILL after 3 s to what was running then and still is, and the session ends itself if Python is still stuck 2 s later (VERSION 6, so sessions restart once).
+- `kernel.py` session: on Stop, SIGINT to Python and the processes the step started (the session group minus what was running when the step began), SIGKILL after 3 s to those still running, and the session ends itself if Python is still stuck 2 s later (VERSION 6, so sessions restart once). `watch` binds its step's events, and the interrupt is sent under a lock the step's end also takes, so it never lands after the code returned.
 - `kernel.py once` (code-mode background): stops itself at `EMPLIO_LIMIT` (SIGINT, then SIGKILL to its own descendants), writes `[background run ended: …]` as the log's last line, line-buffered output, and posts the log's tail to `EMPLIO_LIVE/FINISHED` (`?quiet=1` when killed by SIGTERM).
 - `sandbox.ts` `commandLimit`: the tool's new `timeout` input, clamped to 600 s and to what's left of the reply; more goes to the background (max 3600 s). `hold`/`release`/`awakeMs` keep a cloud computer awake for its longest command or background run.
-- `liveRoutes` `FINISHED`: releases the hold and wakes the person's chat through `jobs.ts` `wake` (not jobs, check-ins, tasks or the background agent, which wait on the log's last line instead).
+- `liveRoutes` `FINISHED`: releases the hold and wakes the person's chat through `jobs.ts` `wake` (not jobs, check-ins, tasks or the background agent, which wait on the log's last line instead). `stopWithReply`: Stop (`Session.stop`, the reply's `helpers` signal: not "send now" or the reply's deadline) sends SIGTERM to the reply's background runs and marks them stopped, so their end wakes nobody.
+- A foreground command holds the computer only when it could outlast `IDLE_MS` (over 4 minutes), so the 3-minute default adds no calls. Plain bash background runs (code mode off) keep their old note.
 - `emplio.wait_until(check, every=10, timeout=300)`: at most every 5 s, TimeoutError when it gives up. `chat.ts` `sleepRefusal` refuses a step that starts with a sleep of 5 s or more.
 - `commandSeconds` default 120 to 180.
 

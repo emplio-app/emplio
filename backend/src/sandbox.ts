@@ -80,6 +80,8 @@ export type Session = {
   // this command's own time limit in seconds (commandLimit), and its label, for the note when a background one ends
   limit?: number;
   label?: string;
+  // aborted by Stop itself: not by "send now" or the reply running out of time (signal is), which background runs outlive
+  stop?: AbortSignal;
   // started by an automation or the background agent: nobody is watching, so app changes need "Always allow" (approvals.ts)
   automation?: boolean;
   // Emplio talking with the person in their own chat, not a run on its own or a job (jobs.ts, `emplio threads wait`)
@@ -267,7 +269,7 @@ type Bag = {
   // the chat's browser, when code got it mid-command (BROWSER below)
   browserId?: string;
 };
-type Live = { s: Session; box: Box; key: string; job: boolean; bag: Bag; ran?: { log: string; seconds: number } };
+type Live = { s: Session; box: Box; key: string; job: boolean; bag: Bag; ran?: { log: string; seconds: number; stopped?: boolean } };
 const lives = new Map<string, Live>();
 // a background run's token lasts as long as the longest one may run, and a little more for its last calls
 const LIVE_MS = BACKGROUND_MAX_S * 1000 + 10 * 60_000;
@@ -285,6 +287,19 @@ const liveDone = (token?: string) => {
   if (token) lives.delete(token);
   return l?.bag;
 };
+// Stop on the reply that started a background run ends that run too, and it ends quietly: the person pressed Stop, so the
+// chat isn't woken to carry on with it later. Stop after that reply has ended leaves it running, as told.
+export function stopWithReply(box: Box, pid: number, signal: AbortSignal | undefined, hold: string, ran?: { stopped?: boolean }) {
+  if (!signal || !(pid > 0)) return;
+  const stop = () => {
+    if (ran) ran.stopped = true;
+    release(box.id, hold);
+    void exec(box, `kill -TERM -- -${pid} 2>/dev/null; true`).catch(() => {});
+  };
+  if (signal.aborted) return stop();
+  signal.addEventListener("abort", stop, { once: true });
+}
+
 // a background run's last line in its log (kernel.py once writes it): how it ended
 export const ENDED = "[background run ended";
 const minutes = (seconds: number) => (seconds >= 120 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`);
@@ -312,7 +327,7 @@ export async function liveRoutes(app: FastifyInstance) {
       lives.delete(req.params.token);
       release(l.box.id, req.params.token);
       void keepFor(l.box, l.s);
-      if (wakes(l.s, l.job) && (req.query as { quiet?: string }).quiet !== "1") void tellEnded(l.s, String(req.body ?? "")).catch((error) => console.error("background run's end not told:", error));
+      if (wakes(l.s, l.job) && !l.ran.stopped && (req.query as { quiet?: string }).quiet !== "1") void tellEnded(l.s, String(req.body ?? "")).catch((error) => console.error("background run's end not told:", error));
       return reply.code(202).send("");
     }
     // `emplio browser` in a command whose code never said so (a saved tool, a function from an earlier step):
@@ -3037,14 +3052,18 @@ async function runInBox(s: Session, command: string, background: boolean, signal
         30,
       );
       const pid = Number((done.result ?? "").trim());
+      stopWithReply(box, pid, s.stop, answering?.token ?? log, answering ? lives.get(answering.token)!.ran : undefined);
       const result: BoxResult = {
         pid,
         log,
-        note: `Started in the background, for up to ${minutes(seconds)}: don't run it again. ${
-          answering && wakes(s, job)
-            ? "When it ends, its output comes to this chat and you carry on then: don't wait for it."
-            : `Check with \`tail -n 50 ${log}\`; it has ended once its last line starts with "${ENDED}" (to wait for that: emplio.wait_until).`
-        } Stop it with \`kill -- -${pid}\`.`,
+        // bash's (code mode off) has no limit and no last line of its own
+        note: !codeMode()
+          ? `Started in the background. Check with \`tail -n 50 ${log}\` or \`kill -0 ${pid}\` (running if exit 0); stop with \`kill -- -${pid}\`.`
+          : `Started in the background, for up to ${minutes(seconds)}: don't run it again. ${
+              answering && wakes(s, job)
+                ? "When it ends, its output comes to this chat and you carry on then: don't wait for it."
+                : `Check with \`tail -n 50 ${log}\`; it has ended once its last line starts with "${ENDED}" (to wait for that: emplio.wait_until).`
+            } Stop it with \`kill -- -${pid}\`.`,
       };
       return { box, switched, browserId, result };
     }
@@ -3065,7 +3084,8 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     const answering = liveFor(s, box, key, job, false);
     const seconds = s.limit ?? s.settings.commandSeconds;
     // a long one keeps the computer awake till it's done, then back to the usual wait
-    const long = seconds * 1000 > IDLE_MS / 2;
+    // only one that could outlast the computer's usual wait (the default 3 minutes can't): no extra calls for the rest
+    const long = seconds * 1000 + 60_000 > IDLE_MS;
     if (long) hold(box.id, key, Date.now() + seconds * 1000 + 60_000), await keepFor(box, s);
     const done = await exec(box, `${command}${requestsTrailer(key, afterTrailer(key, !isAdmin(s), await writableFor(s)))}`, { ...ran.env, EZ_KEY: key, ...answering?.env }, seconds, WORK, signal).finally(() => {
       commandEnded(boxKey(s));

@@ -140,3 +140,22 @@ test("Stop ends a wait_until mid-wait: no more checks after it", async () => {
   expect(readFileSync(join(work, "checks"), "utf8")).toBe("x");
   expect(alive).toBe(true);
 }, 15_000);
+
+test("Stop leaves alone what an earlier step left running (a server, a watcher)", async () => {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const step = (code: string) =>
+    Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "keep"], { stdin: new Blob([code]), env: { PATH: process.env.PATH!, EMPLIO_WORK: work } });
+  // it ignores the interrupt, as a server started with & does: only the force-kill would end it
+  const first = step(`import subprocess\nserver = subprocess.Popen(["python3", "-c", "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(30)"])\nprint(server.pid)`);
+  const server = Number((await new Response(first.stdout).text()).trim());
+  const second = step(`sh("sleep 30")`);
+  await Bun.sleep(1000);
+  second.kill("SIGTERM");
+  await Bun.sleep(4500);
+  // a killed child nobody has waited for lingers as a zombie (Z): that's dead too
+  const alive = (pid: number) => /^[^Z]/.test(Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim());
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/keep.json"), "utf8"));
+  const kept = alive(server) && alive(pid);
+  for (const p of [server, pid]) process.kill(p, "SIGKILL");
+  expect(kept).toBe(true);
+}, 15_000);
