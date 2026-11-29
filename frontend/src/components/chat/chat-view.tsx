@@ -687,6 +687,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const stuck = useRef(true);
   // the chat's height as last settled: a scroll while it differs is the browser fitting a resize
   const viewHeight = useRef(0);
+  // the slide below is for a reply streaming in, not a block they opened or closed: that grows upward in place
+  const following = useRef(false);
+  following.current = busy;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -701,12 +704,15 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // drawing the reply; scrolling there bit by bit moved in jumps). A slide still running carries on from where
     // it is, plus what was just added.
     let glide: Animation | undefined;
+    // ponytail: a tap or key in the last second means the change is theirs (a block opening, its content loading)
+    let touched = 0;
+    const touch = () => void (touched = Date.now());
     const follow = () => {
       const content = contentRef.current;
       const from = el.scrollTop;
       el.scrollTop = el.scrollHeight;
       const added = el.scrollTop - from;
-      if (!content || added <= 0 || added > height || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!content || added <= 0 || added > height || !following.current || Date.now() - touched < 1000 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const left = glide?.playState === "running" ? new DOMMatrix(getComputedStyle(content).transform).m42 : 0;
       glide?.cancel();
       glide = content.animate({ transform: [`translateY(${left + added}px)`, "none"] }, { duration: 220, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
@@ -734,7 +740,15 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     observer.observe(el);
     if (contentRef.current) observer.observe(contentRef.current);
     el.addEventListener("scroll", keep, { passive: true });
-    return () => (observer.disconnect(), el.removeEventListener("scroll", keep), glide?.cancel());
+    el.addEventListener("pointerdown", touch, { passive: true });
+    el.addEventListener("keydown", touch);
+    return () => (
+      observer.disconnect(),
+      el.removeEventListener("scroll", keep),
+      el.removeEventListener("pointerdown", touch),
+      el.removeEventListener("keydown", touch),
+      glide?.cancel()
+    );
   }, [empty]);
 
   useEffect(() => {
