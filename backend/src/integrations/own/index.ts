@@ -120,6 +120,8 @@ export type OwnAction = {
   run(input: any, key: string, connection?: string): Promise<unknown>;
   // only looks things up: runs without asking the person first
   readOnly?: boolean;
+  // asks first even if its name doesn't say so (spends credits), or doesn't though it does (@emplio/shared isRisky)
+  risky?: boolean;
 };
 // a login that runs out, and how to get the next one (seconds it lasts, as the app says)
 export type OAuthTokens = { token: string; refreshToken?: string; expiresIn?: number };
@@ -285,6 +287,7 @@ export const own: Provider = {
       description: action.description,
       title: actionTitle(name),
       readOnly: action.readOnly,
+      ...(action.risky !== undefined && { risky: action.risky }),
       input: Object.entries(schema.properties ?? {}).map(([field, p]) => ({
         name: field,
         type: p.enum ? p.enum.join("|") : (p.type ?? "any"),

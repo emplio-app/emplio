@@ -1,7 +1,7 @@
 """Tools: functions an agent keeps so the next job of the same kind is one call.
 
 They live one file per area (gmail.py, billing.py) in a toolset/ folder of a bucket: me/ (one person's own),
-restricted/ (admins only) or company/ (everyone). A labelled function in one (`# risk: reads|changes|spends` on
+restricted/ (admins only) or company/ (everyone). A labelled function in one (`# risk: safe|risky` on
 the line above it) is a tool; anything else in the file is a helper, and a name starting with _ is private.
 Code imports them like any module, `from tools.gmail import send`, own bucket first.
 
@@ -18,7 +18,10 @@ from emplio import _local
 
 W = os.environ.get("EMPLIO_WORK") or "/work"
 BUCKETS = ("me", "restricted", "company")  # own first, like skills
-RISKS = {"reads": "only reads", "changes": "changes things", "spends": "spends money"}
+RISKS = {"safe": "safe", "risky": "risky: asks first"}
+# labels from before Nov 2026, read as today's; "changes" asked for every tool that wrote anything, even a local file
+# or an app action that asks by itself, so people were asked twice (scripts/relabel-tools.ts moved saved ones over)
+OLD_RISKS = {"reads": "safe", "changes": "risky", "spends": "risky"}
 # a tool may call tools from its own bucket or a more open one
 OPEN = {"company": ("company",), "restricted": ("restricted", "company"), "me": ("me", "restricted", "company")}
 # names the Python session already has (kernel.fresh_namespace): a tool that uses one gets this line
@@ -191,7 +194,7 @@ class _Loader(importlib.abc.Loader):
         mod.__emplio__ = f"tools {self.area} ({self.bucket}/toolset/{self.area}.py)"
         exec(compile(_source(self.path), self.path, "exec"), mod.__dict__)
         for name, _, _, risk in _tools_in(self.path):
-            if risk in ("changes", "spends") and callable(mod.__dict__.get(name)):
+            if risk == "risky" and callable(mod.__dict__.get(name)):
                 mod.__dict__[name] = _guard(self.area, name, risk, mod.__dict__[name])
 
 
@@ -199,8 +202,7 @@ _allowed = threading.local()  # inside a tool that was allowed: what it calls ru
 
 
 def _guard(area, name, risk, fn):
-    """A tool that changes things or spends money asks the person's OK (emplio tools allow) before it runs, the way
-    app actions do: no card needed (Just do it, Always allow) and it runs now; a card, and it runs after this step
+    """A risky tool asks the person's OK (emplio tools allow) before it runs, the way risky app actions do: no card needed (Just do it, Always allow) and it runs now; a card, and it runs after this step
     once they allow it, so it returns a Pending here."""
     import functools
 
@@ -211,12 +213,7 @@ def _guard(area, name, risk, fn):
             return fn(*args, **kwargs)
         if os.environ.get("EMPLIO_TOOL_OK") != f"{area}.{name}":
             from . import Pending, _run
-            said = {"args": list(args), "kwargs": kwargs, "risk": risk}
-            try:
-                sent = json.dumps(said, ensure_ascii=False, allow_nan=False)
-            except (TypeError, ValueError):
-                raise ToolError(f"tools.{area}.{name} needs the person's OK, which goes with its inputs as plain values (text, numbers, lists, dicts): pass dates and the like as text") from None
-            answer = _run(["tools", "allow", f"{area}.{name}", sent])
+            answer = _run(["tools", "allow", f"{area}.{name}", _ask(area, name, fn, risk, args, kwargs)])
             if isinstance(answer, Pending):
                 return answer
         # what an allowed tool calls is part of what was allowed
@@ -228,6 +225,61 @@ def _guard(area, name, risk, fn):
 
     guarded.__emplio_risk__ = risk
     return guarded
+
+
+def _given(v):
+    """Where one of Emplio's own objects is in the emplio module ("" for emplio itself, "sh" for emplio.sh), or None.
+    Tools often take these as inputs (`def send(emplio, to)`, `run=sh`): they're the same in every run, so they go
+    with the OK by name and the run that comes after it gets them back, instead of the call being refused."""
+    import emplio
+    if isinstance(v, (str, bytes, int, float, bool, type(None), list, dict, tuple, set)):
+        return None  # values, never Emplio's: a short string can be the very object a constant in emplio is
+    if v is emplio:
+        return ""
+    return next((n for n in dir(emplio) if not n.startswith("_") and getattr(emplio, n, None) is v), None)
+
+
+def _ask(area, name, fn, risk, args, kwargs):
+    """What a tool's OK says (sandbox.ts toolsCommand): its inputs by name, so the card reads `plan: pro`, and
+    Emplio's own objects apart under given, kept off the card. An input that's neither can't be shown or passed to
+    the run after the OK: refused, naming it."""
+    import inspect
+    try:
+        bound = inspect.signature(fn).bind(*args, **kwargs)
+    except (TypeError, ValueError):  # a call the function wouldn't take fails the same way when it runs
+        bound = None
+    pos, named, given = (list(args), dict(kwargs), {}) if bound is None else ([], {}, {})
+    if bound is not None:
+        for p, v in bound.arguments.items():
+            kind = bound.signature.parameters[p].kind
+            if kind is inspect.Parameter.VAR_POSITIONAL:
+                pos.extend(v)
+            elif kind is inspect.Parameter.VAR_KEYWORD:
+                named.update(v)
+            elif kind is inspect.Parameter.POSITIONAL_ONLY:
+                pos.append(v)
+            elif _given(v) is not None:
+                given[p] = _given(v)
+            else:
+                named[p] = v
+    for p, v in [*((f"#{i + 1}", v) for i, v in enumerate(pos)), *named.items()]:
+        try:
+            json.dumps(v, allow_nan=False)
+        except (TypeError, ValueError):
+            raise ToolError(
+                f"tools.{area}.{name} wasn't run: its input {p} is a {type(v).__name__}, and a risky tool "
+                f"takes plain values (text, numbers, lists, dicts) so the person can see them when they OK it. Pass it as "
+                f"text (a date as \"2026-12-21\"); if it's something live (a browser page, a connection), have {name} get it "
+                f"itself, then save it again with replace=True") from None
+    return json.dumps({"args": pos, "kwargs": named, "given": given, "risk": risk}, ensure_ascii=False, allow_nan=False)
+
+
+def replay(raw):
+    """The inputs an allowed tool runs with (sandbox.ts toolsCommand), its given ones Emplio's own objects again."""
+    import emplio
+    sent = json.loads(raw or "{}")
+    given = {p: emplio if n == "" else getattr(emplio, n) for p, n in (sent.get("given") or {}).items()}
+    return sent.get("args", []), {**sent.get("kwargs", {}), **given}
 
 
 class _Finder(importlib.abc.MetaPathFinder):
@@ -266,7 +318,7 @@ def _label(lines):
             return None
         m = RISK_LINE.match(s)
         if m:
-            return m.group(1).lower()
+            return OLD_RISKS.get(m.group(1).lower(), m.group(1).lower())
     return None
 
 
@@ -393,8 +445,8 @@ def _bare(text):
 
 
 def save(fn, area, risk=None, bucket=None, replace=False):
-    """Keep a function (or class) from this session as a tool: tools.<area>.<name>. risk says what calling it
-    does: "reads" (only looks things up), "changes" (writes, sends, deletes) or "spends" (money). It brings what
+    """Keep a function (or class) from this session as a tool: tools.<area>.<name>. risk: "safe" (most tools) or
+    "risky" (asks the person every time: only for dangerous steps no app action covers, like submitting or paying on a site). It brings what
     it needs; a function that's already in another area is linked, not copied. replace=True lets it overwrite a
     different helper of the same name already in the area's file."""
     name = fn if isinstance(fn, str) else getattr(fn, "__name__", None)
@@ -403,8 +455,10 @@ def save(fn, area, risk=None, bucket=None, replace=False):
     area = re.sub(r"[-\s]+", "_", (area or "").strip().lower())  # website-login → website_login, as Python can import it
     if not AREA.match(area) or keyword.iskeyword(area) or area in ("tools", "emplio"):
         raise ToolError(f"area {area!r}: one lower-case word or words_with_underscores, for what the tools are about (gmail, billing, reddit)")
+    # the old words: reads and spends say it plainly; changes doesn't (most writes are safe now), so it's asked again
+    risk = {"reads": "safe", "spends": "risky"}.get(risk, risk)
     if risk is not None and risk not in RISKS:
-        raise ToolError(f"risk {risk!r}: say \"reads\" (only looks things up), \"changes\" (writes, sends or deletes) or \"spends\" (money)")
+        raise ToolError(f"risk {risk!r}: say \"safe\" (the usual: reads, edits files, calls app actions, which ask by themselves when they must) or \"risky\" (it does something dangerous no app action covers: submits, pays, sends or deletes on a website or with a command; it asks the person every time)")
     bucket = bucket or _default_bucket()
     if bucket not in BUCKETS:
         raise ToolError(f"bucket {bucket!r}: \"company\" (everyone), \"restricted\" (admins only) or \"me\" (only you)")
@@ -438,7 +492,7 @@ def save(fn, area, risk=None, bucket=None, replace=False):
     in_file = {n for k, names, _ in old if k in ("def", "class", "value") for n in names}
     labels = {n: _label_of(t) for k, names, t in old if k == "def" for n in names}
     # saved again without a risk: it keeps the one it had (a fix never quietly drops its OK)
-    risk = risk or labels.get(name) or "reads"
+    risk = risk or labels.get(name) or "safe"
     other = {a: (b, p) for a, (b, p) in _areas(OPEN[bucket]).items() if a != area}
 
     order, seen, refused, unknown, linked = [], set(), [], [], {}

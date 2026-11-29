@@ -1,4 +1,5 @@
-// The OK an app action needs before it sends, changes or deletes anything (gmail.send_email, todoist.create_task).
+// The OK a risky app action needs (@emplio/shared isRisky: sends, deletes for good, money, sharing; gmail.send_email).
+// Other writes (an upload, a new task) just run: asking for every one had people tapping Allow dozens of times a day.
 // `emplio apps run` asks here first; the chat shows a card with Allow / Always allow / Deny and the command waits
 // for the answer. Runs without asking: actions the provider marks read-only, ones this person said
 // "Always allow" to, and, in chats, businesses whose Settings say "Just do it". Runs nobody is watching
@@ -6,7 +7,7 @@
 // allowed (automations.ts); anything else is refused.
 // Each ask is a row (the approvals table): the card, their answer and how the action went. The screens read that;
 // Emplio reads only what its command returned (chat.ts toModelOutput), so to it an allowed action just ran.
-import { actionTitle, type Approval } from "@emplio/shared";
+import { actionTitle, isRisky, type Approval } from "@emplio/shared";
 import { generateId } from "ai";
 import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -111,6 +112,8 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (s.settings.approvals === "auto" && !s.automation && !asks) return null;
   const detail = own ?? (await detailOf(action, s));
   if (detail?.readOnly) return null;
+  // an app's write that isn't risky (an upload, a new folder) runs, watched or not; Emplio's own asks are always asked
+  if (!own && detail && !isRisky(action, detail)) return null;
   if (!asks && (await alwaysAllowed(s.workspaceId, s.user.id)).includes(action)) return null;
   // what the automation behind this run lists and was allowed
   if (!asks && s.allowedActions?.includes(action)) return null;
@@ -119,9 +122,9 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   // no such action, or the provider couldn't say: unknown is never taken for safe
   if (!detail) return `error: couldn't check what ${action} does, so it wasn't run and nothing changed. If the name is right (emplio apps actions <app>), try again in a moment.`;
   if (s.thinker)
-    return `error: ${action} changes something, and you can't without ${s.user.name}'s "Always allow". Don't do it another way: hand it to the AI employee as a task (emplio tasks add "<what>" --to ai --notes "${action} with <input>"); it gets ${s.user.name}'s OK first.`;
+    return `error: ${action} is risky, and you can't without ${s.user.name}'s "Always allow". Don't do it another way: hand it to the AI employee as a task (emplio tasks add "<what>" --to ai --notes "${action} with <input>"); it gets ${s.user.name}'s OK first.`;
   if (s.automation)
-    return `error: ${action} changes something, and a run nobody is watching may only do what its automation lists under actions: and ${s.user.name} allowed (or what they've said "Always allow" to). Don't do it another way: say in your last message exactly what you'd do, and that it needs adding to the automation's actions and allowing in Automations.`;
+    return `error: ${action} is risky, and a run nobody is watching may only do what its automation lists under actions: and ${s.user.name} allowed (or what they've said "Always allow" to). Don't do it another way: say in your last message exactly what you'd do, and that it needs adding to the automation's actions and allowing in Automations.`;
   if (s.task) return `error: ${action} needs ${s.user.name}'s OK first, and nobody can answer in a task's chat. Don't do it another way: set the task to waiting on ${s.user.name} (emplio tasks update <id> --status waiting --waiting "${s.user.name}'s OK to ...") and say exactly what you'd do, so they can say yes in their chat.`;
   // asked live, while code-mode code runs (sandbox.ts liveRoutes): asked after the command instead, as without code mode
   if (s.live && wait) throw new Deferred();
@@ -226,6 +229,18 @@ async function applyEdits(card: Approval, next: unknown, name: string) {
 }
 
 export async function decide(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>): Promise<boolean | string> {
+  // "Always allow" also OKs the other open cards for the same action, as a new ask of it wouldn't show a card
+  const card = (waiting.get(id) ?? later.get(id))?.card;
+  const same =
+    decision === "always" && card && !card.oneOff
+      ? [...waiting, ...later].filter(([k, c]) => k !== id && c.workspaceId === workspaceId && c.userId === userId && c.card.action === card.action && !c.card.oneOff).map(([k]) => k)
+      : [];
+  const done = await decideOne(id, workspaceId, userId, decision, changes);
+  for (const k of same) void decideOne(k, workspaceId, userId, "once").catch(() => {});
+  return done;
+}
+
+async function decideOne(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>): Promise<boolean | string> {
   const w = waiting.get(id);
   const mine = (c?: { workspaceId: string; userId: string }) => c?.workspaceId === workspaceId && c.userId === userId;
   const card = mine(w) ? w!.card : mine(later.get(id)) ? later.get(id)!.card : undefined;
