@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUTOMATION_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import type { FileUIPart, UIMessage } from "ai";
 import {
   ArrowDownIcon,
@@ -914,6 +914,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       [WORKERS_DONE_PREFIX, "Work finished"],
       [RESUMED_PREFIX, "Picked up after a restart"],
       [AUTOMATION_PREFIX, "Automation started"],
+      [TEST_DONE_PREFIX, "Automation tested"],
       [TASK_PREFIX, "Task started"],
       [FROM_EMPLIO + KEEP_TOOLS_PREFIX, "Saving steps to reuse next time"],
     ];

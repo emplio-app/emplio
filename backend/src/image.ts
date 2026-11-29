@@ -2,6 +2,7 @@
 // on the business's own key when it gave one, else ours. The picture lands in /work/out/, so it's stored in Files
 // like anything else Emplio makes. Charged to the business at what OpenRouter says the call cost.
 import type { Settings } from "@emplio/shared";
+import sharp from "sharp";
 
 export const IMAGE_USAGE = `usage: emplio image <what to draw> [--out <file.png>] [--from <image>]... [--ratio <w:h>]
          --out <file>       where to save it (default /work/out/image-<time>.png)
@@ -81,10 +82,15 @@ export async function imageCommand(
   const m = url.match(/^data:image\/(\w+);base64,(.+)$/);
   if (!m) return `error: ${model} made no picture${message?.content ? `: ${message.content.slice(0, 300)}` : ""}. Reword the description and try again.`;
 
-  const ext = m[1] === "jpeg" ? "jpg" : m[1]!;
-  // the name gets the real type's extension (a model may send jpg for a .png asked): emplio view refuses a mismatch
+  // saved as the type asked for (--out's extension; png by default): a model may send a jpg for a .png, and the next
+  // step then looked for a file that wasn't there (#385)
+  const sent = m[1] === "jpeg" ? "jpg" : m[1]!;
+  const asked = out.match(/\.(png|jpe?g|webp)$/i)?.[1]!.toLowerCase().replace("jpeg", "jpg") ?? (out ? null : "png");
+  const ext = asked ?? sent;
+  let bytes: Uint8Array = Buffer.from(m[2]!, "base64");
+  if (ext !== sent) bytes = await sharp(bytes).toFormat(ext === "jpg" ? "jpeg" : (ext as "png" | "webp")).toBuffer();
   const path = `${(out || `${work}/out/image-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`).replace(/\.(png|jpe?g|webp|gif)$/i, "")}.${ext}`;
-  await io.write(path, Buffer.from(m[2]!, "base64"));
+  await io.write(path, bytes);
   io.saved?.(path);
   return `Saved ${path}${message?.content?.trim() ? `\nThe model said: ${message.content.trim().slice(0, 500)}` : ""}`;
 }

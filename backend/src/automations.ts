@@ -15,7 +15,7 @@ import { Cron } from "croner";
 import { generateId, type UIMessage } from "ai";
 import { and, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { AUTOMATION_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
+import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
 import { context, type Ctx } from "./auth";
 import { generateReply, lastWords, quiet } from "./chat";
 import { chatLink, heldBack, post } from "./channels";
@@ -37,7 +37,7 @@ import { ensureWebhook } from "./integrations/composio";
 import { AppsError } from "./integrations/types";
 import { DEFAULT_ZONE, timezoneOf } from "./time";
 import { cloud } from "./cloud";
-import { JOB_MINUTES, reportsDue } from "./jobs";
+import { JOB_MINUTES, reportsDue, wake } from "./jobs";
 
 const REPO = "company";
 const FOLDER = "automations";
@@ -338,9 +338,20 @@ export async function woke(conversationId: string, error: string | null) {
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max)}\n... (${text.length - max} more characters cut)`);
 const LABEL = { trigger: "an app event", schedule: "its schedule", manual: "someone ran it", "new client": "a new client" };
 
+// An automation's test run, started from the chat that set it up (#391): its risky steps are only said (approvals.ts),
+// and what came of it goes back to that chat, to fix and test again, not to the person's main chat.
+const TEST_RUN = "[TEST RUN, right after it was set up: do everything for real except steps that send, pay or change things outside Emplio; those come back not done, with what they would have done.]";
+const TEST_END = `End with what happened at each step: what worked, what failed and why, and exactly what each not-done step would have done. Never ${SILENT}.`;
+const TEST_IT = (name: string, trigger: boolean) =>
+  `Now test it: emplio automations test ${name}${trigger ? ` --event '<the latest real event as JSON: fetch the newest matching one (the email, the message); none, a made-up one with the fields the trigger sends>'` : ""}.`;
+const TESTING = "Testing: it runs in its own chat, risky steps only said. What came of it comes back here by itself; end your reply now.";
+const testReport = (name: string, status: string, error: string | null, words: string | null, chat: string) =>
+  `${TEST_DONE_PREFIX}[Test run of automation "${name}" ${status === "failed" ? `failed: ${error}` : "finished"}. What it said:\n\n${words?.trim() || "(nothing)"}\n\nIts chat: ${chatLink(chat)}. Something wrong in how it's set up (the prompt, a missing action, a step that broke): fix it with emplio automations update and test again. Still failing after 3 tries: turn it off (emplio automations off) and tell them why. All fine: tell them in a line it's tested and on.]`;
+
 // A run's first message: the automation's prompt, the event that started it, and how to end.
-export const runMessage = (row: Pick<Row, "name" | "agent" | "prompt">, userName: string, reason: (typeof WHEN)[number], event?: unknown) =>
+export const runMessage = (row: Pick<Row, "name" | "agent" | "prompt">, userName: string, reason: (typeof WHEN)[number], event?: unknown, test = false) =>
   [
+    ...(test ? [TEST_RUN, ""] : []),
     row.agent
       ? `${AUTOMATION_PREFIX}Automation "${row.name}" started (${LABEL[reason]}). Hand this to your ${row.agent} agent: emplio hand ${JSON.stringify(row.agent)}, with the work below and the event as its brief. Wait for it, check its report, then finish what's left yourself:`
       : `${AUTOMATION_PREFIX}Automation "${row.name}" started (${LABEL[reason]}). Do this:`,
@@ -348,11 +359,13 @@ export const runMessage = (row: Pick<Row, "name" | "agent" | "prompt">, userName
     row.prompt,
     ...(event === undefined ? [] : ["", "The event that started it:", "```json", clip(JSON.stringify(event, null, 2), 20_000), "```"]),
     "",
-    `End with a line or two for ${userName} on what came of it; they get it in their main chat. If it was routine and nothing needs them, end with exactly ${SILENT} instead. If the work didn't get done (something blocked it so little or none of it went through, a hand-off came back empty or failed and you couldn't finish it), start that line with ${NOT_DONE} and say why, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done (say what's left), and so is nothing to do this time.`,
+    test
+      ? TEST_END
+      : `End with a line or two for ${userName} on what came of it; they get it in their main chat. If it was routine and nothing needs them, end with exactly ${SILENT} instead. If the work didn't get done (something blocked it so little or none of it went through, a hand-off came back empty or failed and you couldn't finish it), start that line with ${NOT_DONE} and say why, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done (say what's left), and so is nothing to do this time.`,
   ].join("\n");
 
 // Start a run in a new chat; returns once the chat exists, while the reply carries on in the background.
-async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown) {
+async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, testFrom?: string) {
   // paused: the run is listed as not having happened and why, with no message (heldBack tells the owner once)
   const paused = await heldBack(row.workspaceId);
   const person = !paused && row.userId ? await personFor(row.workspaceId, row.userId) : null;
@@ -367,17 +380,25 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown) {
       name: row.name,
       reason,
       conversationId: person ? conversationId : null,
+      test: !!testFrom,
       ...(!person && { status: "failed" as const, error: paused ?? "nobody to run it as", finishedAt: new Date() }),
     })
     .returning();
   if (!person) return { runId: run!.id, conversationId: null };
 
-  const text = runMessage(row, person.userName, reason, event);
+  const text = runMessage(row, person.userName, reason, event, !!testFrom);
   const message: UIMessage = { id: generateId(), role: "user", parts: [{ type: "text", text }] };
   const finish = async (failure: string | null) => {
     await quiet(conversationId);
     // the markers anywhere count, even after a line ("No new notes this run. [SILENT]")
-    const { status, error, said } = outcome(failure, failure ? null : await lastWords(conversationId));
+    const words = failure ? null : await lastWords(conversationId);
+    const { status, error, said } = outcome(failure, words);
+    if (testFrom) {
+      await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
+      await quiet(testFrom);
+      await wake({ id: run!.id, workspaceId: row.workspaceId, userId: person.userId, conversationId: testFrom }, testReport(row.name, status, error, words, conversationId));
+      return;
+    }
     record({ workspaceId: row.workspaceId, userId: person.userId, conversationId, kind: "automation", summary: `Automation "${row.name}" ${error ? `failed: ${error}` : "finished"}` });
     await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
     // what came of it, in their main chat (and on their phone): always a failure, a success unless it was routine
@@ -483,13 +504,13 @@ export async function allowActions(who: Pick<Ctx, "workspaceId" | "role">, name:
 // The actions a run in this chat may do unasked: the automation's allowed ones, if an automation started the chat
 export async function allowedIn(conversationId: string) {
   const [row] = await db
-    .select({ allowed: automations.allowed, actions: automations.actions })
+    .select({ allowed: automations.allowed, actions: automations.actions, test: automationRuns.test })
     .from(automationRuns)
     .innerJoin(automations, eq(automations.id, automationRuns.automationId))
     .where(eq(automationRuns.conversationId, conversationId))
     .limit(1);
   // listed: everything it lists (undefined when no automation started the chat)
-  return { allowed: row?.allowed ?? [], listed: row?.actions };
+  return { allowed: row?.allowed ?? [], listed: row?.actions, test: !!row?.test };
 }
 
 // Saved from a chat: one card there asking to allow what it will do on every run, while the person is here to say so.
@@ -584,6 +605,22 @@ export async function runAutomation(who: Ctx, name: string) {
     return { runId: null, conversationId: null, perClient: true };
   }
   return fire(row, "manual");
+}
+
+// A test run of one just set up, started from the chat that set it up; what came of it is told there (fire).
+export async function testAutomation(who: Ctx, name: string, chat: string, event?: unknown) {
+  checkName(name);
+  if (!canManage(who)) throw new AutomationError("only the owner or an admin tests automations");
+  await syncAutomations(who.workspaceId);
+  const row = await db.query.automations.findFirst({ where: and(eq(automations.workspaceId, who.workspaceId), eq(automations.name, name)) });
+  if (!row) throw new AutomationError(`no automation ${name}`);
+  if (row.error) throw new AutomationError(`it can't run: ${row.error}`);
+  // per client or a person's tasks: a test would hand out real tasks
+  if (makesTasks(row) || row.when === "new client") return "Nothing to test: it hands out tasks, which a test would hand out for real.";
+  const paused = await heldBack(who.workspaceId);
+  if (paused) throw new AutomationError(paused);
+  const started = await fire(row, row.when === "trigger" ? "trigger" : "manual", event, chat);
+  return started.conversationId ? TESTING : "error: it has nobody to run as.";
 }
 
 // --- what starts runs ---
@@ -910,6 +947,7 @@ export const USAGE = `usage: emplio automations list                    all of t
        emplio automations on|off <name>           turn it on or off
        emplio automations remove <name>           delete it
        emplio automations run <name>              run it now (in a new chat)
+       emplio automations test <name> [--event '<json>']  a test run: risky steps only said; what came of it comes back here
        emplio automations history [name]          recent runs
        emplio automations triggers <app> [words]  events an app can start one with
        emplio automations trigger <trigger>       a trigger's settings and what its events carry
@@ -947,12 +985,15 @@ Setting one up so it runs well:
 - Write the prompt for a run nobody watches: what to do, and what to leave for a person to decide. Look up each app action
   now (emplio apps info <action>) and write the exact commands into the prompt, inputs filled from the event's fields,
   e.g. emplio apps run todoist.add_task '{"content": "Reply to <sender>: <subject>"}', so runs go straight to work.
-- Each run is its own chat in the list of the person it runs as. Test with emplio automations run <name>; a trigger one
-  run by hand gets no event, so test it with a real one (send the email).`;
+- Each step its runs take is a saved tool (emplio tools help), tried while you set it up; the prompt calls the tools
+  instead of writing the steps out.
+- Every one you add or change gets tested: emplio automations test <name>, with --event for a trigger one. Fix what the
+  test shows and test again.
+- Each run is its own chat in the list of the person it runs as.`;
 
 // `emplio automations ...`, as text for the agent. `caughtUp` brings the chat's computer up to date after a change;
 // `ask` puts a card in the chat to allow what a saved one does.
-export async function automationsCommand(who: Ctx, args: string[], caughtUp: () => Promise<unknown>, ask?: (a: Automation) => Promise<string>) {
+export async function automationsCommand(who: Ctx, args: string[], caughtUp: () => Promise<unknown>, ask?: (a: Automation) => Promise<string>, chat?: string) {
   const [sub, name = "", text] = args;
   try {
     switch (sub) {
@@ -982,7 +1023,8 @@ export async function automationsCommand(who: Ctx, args: string[], caughtUp: () 
         await caughtUp();
         const state = a.error ? `saved, but it can't run yet: ${a.error}` : a.enabled ? "saved and on" : "saved, turned off";
         const allowed = (await ask?.(a)) ?? "";
-        return `${name}: ${state}. It's company/automations/${name}.md and runs as ${a.owner?.name}.${allowed ? `\n${allowed}` : ""}`;
+        const test = !a.error && chat && a.when !== "new client" && !a.clients && !a.process && !a.who ? `\n${TEST_IT(name, a.when === "trigger")}` : "";
+        return `${name}: ${state}. It's company/automations/${name}.md and runs as ${a.owner?.name}.${allowed ? `\n${allowed}` : ""}${test}`;
       }
       case "on":
       case "off": {
@@ -1003,6 +1045,20 @@ export async function automationsCommand(who: Ctx, args: string[], caughtUp: () 
         return started.conversationId
           ? `Started: it runs in its own chat, "Automation: ${name}". Check how it went with emplio automations history ${name}.`
           : "error: it has nobody to run as.";
+      }
+      case "test": {
+        if (!name) break;
+        if (!chat) return "error: an automation is tested from a chat";
+        const at = args.indexOf("--event");
+        let event: unknown;
+        if (at > 0) {
+          try {
+            event = JSON.parse(args[at + 1] ?? "");
+          } catch {
+            return "error: --event takes the event as JSON";
+          }
+        }
+        return await testAutomation(who, name, chat, event);
       }
       case "history": {
         const runs = await listAutomationRuns(who.workspaceId, name || undefined, 20);

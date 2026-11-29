@@ -164,7 +164,8 @@ export async function post(workspaceId: string, userId: string, markdown: string
 // A note as an email: the markdown as its text, and as HTML with a button to their main chat, where it now is.
 export function noteEmail(markdown: string, link: string): [string, { html: string }] {
   return [
-    `${markdown}\n\nAnswer in Emplio: ${link}`,
+    // a markdown link as "words: url": left as [words](url), a mail app took the ")" into the link (#354)
+    `${markdown.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1: $2")}\n\nAnswer in Emplio: ${link}`,
     {
       html: `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#262521;max-width:560px">
 <div>${toHtml(markdown).replace(/\n/g, "<br>")}</div>

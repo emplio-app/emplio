@@ -499,6 +499,8 @@ export const automationRuns = pgTable(
     error: text(),
     startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp({ withTimezone: true }),
+    // a test run, right after it was set up: its risky steps aren't done, only said (#391)
+    test: boolean().notNull().default(false),
   },
   (t) => [index().on(t.workspaceId, t.startedAt), index().on(t.status, t.startedAt)],
 );
