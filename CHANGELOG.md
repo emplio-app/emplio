@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.29 (2026-11-29)
+
+### What's new
+
+- When an agent asks for your OK and you tap Allow or Deny later, after it has stopped waiting, the agent now picks up where it left off with the result, finishes the work and reports back to your chat. Before, the action ran but nothing else happened.
+
+### For developers
+
+- `approvals.ts decide`: a card answered after its command stopped waiting, in a job's chat, carries on that job (`jobs.ts cardAnswered`) with what came of it (the action's output, or the no); its report goes up as any report does. Other chats get the result message as before.
+
 ## 1.4.28 (2026-11-29)
 
 ### What's new

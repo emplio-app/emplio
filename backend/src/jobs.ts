@@ -807,6 +807,20 @@ async function carryOn(who: Who, conversationId: string, w: Row, brief: string):
     : { text: `${short(w.id)} "${w.name}"${w.agent ? ` (${agentName(w.agent)})` : ""} is working on it`, started: [runRef(w.id, run)] };
 }
 
+// The person answered an Allow card after the job stopped waiting on it (approvals.ts decide): the job carries on
+// with how it went, and its new report goes to whoever started it, as any report does. False when it isn't a job's chat.
+// ponytail: a job a job started (depth 2+) reports to that job only if it's still waiting; fine while those are rare
+export async function cardAnswered(chatId: string, text: string) {
+  const w = await db.query.jobs.findFirst({ where: eq(jobs.chatId, chatId) });
+  if (!w) return false;
+  const busy = live.has(w.id);
+  if (busy) steer(w.chatId!);
+  else await db.update(jobs).set({ status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
+  track(w.id);
+  void send(w, text, generateId(), false, busy);
+  return true;
+}
+
 // the agents a person's work can go to: theirs, admins' (for an owner or admin) and the company's
 const viewerOf = async (who: Who) => ({ userId: who.userId, admin: (await personFor(who.workspaceId, who.userId))?.role !== "member" });
 const activeAgents = async (who: Who) => (await listAgents(who.workspaceId, await viewerOf(who))).filter((a) => !a.archived);
