@@ -1,6 +1,7 @@
 import { countAwake, PRIORITY, withComputer } from "./computer-queue";
 import { readFileSync } from "node:fs";
-import type { Box } from "./computer";
+import { BACKGROUND_MAX_S, FOREGROUND_MAX_S, type Box } from "./computer";
+export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
 import { basename } from "node:path";
 import { MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
@@ -199,8 +200,6 @@ export const codeMode = () => process.env.CODE_MODE !== "0";
 // How long one command may run, as hermes does it: the setting by default, longer when the AI asks for it (finishing
 // early returns at once). Up to 10 minutes it waits for it, never past what's left of the reply (leftS); asked for
 // more, it runs in the background, up to an hour, and the chat hears when it ends.
-export const FOREGROUND_MAX_S = 600;
-export const BACKGROUND_MAX_S = 3600;
 export function commandLimit(o: { asked?: number; setting: number; background: boolean; leftS: number }) {
   const promoted = !o.background && (o.asked ?? 0) > FOREGROUND_MAX_S;
   const background = o.background || promoted;
