@@ -228,6 +228,7 @@ def serve(key):
     sys.stderr = open(2, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
     captured = []
     lock = threading.Lock()
+    interrupting = threading.Lock()
 
     def drain():
         while True:
@@ -260,41 +261,57 @@ def serve(key):
                     pass
                 gone, running = threading.Event(), threading.Event()
                 running.set()
+                # what was already running when this step began (a server or watcher an earlier step left going):
+                # Stop is for this step, so only what started after is stopped
+                before = group_others() if os.name != "nt" else set()
 
-                def watch(c=conn):
+                # bound now: a next step can start while this one's Stop is still in its grace
+                def watch(c=conn, gone=gone, running=running, before=before):
                     # the client went away (time limit, Stop) while the code runs: interrupt it where it is
                     try:
                         while c.recv(1):
                             pass
                     except OSError:
                         pass
-                    if running.is_set():
+                    # a real signal, to Python and the programs this step started, so a wait inside one (sh,
+                    # subprocess) is cut short too, not just Python (sh("npm i && npm run build") kept building).
+                    # Under the lock: the code can't be ending meanwhile, so the interrupt never lands after it
+                    with interrupting:
+                        if not running.is_set():
+                            return
                         gone.set()
-                        # a real signal, to the session's whole process group (it leads its own, start()): the programs
-                        # the code started stop too, not just Python (sh("npm i && npm run build") kept building)
                         # ponytail: Windows gets the interrupt only; the desktop app ends the client's tree itself
                         if os.name == "nt":
                             return _thread.interrupt_main()
-                        # what ignores the interrupt is killed after a grace, as hermes and openclaw do: the programs
-                        # running now (not ones a next step starts meanwhile), then, if Python itself is stuck inside
-                        # C code, the session (the next run starts a fresh one)
-                        started = group_others()
-                        os.killpg(os.getpgid(0), signal.SIGINT)
-                        python_done = ended(running, 3)
-                        for pid in started & group_others():
+                        started = group_others() - before
+                        for pid in [os.getpid(), *started]:
                             try:
-                                os.kill(pid, signal.SIGKILL)
+                                os.kill(pid, signal.SIGINT)
                             except OSError:
                                 pass
-                        if not python_done and not ended(running, 2):
-                            os._exit(1)
+                    # what ignores the interrupt is killed after a grace, as hermes and openclaw do: the programs this
+                    # step had running (not earlier steps', nor ones a next step starts meanwhile), then, if Python
+                    # itself is stuck inside C code, the session (the next run starts a fresh one)
+                    python_done = ended(running, 3)
+                    for pid in started & group_others():
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                    if not python_done and not ended(running, 2):
+                        os._exit(1)
 
                 watcher = threading.Thread(target=watch, daemon=True)
                 watcher.start()
+                status = 130
                 try:
-                    status = run_code(ns, req["code"], gone.is_set)
+                    try:
+                        status = run_code(ns, req["code"], gone.is_set)
+                    finally:
+                        with interrupting:
+                            running.clear()
                 except KeyboardInterrupt:
-                    status = 130
+                    pass
                 running.clear()
                 time.sleep(0.05)  # let the pipe empty
                 with lock:

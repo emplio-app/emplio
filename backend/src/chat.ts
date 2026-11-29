@@ -1117,7 +1117,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         changed = true;
         wake();
       };
-      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal, limit: limit.seconds, label: description }, run, background, abortSignal, caller).then((r) =>
+      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description }, run, background, abortSignal, caller).then((r) =>
         limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
       );
       done.finally(() => ((finished = true), wake())).catch(() => {});
