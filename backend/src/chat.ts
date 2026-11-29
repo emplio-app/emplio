@@ -91,7 +91,8 @@ export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|
 // Commands Emplio may run itself in one reply to a person; past them the doing goes to an agent (refusal). The rule
 // alone (MANAGER_PROMPT) wasn't kept: 104 of 146 replies of 3+ commands in a week never handed off (Nov 13-17). A
 // hard stop at 8 was dropped once (it cut browsing off mid-site); Emplio has no browser now, so nothing is mid-site.
-export const OWN_LIMIT = 3;
+// Nov 29: 3 → 8 (owner's call): at 3, "show me the draft" was refused right after the work that made it (#407)
+export const OWN_LIMIT = 8;
 // Why a command Emplio runs in a reply to a person isn't run, or null (the evals replay this). The browser is the
 // agents': browsing by hand filled Emplio's chat with pages on its dearer model and broke off mid-site.
 // Only the command itself, not a heredoc's text: a brief may well say "use emplio browser".
