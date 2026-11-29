@@ -15,7 +15,7 @@ import { context } from "./auth";
 import { db } from "./db";
 import { approvals, users, workspaceMembers } from "./db/schema";
 import { postMessage } from "./chat";
-import { startedIn } from "./jobs";
+import { cardAnswered, startedIn } from "./jobs";
 import { connectCard, getAction, providerFor, runAction } from "./integrations";
 import { type Changed, notify } from "./live";
 
@@ -267,20 +267,27 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   await keep(id, userId, { decision });
   if (decision === "always" && !l.card.oneOff)
     await setAllowed(workspaceId, userId, sql`array_append(array_remove(${workspaceMembers.alwaysAllowed}, ${l.card.action}), ${l.card.action})`);
+  // what came of it, for the agent the card came from (it had stopped waiting): it carries on with this
+  let got = "";
   const text =
     decision === "deny"
       ? `You said no to ${l.card.title}, so it wasn't done.`
       : await l.run().then(
-          (out) => keep(id, userId, { result: { ok: true, output: clip(shown(out)) } }).then(() => `Done: ${l.card.title} (you allowed it).${note ? `\n\n${note}` : ""}`),
+          (out) => ((got = clip(shown(out)) ?? ""), keep(id, userId, { result: { ok: true, output: clip(shown(out)) } })).then(() => `Done: ${l.card.title} (you allowed it).${note ? `\n\n${note}` : ""}`),
           async (error: unknown) => {
             const why = error instanceof Error ? error.message : "something went wrong";
             await keep(id, userId, { result: { ok: false, text: why.slice(0, 300) } });
             return `You allowed ${l.card.title}, but it failed: ${why}.`;
           },
         );
-  // in the chat, so the AI employee knows how it went
+  const name = await nameOf(userId);
+  const told = `${name} has now answered the Allow card for ${l.card.title} (${l.card.action}) that you stopped waiting on: ${
+    decision === "deny" ? "they said no, so it wasn't done. Don't retry it unchanged or do it another way." : text.startsWith("Done") ? `they allowed it and it was done.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
+  }\nCarry on from where you stopped, without redoing what's done, and report as usual.`;
+  // in the chat, so the AI employee knows how it went; an agent's chat: the agent carries on, and its report goes up as usual
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
-  void postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] })
+  void cardAnswered(l.conversationId, told)
+    .then((job) => (job ? undefined : postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] })))
     .then(() => notify(userId, ["chats"]))
     .catch(() => {});
   return text;
