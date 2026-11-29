@@ -129,6 +129,31 @@ test("Always allow on one card also allows the other open cards for the same act
   }
 });
 
+test("an agent that stopped waiting on its card carries on once the person answers it", async () => {
+  const tag = crypto.randomUUID().slice(0, 8);
+  const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
+  const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com`, name: "Asha" }).returning();
+  const who = { workspaceId: ws!.id, userId: user!.id };
+  try {
+    const [main, jobChat] = [crypto.randomUUID(), crypto.randomUUID()];
+    await db.insert(conversations).values([{ id: main, ...who, title: "main", kind: "main" }, { id: jobChat, ...who, title: "job", kind: "job" }]);
+    const [job] = await db.insert(jobs).values({ ...who, conversationId: main, chatId: jobChat, depth: 1, name: "send it", status: "done", report: "Waiting for Asha's OK" }).returning();
+    const shown: Approval[] = [];
+    const s = { conversationId: jobChat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, live: true, notify: (a: Approval) => shown.push(a) } as unknown as Session;
+    const own = { title: "Send the invoice", readOnly: false, appName: "Mail", run: async () => "sent to priya@acme.com" };
+    await approve(s, "mail.send", {}, { own, wait: false });
+    expect(await decide(shown[0]!.id, ws!.id, user!.id, "once")).toContain("Done");
+    // the job is sent what came of it and runs again (here nobody can run it, so it ends at once)
+    const waitingReport = (r?: { report: string | null }) => r?.report === "Waiting for Asha's OK";
+    let row = await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) });
+    for (let i = 0; i < 100 && waitingReport(row); i++) await new Promise((r) => setTimeout(r, 20)), (row = await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }));
+    expect(row?.report).toBe("It couldn't start: nobody to run it as");
+  } finally {
+    await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+    await db.delete(users).where(eq(users.id, user!.id));
+  }
+});
+
 test("Emplio reads a command's result without its Allow cards", () => {
   expect(withoutCards({ exitCode: 0, output: "sent", approvals: [{ id: "1", decision: "once" }] })).toEqual({ exitCode: 0, output: "sent" });
   expect(withoutCards({ exitCode: 0, output: "sent" })).toEqual({ exitCode: 0, output: "sent" });
