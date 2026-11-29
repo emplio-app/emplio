@@ -2,6 +2,24 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.30 (2026-11-29)
+
+### What's new
+
+- Emplio can click a spot it sees on a web page again. Since 1.4.14 every such click was refused by mistake.
+- An automation that got its work done no longer shows as failed because one step along the way went wrong and was retried.
+- Files you asked for show up more reliably: Emplio can do a little more itself before handing work to an agent, so "show me the draft" is never refused, and a file you've seen is shown again when it's updated.
+- A window left open while Emplio updates (in the browser or the Mac app) no longer gets stuck on "This page couldn't load": it reloads by itself, keeping what you were typing.
+- The model picker no longer offers models that can't reply on Emplio's AI account, like Gemini 4 Neon and Carbon.
+
+### For developers
+
+- `sandbox.ts`: `case "$at" in SELECT\\|*)`: in the template string the single backslash was dropped, so the dropdown check matched every `emplio browser click <x> <y>` (#390). New test clicks a plain spot.
+- `automations.ts outcome`: the "problem reported + [SILENT] → failed" rule and `problemIn` are gone; a run fails only on an error, `[NOT DONE]` or no last word (#364).
+- `chat.ts OWN_LIMIT` 3 → 8 (#407). Prompt: a shown file is shown "again each time a job changes it".
+- `app/error.tsx`, `app/global-error.tsx` (`components/reload-once.tsx`): a crash reloads once; a second within a minute shows Reload (#389).
+- `models.ts checkBans`: each listed model gets a 1-token call once a day; ones our OpenRouter account blocks (403 "is banned") are left out of the pickers and refused as a custom pick (#314, #352).
+
 ## 1.4.29 (2026-11-29)
 
 ### What's new

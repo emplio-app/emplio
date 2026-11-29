@@ -454,6 +454,21 @@ test("clicking a dropdown by position says to pick its option by name instead", 
   rmSync(home, { recursive: true, force: true });
 });
 
+// #390: the dropdown check's pattern once matched everything, so no spot was ever clicked (8 of 8 refused, Nov 26-28)
+test("clicking a plain spot by position moves the mouse there and clicks", async () => {
+  const home = mkdtempSync(join(tmpdir(), "emplio-"));
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\ncase "$*" in *eval*) echo '"320 160"' ;; *) echo done ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
+  const p = Bun.spawn(["bash", "-c", "./emplio browser click 300 150"], { env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: "k", BROWSER_CDP_URL: "x", BROWSER_SESSION: "s-pt", BROWSER_POINTER: "p" }, cwd: home, stdout: "pipe", stderr: "pipe" });
+  const [, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  expect(err).not.toContain("dropdown");
+  const calls = readFileSync(join(home, "calls"), "utf8");
+  expect(calls).toContain("mouse move 320 160");
+  expect(calls).toContain("mouse down left");
+  rmSync(home, { recursive: true, force: true });
+});
+
 test("a step that changes the page answers with what's new on it, and says so when nothing changed", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
