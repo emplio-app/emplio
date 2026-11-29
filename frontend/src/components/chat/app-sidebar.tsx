@@ -152,9 +152,10 @@ export function AppSidebar() {
   const [shown, setShown] = useState(10);
   const [showArchived, setShowArchived] = useState(false);
   const listed = [...others.slice(0, shown), ...(showArchived ? archived : [])];
-  // a job nests under its chat; one whose chat isn't listed (an automation's, or further down) under the main chat
+  // a job nests under its chat, and is out of sight with it (done, or further down until Show more) (#393); one from a
+  // chat that's never in this list (an automation's run, a check-in) under the main chat
   const jobsUnder = (id: string) => jobs?.filter((j) => j.startedIn === id) ?? [];
-  const mainJobs = jobs?.filter((j) => !listed.some((c) => c.id === j.startedIn)) ?? [];
+  const mainJobs = jobs?.filter((j) => j.startedIn === main?.id || !conversations?.some((c) => c.id === j.startedIn)) ?? [];
   const [confirmDialog, confirm] = useConfirm();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // right-clicking a chat opens its menu, like the ⋯ button

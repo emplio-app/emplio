@@ -91,6 +91,8 @@ export type Session = {
   allowedActions?: string[];
   // and everything that automation lists, allowed or not: a saved tool not on it was made later, and runs anyway
   listedActions?: string[];
+  // in an automation's test run (or a job of one): risky steps are said, not done (approvals.ts)
+  testRun?: boolean;
   // where the person is talking: "web", or a phone channel like "telegram" (no live browser beside the chat there)
   channel?: string;
   // one of the AI's tasks, run on its own (tasks.ts): nobody is watching either, but gated actions are refused
@@ -2541,7 +2543,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       const args = Buffer.from(line.slice(`AUTO:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       const who = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, userEmail: s.user.email, role: s.role };
       // a change is committed by the server: pull it into this computer's company/ straight away
-      lines.push(await automationsCommand(who, args, () => catchUp(box, s, reposFor(s)[0]!), (a) => askToAllow(s, a)));
+      lines.push(await automationsCommand(who, args, () => catchUp(box, s, reposFor(s)[0]!), (a) => askToAllow(s, a), s.conversationId));
     }
     else if (line.startsWith(`ACT:${key}\t`)) {
       const args = Buffer.from(line.slice(`ACT:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
