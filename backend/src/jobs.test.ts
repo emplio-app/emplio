@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { FROM_EMPLIO, runRef, splitRef, type Approval, type AskCard } from "@emplio/shared";
 import { eq } from "drizzle-orm";
-import { failed, HAND_IT_OFF, notCounted, refusal, remindAt } from "./chat";
+import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
 import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART } from "./jobs";
@@ -109,12 +109,12 @@ test("the hand-off reminder comes at 2 commands, then every 15", () => {
   expect(at).toEqual([2, 17, 32]);
 });
 
-test("Emplio has no browser, but a brief may mention it; past three of its own commands the rest is an agent's", () => {
+test("Emplio has no browser, but a brief may mention it; past OWN_LIMIT of its own commands the rest is an agent's", () => {
   expect(refusal("emplio browser open https://x.example", 1)).toBeTruthy();
   expect(refusal("emplio logins list; emplio browser snapshot -i", 1)).toBeTruthy();
   expect(refusal("emplio hand \"Price Checker\" <<'EOF'\nOpen it with emplio browser\nEOF", 1)).toBeNull();
-  expect(refusal("python go.py", 3)).toBeNull();
-  expect(refusal("python go.py", 4)).toBe(HAND_IT_OFF);
+  expect(refusal("python go.py", OWN_LIMIT)).toBeNull();
+  expect(refusal("python go.py", OWN_LIMIT + 1)).toBe(HAND_IT_OFF);
   // handing off, asking and setting up are never counted, so they're never refused (nth 0)
   expect(refusal("emplio hand \"Price Checker\" <<'EOF'\nbrief\nEOF", 0)).toBeNull();
 });
