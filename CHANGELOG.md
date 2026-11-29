@@ -2,7 +2,7 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
-## 1.4.26 (2026-11-29)
+## 1.4.27 (2026-11-29)
 
 ### What's new
 
@@ -19,6 +19,18 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - `approvals.ts decide`: "always" also allows the other open cards (waiting or kept for later) for the same action.
 - Saved tools take inputs by name, Emplio's own objects under `given` (`_toolset.replay`, from #306).
 - `backend/scripts/relabel-tools.ts`: relabels saved tools in every business (dry run by default, `--apply` writes). Run once after this goes live.
+
+## 1.4.26 (2026-11-29)
+
+### What's new
+
+- Emplio can make a new agent on the smarter chat model when its work is mostly judgment, like negotiating or tricky replies. Most agents still use the cheaper model.
+- Owners and admins can switch any agent between the chat model and the cheaper one on the Team page, or ask Emplio to do it. Agents made from a staff member's chat always start on the cheaper model.
+
+### For developers
+
+- `jobs.ts`: `emplio hand "<New Agent>" --description ... --level strong` makes the agent at that level (owner or admin chats only; staff get light and the note `LIGHT_ONLY`). A hand-off to an existing agent is still refused `--level` (#324).
+- `agents.ts`: `agents update --level` is owners' and admins' only; `agents add --level strong` from a staff chat saves light. `PATCH /agents/:slug {level}` backs the Team page switch.
 
 ## 1.4.25 (2026-11-29)
 

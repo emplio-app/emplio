@@ -5,8 +5,7 @@ import { failed, HAND_IT_OFF, notCounted, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
 import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART } from "./jobs";
-import { announces } from "./checks";
-import { SILENT } from "./reader";
+import { announces } from "./checks";import { SILENT } from "./reader";
 
 const card = (id: string, decision?: Approval["decision"]) => ({ id, ...(decision && { decision }) }) as Approval;
 const output = (...approvals: Approval[]) => ({ type: "tool-output-available", output: { approvals } });
@@ -204,8 +203,8 @@ test("a hand-off needs a real pick: nothing starts otherwise, and the list shows
     expect((await hand(["deadbeef", "the brief"])).text).toContain("no job deadbeef");
     // every job has an agent: no plain copy from Emplio
     expect((await hand(["myself", "the brief"], maker)).text).toContain("not to a copy of you");
-    // the model is the agent's, never one hand-off's
-    expect((await hand(["Bookkeeper", "--level", "strong", "the brief"], maker)).text).toContain("can't pick its model");
+    // a new agent's level comes with its making, so a name that's no agent yet still needs its description
+    expect((await hand(["Bookkeeper", "--level", "strong", "the brief"], maker)).text).toContain("--description");
     expect(await started()).toBe(0);
 
     expect(await threadsNote(who, main, EMPLIO)).toBe("");
