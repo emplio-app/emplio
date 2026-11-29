@@ -562,7 +562,7 @@ export const jobs = pgTable(
     name: text().notNull(),
     // the agent it runs as (company/agents/<slug>, agents.ts); null: a plain copy of whoever started it
     agent: text(),
-    // light: the business's job model; strong: its chat model. null: the agent's own level (light without one)
+    // no longer read or set: the agent's level picks the model (jobReply). Old rows hold what one hand-off asked for
     level: text({ enum: ["light", "strong"] }),
     status: text({ enum: ["working", "done", "asking", "failed", "stopped"] }).notNull().default("working"),
     // notes standing in for the start of its conversation once it outgrew settings.compactAt (compact.ts)

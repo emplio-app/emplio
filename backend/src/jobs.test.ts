@@ -204,6 +204,8 @@ test("a hand-off needs a real pick: nothing starts otherwise, and the list shows
     expect((await hand(["deadbeef", "the brief"])).text).toContain("no job deadbeef");
     // every job has an agent: no plain copy from Emplio
     expect((await hand(["myself", "the brief"], maker)).text).toContain("not to a copy of you");
+    // the model is the agent's, never one hand-off's
+    expect((await hand(["Bookkeeper", "--level", "strong", "the brief"], maker)).text).toContain("can't pick its model");
     expect(await started()).toBe(0);
 
     expect(await threadsNote(who, main, EMPLIO)).toBe("");
