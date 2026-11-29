@@ -103,7 +103,16 @@ export type ActionDetail = ActionInfo & {
   input: { name: string; type: string; required: boolean; description: string }[];
   title?: string;
   readOnly?: boolean;
+  // asks the person first (sends to people, deletes for good, moves money, shares): set by the app, else isRisky's guess
+  risky?: boolean;
 };
+// Nov 2026: every write asked (an upload, a new folder), and people tapped Allow dozens of times a day. Now only these
+// ask: sending to people, deleting for good (trash can be undone), money, and sharing or access. Read from the name
+// (gmail.send_email, sendEmail); an app can say better on the action itself (ActionDetail.risky). Catch-alls that can do
+// anything (graphql_mutation, execute_sql, raw requests) count as risky.
+const RISKY_WORDS = /(^|_)(send|forward|reply|post|publish|tweet|broadcast|sms|invite|delete|destroy|purge|erase|wipe|empty|pay|payment|payout|refund|charge|transfer|withdraw|share|sharing|permission|permissions|acl|public|collaborator|grant|revoke|mutation|execute|raw|sql|proxy)(s|es|ed|ing)?(_|$)/i;
+export const isRisky = (action: string, detail?: Pick<ActionDetail, "readOnly" | "risky"> | null) =>
+  !detail?.readOnly && (detail?.risky ?? RISKY_WORDS.test(action.slice(action.indexOf(".") + 1).replace(/([a-z0-9])([A-Z])/g, "$1_$2")));
 // GET /mentions?q=: something the chat box's @ menu offers. id: a teammate's user id, a file's path under /work
 // (company/..., me/..., restricted/...), a chat id, a connection id or a table name. Picked ones go in the
 // message as a part { type: "data-mentions", data: Mention[] }.

@@ -85,7 +85,7 @@ def check_saved(path):
     rel = "/work" + path[len(W):] if path.startswith(W) else path
     if "/toolset/" not in path.replace("\\", "/"):
         return (f"{rel}: skills hold no code any more and nothing loads this file. Keep each function a job would call "
-                f"again as a tool, emplio.tools.save(fn, area=\"<area>\", risk=\"reads|changes|spends\"), name the tools in "
+                f"again as a tool, emplio.tools.save(fn, area=\"<area>\", risk=\"safe|risky\"), name the tools in "
                 f"the skill's SKILL.md (from tools.<area> import <name>), then delete this file.")
     # on a person's own computer /work is a folder in their home: a saved file says /work, never that folder, so it
     # works on the cloud computer too (emplio._load swaps it back here)

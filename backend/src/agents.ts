@@ -68,7 +68,8 @@ export const agentMd = (a: Omit<Agent, "slug">) =>
 // ---- tools: functions kept one file per area in toolset/ folders (python/py/emplio/_toolset.py) ----
 
 export const TOOL_NAME = /^[a-z][a-z0-9_]*\.[A-Za-z]\w*$/;
-const RISKS: Record<string, string> = { reads: "only reads", changes: "changes things", spends: "spends money" };
+// as _toolset.RISKS shows them; the old labels read as today's (_toolset.OLD_RISKS)
+const RISKS: Record<string, string> = { safe: "safe", risky: "risky: asks first", reads: "safe", changes: "risky: asks first", spends: "risky: asks first" };
 export type ToolInfo = { name: string; signature: string; description: string; risk: string };
 
 // The labelled functions in one toolset file (`# risk: <kind>` on the line above a def), as _toolset.listing reads them.
@@ -148,7 +149,7 @@ export async function findTools(who: { workspaceId: string } & Viewer, names: st
   return found;
 }
 
-export const onlyReads = (t: ToolInfo) => t.risk === RISKS.reads;
+export const safeTool = (t: ToolInfo) => t.risk === RISKS.safe;
 
 // The tools a piece of work saved or used: "Saved tool gmail.send (" lines in its output, and `from tools.gmail
 // import send` or `emplio.tools.gmail.send(` in its code.

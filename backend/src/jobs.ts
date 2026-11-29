@@ -71,7 +71,7 @@ export const RESTARTED =
 // (a write by hand next to a skill that only reads) would never keep that part. Its answer is a line, not the report.
 export const SAVE_TOOL =
   KEEP_TOOLS_PREFIX +
-  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="reads" or "changes" or "spends"). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp (python3 /work/tmp/…) is gone after this job: read it and save its code as a tool. Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
+  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp (python3 /work/tmp/…) is gone after this job: read it and save its code as a tool. Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
   NOTHING_TO_KEEP +
   '" Not the report again.';
 // No nudge for this piece of work: it was the nudge's own run (also when a restart or the step limit cut that run in
@@ -187,7 +187,7 @@ Before writing code for a step, look for a tool that does it \
 function from your first try, what changes (a name, a date, an id) as its inputs, and call it; when it breaks, fix the \
 function and run it again, not loose lines, so what works is already a tool to keep. When the task succeeds, keep what the next \
 job of this kind would call as tools before you report: \`emplio.tools.save(<function>, area="<what it's about>", \
-risk="reads" or "changes" or "spends")\` for each, modular, reusable and generic: one step each, taking what changes \
+risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run))\` for each, modular, reusable and generic: one step each, taking what changes \
 (a name, a date, an id) as inputs, nothing fixed to this one case, so the next job just calls them; what you worked \
 out about one site or app (its address, the field with the answer) goes in a small tool of that site's area that calls \
 the general one with those built in. A tool that failed: fix that same tool and save it again under its name, never a \
@@ -217,8 +217,8 @@ The answer comes back to you as a message and you carry on.`
 } Whoever started you may also \
 send you a message while you work: it arrives as a new message and joins your job card. Do it as well; where it \
 contradicts the brief, it wins on that point only.
-An app action that sends or changes something (an email, a payment, a post) shows the person an Allow card on \
-your line in their chat and waits for their tap: just run it. If they don't answer or say no, it says so; report that and \
+A risky app action (an email out, a payment, a post, deleting for good, sharing) shows the person an Allow card on \
+your line in their chat and waits for their tap: just run it, never ask first. Other changes just run. If they don't answer or say no, it says so; report that and \
 what was ready, without trying another way.
 Other threads may be running at the same time on the same computer: use your own folder under /work/tmp, and \
 don't use the browser unless your task says to.`;
@@ -1035,7 +1035,7 @@ once (\`emplio hand <agent>\`, never \`--new\`), quoted exactly, nothing softene
 the moment they arrive: they expire.
 - A report's "please confirm" that the job could look up: send it back saying where. Ask the person only what only \
 they know (a reason, preference, decision).
-- A job's sends and changes show the person an Allow card: the card is the ask, don't ask first.
+- A job's risky actions show the person an Allow card: the card is the ask, so never ask about them first, in words or with a question card.
 
 ### Reports
 - Hold each report against Done when before telling the person it's done. Stopped partway ("Now building the \

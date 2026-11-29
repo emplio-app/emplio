@@ -15,7 +15,7 @@ import { Cron } from "croner";
 import { generateId, type UIMessage } from "ai";
 import { and, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { AUTOMATION_PREFIX, type Automation, type AutomationRun } from "@emplio/shared";
+import { AUTOMATION_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
 import { context, type Ctx } from "./auth";
 import { generateReply, lastWords, quiet } from "./chat";
 import { chatLink, heldBack, post } from "./channels";
@@ -28,7 +28,7 @@ import { lastAuthor, listFolder, readFile, writeFile } from "./gitea";
 import { connectCard, getAction, getTrigger, listTriggers, runAction, startTrigger, stopTrigger, triggerPlan } from "./integrations";
 import { APPS as OWN_APPS, freshSecret, type Delivery, type WebhookEvent } from "./integrations/own";
 import { approve } from "./approvals";
-import { findAgent, findTools, onlyReads, toolsUsed } from "./agents";
+import { findAgent, findTools, safeTool, toolsUsed } from "./agents";
 import type { Session } from "./sandbox";
 import { pollConfig, pollOnce } from "./integrations/polls";
 import * as githubHooks from "./integrations/own/github/triggers";
@@ -457,14 +457,17 @@ export async function listAutomations(workspaceId: string): Promise<Automation[]
   })));
 }
 
-// The app actions a prompt names (gmail.send_email) that send or change something
+// The app actions a prompt names (gmail.send_email) that ask first (risky: sends, deletes for good, money, sharing)
 async function changesNamed(prompt: string, workspaceId: string) {
   const named = [...new Set(prompt.match(/\b[a-z0-9]+\.[a-z0-9_]+\b/gi) ?? [])].filter((a) => ACTION.test(a) && a.includes("_")).slice(0, 20);
-  const found = await Promise.all(named.map(async (a) => ((await getAction(a, { workspaceId }).catch(() => null))?.readOnly === false ? [a] : [])));
+  const found = await Promise.all(named.map(async (a) => {
+    const d = await getAction(a, { workspaceId }).catch(() => null);
+    return d && isRisky(a, d) ? [a] : [];
+  }));
   return found.flat();
 }
 
-// The saved tools it uses that change things or spend money, already kept when it's set up: the ones its prompt names
+// The risky saved tools it uses, already kept when it's set up: the ones its prompt names
 // and its agent's. Listed like app actions, so they're allowed once for every run the same way. A tool made later
 // isn't on the list, and its runs use it anyway (approvals.ts).
 async function toolsThatChange(workspaceId: string, a: { prompt: string; agent: string | null }, member?: { id: string; role: string }) {
@@ -472,7 +475,7 @@ async function toolsThatChange(workspaceId: string, a: { prompt: string; agent: 
   const agent = a.agent ? await findAgent(workspaceId, a.agent, who).catch(() => null) : null;
   const names = [...toolsUsed([{ input: { code: a.prompt } }]), ...[...a.prompt.matchAll(/\btools\.([a-z][a-z0-9_]*\.[A-Za-z]\w*)/g)].map((m) => m[1]!), ...(agent?.tools ?? [])];
   const tools = await findTools(who, [...new Set(names)]).catch(() => []);
-  return tools.filter((t) => !onlyReads(t)).map((t) => `tools.${t.name}`);
+  return tools.filter((t) => !safeTool(t)).map((t) => `tools.${t.name}`);
 }
 
 // An action as the person reads it: its title and app

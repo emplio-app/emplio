@@ -2,6 +2,24 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.27 (2026-11-29)
+
+### What's new
+
+- Far fewer Allow cards. Emplio now asks only before something risky: sending to people outside, deleting for good, spending money, sharing or changing who has access, and team or settings changes. Uploads, edits and moving things to the bin just happen.
+- Tools Emplio saves for itself no longer ask each time. Only a tool marked risky (one that sends, pays, submits a form or deletes, say in a browser) asks, every time it runs, with Always allow still there.
+- A saved tool that uses an app no longer asks twice: the app's own card is the only one.
+- Tapping Always allow on one card now also allows the other cards waiting for the same thing.
+- Emplio no longer asks "shall I go ahead?" in words before something that shows an Allow card.
+
+### For developers
+
+- Saved tool labels are `safe` / `risky` (were `reads` / `changes` / `spends`; old labels still read: reads → safe, spends → risky, `changes` refused on save). Only `risky` tools are guarded (`_toolset.py`).
+- `shared isRisky(action, detail)`: an app's own `risky` mark (`OwnAction.risky`, set on Apollo's credit actions), else a name rule (send, delete, pay, share, permission, mutation, execute…). `approvals.ts` and `mcp.ts` skip the card for actions that aren't risky.
+- `approvals.ts decide`: "always" also allows the other open cards (waiting or kept for later) for the same action.
+- Saved tools take inputs by name, Emplio's own objects under `given` (`_toolset.replay`, from #306).
+- `backend/scripts/relabel-tools.ts`: relabels saved tools in every business (dry run by default, `--apply` writes). Run once after this goes live.
+
 ## 1.4.26 (2026-11-29)
 
 ### What's new
