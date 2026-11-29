@@ -332,6 +332,8 @@ update, archive, restore and remove: a team agent's maker or an owner or admin o
 Name it as a doer, like a job title ("Invoice Chaser", "Task Reporter"), not the task ("Weekly Task Summary").
 Hand work to one: emplio hand <name> <<'EOF' ... EOF (emplio hand help).`;
 
+export const LIGHT_ONLY = " (light: only an owner or admin makes an agent strong)";
+
 // `emplio agents ...`. `job`: run by a thread, which may only add lessons; `admin`: an owner or admin chat.
 export async function agentsCommand(who: Who & { admin: boolean; job: boolean; author: Author }, args: string[], bare = false): Promise<{ text: string; changed?: boolean }> {
   const [sub, ...all] = args;
@@ -378,9 +380,11 @@ export async function agentsCommand(who: Who & { admin: boolean; job: boolean; a
         // without them it only ever knows the brief: what worked is lost. `bare`: made by a hand-off, it gets them after its first job (agentNudge)
         if (!body && !bare) return { text: `error: give ${ref.trim()} its instructions after the command: <<'EOF' ... EOF. Write the steps that worked in the job it comes from (where to look, what to use, what to check) and what it reports back` };
         const repo = bucket === "me" ? `me-${who.userId}` : bucket;
-        const a = { slug, repo, name: ref.trim(), description: set.description, skills: skills(set.skills) ?? [], tools: tools(set.tools) ?? [], level: level(set.level) ?? "light", archived: false, instructions: body, createdBy: who.userId };
+        // strong runs on the chat model, which costs far more: owners' and admins' call only
+        const lightOnly = level(set.level) === "strong" && !who.admin;
+        const a = { slug, repo, name: ref.trim(), description: set.description, skills: skills(set.skills) ?? [], tools: tools(set.tools) ?? [], level: lightOnly ? "light" as const : level(set.level) ?? "light", archived: false, instructions: body, createdBy: who.userId };
         await save(a, "AGENT.md", agentMd(a), `Added agent ${a.name}`);
-        return { text: `added ${bucket}/agents/${slug} "${a.name}". Hand work to it: emplio hand ${slug}`, changed: true };
+        return { text: `added ${bucket}/agents/${slug} "${a.name}"${lightOnly ? LIGHT_ONLY : ""}. Hand work to it: emplio hand ${slug}`, changed: true };
       }
       case "update":
       case "archive":
@@ -388,6 +392,7 @@ export async function agentsCommand(who: Who & { admin: boolean; job: boolean; a
         const a = await find(ref);
         if (!a) return { text: `error: no agent ${ref ?? ""}; see emplio agents list` };
         if (!mayChange(a)) return notYours(a);
+        if (level(set.level) && level(set.level) !== a.level && !who.admin) return { text: "error: only an owner or admin changes an agent's level. Nothing was changed" };
         const next = {
           ...a,
           ...(set.name && { name: set.name.trim() }),
@@ -442,5 +447,18 @@ export async function agentRoutes(app: FastifyInstance) {
         lessons: (await lessonsOf(ctx.workspaceId, a)).split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2)),
       })),
     );
+  });
+
+  // the Team window's light/strong switch: owners and admins only, as in chat
+  app.patch<{ Params: { slug: string }; Body: { level?: string } }>("/agents/:slug", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (ctx.role === "member") return reply.code(403).send({ error: "Only an owner or admin can change an agent's model." });
+    const level = req.body?.level;
+    if (level !== "light" && level !== "strong") return reply.code(400).send({ error: "level is light or strong" });
+    const who = { workspaceId: ctx.workspaceId, userId: ctx.userId, admin: true, job: false, author: { name: ctx.userName, email: ctx.userEmail } };
+    const done = await agentsCommand(who, ["update", req.params.slug, "--level", level]);
+    if (!done.changed) return reply.code(400).send({ error: done.text.replace(/^error: /, "") });
+    return { ok: true };
   });
 }
