@@ -8,6 +8,7 @@
 // said is its report, which goes back to whoever started it (a "Question:" report climbs to Emplio, which asks the
 // person). Its row in `jobs` is the hidden record of the thread: who started it, its agent, its status and its report.
 import { generateId, type UIMessage } from "ai";
+import { creditLeft } from "./models";
 import { FROM_EMPLIO, SILENT, HIDDEN_PART, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, NOTHING_TO_KEEP, runRef, type Approval, type AskCard, type ChatJob, type JobInfo, type JobSummary, type PlanStep, type WorkingJob } from "@emplio/shared";
 import { record } from "./activity";
 import { detailOf } from "./approvals";
@@ -16,16 +17,16 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone } from "./channels";
-import { generateReply, lastWords, loadMessages, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
-import { actionRuns, conversations, jobs, messages } from "./db/schema";
+import { actionRuns, approvals, conversations, jobs, messages } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
 import { cloud } from "./cloud";
 import { planText } from "./plan";
-import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
+import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, PARTLY_BUT, partlyProblem, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
 
 type Action = JobInfo["actions"][number];
 
@@ -112,15 +113,35 @@ async function doneCheck(w: Row, report: string) {
   const msgs = await loadMessages(w.chatId!);
   const last = actionsIn(msgs).at(-1);
   const lastSent = textOf([...msgs].reverse().find((m) => m.role === "user") ?? { parts: [] });
-  return doneProblem(report, {
-    lastFailed: last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null,
-    askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT),
-  });
+  const lastFailed = last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null;
+  // an OK card from this job still waiting for the person: a fair reason to stop
+  const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
+  return (
+    doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
+    partlyProblem(report, { waitingOk, lastFailed, askedBefore: (await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
+  );
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
 const pushed = new Map<string, number>();
 // what the checks send: none of it is new work
-const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but)/;
+const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but|Your report says Partly done, but|Your last run stopped because the AI credit)/;
+export const CREDIT_BACK =
+  "Your last run stopped because the AI credit ran out; it's topped up now. Carry on from where you stopped, without redoing what's done: check the last things you changed before changing them again.";
+// A job cut off for lack of AI credit (chat.ts outOfCredit) says so in its chat and checks every CREDIT_POLL for up to
+// CREDIT_WAIT; true once there's credit again, false if it never came or the job moved on (stopped, given new work).
+// Nov 28: a job stopped this way sat unnoticed for 40 minutes and Emplio re-sent its work by hand.
+const CREDIT_POLL = 2 * 60_000;
+const CREDIT_WAIT = 12 * 60 * 60_000;
+async function creditBack(w: Row, current: () => boolean) {
+  if (w.chatId)
+    await postMessage(w.chatId, { id: generateId(), role: "assistant", parts: [{ type: "text", text: "Paused: the AI credit ran out. I'll carry on by myself as soon as it's topped up." }] }).catch(() => {});
+  for (const end = Date.now() + CREDIT_WAIT; Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, CREDIT_POLL));
+    if (!current()) return false;
+    if (((await creditLeft()) ?? 0) > 1) return true;
+  }
+  return false;
+}
 export const CARRY_ON =
   "That run used up its steps, so this is a fresh one. Your job card has the work and your checklist: carry on with the next step not ticked, without redoing what's done. What you found is in your files and your notes; keep building the result as you go.";
 // What happens to a report when a job's reply ends: wake Emplio, keep it for its next reply, or nothing.
@@ -393,6 +414,14 @@ async function began(w: Row, stop: () => void) {
     if (w.agent && w.chatId) await keepTools(w, w.chatId).catch((error) => console.error("keeping an agent's tools failed", error));
     // told something new while it ran (carryOn), the next reply has begun on the job: that one ends it, with its report
     if (live.get(w.id)?.run !== run) return;
+    // our AI account ran out of credit mid-run: it waits, and carries on by itself once there's credit again
+    if (outcome === "failed" && ending?.noCredit && (await creditBack(w, () => live.get(w.id)?.run === run)) && live.get(w.id)?.run === run) {
+      carryUntil.set(w.id, Date.now() + JOB_MINUTES * 60_000);
+      live.delete(w.id);
+      track(w.id).done.then(e.end);
+      void send(w, CREDIT_BACK);
+      return;
+    }
     // checks on how it ended and on its report's shape (checks.ts): sent back, MAX_PUSHES times at most a piece of work
     const pushes = pushed.get(w.id) ?? 0;
     const sendBack =

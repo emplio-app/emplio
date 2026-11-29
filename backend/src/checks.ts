@@ -7,7 +7,7 @@
 export const MAX_PUSHES = 3;
 
 // How the run's last step ended, from chat.ts: its text, whether it only thought, and why the model stopped
-export type Ending = { text: string; reasoned: boolean; finishReason?: string };
+export type Ending = { text: string; reasoned: boolean; finishReason?: string; noCredit?: boolean };
 
 // its last sentence only says what it will do: "The files tie out. Next I'll compute the balances."
 export const announces = (text: string) => {
@@ -65,6 +65,16 @@ export function doneProblem(report: string, o: { lastFailed: string | null; aske
   if (o.lastFailed)
     return `${DONE_BUT}your last command failed ("${o.lastFailed}"). Check that what it was for worked; if it did, say how under Checked; if not, fix it, or say so under Left and make the status Partly done.`;
   return null;
+}
+
+// A Partly done with nothing outside the job in its way: no OK card waiting for the person and its last command
+// worked. Cheaper models stop early this way, two or three commands in, saying what they'll do next (Nov 28: 9 of
+// a bookkeeping agent's 28 Partly done runs on Haiku, each needing a push from Emplio). Asked once a piece of work:
+// a decision only a person can make is a fair stop, and the same report goes again.
+export const PARTLY_BUT = "Your report says Partly done, but ";
+export function partlyProblem(report: string, o: { waitingOk: boolean; lastFailed: string | null; askedBefore: boolean }): string | null {
+  if (o.askedBefore || o.waitingOk || o.lastFailed || statusOf(report) !== "partly done") return null;
+  return `${PARTLY_BUT}nothing is stopping the rest: no OK card is waiting and your last command worked. Carry on with what's Left now, with your commands, and report once it's all done. Stop early only for an OK card, a decision only a person can make, or an error you can't get past; if that's what's left, write the same report again.`;
 }
 
 // A Done with checklist steps left unticked: usually the work is done and only the ticking was missed, so the report

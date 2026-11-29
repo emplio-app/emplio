@@ -965,6 +965,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
   let announce: (chunk: UIMessageChunk) => void = () => {};
+  // the reply failed for lack of AI credit on our account (onError below): a job waits for it (jobs.ts)
+  let noCredit = false;
   const bill = { workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: id };
   const folding = foldingStep({
     settings,
@@ -1213,6 +1215,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     generateMessageId: generateId,
     onError: (error) => {
       log.error(error, "chat stream failed");
+      // our AI account ran dry (not a business's own key): we hear at once, and a job waits for it (jobs.ts)
+      if (outOfCredit(error) && !settings.openrouterKey) (noCredit = true), creditAlert();
       return replyError(error);
     },
     // the chat stops showing as working only once the whole reply is saved, so a reload then shows all of it
@@ -1269,7 +1273,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
                 // it asked the person with a card (emplio ask), which waits for their answer
                 (responseMessage.parts as unknown as ScreenPart[]).flatMap((p) => (p.output?.asks as AskCard[] | undefined) ?? []),
                 // how its last step ended, for the checks on it (checks.ts)
-                { text: report, reasoned: responseMessage.parts.slice(lastStep).some((p) => p.type === "reasoning"), finishReason: steps.at(-1)?.finishReason },
+                { text: report, reasoned: responseMessage.parts.slice(lastStep).some((p) => p.type === "reasoning"), finishReason: steps.at(-1)?.finishReason, noCredit },
               ),
             )
             .catch((error) => log.error(error, "ending the job failed"));
@@ -1344,6 +1348,20 @@ export function steer(conversationId: string) {
   return true;
 }
 
+// The AI provider refused for lack of credit: OpenRouter's 402, or its "requires more credits" / "insufficient" text
+export const outOfCredit = (error: unknown) =>
+  (APICallError.isInstance(error) && error.statusCode === 402) ||
+  /insufficient (credits|balance)|out of credits?|requires more credits/i.test(error instanceof Error ? `${error.message} ${APICallError.isInstance(error) ? (error.responseBody ?? "") : ""}` : String(error));
+// Mailed to the people running this install, once in CREDIT_GAP: every reply and job fails until it's topped up
+const CREDIT_GAP = 30 * 60_000;
+let creditMailed = 0;
+function creditAlert() {
+  console.error("the AI provider account is out of credit");
+  if (!process.env.PROBLEMS_EMAIL || Date.now() - creditMailed < CREDIT_GAP) return;
+  creditMailed = Date.now();
+  void sendEmail(process.env.PROBLEMS_EMAIL, "Emplio: the OpenRouter account is out of credit", "Replies and jobs are failing for lack of AI credit. Top up at https://openrouter.ai/settings/credits; waiting jobs carry on by themselves once there's credit again.");
+}
+
 // What the card under a failed reply says: the common reasons in plain words (never the provider's raw text, which
 // can carry ids and internals), else the general line.
 export function replyError(error: unknown) {
@@ -1352,7 +1370,7 @@ export function replyError(error: unknown) {
   if (/context length|context window|maximum context|too many tokens|prompt is too long|input is too long/i.test(text))
     return "This chat got too long for the model. Start a new chat, or pick a model that takes more in Settings.";
   if (status === 429 || /rate.?limit|too many requests/i.test(text)) return "The AI model is busy right now. Try again in a minute.";
-  if (status === 402 || /insufficient (credits|balance)|out of credits/i.test(text))
+  if (outOfCredit(error))
     return "The AI provider account is out of credit. If you added your own OpenRouter key in Settings, top it up there.";
   // before the key check: OpenRouter refuses a model its account has blocked with a 403 ("Model … is banned")
   if (status === 404 || /no endpoints found|model .*not (found|available)|is not a valid model|is banned/i.test(text))

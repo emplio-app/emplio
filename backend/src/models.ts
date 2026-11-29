@@ -149,6 +149,18 @@ const markingFetch: typeof fetch = Object.assign(
 const attribution = { appName: "Emplio", appUrl: "https://emplio.app", fetch: markingFetch };
 // ours reads OPENROUTER_API_KEY from the environment, like the provider's default instance did
 const ours = createOpenRouter(attribution);
+// Dollars left on our OpenRouter account (not a business's own key); null when it can't be read
+export async function creditLeft(): Promise<number | null> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/credits", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
+    const d = ((await r.json()) as { data?: { total_credits?: number; total_usage?: number } }).data;
+    return r.ok && d ? (d.total_credits ?? 0) - (d.total_usage ?? 0) : null;
+  } catch {
+    return null;
+  }
+}
 
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.
