@@ -20,7 +20,7 @@ import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone } from "./chan
 import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, conversations, jobs, messages } from "./db/schema";
-import { addTools, agentPrompt, agentsCommand, findAgent, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
+import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
@@ -767,8 +767,8 @@ Work goes to an agent. In this chat each agent keeps one job going:
                                reads this after its current step); no job here yet: a fresh one
   emplio hand <id>             that job, by its id
   emplio hand <agent> --new    a fresh job: only for work unrelated to the agent's job here, or a part alongside it
-  emplio hand "<New Agent>" --description "<the kind of work it does>"
-                               no agent fits: it's made, and its first job starts
+  emplio hand "<New Agent>" --description "<the kind of work it does>" [--level strong]
+                               no agent fits: it's made (light unless --level strong), and its first job starts
 A new job sees nothing of this chat: the brief must say everything it needs.
 
        emplio threads list                      your threads
@@ -852,21 +852,21 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         if (!w) return { text: `error: no job ${pick} here. Nothing was started: hand it to an agent by name (emplio hand <agent>). ${await yours()}` };
         return carryOn(who, conversationId, w, brief);
       }
-      // the model is the agent's (emplio agents update <name> --level), never one hand-off's: Nov 2026, money work
-      // raised one at a time cost ~2.5x every other job together, and carry-ons kept it, re-reading at the dearer rate
-      if (set.level) return { text: "error: nothing was started: a hand-off can't pick its model; the agent's level does (emplio agents update <name> --level)" };
       if (caller.depth >= MAX_DEPTH) return { text: "error: threads this deep can't hand off; do it yourself, or say in your report what's left" };
       // a plain copy: only for a thread splitting off part of its own work, which can't make agents
       const copy = pick.toLowerCase() === "myself";
       if (copy && !caller.depth) return { text: `error: work goes to an agent, not to a copy of you. Nothing was started. ${await yours()} ${make}` };
       let agent = copy ? null : await findAgent(who.workspaceId, pick, await viewerOf(who));
       const made = !copy && !agent;
+      // the model is the agent's, set when it's made, never one hand-off's: Nov 2026, money work raised one at a time
+      // cost ~2.5x every other job together, and carry-ons kept it, re-reading at the dearer rate
+      if (set.level && !made) return { text: "error: nothing was started: a hand-off can't pick its model; the agent's level does, and only an owner or admin changes it" };
       if (made) {
         if (!maker || caller.depth) return { text: `error: there's no agent "${pick}", and a thread can't make one. Nothing was started: pick one, or myself. ${await yours()}` };
         if (!set.description) return { text: `error: there's no agent "${pick}". Nothing was started. ${await yours()} If none of them fits, run it again with --description "<the kind of work it does>" and "${pick}" is made.` };
         const close = closeTo(pick, (await activeAgents(who)).map((a) => a.name));
         if (close) return { text: `error: "${pick}" is close to your agent ${close}. Nothing was started: hand it to ${close} (emplio agents update widens what it does), or name the new one for clearly different work.` };
-        const added = await agentsCommand({ ...who, admin: true, job: false, author: maker.author }, ["add", pick, "--description", set.description], true);
+        const added = await agentsCommand({ ...who, admin: true, job: false, author: maker.author }, ["add", pick, "--description", set.description, ...(set.level && maker.admin ? ["--level", set.level] : [])], true);
         if (!added.changed) return { text: added.text };
         agent = await findAgent(who.workspaceId, pick, await viewerOf(who));
       }
@@ -893,7 +893,7 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
       void send(w!, brief, run);
       // which pick it was, to look back on: agents that never get used are the thing to watch
       record({ ...who, conversationId, kind: "job", summary: `Handed "${w!.name}" to ${agent?.name ?? "a copy of itself"}`, detail: { job: w!.id, depth: w!.depth, pick: made ? "new agent" : copy ? "myself" : fresh && current ? "fresh" : "agent", agent: agent?.slug, brief: brief.slice(0, 4000) } });
-      return { text: `started ${short(w!.id)} "${w!.name}"${agent ? ` with ${agent.name}` : ""}${made ? " (a new agent)" : ""}`, started: [runRef(w!.id, run)] };
+      return { text: `started ${short(w!.id)} "${w!.name}"${agent ? ` with ${agent.name}` : ""}${made ? ` (a new agent${set.level === "strong" && !maker!.admin ? LIGHT_ONLY : ""})` : ""}`, started: [runRef(w!.id, run)] };
     }
     case "notify": {
       const text = rest.map((x) => x.trim()).filter((x) => x && x !== "-").join("\n\n");
