@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,3 +85,77 @@ test("a tool that uses another tool passes the after-run check; emplio.skill say
   const { err } = py(`emplio.skill("github-issues")`, { EMPLIO_WORK: work });
   expect(err).toContain("from tools.github_issues import");
 });
+
+test("Stop ends what the code started, not just Python", async () => {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {
+    // the program writes the file itself: a shell that ran it is killed by Python either way
+    stdin: new Blob([`sh("python3 -c \\"import time; time.sleep(2); open('${work}/ran', 'w')\\" && true")`]),
+    env: { PATH: process.env.PATH!, EMPLIO_WORK: work },
+  });
+  await Bun.sleep(1000);
+  p.kill("SIGTERM"); // what the runner does on Stop
+  await Bun.sleep(2500);
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/stop.json"), "utf8"));
+  process.kill(pid); // the session lives on for the next step, as it should
+  expect(existsSync(join(work, "ran"))).toBe(false);
+});
+
+// what the runner does on Stop: ends the client, so the session hears it gone
+async function stopMidway(code: string, waitMs: number) {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {
+    stdin: new Blob([code.replaceAll("WORK", work)]),
+    env: { PATH: process.env.PATH!, EMPLIO_WORK: work },
+  });
+  await Bun.sleep(1000);
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/stop.json"), "utf8"));
+  p.kill("SIGTERM");
+  await Bun.sleep(waitMs);
+  const alive = (() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (alive) process.kill(pid);
+  return { work, alive };
+}
+
+test("Stop force-ends a program that ignores the interrupt, after a short grace", async () => {
+  const { work, alive } = await stopMidway(`sh("python3 -c \\"import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(5); open('WORK/ran', 'w')\\" && true")`, 6000);
+  expect(existsSync(join(work, "ran"))).toBe(false);
+  expect(alive).toBe(true); // Python stopped by itself: the session is kept
+}, 15_000);
+
+test("Stop ends a session whose Python won't stop, so the computer is freed", async () => {
+  const { alive } = await stopMidway(`import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(30)`, 7000);
+  expect(alive).toBe(false);
+}, 15_000);
+
+test("Stop ends a wait_until mid-wait: no more checks after it", async () => {
+  const { work, alive } = await stopMidway(`emplio.wait_until(lambda: open("WORK/checks", "a").write("x") and False, every=5, timeout=60)`, 6000);
+  expect(readFileSync(join(work, "checks"), "utf8")).toBe("x");
+  expect(alive).toBe(true);
+}, 15_000);
+
+test("Stop leaves alone what an earlier step left running (a server, a watcher)", async () => {
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const step = (code: string) =>
+    Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "keep"], { stdin: new Blob([code]), env: { PATH: process.env.PATH!, EMPLIO_WORK: work } });
+  // it ignores the interrupt, as a server started with & does: only the force-kill would end it
+  const first = step(`import subprocess\nserver = subprocess.Popen(["python3", "-c", "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(30)"])\nprint(server.pid)`);
+  const server = Number((await new Response(first.stdout).text()).trim());
+  const second = step(`sh("sleep 30")`);
+  await Bun.sleep(1000);
+  second.kill("SIGTERM");
+  await Bun.sleep(4500);
+  // a killed child nobody has waited for lingers as a zombie (Z): that's dead too
+  const alive = (pid: number) => /^[^Z]/.test(Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim());
+  const { pid } = JSON.parse(readFileSync(join(work, "tmp/.emplio/sessions/keep.json"), "utf8"));
+  const kept = alive(server) && alive(pid);
+  for (const p of [server, pid]) process.kill(p, "SIGKILL");
+  expect(kept).toBe(true);
+}, 15_000);

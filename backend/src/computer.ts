@@ -1,6 +1,10 @@
 // The agent's computer: a Docker container that wakes when it's needed and sleeps when idle. This server never
 // touches Docker itself; it asks the runner (runner/runner.ts), which can do nothing but this.
 export const COMPUTER_USD_PER_SECOND: number = 0;
+// How long one command may run (sandbox.ts commandLimit): waited for up to 10 minutes, in the background up to an hour.
+// Here, with nothing imported, so the tool's description (chat.ts) can read them while chat.ts and sandbox.ts load each other.
+export const FOREGROUND_MAX_S = 600;
+export const BACKGROUND_MAX_S = 3600;
 
 export type RunOptions = { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal };
 export type Box = {
