@@ -85,11 +85,17 @@ export const waitingIn = async (chatId: string) =>
 export async function outcome(cards: Approval[], userId: string, result: { exitCode?: number; output?: unknown }) {
   const allowed = cards.filter((c) => c.decision === "once" || c.decision === "always");
   if (!allowed.length) return;
-  const text = String(result.output ?? "").trim();
+  const text = shown(result.output) ?? "";
   const failed = (result.exitCode ?? 0) !== 0 || text.startsWith("error:");
+  const output = clip(text);
   for (const c of allowed)
-    await keep(c.id, userId, { result: failed ? { ok: false, text: text.replace(/^error:\s*/, "").split("\n")[0]!.slice(0, 300) } : { ok: true } });
+    await keep(c.id, userId, { result: { ok: !failed, ...(failed && { text: text.replace(/^error:\s*/, "").split("\n")[0]!.slice(0, 300) }), ...(output && { output }) } });
 }
+
+// What an action gave back, for the card's Output: as text, cut to OUTPUT_MAX so a huge listing doesn't sit in every row
+const OUTPUT_MAX = 4000;
+const shown = (v: unknown) => (v == null ? undefined : (typeof v === "string" ? v : JSON.stringify(v, null, 2) ?? String(v)).trim());
+const clip = (text = "") => (text.length > OUTPUT_MAX ? `${text.slice(0, OUTPUT_MAX)}\n… ${text.length - OUTPUT_MAX} more characters not kept` : text) || undefined;
 
 // What an action that isn't an app's is (an MCP tool), and how to do it if it's allowed after the command moved on.
 // alwaysAsk: asked every time, whatever "Just do it" or "Always allow" say (installing a skill from outside)
@@ -265,7 +271,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
     decision === "deny"
       ? `You said no to ${l.card.title}, so it wasn't done.`
       : await l.run().then(
-          () => keep(id, userId, { result: { ok: true } }).then(() => `Done: ${l.card.title} (you allowed it).${note ? `\n\n${note}` : ""}`),
+          (out) => keep(id, userId, { result: { ok: true, output: clip(shown(out)) } }).then(() => `Done: ${l.card.title} (you allowed it).${note ? `\n\n${note}` : ""}`),
           async (error: unknown) => {
             const why = error instanceof Error ? error.message : "something went wrong";
             await keep(id, userId, { result: { ok: false, text: why.slice(0, 300) } });

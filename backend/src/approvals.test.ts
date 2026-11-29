@@ -56,7 +56,13 @@ test("an ask is kept on the server from the moment it's shown to how the action 
     expect(await asked).toBeNull();
     expect(await waitingIn(main)).toBe(false);
     await outcome(shown, user!.id, { exitCode: 0, output: "error: the mailbox is full\nmore" });
-    expect(await row(id)).toMatchObject({ decision: "once", result: { ok: false, text: "the mailbox is full" } });
+    expect(await row(id)).toMatchObject({ decision: "once", result: { ok: false, text: "the mailbox is full", output: "error: the mailbox is full\nmore" } });
+    // run fine: what it gave back is kept for the card's Output, cut when it's long
+    await outcome(shown, user!.id, { exitCode: 0, output: `{"id":"msg_1"}${"x".repeat(5000)}` });
+    const kept = (await row(id))!.result!;
+    expect(kept.ok).toBe(true);
+    expect(kept.output).toStartWith('{"id":"msg_1"}');
+    expect(kept.output).toEndWith("1014 more characters not kept");
 
     // denied: said so to Emplio, and nothing recorded as done
     const second = approve(s, "mail.send", {}, { own });

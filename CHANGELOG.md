@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.28 (2026-11-29)
+
+### What's new
+
+- After you allow an action, its card in the chat has an Output section beside Details, showing what the action gave back, whether it worked or failed.
+
+### For developers
+
+- `approvals.ts outcome` / `decide`: an allowed action's returned output is kept on the card as `result.output` (cut at 4000 characters, with how much was left off), for successful runs too, not only a failure's first line (#411).
+
 ## 1.4.27 (2026-11-29)
 
 ### What's new
