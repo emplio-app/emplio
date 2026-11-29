@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CATALOG } from "./catalog";
-import { afterCheck, availableApps, MISSING_SCOPE, providerFor } from "./index";
+import { afterCheck, alreadyConnected, availableApps, MISSING_SCOPE, providerFor } from "./index";
 import { own } from "./own";
 
 // sign-in only: not connectable until this server has their client id and secret
@@ -61,4 +61,19 @@ test("permissions left out at sign-in are told apart from a file the account can
   expect(MISSING_SCOPE.test('Error finding files: 403. { "error": { "code": 403, "message": "Request had insufficient authentication scopes."')).toBe(true);
   expect(MISSING_SCOPE.test("ACCESS_TOKEN_SCOPE_INSUFFICIENT")).toBe(true);
   expect(MISSING_SCOPE.test('"reason": "insufficientFilePermissions", "message": "The user does not have sufficient permissions for this file."')).toBe(false);
+});
+
+test("a new sign-in that comes back as an account already connected is that account, not a copy", () => {
+  const row = (id: string, label: string | null, app = "gmail", oldExternalId: string | null = null) => ({ id, app, label, oldExternalId });
+  const work = row("a", "me@work.com");
+  const others = [work, row("b", "me@home.com"), row("c", "Me@Site.com", "googledocs")];
+  // the provider went straight to the account signed in there: the one already connected, whatever the case
+  expect(alreadyConnected(row("new", null), "ME@work.com", others)).toBe(work);
+  // a different account, the same address under another app, or no name from the app: a new account
+  expect(alreadyConnected(row("new", null), "me@other.com", others)).toBeUndefined();
+  expect(alreadyConnected(row("new", null), "me@site.com", others)).toBeUndefined();
+  expect(alreadyConnected(row("new", null), null, others)).toBeUndefined();
+  // a reconnect is that account already
+  expect(alreadyConnected(row("a", "me@work.com", "gmail", "old"), "me@work.com", others)).toBeUndefined();
+  expect(alreadyConnected(row("new", "me@work.com"), "me@work.com", others)).toBeUndefined();
 });

@@ -43,7 +43,7 @@ for (const app of Object.keys(EXPECTED) as (keyof typeof EXPECTED)[]) {
     const page = new URL(url);
     expect(page.origin + page.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     const q = Object.fromEntries(page.searchParams);
-    expect(q).toMatchObject({ response_type: "code", client_id: "gid", redirect_uri: `https://api.test/oauth/${app}/callback`, access_type: "offline", prompt: "consent", include_granted_scopes: "false" });
+    expect(q).toMatchObject({ response_type: "code", client_id: "gid", redirect_uri: `https://api.test/oauth/${app}/callback`, access_type: "offline", prompt: "consent select_account", include_granted_scopes: "false" });
     expect(q.scope!.split(" ").sort()).toEqual(["openid", "email", ...EXPECTED[app]].sort());
     for (const r of RESTRICTED) expect(q.scope).not.toContain(r === `${AUTH}drive` ? `${r} ` : r);
 
