@@ -427,6 +427,7 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
                   {a.name}
                   {a.bucket !== "company" && <span className="ml-2 text-xs font-normal text-muted-foreground">{a.bucket === "me" ? "Only you" : "Admins only"}</span>}
                   {maker && maker !== "you" && <span className="ml-2 text-xs font-normal text-muted-foreground">Created by {maker}</span>}
+                  {a.strong && <span className="ml-2 text-xs font-normal text-muted-foreground">Chat model</span>}
                 </span>
                 <span className={cn("block text-xs text-muted-foreground", !open && "truncate")}>{a.description}</span>
               </span>
@@ -445,6 +446,7 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
                     {maker === "you" ? "You or an owner or admin can change it." : maker ? `${maker} or an owner or admin can change it.` : "An owner or admin can change it."}
                   </span>
                 )}
+                {a.strong && <span>It works on your chat model, which costs more, because its work is mostly judgment. To move it to the cheaper model, tell Emplio.</span>}
                 {!!a.skills.length && (
                   <div className="grid gap-1.5">
                     <span className="font-medium text-foreground">Skills it uses</span>

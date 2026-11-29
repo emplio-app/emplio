@@ -438,6 +438,7 @@ export async function agentRoutes(app: FastifyInstance) {
         tools: a.tools,
         bucket: bucketOf(a) as AgentInfo["bucket"],
         createdBy: a.createdBy,
+        ...(a.level === "strong" && { strong: true }),
         lessons: (await lessonsOf(ctx.workspaceId, a)).split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2)),
       })),
     );

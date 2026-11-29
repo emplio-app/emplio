@@ -322,7 +322,8 @@ export async function jobReply(chatId: string) {
   return {
     caller: { depth: w.depth, jobId: w.id } satisfies Caller,
     prompt: [RULES(w.depth, w.conversationId), ...(agent ? [await agentPrompt(w.workspaceId, agent, { userId: w.userId, admin })] : [])].join("\n\n"),
-    strong: (w.level ?? agent?.level) === "strong",
+    // the agent's level alone: one an older hand-off raised (jobs.level) runs on the job model again
+    strong: agent?.level === "strong",
     agent: agent?.name,
     startedIn: w.conversationId,
     unattended: await unattended(w.conversationId),
@@ -729,7 +730,7 @@ export async function threadsNote(who: Who, conversationId: string, caller: Call
   ].join("\n");
 }
 
-const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] [--level light|strong] <<'EOF'
+const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] <<'EOF'
        <brief; its first line names the work in a few words>
        EOF
 Work goes to an agent. In this chat each agent keeps one job going:
@@ -822,8 +823,9 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         if (!w) return { text: `error: no job ${pick} here. Nothing was started: hand it to an agent by name (emplio hand <agent>). ${await yours()}` };
         return carryOn(who, conversationId, w, brief);
       }
-      const level = set.level === "strong" || set.level === "light" ? set.level : null;
-      if (set.level && !level) return { text: "error: --level is light or strong" };
+      // the model is the agent's (emplio agents update <name> --level), never one hand-off's: Nov 2026, money work
+      // raised one at a time cost ~2.5x every other job together, and carry-ons kept it, re-reading at the dearer rate
+      if (set.level) return { text: "error: nothing was started: a hand-off can't pick its model; the agent's level does (emplio agents update <name> --level)" };
       if (caller.depth >= MAX_DEPTH) return { text: "error: threads this deep can't hand off; do it yourself, or say in your report what's left" };
       // a plain copy: only for a thread splitting off part of its own work, which can't make agents
       const copy = pick.toLowerCase() === "myself";
@@ -855,7 +857,7 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
       await db.insert(conversations).values({ id: chatId, ...who, title: agent ? `${agent.name}: ${name}` : name, kind: "job" });
       const [w] = await db
         .insert(jobs)
-        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null, level })
+        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null })
         .returning();
       track(w!.id);
       const run = generateId();
@@ -1040,9 +1042,11 @@ never one task. Too narrow → right: "Flight Fare Checker" → "Travel Desk"; "
 Group Poster" → "WhatsApp Assistant"; "MCA Form Filler" → "Company Filings Clerk"; "Invoice Maker" and "Payment \
 Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Pick by what each agent does, not \
 its name.
-- Level light (default) for reading, searching, sorting, drafting; strong where judgment matters (negotiating, a \
-tricky reply, a decision; money, tax, legal, compliance: books, filings, contracts); \`--level strong\` raises one \
-hand-off.
+- An agent's level is set when it's made: light (default, the business's job model) for nearly every role, money, \
+books and filings included, since their steps run on saved tools. strong (the chat model, costs far more) only for a \
+role that is mostly judgment with little routine, like negotiating or tricky replies. When an agent keeps failing at \
+a step, do that step yourself and save a lesson (emplio agents learn) or fix its tool, so it gets it right next time; \
+don't raise its level for it.
 - Repeating work is a repeating task naming its agent (\`emplio tasks add "Find new flour suppliers" --every \
 "0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later: \`--due\`. Runs nobody watches send or change things \
 only through the app actions in \`--actions\`; saving shows the person one card to allow them: say what it's for.
