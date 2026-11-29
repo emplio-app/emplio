@@ -26,7 +26,9 @@ export const googleOAuth = (name: string, app: keyof typeof GOOGLE_SCOPES) => ({
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",
     token: "https://oauth2.googleapis.com/token",
     scope: ["openid", "email", ...GOOGLE_SCOPES[app]].join(" "),
-    params: { access_type: "offline", prompt: "consent", include_granted_scopes: "false" },
+    // select_account: Google's account picker every time, or it goes straight to the account signed in there and a
+    // second account can't be added
+    params: { access_type: "offline", prompt: "consent select_account", include_granted_scopes: "false" },
   }),
   // a refresh token's revoke ends the whole grant at Google; it then leaves Emplio's entry in the person's Google account
   async revoke(token: string) {
