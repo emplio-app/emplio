@@ -554,7 +554,7 @@ const CARD_ADDED = 2_000;
 const CARD_ADDITIONS = 12;
 const capped = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[… cut here; all of it is in your chat]` : s);
 
-// The job card: the work on hand, rebuilt from the job's chat each run and after each fold, so neither its notes nor
+// The job card: the work on hand, rebuilt from the job's chat for each new message to it (chat.ts, in its note), so neither its notes nor
 // a fresh run lose it (a job once forgot its brief after a fold and took an update for the whole task). The latest
 // piece of work Emplio handed it, word for word, what Emplio added while it worked and what the person wrote since,
 // and its checklist (emplio plan, kept on its chat).
@@ -578,7 +578,7 @@ export function jobCard(msgs: { role: string; parts: unknown }[], steps: PlanSte
   const shown = added.slice(-CARD_ADDITIONS);
   return [
     "## Your job card",
-    "Kept for you outside your chat: it stays as it is when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
+    "Comes with each new message to you, so it stays when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
     "### The work, word for word",
     capped(textOf(msgs[at]!).slice(FROM_EMPLIO.length).trim(), CARD_BRIEF),
     ...(shown.length
