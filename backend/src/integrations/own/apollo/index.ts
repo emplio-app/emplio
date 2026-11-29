@@ -19,7 +19,7 @@ const get = (path: string) => ({ method: "GET", path, query: [], headers: [] });
 const actions = await specActions(new URL("./actions.json", import.meta.url), api);
 // a call that spends Apollo credits (enrichment, company search, job postings, news...) costs the business money, so it
 // asks first even when it only reads; the generated description starts "<Summary>. Credits: ..." for those
-for (const a of Object.values(actions)) if (a.description.includes(". Credits: ")) a.readOnly = false;
+for (const a of Object.values(actions)) if (a.description.includes(". Credits: ")) (a.readOnly = false), (a.risky = true);
 
 export const apollo: OwnApp = {
   app: "apollo",

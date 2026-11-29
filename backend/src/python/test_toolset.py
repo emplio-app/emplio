@@ -98,7 +98,7 @@ case("math, one area", MATH, [("mul", "arith", "mul(2, 3)", "6"), ("add", "arith
                               ("ring_area", "arith", "round(ring_area(5, 3), 2)", "50.27"), ("square", "arith", "square(4)", "16")])
 t = file("company", "arith")
 assert t.count("def mul") == 1 and t.count("def add") == 1, t
-assert t.count("# risk: reads") == 4, t
+assert t.count("# risk: safe") == 4, t
 
 case("math, two areas link instead of copy", MATH, [("mul", "arith", "mul(2, 3)", "6"), ("add", "arith", "add(1, 2)", "3"),
                                                     ("ring_area", "geometry", "round(ring_area(5, 3), 2)", "50.27")])
@@ -227,7 +227,7 @@ case("comments and docstrings kept word for word", ['''
         return int(Decimal(str(rupees)) * 100)  # exact
     '''], [("paise", "money", "paise('12.34')", "1234")])
 t = file("company", "money")
-assert "# rupees to paise, never floats" in t and "# exact" in t and t.index("# risk: reads") < t.index("def paise"), t
+assert "# rupees to paise, never floats" in t and "# exact" in t and t.index("# risk: safe") < t.index("def paise"), t
 
 case("/work paths stay /work in the file", [f'''
     OUT = "{WORK}/out"
@@ -258,6 +258,7 @@ ns = session()
 run(ns, 'def f(x):\n    """x"""\n    return x')
 check("bad area", save("f", area="9 lives.py"), "REFUSED area '9_lives.py'")
 check("bad risk", save("f", area="misc", risk="maybe"), "REFUSED risk 'maybe'")
+check("old 'changes' is asked again", save("f", area="misc", risk="changes"), "REFUSED risk 'changes'")
 check("bucket that isn't there", (reset(admin=False), session(), run(T.__dict__.setdefault("_ns", kernel.fresh_namespace()), 'def f(x):\n    """x"""\n    return x'), save("f", area="misc", bucket="restricted"))[-1], "REFUSED there is no restricted/ folder")
 
 # a function that runs fine in the session but can't load on its own: refused, the file left as it was
@@ -301,10 +302,10 @@ def send(to, account):
     return ("send", to, _headers(account))
 ''')
 check("two tools in one area", save("search", area="gmail"), "Saved tool gmail.search")
-check("…second keeps the first", T.save("send", area="gmail", risk="changes"), "Saved tool gmail.send (changes things)")
+check("…second keeps the first", T.save("send", area="gmail", risk="risky"), "Saved tool gmail.send (risky: asks first)")
 t = file("company", "gmail")
 assert t.count("def _headers") == 1 and "def search" in t and "def send" in t, t
-assert "# risk: changes\ndef send" in t, t
+assert "# risk: risky\ndef send" in t, t
 check("…both work fresh", fresh("gmail", "(search('x', 'a')[0], send('b', 'a')[0])"), "('search', 'send')")
 
 run(ns, '''
@@ -350,10 +351,10 @@ assert "from tools.gmail" not in file("company", "gmail")
 
 # listing and search
 out = "\n".join(T.listing())
-assert "tools.gmail.send(to, account): Send a mail. [changes things]" in out, out
-assert "tools.gmail.search(q, account, limit=10): Find mails, at most limit. [only reads]" in out, out
+assert "tools.gmail.send(to, account): Send a mail. [risky: asks first]" in out, out
+assert "tools.gmail.search(q, account, limit=10): Find mails, at most limit. [safe]" in out, out
 assert "_headers" not in out
-assert T.listing("mail every")[0] == "  tools.outreach.notify_all(people): Mail everyone. [only reads]", T.listing("mail every")
+assert T.listing("mail every")[0] == "  tools.outreach.notify_all(people): Mail everyone. [safe]", T.listing("mail every")
 # a search that names the case still finds the general tool, best match first; short words don't count
 assert T.listing("send acme a mail")[0].startswith("  tools.gmail.send("), T.listing("send acme a mail")
 assert T.listing("in to a") == T.listing(), "short words alone match everything, like no words"
@@ -399,17 +400,17 @@ def pay(amount):
     """Pay a supplier."""
     return amount
 ''')
-T.save("pay", area="money", risk="spends")
-check("a comment above keeps the label on the def", repr([r for n, _, _, r in T._tools_in(os.path.join(WORK, "company", "toolset", "money.py"))]), "['spends']")
-assert "# Pays the supplier, in full\n# risk: spends\ndef pay" in file("company", "money"), file("company", "money")
+T.save("pay", area="money", risk="risky")
+check("a comment above keeps the label on the def", repr([r for n, _, _, r in T._tools_in(os.path.join(WORK, "company", "toolset", "money.py"))]), "['risky']")
+assert "# Pays the supplier, in full\n# risk: risky\ndef pay" in file("company", "money"), file("company", "money")
 run(ns, '''
 # Pays the supplier, in full
 def pay(amount):
     """Pay a supplier."""
     return amount * 1
 ''')
-check("saved again without a risk keeps spends", save("pay", area="money"), "Saved tool money.pay (spends money)")
-check("emplio.tools.save without a risk keeps it too", str(T.Tools().save("pay", area="money").startswith("Saved tool money.pay (spends money)")), "True")
+check("saved again without a risk keeps spends", save("pay", area="money"), "Saved tool money.pay (risky: asks first)")
+check("emplio.tools.save without a risk keeps it too", str(T.Tools().save("pay", area="money").startswith("Saved tool money.pay (risky: asks first)")), "True")
 T.save("pay", area="money", bucket="company")
 os.makedirs(os.path.join(WORK, "me", "toolset"), exist_ok=True)
 check("an area can't be in two buckets", save("pay", area="money", bucket="me"), "REFUSED money is already an area in company/toolset/")
@@ -442,7 +443,7 @@ def grant(email, months=1):
     return note(f"granted {email} {months}")
 ''')
 T.save("note", area="acct")
-T.save("grant", area="acct", risk="changes")
+T.save("grant", area="acct", risk="risky")
 fake = tempfile.mkdtemp()
 with open(os.path.join(fake, "emplio"), "w") as f:
     f.write("#!/bin/sh\necho \"$@\" >> " + os.path.join(fake, "asked") + "\ncat " + os.path.join(fake, "answer") + "\n")
@@ -459,11 +460,22 @@ def call(answer, code):
 
 check("a changing tool runs once allowed", call("allowed", "from tools.acct import grant, RAN; print(grant('a@b.c', months=2), RAN)"), "granted a@b.c 2 ['a@b.c']")
 asked = open(os.path.join(fake, "asked")).read()
-assert asked.startswith("tools allow acct.grant ") and '"kwargs": {"months": 2}' in asked and '"risk": "changes"' in asked, asked
+assert asked.startswith("tools allow acct.grant ") and '"kwargs": {"email": "a@b.c", "months": 2}' in asked and '"risk": "risky"' in asked, asked
 check("…and doesn't run when refused", call("error: Ashish said no", "from tools.acct import grant, RAN; grant('a@b.c'); print(RAN)"), "REFUSED error: Ashish said no")
 check("a reading tool never asks", (os.remove(os.path.join(fake, "asked")), call("error: no", "from tools.acct import note; print(note('x'))"))[1], "x")
 assert not os.path.exists(os.path.join(fake, "asked"))
-check("a date input can't go with the ask", call("allowed", "import datetime\n    from tools.acct import grant; grant(datetime.date(2026, 1, 1))"), "REFUSED tools.acct.grant needs the person's OK")
+check("a date input can't go with the ask, and says which", call("allowed", "import datetime\n    from tools.acct import grant; grant(datetime.date(2026, 1, 1))"), "REFUSED tools.acct.grant wasn't run: its input email is a date")
+# Emplio's own objects as inputs (emplio, run=sh): asked by name apart from the card's inputs, and back for the run
+open(os.path.join(WORK, "company", "toolset", "acct.py"), "a").write('\n\n# risk: risky\ndef login(emplio, site, run=None):\n    """Log in."""\n    return f"{emplio.__name__} {site} {run is emplio.sh}"\n')
+if os.path.exists(os.path.join(fake, "asked")):
+    os.remove(os.path.join(fake, "asked"))
+check("a tool taking emplio and sh asks and runs", call("allowed", "from tools.acct import login; print(login(emplio, 'apple', run=emplio.sh))"), "emplio apple True")
+asked = open(os.path.join(fake, "asked")).read()
+assert '"kwargs": {"site": "apple"}' in asked and '"given": {"emplio": "", "run": "sh"}' in asked, asked
+sent = asked.split("tools allow acct.login ", 1)[1].strip()
+a, k = T.replay(sent)
+check("…and the run after the OK gets them back", f"{a} {k['site']} {k['emplio'] is emplio} {k['run'] is emplio.sh}", "[] apple True True")
+check("something live as an input says which and what to do", call("allowed", "from tools.acct import login; login(emplio, object())"), "REFUSED tools.acct.login wasn't run: its input site is a object")
 open(os.path.join(WORK, "company", "toolset", "acct.py"), "a").write('\n\n# risk: changes\ndef grant_all(emails):\n    """All."""\n    import emplio\n    return [str(x) for x in emplio.map(grant, emails)]\n')
 if os.path.exists(os.path.join(fake, "asked")):
     os.remove(os.path.join(fake, "asked"))
@@ -499,15 +511,15 @@ def archive(thread_id):
     print(thread_id)
 """)
 check("a tool that returns something must say what", save("thread_msgs", area="mail")[:60], "REFUSED say in thread_msgs's docstring what it returns (\"Re")
-check("…said in the docstring", save("thread_msgs2", area="mail"), "Saved tool mail.thread_msgs2 (only reads) in company/toolset/mail.py. Use it: from tools.mail import thread_msgs2")
-check("…or as -> annotation", save("mark_read", area="mail", risk="changes")[:31], "Saved tool mail.mark_read (chan")
-check("…and one returning nothing needn't", save("archive", area="mail", risk="changes")[:28], "Saved tool mail.archive (cha")
-check("search shows what it returns", T.listing("thread")[0], "  tools.mail.thread_msgs2(thread_id): Messages in a mail thread. Returns a list of dicts with from and text, oldest first. [only reads]")
+check("…said in the docstring", save("thread_msgs2", area="mail"), "Saved tool mail.thread_msgs2 (safe) in company/toolset/mail.py. Use it: from tools.mail import thread_msgs2")
+check("…or as -> annotation", save("mark_read", area="mail", risk="risky")[:31], "Saved tool mail.mark_read (risk")
+check("…and one returning nothing needn't", save("archive", area="mail", risk="risky")[:28], "Saved tool mail.archive (ris")
+check("search shows what it returns", T.listing("thread")[0], "  tools.mail.thread_msgs2(thread_id): Messages in a mail thread. Returns a list of dicts with from and text, oldest first. [safe]")
 import io, contextlib
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     T.Tools().show("mail.mark_read")
-check("show: the tool in full without its code", out.getvalue().splitlines()[0], "tools.mail.mark_read(thread_id) -> bool  [changes things, company/toolset/mail.py]")
+check("show: the tool in full without its code", out.getvalue().splitlines()[0], "tools.mail.mark_read(thread_id) -> bool  [risky: asks first, company/toolset/mail.py]")
 
 check("a string answer comes back unquoted (#243)", repr([emplio._parse(x) for x in ('""', '"abc"', '"a" b')]), "['', 'abc', '\"a\" b']")
 
