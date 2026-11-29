@@ -154,8 +154,8 @@ export type Approval = {
   editable?: boolean;
   // skipped: they wrote a message instead of answering
   decision?: "once" | "always" | "deny" | "timeout" | "skipped";
-  // how the action went once it was allowed; text: why it failed
-  result?: { ok: boolean; text?: string };
+  // how the action went once it was allowed; text: why it failed; output: what it gave back (cut at 4000 characters)
+  result?: { ok: boolean; text?: string; output?: string };
 };
 export type ActionRun = { id: string; action: string; ok: boolean; error: string | null; conversationId: string | null; createdAt: string };
 

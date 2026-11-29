@@ -52,7 +52,9 @@ export const stillWaiting = (a: Approval) => !a.decision && (!a.expiresAt || Dat
 const long = (v: string) => v.length > 240 || v.split("\n").length > 4;
 
 function Fields({ approval }: { approval: Approval }) {
-  const [details, setDetails] = useState(false);
+  // which of Details (what it was asked with) and Output (what it gave back, once run) is open
+  const [shownPart, setShownPart] = useState<"details" | "output" | null>(null);
+  const output = approval.result?.output;
   const [opened, setOpened] = useState<string[]>([]);
   // short ones first (to, subject, repo), so the whole ask reads at a glance and the long text comes last
   const shown = fields(approval.input)
@@ -88,18 +90,26 @@ function Fields({ approval }: { approval: Approval }) {
           })}
         </dl>
       )}
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() => setDetails((d) => !d)}
-        aria-expanded={details}
-        className="-ml-2 self-start text-muted-foreground"
-      >
-        <ChevronRightIcon className={`size-3 transition-transform ${details ? "rotate-90" : ""}`} /> Details
-      </Button>
-      {details && (
+      <div className="-ml-2 flex gap-1 self-start">
+        {(["details", "output"] as const).map(
+          (part) =>
+            (part === "details" || output) && (
+              <Button
+                key={part}
+                variant="ghost"
+                size="xs"
+                onClick={() => setShownPart((p) => (p === part ? null : part))}
+                aria-expanded={shownPart === part}
+                className="text-muted-foreground"
+              >
+                <ChevronRightIcon className={`size-3 transition-transform ${shownPart === part ? "rotate-90" : ""}`} /> {part === "details" ? "Details" : "Output"}
+              </Button>
+            ),
+        )}
+      </div>
+      {shownPart && (
         <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap break-words">
-          {JSON.stringify(approval.input, null, 2)}
+          {shownPart === "output" ? output : JSON.stringify(approval.input, null, 2)}
         </pre>
       )}
     </>
