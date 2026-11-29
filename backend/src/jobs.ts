@@ -8,6 +8,7 @@
 // said is its report, which goes back to whoever started it (a "Question:" report climbs to Emplio, which asks the
 // person). Its row in `jobs` is the hidden record of the thread: who started it, its agent, its status and its report.
 import { generateId, type UIMessage } from "ai";
+import { creditLeft } from "./models";
 import { FROM_EMPLIO, SILENT, HIDDEN_PART, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, NOTHING_TO_KEEP, runRef, type Approval, type AskCard, type ChatJob, type JobInfo, type JobSummary, type PlanStep, type WorkingJob } from "@emplio/shared";
 import { record } from "./activity";
 import { detailOf } from "./approvals";
@@ -16,16 +17,16 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone } from "./channels";
-import { generateReply, lastWords, loadMessages, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
-import { actionRuns, conversations, jobs, messages } from "./db/schema";
+import { actionRuns, approvals, conversations, jobs, messages } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
 import { cloud } from "./cloud";
 import { planText } from "./plan";
-import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
+import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, PARTLY_BUT, partlyProblem, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
 
 type Action = JobInfo["actions"][number];
 
@@ -112,15 +113,35 @@ async function doneCheck(w: Row, report: string) {
   const msgs = await loadMessages(w.chatId!);
   const last = actionsIn(msgs).at(-1);
   const lastSent = textOf([...msgs].reverse().find((m) => m.role === "user") ?? { parts: [] });
-  return doneProblem(report, {
-    lastFailed: last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null,
-    askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT),
-  });
+  const lastFailed = last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null;
+  // an OK card from this job still waiting for the person: a fair reason to stop
+  const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
+  return (
+    doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
+    partlyProblem(report, { waitingOk, lastFailed, askedBefore: (await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
+  );
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
 const pushed = new Map<string, number>();
 // what the checks send: none of it is new work
-const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but)/;
+const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but|Your report says Partly done, but|Your last run stopped because the AI credit)/;
+export const CREDIT_BACK =
+  "Your last run stopped because the AI credit ran out; it's topped up now. Carry on from where you stopped, without redoing what's done: check the last things you changed before changing them again.";
+// A job cut off for lack of AI credit (chat.ts outOfCredit) says so in its chat and checks every CREDIT_POLL for up to
+// CREDIT_WAIT; true once there's credit again, false if it never came or the job moved on (stopped, given new work).
+// Nov 28: a job stopped this way sat unnoticed for 40 minutes and Emplio re-sent its work by hand.
+const CREDIT_POLL = 2 * 60_000;
+const CREDIT_WAIT = 12 * 60 * 60_000;
+async function creditBack(w: Row, current: () => boolean) {
+  if (w.chatId)
+    await postMessage(w.chatId, { id: generateId(), role: "assistant", parts: [{ type: "text", text: "Paused: the AI credit ran out. I'll carry on by myself as soon as it's topped up." }] }).catch(() => {});
+  for (const end = Date.now() + CREDIT_WAIT; Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, CREDIT_POLL));
+    if (!current()) return false;
+    if (((await creditLeft()) ?? 0) > 1) return true;
+  }
+  return false;
+}
 export const CARRY_ON =
   "That run used up its steps, so this is a fresh one. Your job card has the work and your checklist: carry on with the next step not ticked, without redoing what's done. What you found is in your files and your notes; keep building the result as you go.";
 // What happens to a report when a job's reply ends: wake Emplio, keep it for its next reply, or nothing.
@@ -322,7 +343,8 @@ export async function jobReply(chatId: string) {
   return {
     caller: { depth: w.depth, jobId: w.id } satisfies Caller,
     prompt: [RULES(w.depth, w.conversationId), ...(agent ? [await agentPrompt(w.workspaceId, agent, { userId: w.userId, admin })] : [])].join("\n\n"),
-    strong: (w.level ?? agent?.level) === "strong",
+    // the agent's level alone: one an older hand-off raised (jobs.level) runs on the job model again
+    strong: agent?.level === "strong",
     agent: agent?.name,
     startedIn: w.conversationId,
     unattended: await unattended(w.conversationId),
@@ -392,6 +414,14 @@ async function began(w: Row, stop: () => void) {
     if (w.agent && w.chatId) await keepTools(w, w.chatId).catch((error) => console.error("keeping an agent's tools failed", error));
     // told something new while it ran (carryOn), the next reply has begun on the job: that one ends it, with its report
     if (live.get(w.id)?.run !== run) return;
+    // our AI account ran out of credit mid-run: it waits, and carries on by itself once there's credit again
+    if (outcome === "failed" && ending?.noCredit && (await creditBack(w, () => live.get(w.id)?.run === run)) && live.get(w.id)?.run === run) {
+      carryUntil.set(w.id, Date.now() + JOB_MINUTES * 60_000);
+      live.delete(w.id);
+      track(w.id).done.then(e.end);
+      void send(w, CREDIT_BACK);
+      return;
+    }
     // checks on how it ended and on its report's shape (checks.ts): sent back, MAX_PUSHES times at most a piece of work
     const pushes = pushed.get(w.id) ?? 0;
     const sendBack =
@@ -553,7 +583,7 @@ const CARD_ADDED = 2_000;
 const CARD_ADDITIONS = 12;
 const capped = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[… cut here; all of it is in your chat]` : s);
 
-// The job card: the work on hand, rebuilt from the job's chat each run and after each fold, so neither its notes nor
+// The job card: the work on hand, rebuilt from the job's chat for each new message to it (chat.ts, in its note), so neither its notes nor
 // a fresh run lose it (a job once forgot its brief after a fold and took an update for the whole task). The latest
 // piece of work Emplio handed it, word for word, what Emplio added while it worked and what the person wrote since,
 // and its checklist (emplio plan, kept on its chat).
@@ -577,7 +607,7 @@ export function jobCard(msgs: { role: string; parts: unknown }[], steps: PlanSte
   const shown = added.slice(-CARD_ADDITIONS);
   return [
     "## Your job card",
-    "Kept for you outside your chat: it stays as it is when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
+    "Comes with each new message to you, so it stays when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
     "### The work, word for word",
     capped(textOf(msgs[at]!).slice(FROM_EMPLIO.length).trim(), CARD_BRIEF),
     ...(shown.length
@@ -729,7 +759,7 @@ export async function threadsNote(who: Who, conversationId: string, caller: Call
   ].join("\n");
 }
 
-const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] [--level light|strong] <<'EOF'
+const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] <<'EOF'
        <brief; its first line names the work in a few words>
        EOF
 Work goes to an agent. In this chat each agent keeps one job going:
@@ -822,8 +852,9 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         if (!w) return { text: `error: no job ${pick} here. Nothing was started: hand it to an agent by name (emplio hand <agent>). ${await yours()}` };
         return carryOn(who, conversationId, w, brief);
       }
-      const level = set.level === "strong" || set.level === "light" ? set.level : null;
-      if (set.level && !level) return { text: "error: --level is light or strong" };
+      // the model is the agent's (emplio agents update <name> --level), never one hand-off's: Nov 2026, money work
+      // raised one at a time cost ~2.5x every other job together, and carry-ons kept it, re-reading at the dearer rate
+      if (set.level) return { text: "error: nothing was started: a hand-off can't pick its model; the agent's level does (emplio agents update <name> --level)" };
       if (caller.depth >= MAX_DEPTH) return { text: "error: threads this deep can't hand off; do it yourself, or say in your report what's left" };
       // a plain copy: only for a thread splitting off part of its own work, which can't make agents
       const copy = pick.toLowerCase() === "myself";
@@ -855,7 +886,7 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
       await db.insert(conversations).values({ id: chatId, ...who, title: agent ? `${agent.name}: ${name}` : name, kind: "job" });
       const [w] = await db
         .insert(jobs)
-        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null, level })
+        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null })
         .returning();
       track(w!.id);
       const run = generateId();
@@ -1040,9 +1071,11 @@ never one task. Too narrow → right: "Flight Fare Checker" → "Travel Desk"; "
 Group Poster" → "WhatsApp Assistant"; "MCA Form Filler" → "Company Filings Clerk"; "Invoice Maker" and "Payment \
 Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Pick by what each agent does, not \
 its name.
-- Level light (default) for reading, searching, sorting, drafting; strong where judgment matters (negotiating, a \
-tricky reply, a decision; money, tax, legal, compliance: books, filings, contracts); \`--level strong\` raises one \
-hand-off.
+- An agent's level is set when it's made: light (default, the business's job model) for nearly every role, money, \
+books and filings included, since their steps run on saved tools. strong (the chat model, costs far more) only for a \
+role that is mostly judgment with little routine, like negotiating or tricky replies. When an agent keeps failing at \
+a step, do that step yourself and save a lesson (emplio agents learn) or fix its tool, so it gets it right next time; \
+don't raise its level for it.
 - Repeating work is a repeating task naming its agent (\`emplio tasks add "Find new flour suppliers" --every \
 "0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later: \`--due\`. Runs nobody watches send or change things \
 only through the app actions in \`--actions\`; saving shows the person one card to allow them: say what it's for.
