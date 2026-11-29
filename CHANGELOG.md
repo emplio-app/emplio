@@ -6,21 +6,17 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Pressing Stop now stops everything Emplio's step started, like an install or a build, not just Emplio itself. Anything that ignores it is stopped a few seconds later. A server an earlier step started keeps running, and Stop also ends any background run that reply started, so Emplio doesn't pick it back up later.
-- Emplio can give a slow command more time when it knows it needs it: up to 10 minutes, or up to an hour running in the background. When a background run ends, Emplio picks the chat back up with the result.
-- Emplio can wait for something to happen, like a status changing or a file arriving, by checking every few seconds instead of sleeping blindly.
-- The cloud computer stays awake while a long command or background run is still going, instead of going to sleep 5 minutes in.
-- Commands stop after 3 minutes by default instead of 2.
+- Agents cost much less on long work. An agent that you keep giving new work no longer pays to re-read its whole conversation each time, and agents you're following keep their place for an hour between messages instead of five minutes.
+- Agents keep going instead of stopping early: an agent that stops with work left and nothing in its way is told to carry on, so you and Emplio don't have to push it.
+- If Emplio's AI credit runs out, an agent's work now pauses and says so in its chat, then carries on by itself once credit is back, instead of stopping quietly.
+- Each agent now works on the model it was set up with. Emplio no longer moves single pieces of work to the costlier model, and an agent that uses the chat model shows "Chat model" on the Team page.
 
 ### For developers
 
-- `kernel.py` session: on Stop, SIGINT to Python and the processes the step started (the session group minus what was running when the step began), SIGKILL after 3 s to those still running, and the session ends itself if Python is still stuck 2 s later (VERSION 6, so sessions restart once). `watch` binds its step's events, and the interrupt is sent under a lock the step's end also takes, so it never lands after the code returned.
-- `kernel.py once` (code-mode background): stops itself at `EMPLIO_LIMIT` (SIGINT, then SIGKILL to its own descendants), writes `[background run ended: …]` as the log's last line, line-buffered output, and posts the log's tail to `EMPLIO_LIVE/FINISHED` (`?quiet=1` when killed by SIGTERM).
-- `sandbox.ts` `commandLimit`: the tool's new `timeout` input, clamped to 600 s and to what's left of the reply; more goes to the background (max 3600 s). `hold`/`release`/`awakeMs` keep a cloud computer awake for its longest command or background run.
-- `liveRoutes` `FINISHED`: releases the hold and wakes the person's chat through `jobs.ts` `wake` (not jobs, check-ins, tasks or the background agent, which wait on the log's last line instead). `stopWithReply`: Stop (`Session.stop`, the reply's `helpers` signal: not "send now" or the reply's deadline) sends SIGTERM to the reply's background runs and marks them stopped, so their end wakes nobody.
-- A foreground command holds the computer only when it could outlast `IDLE_MS` (over 4 minutes), so the 3-minute default adds no calls. Plain bash background runs (code mode off) keep their old note.
-- `emplio.wait_until(check, every=10, timeout=300)`: at most every 5 s, TimeoutError when it gives up. `chat.ts` `sleepRefusal` refuses a step that starts with a sleep of 5 s or more.
-- `commandSeconds` default 120 to 180.
+- `chat.ts`: a job's card (`jobs.ts jobCard`) moved from the system messages into the message's context note (`current.card`, sent every time); ahead of the chat it changed with every ask and checklist tick and broke the provider cache for the whole history. The job's rules and agent prompt are kept with the system prompt in `prompts` for the cache window. Jobs a person follows (`!job.unattended`) cache for an hour.
+- `checks.ts partlyProblem`: a "Partly done" report with no OK card waiting and a last command that worked is sent back once to carry on.
+- `chat.ts outOfCredit` / `creditAlert`: an out-of-credit error on our key mails `PROBLEMS_EMAIL` (once in 30 min); `jobs.ts creditBack` posts "Paused" in the job's chat, checks `models.ts creditLeft` every 2 minutes for up to 12 hours, then carries on with `CREDIT_BACK`.
+- `jobs.ts`: `emplio hand --level` is refused; a job's model is its agent's level only (`jobs.level` no longer read). Prompt: light is the default for nearly every agent.
 
 ## 1.4.24 (2026-11-29)
 
