@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/confirm";
@@ -84,6 +85,10 @@ export function TeamPage() {
   const q = query.trim().toLowerCase();
   const shown = (team.data ?? []).filter((m) => !q || `${m.name ?? ""} ${m.email}`.toLowerCase().includes(q));
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => api<AgentInfo[]>("/agents"), enabled: open });
+  const setLevel = useMutation({
+    mutationFn: ({ slug, strong }: { slug: string; strong: boolean }) => api(`/agents/${slug}`, { level: strong ? "strong" : "light" }, "PATCH"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["agents"] }),
+  });
   const agentsShown = (agents.data ?? []).filter((a) => !q || `${a.name} ${a.description} ${a.skills.join(" ")}`.toLowerCase().includes(q));
   // a big team: one section at a time, or both with the first few of each
   const [view, setView] = useState<"all" | "people" | "agents">("all");
@@ -306,7 +311,7 @@ export function TeamPage() {
                   Specialists Emplio hands work to. It sets them up and keeps them up to date; to change one, tell Emplio in the chat. A team agent can be changed by whoever made it or an owner or admin.
                 </p>
               </div>
-              <Agents list={agents.isPending ? undefined : agentsShown} searching={!!q} limit={limit(agentsShown.length)} makerOf={makerOf} />
+              <Agents list={agents.isPending ? undefined : agentsShown} searching={!!q} limit={limit(agentsShown.length)} makerOf={makerOf} onStrong={canManage ? (slug, strong) => setLevel.mutate({ slug, strong }) : undefined} />
               {agentsShown.length > limit(agentsShown.length) && (
                 <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => setView("agents")}>
                   Show all {agentsShown.length} agents
@@ -381,7 +386,8 @@ function Person({ slug, children }: { slug: string | null; children: React.React
 
 // Emplio's agents: read-only rows, opened for what each does, its skills and what it has learned. Emplio
 // makes, improves and retires them as it works; changing one is a word in chat.
-function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undefined; searching: boolean; limit: number; makerOf: (id: string) => string | undefined }) {
+// onStrong: owners and admins only, the light/strong switch
+function Agents({ list, searching, limit, makerOf, onStrong }: { list: AgentInfo[] | undefined; searching: boolean; limit: number; makerOf: (id: string) => string | undefined; onStrong?: (slug: string, strong: boolean) => void }) {
   const [shown, setShown] = useState<string | null>(null);
   if (!list)
     return (
@@ -446,7 +452,17 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
                     {maker === "you" ? "You or an owner or admin can change it." : maker ? `${maker} or an owner or admin can change it.` : "An owner or admin can change it."}
                   </span>
                 )}
-                {a.strong && <span>It works on your chat model, which costs more, because its work is mostly judgment. To move it to the cheaper model, tell Emplio.</span>}
+                {onStrong ? (
+                  <label className="flex items-center justify-between gap-3">
+                    <span>
+                      <span className="block font-medium text-foreground">Use the chat model</span>
+                      Smarter for work that is mostly judgment, and costs far more. Off: the cheaper job model.
+                    </span>
+                    <Switch checked={!!a.strong} onCheckedChange={(on) => onStrong(a.slug, on)} />
+                  </label>
+                ) : (
+                  a.strong && <span>It works on your chat model, which costs more, because its work is mostly judgment. An owner or admin can move it to the cheaper model.</span>
+                )}
                 {!!a.skills.length && (
                   <div className="grid gap-1.5">
                     <span className="font-medium text-foreground">Skills it uses</span>
