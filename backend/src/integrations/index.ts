@@ -105,6 +105,7 @@ const toConnection = async (c: Row): Promise<Connection> => ({
   status: moved(c) ? "expired" : c.status,
   ...(moved(c) ? { problem: MOVED } : c.problem && { problem: c.problem }),
   createdAt: c.createdAt.toISOString(),
+  updatedAt: c.updatedAt.toISOString(),
 });
 
 // This person's connections of one app, oldest first.
@@ -1006,10 +1007,12 @@ export async function integrationRoutes(app: FastifyInstance) {
     if (same) {
       const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? `/${req.query.chat}` : "";
       const name = esc(appName(same));
+      // Gmail, Google Drive...: the account is signed out of at Google, not the app
+      const at = /^(gmail|google)/.test(same) ? "Google" : name;
       return reply
         .type("text/html")
         .send(
-          `<!doctype html><meta charset="utf-8"><title>Already connected</title><div style="font:15px/1.5 system-ui;padding:24px;max-width:440px"><p><b>That ${name} account was already connected</b>, so nothing new was added (its sign-in is fresh now).</p><p>To add a different account, sign out of ${name} in this browser, or open Emplio in a private window, then press Connect again and sign in with the other account.</p>${req.query.popup === "1" ? "<p>You can close this window.</p>" : `<p><a href="${FRONTEND_URL()}/chat${chat}">Back to the chat</a></p>`}</div>`,
+          `<!doctype html><meta charset="utf-8"><title>Already connected</title><div style="font:15px/1.5 system-ui;padding:24px;max-width:440px"><p><b>That ${name} account was already connected</b>, so nothing new was added (its sign-in is fresh now).</p><p>To add a different account, sign out of ${at} in this browser, or open Emplio in a private window, then press Connect again and sign in with the other account.</p>${req.query.popup === "1" ? "<p>You can close this window.</p>" : `<p><a href="${FRONTEND_URL()}/chat${chat}">Back to the chat</a></p>`}</div>`,
         );
     }
     if (req.query.popup === "1")
