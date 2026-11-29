@@ -2,6 +2,23 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.31 (2026-11-29)
+
+### What's new
+
+- Every automation Emplio sets up is tested straight away. The test does each step for real except sending, paying or changing things outside Emplio: those are only described. Emplio fixes what the test finds and tests again; if it still fails after three tries, it turns the automation off and tells you why. Its steps are saved as reusable tools.
+- One picture, or one change to a picture, is made right in the chat, without waiting for an agent. Pictures are saved as the file type you asked for.
+- Marking a chat done no longer moves its work into the main chat: it stays with the chat, under Done. Work from older chats stays with them too.
+- Links in the plain-text version of Emplio's emails no longer pick up a stray bracket.
+
+### For developers
+
+- `automations.ts`: `emplio automations test <name> [--event <json>]` (`testAutomation`), a run with `automation_runs.test` (migration `automation_test_runs`); `approve()` returns `TEST_NOT_DONE` for every risky step of a test run (`Session.testRun` from `allowedIn`); the result wakes the setup chat (`TEST_DONE_PREFIX`, shown as "Automation tested"). `add`/`update` replies end with how to test; help asks for saved tools (#391).
+- `jobs.ts MANAGER_PROMPT`: one picture or one edit is the manager's own; "past three" → "past eight" to match `OWN_LIMIT` (#385).
+- `image.ts`: converts with sharp to the type `--out` asks for (png by default) (#385).
+- `app-sidebar.tsx`: jobs go under the main chat only when their chat is never listed (automation runs, check-ins) (#393).
+- `channels noteEmail`: markdown links in the text part become "words: url" (#354).
+
 ## 1.4.30 (2026-11-29)
 
 ### What's new

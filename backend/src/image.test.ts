@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
+import sharp from "sharp";
 import { imageCommand } from "./image";
 
-test("sends the prompt, the start picture and the shape; saves under the real type's extension; charges the cost", async () => {
+const JPG = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "#123456" } }).jpeg().toBuffer()).toString("base64");
+
+test("sends the prompt, the start picture and the shape; saves as the type asked for (#385); charges the cost", async () => {
   let sent: any;
   const real = globalThis.fetch;
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
     sent = JSON.parse(String(init.body));
-    return Response.json({ choices: [{ message: { content: "", images: [{ image_url: { url: `data:image/jpeg;base64,${btoa("JPG")}` } }] } }], usage: { cost: 0.04 } });
+    return Response.json({ choices: [{ message: { content: "", images: [{ image_url: { url: `data:image/jpeg;base64,${JPG}` } }] } }], usage: { cost: 0.04 } });
   }) as typeof fetch;
   const files = new Map<string, Uint8Array>([["/work/in/logo.png", new Uint8Array([1, 2])]]);
   const spent: number[] = [];
@@ -16,8 +19,9 @@ test("sends the prompt, the start picture and the shape; saves under the real ty
       ["a", "blue", "logo", "--from", "/work/in/logo.png", "--ratio", "16:9", "--out", "/work/out/logo.png"],
       { read: async (p) => files.get(p)!, write: async (p, b) => void files.set(p, b), spend: (usd) => spent.push(usd) },
     );
-    expect(reply).toBe("Saved /work/out/logo.jpg");
-    expect(new TextDecoder().decode(files.get("/work/out/logo.jpg"))).toBe("JPG");
+    // the model sent a jpg for the .png asked: turned into a png, under the name asked
+    expect(reply).toBe("Saved /work/out/logo.png");
+    expect((await sharp(files.get("/work/out/logo.png")!).metadata()).format).toBe("png");
     expect(sent.model).toBe("google/gemini-nano-banana-2.1");
     expect(sent.image_config).toEqual({ aspect_ratio: "16:9" });
     expect(sent.messages[0].content[0].text).toBe("a blue logo");

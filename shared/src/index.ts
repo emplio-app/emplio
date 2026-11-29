@@ -249,6 +249,8 @@ export const RESUMED_PREFIX = "[Resumed] ";
 export const LEARNED_PREFIX = "[Learned] ";
 // An automation's or task's instructions to the agent; shown as "Automation started" / "Task started".
 export const AUTOMATION_PREFIX = "[Automation] ";
+// what an automation's test run came to, told to the chat that set it up (automations.ts): shown as a label there
+export const TEST_DONE_PREFIX = "[Test run done] ";
 // A job's run after its report that keeps reusable steps as tools (backend jobs.ts SAVE_TOOL); shown as a line, and its
 // answer when it kept nothing isn't shown at all
 export const KEEP_TOOLS_PREFIX = "[Keep tools] ";

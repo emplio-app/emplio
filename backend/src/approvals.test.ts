@@ -1,7 +1,7 @@
 import { type Approval, isRisky } from "@emplio/shared";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { approve, decide, moveOn, outcome, waitingIn } from "./approvals";
+import { approve, decide, moveOn, outcome, TEST_NOT_DONE, waitingIn } from "./approvals";
 import { withoutCards } from "./chat";
 import { db } from "./db";
 import { approvals, conversations, jobs, users, workspaces } from "./db/schema";
@@ -177,6 +177,14 @@ test("in an automation's run, a saved tool it doesn't list (made later) runs; on
   expect(await approve(s, "gmail.send_email", {}, { own: { ...own, appName: "Gmail" } })).toContain("nobody is watching");
   // a run no automation started (a check-in) asks as before
   expect(await approve({ ...s, listedActions: undefined } as Session, "tools.leads.log_result", {}, { own })).toContain("nobody is watching");
+});
+
+test("an automation's test run does no risky step, even an allowed one, and says what it would have done (#391)", async () => {
+  const s = { workspaceId: crypto.randomUUID(), user: { id: crypto.randomUUID(), name: "Asha" }, settings: { approvals: "ask" }, automation: true, testRun: true, allowedActions: ["tools.leads.send_invite"], listedActions: ["tools.leads.send_invite"] } as unknown as Session;
+  const own = { title: "Saved tool", readOnly: false, appName: "Tools", run: async () => {} };
+  expect(await approve(s, "tools.leads.send_invite", { to: "a@b.co" }, { own })).toBe(TEST_NOT_DONE("tools.leads.send_invite", { to: "a@b.co" }));
+  // reading still runs
+  expect(await approve(s, "tools.leads.find", {}, { own: { ...own, readOnly: true } })).toBeNull();
 });
 
 test("a message in the chat a job's card is shown in skips that card too, not only one in the job's own chat", async () => {

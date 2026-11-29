@@ -105,6 +105,9 @@ type Own = { title: string; readOnly: boolean; appName: string; logo?: string; a
 // but after the command, the usual way.
 export class Deferred extends Error {}
 
+export const TEST_NOT_DONE = (action: string, input: unknown) =>
+  `[Test run: ${action} wasn't done; it's risky, and in a test only said. It would have run with: ${JSON.stringify(input)?.slice(0, 2000)}. Carry on as if it went through, and say this step in your last message.]`;
+
 // null: go ahead. A string: why not, for the agent. `account`: an app action's; `own`: an action that isn't an app's.
 // wait false: the card goes up and the command moves on at once; an Allow later runs it then (as after a timeout).
 // For asks that come after something was already done (an automation saved, then its runs allowed): a code-mode
@@ -120,6 +123,8 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (detail?.readOnly) return null;
   // an app's write that isn't risky (an upload, a new folder) runs, watched or not; Emplio's own asks are always asked
   if (!own && detail && !isRisky(action, detail)) return null;
+  // an automation's test run: what it would do, not done, whatever is allowed (#391)
+  if (s.testRun) return TEST_NOT_DONE(action, input);
   if (!asks && (await alwaysAllowed(s.workspaceId, s.user.id)).includes(action)) return null;
   // what the automation behind this run lists and was allowed
   if (!asks && s.allowedActions?.includes(action)) return null;

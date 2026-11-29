@@ -832,7 +832,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     // after a restart. What the person writes in its chat is watched.
     automation: (!!automation && automation !== TASK) || unwatchedJob,
     // an automation's run, or a job of one: what that automation was allowed to do, and all it lists
-    ...(await allowedIn(unwatchedJob ? job!.unattended! : id).then((a) => ({ allowedActions: a.allowed, listedActions: a.listed }))),
+    ...(await allowedIn(unwatchedJob ? job!.unattended! : id).then((a) => ({ allowedActions: a.allowed, listedActions: a.listed, testRun: a.test }))),
     task: automation === TASK,
     watched: !automation && !job && chat.kind !== "background",
     sitesShown: new Set(),
