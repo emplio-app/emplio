@@ -2,6 +2,17 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.32 (2026-12-01)
+
+### What's new
+
+- Emplio got faster. The browser now opens in seconds: for people with many saved sign-ins it used to take up to five minutes. And Emplio's replies show up as soon as they're written, instead of rolling in word by word. ![](frontend/public/whats-new/1.4.32-faster.webp)
+
+### For developers
+
+- `browser.ts restoreState`: a new browser gets the saved cookies only (one `Storage.setCookies`). A site's local storage and Indexed DB go back when a step names the site (`namedOrigins`, `restoreNamed` from `sandbox.ts attachBrowser`), once per browser, in a background tab that is closed after. Before, every saved site was visited one by one at start (61 sites took ~270 s).
+- `chat.ts`: `smoothStream` removed. It released 40 words a second, slower than the model writes, and a step after the text (tool calls, the next model call) waited for it to drain.
+
 ## 1.4.31 (2026-11-29)
 
 ### What's new
