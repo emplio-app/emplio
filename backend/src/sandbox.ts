@@ -3075,6 +3075,10 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     return { box, switched, browserId, env, git };
   });
   const ready = Date.now();
+  // where a command's time goes, logged when it took a second or more (timing below)
+  const marks: [string, number][] = [["waiting its turn", inLine - asked], ["getting the computer ready", ready - inLine]];
+  let at = ready;
+  const mark = (name: string) => (marks.push([name, Date.now() - at]), (at = Date.now()));
   if (ready - asked > 5_000)
     console.warn(`slow command start in chat ${s.conversationId}: ${Math.round((inLine - asked) / 1000)}s waiting its turn (${commandsOn(boxKey(s))} running), ${Math.round((ready - inLine) / 1000)}s getting the computer ready (${ran?.box.id ?? "none"}${steps.length ? `: ${steps.join(", ")}` : ""})`);
   if (!ran) return { stopped: true };
@@ -3094,6 +3098,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       commandEnded(boxKey(s));
       if (long) release(box.id, key), void keepFor(box, s);
     });
+    mark("running on the computer");
     if (done.exitCode === 124 || done.exitCode === 125) console.warn(`command in chat ${s.conversationId} ended ${done.exitCode} on ${box.id} after ${Math.round((Date.now() - ready) / 1000)}s`);
     const bag = liveDone(answering?.token);
     browserId ??= bag?.browserId;
@@ -3111,6 +3116,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     ended = splitAfter(done.result ?? "", key);
     const printed = ran.git ? ended.output.replaceAll(ran.git.proxy, "https://") : ended.output;
     const emplio = await runEz(box, s, withRequests(printed, key), key, job);
+    mark("emplio requests after it");
     // what live requests put on screen (cards, the checklist, files to look at) comes with the result as usual
     if (bag) {
       emplio.connect.push(...bag.connect);
@@ -3123,6 +3129,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     }
     const git = ran.git ? await gitAfter(ran.git.token, s) : { notes: [], cards: [] };
     result = { exitCode: done.exitCode, output:[await clip(box, s, emplio.output), emplio.skill, ...git.notes].filter(Boolean).join("\n"), jobCalls: emplio.jobCalls, key };
+    mark("git and long output");
     if (emplio.viewed) result.viewed = emplio.viewed;
     // Connect buttons the chat shows under the reply
     if (emplio.connect.length || git.cards.length) result.connect = [...emplio.connect, ...git.cards];
@@ -3192,6 +3199,9 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     // Emplio hears it: the command ran, so it isn't one to repeat
     if (notDone.length) out.notDoneAfterCommand = notDone;
     used.add(boxKey(s));
+    mark("files from out/ and checks");
+    const total = Date.now() - asked;
+    if (total >= 1_000) console.log(`command timing in chat ${s.conversationId}: ${(total / 1000).toFixed(1)}s on the computer side (${marks.map(([n, ms]) => `${n} ${(ms / 1000).toFixed(1)}s`).join(", ")})`);
     return out;
   });
 }

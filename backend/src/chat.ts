@@ -1107,6 +1107,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       };
       // the checklist moves as the command starts, so they see where the job is while it runs
       const reached = step ? await reachStep(id, step).catch(() => null) : null;
+      const reachedAt = Date.now();
       const moved = reached?.moved;
       if (moved) yield { plan: moved };
       const cards = new Map<string, Approval>();
@@ -1134,10 +1135,14 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         if (!finished) yield { approvals: [...cards.values()], ...(started.size && { jobs: [...started] }) };
       }
       let result = judged(await done);
+      const ranAt = Date.now();
       // Usage ran out during this command (the check before the reply only covers its start): no more commands,
       // and its next step is its last message, so the work stops at once but never without a word (stuck.ts)
       const out = await cloud.credit.pausedReason(ctx.workspaceId).catch(() => null);
       if (out) result = { ...result, output: `${String(result.output ?? "")}\n\n${guard.end(outOfUsage(out))}` };
+      // where a step's time goes, beside the computer side's own line (sandbox.ts runInBox)
+      if (Date.now() - began >= 1_000)
+        console.log(`step timing in chat ${id}: ${((Date.now() - began) / 1000).toFixed(1)}s (checklist ${((reachedAt - began) / 1000).toFixed(1)}s, command ${((ranAt - reachedAt) / 1000).toFixed(1)}s, usage check ${((Date.now() - ranAt) / 1000).toFixed(1)}s)`);
       // on the cards it allowed: how it went
       void outcome([...cards.values()], ctx.userId, result).catch(() => {});
       // fresh in its mind as it finishes: the steps its answer covers get ticked too
