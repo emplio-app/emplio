@@ -5,7 +5,6 @@ import {
   generateText,
   readUIMessageStream,
   safeValidateWebSocketChatTransportRequest,
-  smoothStream,
   stepCountIs,
   streamText,
   tool,
@@ -1226,8 +1225,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     onAbort: () => void save(),
     abortSignal: AbortSignal.any([stopper.signal, AbortSignal.timeout(until - Date.now())]),
-    // release text word by word instead of in bursty chunks (for someone watching)
-    experimental_transform: automation ? undefined : smoothStream({ delayInMs: 25 }),
   });
   // keep generating (and saving) even if the browser disconnects
   result.consumeStream();
