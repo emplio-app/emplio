@@ -5,7 +5,8 @@
 // browser; Composer draws it.
 import type { Mention, SentFrom } from "@emplio/shared";
 import type { ChatStatus, FileUIPart } from "ai";
-import { ArrowUpIcon, AtSignIcon, FileIcon, FolderIcon, PaperclipIcon, PlusIcon, SquareSlashIcon, UploadIcon } from "lucide-react";
+import { ArrowUpIcon, AtSignIcon, FileIcon, FolderIcon, PaperclipIcon, PhoneIcon, PlusIcon, SquareSlashIcon, UploadIcon } from "lucide-react";
+import { startCall, useCall } from "@/components/chat/voice-call";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
@@ -120,9 +121,11 @@ type Props = {
   // room for a few lines (a new chat)
   roomy?: boolean;
   tip?: string;
+  // an empty box offers a call in place of send
+  onCall?: () => void;
 };
 
-export function Composer({ c, onSend, placeholder, busy = false, status, onStop, above, autoFocus, roomy, tip }: Props) {
+export function Composer({ c, onSend, placeholder, busy = false, status, onStop, above, autoFocus, roomy, tip, onCall }: Props) {
   const { input, setInput, quotes, setQuotes, attachments, skillMenu, mentionMenu, marks, canSend, box, addFolder, typeIn } = c;
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -200,6 +203,17 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
         </div>
         {/* not `disabled`: the input group fades itself out when anything inside is disabled */}
         {/* while a reply streams: stop when the box is empty, queue when there's something to send */}
+        {onCall && !busy && !canSend ? (
+          <button
+            type="button"
+            onClick={onCall}
+            aria-label="Call Emplio"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary pr-3.5 pl-3 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <PhoneIcon className="size-3.5" />
+            Call
+          </button>
+        ) : (
         <PromptInputSubmit
           status={busy && !canSend ? status : undefined}
           onStop={onStop}
@@ -209,6 +223,7 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
         >
           {busy && !canSend ? undefined : <ArrowUpIcon className="size-4" />}
         </PromptInputSubmit>
+        )}
         </div>
       </div>
     </PromptInput>
@@ -371,6 +386,8 @@ const ABOUT: Record<string, string> = { today: "today", tasks: "your work", clie
 
 function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boolean }) {
   const router = useRouter();
+  const call = useCall();
+  const calling = call.status === "connecting" || call.status === "live";
   const { data: conversations } = useConversations();
   const main = conversations?.find((x) => x.kind === "main");
   const c = useComposer(open ? null : `page_draft:${page}`);
@@ -421,7 +438,13 @@ function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boo
   const [fresh, setFresh] = useState(!c.input);
   const box = (
     <div className={cn(fresh && "ask-type")} style={{ "--type-len": placeholder.length } as React.CSSProperties} onAnimationEnd={() => setFresh(false)}>
-      <Composer c={c} onSend={send} placeholder={placeholder} />
+      <Composer
+        c={c}
+        onSend={send}
+        placeholder={placeholder}
+        // a call from a page is a call in the main chat
+        onCall={main && !calling ? () => (void startCall(main.id), router.push(`/chat/${main.id}`)) : undefined}
+      />
     </div>
   );
   return (

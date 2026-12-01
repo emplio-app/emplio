@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.36 (2026-12-01)
+
+### What's new
+
+- Calls answer again: on a call Emplio heard you but stayed silent after its greeting. Fixed.
+- An empty message box shows a Call button in place of send, on every page and in chats. Calling from a page opens your main chat and starts the call there. The Call button at the top of a chat is gone.
+
+### For developers
+
+- `chat.ts`: `CALL_REASONING` is `"low"`, not `"off"`: anthropic/claude-sonnet-5.5 on OpenRouter returns 400 "Reasoning is mandatory for this endpoint and cannot be disabled", so every spoken turn failed. Low starts the answer in ~0.8 s on it.
+- `composer.tsx`: `Composer` takes `onCall`; with nothing to send (and no reply running) it draws a Call button instead of the send arrow. `PageBox` calls in the main chat; `chat-view.tsx` passes it for its own chats (not jobs or Telegram) and drops the header `CallButton`, now removed.
+
 ## 1.4.35 (2026-12-01)
 
 ### What's new
