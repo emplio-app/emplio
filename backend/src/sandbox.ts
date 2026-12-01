@@ -2973,7 +2973,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     // first command of a reply: pick up what teammates (or the server, like an import) saved since. Per reply, not
     // per box: a reply starting while another chat's is mid-way in the same box must still catch up (with a command
     // running there, at its next command instead)
-    if (!caughtUp.has(replyOf(s))) {
+    if (!caughtUp.get(replyOf(s))?.has(box.id)) {
       const quiet = !commandsOn(boxKey(s));
       if (quiet) {
         for (const r of reposFor(s)) await catchUp(box, s, r), step(`catch-up ${r.dir}`);
@@ -3007,7 +3007,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
             }`,
       );
       step("install");
-      if (quiet) caughtUp.add(replyOf(s));
+      if (quiet) (caughtUp.get(replyOf(s)) ?? caughtUp.set(replyOf(s), new Set()).get(replyOf(s))!).add(box.id);
     }
     await copyAttachments(box, s);
     for (const f of takeShown(s.conversationId)) await upload(box, `${WORK}/tmp/${f.name}`, f.text);
@@ -3237,7 +3237,8 @@ const lookups = (s: Session) => perReply.get(replyOf(s)) ?? perReply.set(replyOf
 // boxes that ran a command since their last save (a reply's save also carries other chats' changes)
 const used = new Set<string>();
 // replies (one Session each, chat.ts) whose box has caught up with Gitea since they started
-const caughtUp = new WeakSet<object>();
+// (and per computer: one that takes over mid-reply, the person's Mac going offline say, gets set up too)
+const caughtUp = new WeakMap<object, Set<string>>();
 const replyOf = (s: Session): object => s.reply ?? s;
 
 // Save the reply's file changes to git once the reply is done, at a moment with no command running on the box.

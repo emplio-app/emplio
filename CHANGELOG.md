@@ -6,7 +6,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Every step Emplio takes on its computer is about two seconds quicker. It used to redo its setup before each step; now it sets up once per reply.
+- Every step Emplio takes on its computer is about two seconds quicker. It used to redo its setup before each step; now it sets up once per reply, and again only if the work moves to another computer.
 
 ### For developers
 
