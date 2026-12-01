@@ -56,7 +56,7 @@ import { writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
 import { TASK } from "./tasks";
 import { pushTo } from "./push";
-import { addApp, follow, isLooking, isReplying, isWatched, notify, send, settle, unwatch, watch } from "./live";
+import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
 
 // a reply's time limit; waiting on jobs ends before it (jobs.ts), and they pick the chat up when done
@@ -136,7 +136,7 @@ const prompts = new Map<string, { key: string; at: number; system: SystemModelMe
 // The frontend renders either, so old visual replies still display when this is off (settings: visualReplies).
 const openuiPrompt = readFileSync(new URL("../../shared/openui/system-prompt.txt", import.meta.url), "utf8");
 
-const findConversation = (id: string, ctx: Ctx) =>
+export const findConversation = (id: string, ctx: Ctx) =>
   db.query.conversations.findFirst({
     where: and(
       eq(conversations.id, id),
@@ -389,6 +389,23 @@ export async function foldIdleChats() {
 
 // What the main chat is. Never changes, so it stays in the provider's cache; the person's other chats lately
 // (otherChats) change, so they go in the context notes on their messages (contextNote).
+// measured Dec 2026 on the main chat (Sonnet): off speaks ~1.5 s after their words are in, low ~2.5 s, medium ~3.5 s
+const CALL_REASONING = "off";
+// The rules while they're on a voice call with Emplio (voice.ts reads the reply aloud as it's written)
+export const callNote = (userName: string, visual: boolean) =>
+  [
+    `You're on a live voice call with ${userName} right now: they talk, and everything you write is read aloud to them as you write it (it also shows in this chat).`,
+    "You are Emplio, talking for yourself: say \"I\" and \"me\", never \"Emplio\" as if it were someone else.",
+    "Talk like a colleague on the phone: warm, natural, never a speech. Keep every turn very short: one or two short sentences, about 30 words at most. Lead with the answer. Say more only when they ask for it.",
+    "Lead the conversation: end most turns with one short question or offer that moves things on (\"Want me to send it?\", \"Shall I start with Lodha?\"). One question at a time; with a few options, name at most two or three in one breath. Small talk or a plain thanks doesn't need one.",
+    "No question cards, buttons or choice lists in the chat during the call: they can't tap them while talking. Ask out loud instead.",
+    "Plain spoken words only: no markdown, headings, bullet lists, tables, code, links, file paths or emoji. Say numbers, money, dates and times the way a person says them out loud.",
+    `Anything that takes more than a few seconds (a command, the browser, handing work to an agent): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
+    "Their words come from speech recognition and can be slightly off: go by what they clearly meant, and if a name or number is unclear, ask.",
+    "Answer in the language they speak: English, Hindi, or a mix, as they do.",
+    ...(visual ? ["No visual replies (cards, tables, charts) while on the call: they can't be read aloud."] : []),
+  ].join("\n");
+
 export const mainChatNote = (ctx: Pick<Ctx, "userName">) =>
   [
     `## This is ${ctx.userName}'s main chat with you`,
@@ -473,7 +490,10 @@ const fromNote = (p: { type: string; data: unknown }) =>
       ? { type: "text" as const, text: (p.data as ContextData).text }
       : p.type === EXTRAS_PART
         ? { type: "text" as const, text: (p.data as string[]).join("\n\n") }
-        : undefined;
+        : p.type === "data-voice"
+          ? // beside each spoken message, not only up in the instructions: a long chat's earlier long answers outweighed those
+            { type: "text" as const, text: "(Said out loud on our call. Answer in one or two short spoken sentences, then a short question or offer.)" }
+          : undefined;
 // report_problem: a tool from before `emplio report`, still in saved chats, and one the model no longer has
 // A message sent from one of the app's pages rather than the chat (frontend composer.tsx PageAsk): one line on where they
 // were and what they had open, so "this one" makes sense. Worded here; the page only says which page and thing.
@@ -698,6 +718,8 @@ export async function nextStep(bill: Bill & { conversationId: string }) {
 // The card for a reply that just ended, written on its own request (next-step.ts) and kept on its row.
 async function makeNextStep(bill: Bill & { conversationId: string; userId: string }, reply: UIMessage, fork: Fork, instructions: SystemModelMessage[], sent: ModelMessage[]) {
   // agents still at it: the writer sees them in the request, and cards only separate work they asked for (next-step.ts)
+  // on a call the next step is offered out loud (callNote): a card would just sit there unseen
+  if (onCall(bill.conversationId)) return;
   // it already put a question or button in the chat that's waiting on them: a second one would compete with it
   if ((reply.parts as unknown as ScreenPart[]).some((p) => p.output?.asks || p.output?.connect || p.output?.logins)) return;
   // so would an Allow card still waiting for their tap
@@ -977,6 +999,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   prompts.set(id, { key: promptKey, at: Date.now(), system, job: asJob });
   if (prompts.size > 2000) prompts.delete(prompts.keys().next().value!);
   const main = chat.kind === "main" ? [{ role: "system" as const, content: mainChatNote(ctx) }] : [];
+  // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
+  // starting or ending a call doesn't re-bill it
+  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName, visual) }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
@@ -986,7 +1011,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
   const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...asJob].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...asJob].map(python);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
@@ -1020,7 +1045,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // Emplio's own chat: the business's setting. A job: low (evals, Nov 26: reports as good as medium, about a third
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
-  const effort = job ? "low" : settings.reasoning;
+  // on a voice call a quick think: every second of thinking is a second of silence on the line
+  const effort = job ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
@@ -1770,7 +1796,7 @@ export async function chatRoutes(app: FastifyInstance) {
 // WebSocket handshakes: the person's session cookie, from the app's own origin (browsers send cookies on
 // cross-site WebSocket handshakes, and CORS doesn't apply to them).
 const authorized = new WeakMap<FastifyRequest, Ctx>();
-async function authorize(req: FastifyRequest, reply: FastifyReply) {
+export async function authorize(req: FastifyRequest, reply: FastifyReply) {
   const allowed = process.env.NODE_ENV !== "production" || req.headers.origin === process.env.FRONTEND_URL;
   if (!allowed) return reply.code(403).send({ error: "Forbidden" });
   const ctx = await context(req, reply);
@@ -1787,7 +1813,7 @@ export async function replyFromNotification(userId: string, chatId: string, text
 }
 
 // Start a reply to `message` in conversation `id` (created on its first message). An error to show, or null.
-async function startReply(ctx: Ctx, id: string, message: UIMessage | undefined, log: Log) {
+export async function startReply(ctx: Ctx, id: string, message: UIMessage | undefined, log: Log) {
   if (message?.role !== "user" || typeof message.id !== "string" || message.id.length > 100) return "Invalid message";
   let validated: UIMessage[];
   try {

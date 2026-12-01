@@ -9,6 +9,7 @@ import { AppSidebar } from "@/components/chat/app-sidebar";
 import { BottomTabs, ON_TOP } from "@/components/chat/bottom-tabs";
 import { JustUpdated, NewVersionBar } from "@/components/chat/new-version";
 import { DraftProvider } from "@/components/chat/draft";
+import { CallOverlay, CallPill } from "@/components/chat/voice-call";
 import { DesktopHistory } from "@/components/desktop-history";
 import { Tour } from "@/components/tour";
 import { useDesktopLink } from "@/components/desktop-link";
@@ -56,6 +57,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             {children}
             <BottomTabs />
           </SidebarInset>
+          <CallPill />
+          <CallOverlay />
         </SidebarProvider>
         {/* last in the page: of two overlapping window-drag areas, the later one wins, and the sidebar's top row is one */}
         <PullToRefresh />
