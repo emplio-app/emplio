@@ -15,6 +15,26 @@ type Watcher = { socket: WebSocket; requestId: string; skip?: number };
 type Reply = { userId: string; chunks: UIMessageChunk[]; watchers: Set<Watcher>; ended: boolean };
 
 const replies = new Map<string, Reply>();
+// Server-side listeners on a chat's replies (a voice call, voice.ts): every chunk of every reply in that chat, then
+// null when one ends. Called from `follow`, whoever started the reply (a person, a job's report, an automation).
+type Tap = (chunk: UIMessageChunk | null) => void;
+const taps = new Map<string, Set<Tap>>();
+export function tap(id: string, fn: Tap) {
+  taps.set(id, (taps.get(id) ?? new Set()).add(fn));
+  return () => {
+    taps.get(id)?.delete(fn);
+    if (!taps.get(id)?.size) taps.delete(id);
+  };
+}
+const toTaps = (id: string, chunk: UIMessageChunk | null) => {
+  for (const fn of taps.get(id) ?? []) {
+    try {
+      fn(chunk);
+    } catch (error) {
+      console.error("reply tap failed", error);
+    }
+  }
+};
 // each open app, and the page it shows while it's in front of them (visible and focused); null when it isn't
 const apps = new Map<string, Map<WebSocket, string | null>>();
 
@@ -33,6 +53,7 @@ export function follow(id: string, userId: string, stream: ReadableStream<UIMess
     try {
       for await (const chunk of stream) {
         const sequence = reply.chunks.push(chunk) - 1;
+        toTaps(id, chunk);
         for (const w of reply.watchers) send(w.socket, { type: "chunk", requestId: w.requestId, sequence: sequence - (w.skip ?? 0), chunk });
       }
       for (const w of reply.watchers) send(w.socket, { type: "end", requestId: w.requestId });
@@ -41,6 +62,7 @@ export function follow(id: string, userId: string, stream: ReadableStream<UIMess
     }
     reply.ended = true;
     reply.watchers.clear();
+    toTaps(id, null);
   })();
   // working marks: in the chat list, or the jobs list for a job's chat
   notify(userId, ["chats", "jobs"]);
@@ -55,6 +77,18 @@ export function settle(id: string, reply: Reply) {
 }
 
 export const isReplying = (id: string) => replies.has(id);
+
+// Chats with a voice call open (voice.ts), counted: the replies there are spoken, so they're written to be heard
+const calls = new Map<string, number>();
+export const onCall = (id: string) => (calls.get(id) ?? 0) > 0;
+export function callStarted(id: string) {
+  calls.set(id, (calls.get(id) ?? 0) + 1);
+  return () => {
+    const n = (calls.get(id) ?? 1) - 1;
+    if (n > 0) calls.set(id, n);
+    else calls.delete(id);
+  };
+}
 export const isWatched = (id: string) => !!replies.get(id)?.watchers.size;
 
 // Replay the reply so far to `w`, then keep it following. False when there's no reply to follow.

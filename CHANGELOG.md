@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.35 (2026-12-01)
+
+### What's new
+
+- You can call Emplio. Tap Call in any chat, even a new one, and just talk: Emplio answers out loud in a few short sentences, in English or Hindi, and ends by asking what's next. A full-screen view shows Emplio as a glowing orb with your words and its words as they're spoken; "Show chat" shrinks the call to a small bar at the top so you can keep using the app. Talk over Emplio to cut in, mute when you need to, and hear a tone when it needs your OK. Everything said on the call is saved in the chat. ![](frontend/public/whats-new/1.4.35-voice-calls.webp)
+
+### For developers
+
+- `voice.ts` (new): `GET /voice/ws?chat=` streams the mic (16 kHz PCM) to Sarvam streaming speech-to-text (saaras:v4, fast) and the reply to Sarvam streaming text-to-speech (bulbul:v3, speaker shubh: the steadiest male voice measured), as 24 kHz PCM back. Needs `SARVAM_API_KEY`. Spoken turns go through `startReply` with a `data-voice` part; replies are tapped (`live.ts tap`) and voiced as they're written: the first piece at once, then sentences joined to ~160 characters. Barge-in on 3+ words that aren't its own echo; a word or two while it talks is ignored (`offTurn`); yes/no answers an open Allow card (`approvals.ts openCardsIn`); a filler line when a tool starts before anything was said; a stalled or closed speech socket is reopened and the unsaid pieces sent again. A call from a new chat creates it (deleted if hung up before a word). Billed per second listened and per character spoken.
+- `chat.ts`: while a call is on (`live.ts onCall`), `callNote` (short spoken turns, end with a question or offer, no cards) is added, reasoning is off (~1.5 s to first audio vs ~3.5 s at medium), and no next-step card is written. `data-voice` parts reach the model as a one-line reminder.
+- `voice-call.tsx` (new): the call engine outside React (AudioWorklet mic, gapless playback through a WebRTC loopback so echo cancellation covers it, in-call sounds), `CallOverlay` (orb, live captions synced to playback), `CallPill`, `CallButton`. `done-sound.ts` stays quiet during a call.
+
 ## 1.4.34 (2026-12-01)
 
 ### What's new

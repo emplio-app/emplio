@@ -5,9 +5,11 @@ import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import type { FileUIPart, UIMessage } from "ai";
+import { CallButton, onCall, typedOnCall, useCall } from "@/components/chat/voice-call";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  MicIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -360,6 +362,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 10s after the last thing that came in
   }, [busy && messages]);
   const empty = messages.length === 0;
+  const callChat = useCall().chatId;
   // a job's chat: its line in the sidebar spins while it replies
   useEffect(() => {
     if (job) void queryClient.invalidateQueries({ queryKey: ["jobs"] });
@@ -408,7 +411,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   useEffect(() => keepDraft(`${draftKey}:queue`, queue), [draftKey, queue]);
   const [pinLatest, setPinLatest] = useState(false);
 
-  const dispatch = ({ text, files, mentions, command, from }: Omit<Queued, "id">) => {
+  // the new chat is a real one now (sent from, or called from): it moves to its own address, without remounting
+  const becameReal = () => {
     if (!urlUpdated.current) {
       // swap the URL without remounting so the stream keeps going
       window.history.replaceState(null, "", `/chat/${id}`);
@@ -418,7 +422,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       try {
         for (const k of ["", ":quotes", ":files", ":mentions", ":queue"]) localStorage.removeItem(`chat_draft:new${k}`);
       } catch {}
+      void queryClient.invalidateQueries({ queryKey: conversationsQueryKey });
     }
+  };
+  const dispatch = ({ text, files, mentions, command, from }: Omit<Queued, "id">) => {
+    becameReal();
     sends.current++;
     clearError();
     setPinLatest(true);
@@ -475,6 +483,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     const message = composer.take(raw);
     if (!message) return;
     haptic();
+    // typed during a call here: Emplio's answer is to them, spoken like the rest
+    if (onCall() && callChat === id) typedOnCall();
     if (busy || queue.length) enqueue({ id: uuid(), ...message });
     else dispatch(message);
     // on a phone the keyboard goes once it's sent, so the reply has the whole screen
@@ -952,6 +962,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         data-pin={i === lastUserIdx || undefined}
       >
         {fromEmplio && <span className="self-end text-xs text-muted-foreground">Emplio</span>}
+        {message.role === "user" && message.parts.some((p) => p.type === "data-voice") && (
+          <span className="flex items-center gap-1 self-end text-xs text-muted-foreground">
+            <MicIcon className="size-3" />
+            Said on a call
+          </span>
+        )}
         {message.role === "user" && <MessageAttachments parts={filesOf(message)} />}
         {editing === message.id ? (
           <div data-editing className="flex w-full max-w-[80%] flex-col gap-2 self-end rounded-xl border bg-card p-3">
@@ -1049,8 +1065,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const firstName = me?.user.name?.split(" ")[0];
 
   // for the memoized message list below: its buttons call the latest of these, without redrawing it
-  const handlers = useRef({ send, sendText, dispatch, saveEdit, showVersion });
-  handlers.current = { send, sendText, dispatch, saveEdit, showVersion };
+  const handlers = useRef({ send, sendText, dispatch, saveEdit, showVersion, callStarted: becameReal });
+  handlers.current = { send, sendText, dispatch, saveEdit, showVersion, callStarted: becameReal };
   // the same function every render, so the cards that send (connect, ask) aren't drawn again on each key
   const sendLatest = useCallback((text: string) => handlers.current.sendText(text), []);
 
@@ -1250,6 +1266,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   Telegram
                 </Badge>
               )}
+              {!job && !onTelegram && <CallButton chatId={id} onLive={() => handlers.current.callStarted()} />}
               <BrowserChip />
               {/* finished with it: into the sidebar's Done list and back to the main chat; anything new brings it back */}
               {here?.kind === "chat" && (
@@ -1397,7 +1414,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <TelegramOnly />
                 ) : (
                   <>
-                    {!job && <Offers messages={messages} />}
+                    {!job && !onCall() && <Offers messages={messages} />}
                     {messageBox}
                   </>
                 )}
