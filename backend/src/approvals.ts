@@ -194,6 +194,13 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     : `error: ${action} wasn't run.`;
 }
 
+// The cards waiting for an answer in this chat (asked there, or by an agent and shown there), oldest first: a voice
+// call answers them out loud (voice.ts)
+export function openCardsIn(conversationId: string) {
+  const here = (c: { conversationId: string; showIn: string | null }) => c.conversationId === conversationId || c.showIn === conversationId;
+  return [...waiting.values(), ...later.values()].filter(here).map((c) => ({ id: c.card.id, title: c.card.title, workspaceId: c.workspaceId, userId: c.userId }));
+}
+
 // The person wrote a message instead of tapping: their open cards in that chat (asked there, or by an agent and shown there) are skipped (not done, no buttons),
 // and a command waiting on one goes on, so the reply can end and their message go in. The skipped cards' ids, and
 // whether a command was waiting.
