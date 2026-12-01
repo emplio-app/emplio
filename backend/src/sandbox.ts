@@ -16,7 +16,7 @@ import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { deviceFor, localBox, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
-import { BrowserGone, browserFor, browserLocal, browserOpen, browserSize, connectionFor, forget, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
+import { BrowserGone, browserFor, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
 import { isShowing, takeShown } from "./browser-show";
 import { timezoneOf } from "./time";
@@ -186,6 +186,8 @@ async function attachBrowser(s: Session, text: string) {
     live = await browserFor(s.conversationId, owner);
   }
   await connectionFor(live, owner, text).catch((error) => console.error("browser connection not chosen:", error));
+  // the saved data of the sites this step names (the rest of the saved sites only get their cookies)
+  await restoreNamed(live, text).catch((error) => console.error("browser state not restored:", error));
   // the tool's background process is per session: a new browser (after an idle stop) gets a fresh one. A computer's browser ids all
   // start dev_<computer>, so its name comes from the browser's own key: chats on one computer must not share a session.
   // the agent's tool drops the path of an http address, so a browser on someone's computer (its address has one) gets the socket's own
