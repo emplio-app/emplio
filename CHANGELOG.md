@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.33 (2026-12-01)
+
+### What's new
+
+- Behind the scenes: Emplio now notes how long each part of a step takes, so the slow parts can be found and made faster.
+
+### For developers
+
+- `chat.ts` logs `step timing in chat <id>` (checklist, command, usage check) and `sandbox.ts runInBox` logs `command timing in chat <id>` (waiting its turn, getting the computer ready, running on the computer, emplio requests after it, git and long output, files from out/ and checks) for any step of a second or more.
+
 ## 1.4.32 (2026-12-01)
 
 ### What's new
