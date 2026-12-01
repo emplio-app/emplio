@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.34 (2026-12-01)
+
+### What's new
+
+- Every step Emplio takes on its computer is about two seconds quicker. It used to redo its setup before each step; now it sets up once per reply.
+
+### For developers
+
+- `Session.reply` (chat.ts: one object per reply, kept by the `{ ...session }` copy each step gets): `caughtUp`, `perReply`, `writable` and `toldLinks` in `sandbox.ts` are keyed by it (`replyOf`). They were keyed by the session object, which is new each step, so every step re-ran catch-up, the upload of Emplio's files and the install (1.5–2.7 s, seen in 1.4.33's `command timing` lines).
+
 ## 1.4.33 (2026-12-01)
 
 ### What's new

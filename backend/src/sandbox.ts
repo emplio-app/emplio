@@ -71,6 +71,9 @@ const LOG_DIR = `${WORK}/tmp/background`;
 const MEMBER_WRITABLE = /^inbox\//;
 
 export type Session = {
+  // one object for all the steps of a reply (chat.ts): each step gets its own copy of the session, so what is done
+  // once per reply (catching up, putting Emplio's files on the computer, look-ups) is remembered on this (replyOf)
+  reply?: object;
   conversationId: string;
   workspaceId: string;
   workspaceName: string;
@@ -1818,12 +1821,12 @@ async function catchUp(box: Box, s: Session, r: Repo) {
 // What a team member may change in company/: inbox/ (proposals for the owner), and the notes of the clients they
 // handle, of those clients' projects, of the projects they lead and of their own meetings (records.ts meetingOf). Their private ones are in shared/ instead.
 // Once per reply. A regex both for the box's check (grep -E) and the server's (pushBundle): plain groups only.
-const writable = new WeakMap<Session, Promise<RegExp>>();
+const writable = new WeakMap<object, Promise<RegExp>>();
 const writableFor = (s: Session): Promise<RegExp> =>
-  writable.get(s) ??
+  writable.get(replyOf(s)) ??
   writable
     .set(
-      s,
+      replyOf(s),
       (async () => {
         if (isAdmin(s)) return /./;
         const [cs, ps, ms] = await Promise.all([
@@ -1838,7 +1841,7 @@ const writableFor = (s: Session): Promise<RegExp> =>
         return writableRegex(cs.map((c) => c.slug), ps.map((p) => p.slug), ms.map((m) => m.slug));
       })().catch((error) => (console.error("finding what this person may change failed", error), MEMBER_WRITABLE)),
     )
-    .get(s)!;
+    .get(replyOf(s))!;
 
 // A team member's copy of the private things they may see (private.ts sharedWith), in shared/: plain files from the
 // owners' folder (restricted/). Its .git is only the copy as last brought or saved (one commit, made again each time),
@@ -2672,7 +2675,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
         const run = kind === "contacts" ? contactsCommand : kind === "projects" ? projectsCommand : kind === "services" ? servicesCommand : kind === "meetings" ? meetingsCommand : clientsCommand;
         lines.push(await askFirst(s, kind ?? "clients", rest, () => run({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, rest, s.data)));
         // a meeting just added is theirs to write notes for, in this reply
-        if (kind === "meetings") writable.delete(s);
+        if (kind === "meetings") writable.delete(replyOf(s));
       }
     }
     else if (line.startsWith(`LOGIN:${key}\t`)) {
@@ -2970,7 +2973,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     // first command of a reply: pick up what teammates (or the server, like an import) saved since. Per reply, not
     // per box: a reply starting while another chat's is mid-way in the same box must still catch up (with a command
     // running there, at its next command instead)
-    if (!caughtUp.has(s)) {
+    if (!caughtUp.has(replyOf(s))) {
       const quiet = !commandsOn(boxKey(s));
       if (quiet) {
         for (const r of reposFor(s)) await catchUp(box, s, r), step(`catch-up ${r.dir}`);
@@ -3004,7 +3007,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
             }`,
       );
       step("install");
-      if (quiet) caughtUp.add(s);
+      if (quiet) caughtUp.add(replyOf(s));
     }
     await copyAttachments(box, s);
     for (const f of takeShown(s.conversationId)) await upload(box, `${WORK}/tmp/${f.name}`, f.text);
@@ -3191,9 +3194,9 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       const linked = await linkedNotes(s, command);
       if (Object.keys(linked).length) out.linkedFrom = linked;
     });
-    const unlinked = ended?.unlinked?.filter((p) => !toldLinks.get(s)?.has(`unlinked:${p}`)) ?? [];
+    const unlinked = ended?.unlinked?.filter((p) => !toldLinks.get(replyOf(s))?.has(`unlinked:${p}`)) ?? [];
     if (unlinked.length) {
-      unlinked.forEach((p) => (toldLinks.get(s) ?? toldLinks.set(s, new Set()).get(s)!).add(`unlinked:${p}`));
+      unlinked.forEach((p) => (toldLinks.get(replyOf(s)) ?? toldLinks.set(replyOf(s), new Set()).get(replyOf(s))!).add(`unlinked:${p}`));
       out.notesWithoutLinks = { paths: unlinked, note: "these link to nothing yet: before you finish, link each with [[ ]] to the clients, services, projects, people or other notes it's about (a note beside it counts)" };
     }
     // Emplio hears it: the command ran, so it isn't one to repeat
@@ -3208,9 +3211,9 @@ async function runInBox(s: Session, command: string, background: boolean, signal
 
 // The notes (company/, restricted/, shared/, me/) a command names (opened or written; a search's hits aren't), each with the notes that link to it;
 // a note told about once in a reply isn't told again.
-const toldLinks = new WeakMap<Session, Set<string>>();
+const toldLinks = new WeakMap<object, Set<string>>();
 async function linkedNotes(s: Session, text: string) {
-  const told = toldLinks.get(s) ?? toldLinks.set(s, new Set()).get(s)!;
+  const told = toldLinks.get(replyOf(s)) ?? toldLinks.set(replyOf(s), new Set()).get(replyOf(s))!;
   const named = [...new Set([...text.matchAll(/(?<![\w/])(?:\/work\/)?(company|restricted|shared|me)\/((?:[\w.-]+\/)*[\w.-]+\.md)\b/g)].map((m) => `${m[1]}/${m[2]}`))]
     .filter((p) => !told.has(p) && (isAdmin(s) ? !p.startsWith("shared/") : !p.startsWith("restricted/")))
     .slice(0, 10); // ponytail: the first 10 a command names; a long listing's rest isn't looked up
@@ -3228,13 +3231,14 @@ async function linkedNotes(s: Session, text: string) {
 }
 
 // what a command's environment needs that doesn't change within a reply, looked up at its first command only
-const perReply = new WeakMap<Session, { tz: Promise<string>; github: Promise<string | null> }>();
-const lookups = (s: Session) => perReply.get(s) ?? perReply.set(s, { tz: timezoneOf(s.user.id), github: githubAddress(s) }).get(s)!;
+const perReply = new WeakMap<object, { tz: Promise<string>; github: Promise<string | null> }>();
+const lookups = (s: Session) => perReply.get(replyOf(s)) ?? perReply.set(replyOf(s), { tz: timezoneOf(s.user.id), github: githubAddress(s) }).get(replyOf(s))!;
 
 // boxes that ran a command since their last save (a reply's save also carries other chats' changes)
 const used = new Set<string>();
 // replies (one Session each, chat.ts) whose box has caught up with Gitea since they started
-const caughtUp = new WeakSet<Session>();
+const caughtUp = new WeakSet<object>();
+const replyOf = (s: Session): object => s.reply ?? s;
 
 // Save the reply's file changes to git once the reply is done, at a moment with no command running on the box.
 // No-op when the reply ran no commands.
