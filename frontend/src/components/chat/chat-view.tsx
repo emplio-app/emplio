@@ -5,7 +5,7 @@ import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import type { FileUIPart, UIMessage } from "ai";
-import { CallButton, onCall, typedOnCall, useCall } from "@/components/chat/voice-call";
+import { onCall, startCall, typedOnCall, useCall } from "@/components/chat/voice-call";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -362,7 +362,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 10s after the last thing that came in
   }, [busy && messages]);
   const empty = messages.length === 0;
-  const callChat = useCall().chatId;
+  const call = useCall();
+  const callChat = call.chatId;
+  const calling = call.status === "connecting" || call.status === "live";
   // a job's chat: its line in the sidebar spins while it replies
   useEffect(() => {
     if (job) void queryClient.invalidateQueries({ queryKey: ["jobs"] });
@@ -1138,6 +1140,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       c={composer}
       onSend={send}
       tip="chat"
+      onCall={!job && !onTelegram && !calling ? () => void startCall(id, () => handlers.current.callStarted()) : undefined}
       busy={busy}
       status={status}
       onStop={stopAll}
@@ -1266,7 +1269,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   Telegram
                 </Badge>
               )}
-              {!job && !onTelegram && <CallButton chatId={id} onLive={() => handlers.current.callStarted()} />}
               <BrowserChip />
               {/* finished with it: into the sidebar's Done list and back to the main chat; anything new brings it back */}
               {here?.kind === "chat" && (
