@@ -3,7 +3,7 @@
 // A voice call with Emplio (backend/src/voice.ts): the mic streams to the server, which hears it, puts what was said
 // in the chat, and streams Emplio's voice back. One call at a time, kept here outside React so it carries on while the
 // person moves around the app: full screen (CallOverlay), or made small to a pill at the top of any page (CallPill).
-import { ChevronDownIcon, KeyboardIcon, Maximize2Icon, MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react";
+import { ChevronDownIcon, KeyboardIcon, Maximize2Icon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { API_URL } from "@/lib/api";
@@ -638,26 +638,6 @@ function RoundButton({ label, onClick, children, pressed, disabled, danger }: { 
       </button>
       <span className="text-xs text-white/50">{label}</span>
     </div>
-  );
-}
-
-// The Call button in a chat's header
-// onLive: once connected (on the new-chat screen, the call has just made the chat: it becomes that chat)
-export function CallButton({ chatId, onLive }: { chatId: string; onLive?: () => void }) {
-  const c = useCall();
-  const busy = c.status === "connecting" || c.status === "live";
-  if (busy && c.chatId === chatId) return null;
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      title={busy ? "You're on a call in another chat" : "Talk to Emplio"}
-      onClick={() => void startCall(chatId, onLive)}
-      className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4"
-    >
-      <PhoneIcon />
-      <span className="max-sm:sr-only">Call</span>
-    </button>
   );
 }
 

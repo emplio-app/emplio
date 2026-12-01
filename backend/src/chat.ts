@@ -389,8 +389,9 @@ export async function foldIdleChats() {
 
 // What the main chat is. Never changes, so it stays in the provider's cache; the person's other chats lately
 // (otherChats) change, so they go in the context notes on their messages (contextNote).
-// measured Dec 2026 on the main chat (Sonnet): off speaks ~1.5 s after their words are in, low ~2.5 s, medium ~3.5 s
-const CALL_REASONING = "off";
+// low, not off: Sonnet 5.5 refuses a request with thinking off ("Reasoning is mandatory"), and low starts its
+// answer in ~0.8 s there (measured Dec 2026), about as quick as off was on the older model
+const CALL_REASONING = "low";
 // The rules while they're on a voice call with Emplio (voice.ts reads the reply aloud as it's written)
 export const callNote = (userName: string, visual: boolean) =>
   [
