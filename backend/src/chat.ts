@@ -843,6 +843,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const lastAsk = [...history].reverse().find((m) => m.role === "user" && !textOf(m).startsWith(RESUMED_PREFIX));
   const unwatchedJob = !!job?.unattended && !!lastAsk && textOf(lastAsk).startsWith(FROM_EMPLIO);
   const session: Session = {
+    reply: {},
     conversationId: id,
     workspaceId: ctx.workspaceId,
     workspaceName: ctx.workspaceName,
