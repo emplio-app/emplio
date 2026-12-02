@@ -1,6 +1,6 @@
-// Voice calls with Emplio (the Call button in a chat). The app streams the mic here; Sarvam turns it into words as
-// they speak (saaras streaming), each finished sentence goes into the chat as their message, and Emplio's reply,
-// whoever started it, is read aloud as it's written (bulbul streaming) and played in the app. So a call is the
+// Voice calls with Emplio (the Call button in a chat). The app streams the mic here; ElevenLabs turns it into words as
+// they speak (scribe.ts), each finished sentence goes into the chat as their message, and Emplio's reply,
+// whoever started it, is read aloud as it's written (ElevenLabs, one streamed request per piece) and played in the app. So a call is the
 // same chat, the same brain (the business's Quality choice), the same tools and OK cards; only the way in and out
 // changes. chat.ts adds the call's rules to the prompt while one is open (callNote).
 //
@@ -19,33 +19,45 @@ import { db } from "./db";
 import { conversations } from "./db/schema";
 import { cloud } from "./cloud";
 import { callStarted, isReplying, tap } from "./live";
+import { SpeechDetector, SpeechGate } from "./speech-gate";
+import { type Heard, LISTEN_USD_PER_SECOND, liveScribe } from "./scribe";
 
-const STT_URL = "wss://api.sarvam.ai/speech-to-text-realtime/ws";
-const TTS_URL = "wss://api.sarvam.ai/text-to-speech/ws";
-// end of a turn: this much quiet (a sentence break is ~300 ms). Their words arrive ~350 ms after it
-const SILENCE_MS = 500;
-// v4-flash's Hindi-English voice: the same voice reads English, Hindi and a mix of the two
-// male, English and Hindi. Measured Dec 2026 against the newer bulbul:v4-flash persona voices: v3 voices jump in
-// pitch about a third as much from one sentence to the next (~1 vs ~2.8 semitones), swing less in volume, and start
-// sooner (~200 ms vs 300-550 ms). Of the v3 male voices, shubh kept the most even speed from sentence to sentence
-// (~6% vs 13-19%). Temperature barely changed anything; kept low anyway
-const TTS_MODEL = "bulbul:v3";
-const VOICE = "shubh";
+// When they stop (speech-gate.ts: ~290 ms without speech) the stretch is committed and its words come back ~600 ms
+// later; whether that ends their turn is endsTurn's call: a finished thought goes at once, one cut off mid-way
+// ("…with", "aur…") or a lone sound ("I", "hmm") waits HOLD_MS for more, and a lone sound with nothing after is dropped
+const HOLD_MS = 1000;
+const SHORT_HOLD_MS = 800;
+// their speech from just before the gate was sure it started (its first syllable)
+const PREROLL_FRAMES = 4;
+const HOLD_MAX_MS = 6000;
+// ElevenLabs Flash v2.5: one voice reads English, Hindi and a mix; first sound ~200-500 ms after the request (measured
+// Dec 2026). Chris: a relaxed, upbeat male voice (premade, so every account has it). Swap the id for another voice
+const TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
+const TTS_MODEL = "eleven_flash_v2_5";
+const VOICE = "iP95p4xoKVk53GoZ742B";
+const VOICE_SETTINGS = { stability: 0.5, similarity_boost: 0.75, speed: 1.05 };
+// a piece whose sound hasn't finished by then is given up on (the next one still plays)
+const PIECE_TIMEOUT_MS = 20_000;
 // after the first piece, sentences are joined up to about this long: each piece is voiced on its own, so every
-// boundary is a chance for the tone to shift
+// boundary is a chance for the tone to shift (previous_text carries the tone over)
 const PIECE = 160;
 const BARGE_IN_WORDS = 3;
 const OUT_RATE = 24000;
-// ponytail: priced like the voice note endpoint (₹30 an hour of audio) and ₹30 per 10,000 characters spoken;
-// check Sarvam's bill after the first month of calls
-const LISTEN_USD_PER_SECOND = 0.36 / 3600;
-const SPEAK_USD_PER_CHAR = 0.36 / 10_000;
+// speaking: what ElevenLabs says each piece used (its character-cost header, in credits: measured ~0.11 a character
+// on Flash v2.5, Dec 2026), at the price of a credit on our plan (Creator $22 for 100k = $0.22 per 1,000; set
+// ELEVENLABS_USD_PER_1K_CREDITS when the plan changes)
+const SPEAK_USD_PER_CREDIT = Number(process.env.ELEVENLABS_USD_PER_1K_CREDITS || 0.22) / 1000;
+// a piece whose reply had no header: charged as if a credit a character (Flash's list rate is 0.5; erring high)
+const CREDITS_PER_CHAR_FALLBACK = 1;
 
 export type Out =
   | { type: "ready" }
   | { type: "state"; state: "listening" | "thinking" | "working"; label?: string }
   | { type: "partial"; text: string }
   | { type: "heard"; text: string }
+  // they started talking: hold its voice where it is; then resume from there, or stop (they said something)
+  | { type: "pause" }
+  | { type: "resume" }
   // the words of the piece whose sound starts now (the app's caption)
   | { type: "caption"; text: string }
   | { type: "stop" }
@@ -63,6 +75,15 @@ export function speakable(s: string) {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "the link")
+    // what nobody says out loud: ids and hashes (a049086f-0269-…, e900e868) go; a file's name is "the file"; a slug
+    // (check-new-sign-ups) is read as its words. Emplio is asked to put these in a block that isn't read (chat.ts
+    // callNote); this is for the ones that slip into a sentence
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "")
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi, "")
+    .replace(/\b[\w-]+\.(?:md|pdf|docx?|xlsx?|csv|json|txt|pem|png|jpe?g|webp|py|ts|js|html|zip)\b/gi, "the file")
+    .replace(/\b[a-z0-9]+(?:[-_][a-z0-9]+){2,}\b/g, (m) => (/[a-z]/.test(m) ? m.replace(/[-_]/g, " ") : m))
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s+(?=[,.;:!?])/g, "")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*[-*+•]\s+/gm, "")
     .replace(/^\s*\d+[.)]\s+/gm, "")
@@ -135,9 +156,13 @@ export class Sentences {
         if (this.held.trim()) out.push(this.held);
         this.held = "";
       } else if (region.length > 220) {
-        const cut = region.lastIndexOf(" ", 200);
-        this.add(out, region.slice(0, cut > 0 ? cut : 200));
-        this.buf = this.buf.slice(cut > 0 ? cut : 200);
+        // at a space: cutting inside a word (a long link) would read its tail as words
+        let cut = region.lastIndexOf(" ", 200);
+        if (cut <= 0) cut = region.indexOf(" ", 200);
+        if (cut <= 0) break;
+        this.add(out, region.slice(0, cut));
+        this.buf = this.buf.slice(cut);
+        continue;
       }
       break;
     }
@@ -181,14 +206,36 @@ export function yesNo(text: string): "once" | "deny" | null {
   return YES.test(t) ? "once" : NO.test(t) ? "deny" : null;
 }
 
+// Did they finish their thought, or pause in the middle of it? From the words alone: a sentence ending on a joining
+// word, a filler or a comma is mid-thought.
+// ponytail: words only; an audio turn model (Pipecat Smart Turn, on the voice's rise and fall) if words aren't enough
+const HANGING = new Set(("and but or so because like the a an to of for with in on at from about my your our their this that " +
+  "which who if then um uh uhh hmm er also plus maybe actually basically " +
+  "aur ya ki ke ka ko se mein par toh matlab yaani jaise ki lekin phir bhi " +
+  "और या कि के का को से में पर तो मतलब यानी जैसे लेकिन फिर भी").split(" "));
+export function endsTurn(text: string) {
+  const t = text.trim();
+  if (!t || /[,;:\-–—]$|\.\.\.$|…$/.test(t)) return false;
+  const last = t.toLowerCase().replace(/[.!?।]+$/, "").split(/\s+/).at(-1) ?? "";
+  if (/[?!।]$/.test(t)) return true;
+  return !HANGING.has(last);
+}
+
+// A turn that's only a sound, not words: a lone "I", "huh", "hmm" is what noise, a cough or Emplio's own voice
+// coming back gets written down as. Seen on real calls; each one got a reply. Real one-word answers (yes, no, okay,
+// a name) aren't in the list.
+const NOISE_WORDS = new Set("i huh hmm hm hmmm uh uhh um umm ah ahh oh eh mm mmm mhm the a an and so it ha haa".split(" "));
+export function noiseOnly(text: string) {
+  const w = text.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
+  return w.length <= 2 && w.every((x) => NOISE_WORDS.has(x));
+}
+
 const language = (s: string) => (/[\u0900-\u097F]/.test(s) ? "hi-IN" : "en-IN");
 
 // --- one call ---
 
 class Call {
-  private stt: WebSocket | null = null;
-  private tts: WebSocket | null = null;
-  private ttsLanguage = "";
+  private stt: ReturnType<typeof liveScribe> | null = null;
   private sentences = new Sentences();
   private untap: () => void = () => {};
   private endCall: () => void = () => {};
@@ -199,6 +246,9 @@ class Call {
   private said: { at: number; text: string }[] = [];
   // the rest of this reply isn't read (they talked over it)
   private hushed = false;
+  // its voice paused in the app because they started talking: picked up where it left off if what they said turns
+  // out to be nothing (a cough, "mm", its own echo), stopped for good if it was words for it
+  private held = false;
   // the next reply answers them (a sentence they said or typed); one that doesn't is Emplio coming back by itself
   private expecting = false;
   private replying = false;
@@ -206,21 +256,36 @@ class Call {
   // pieces sent to be spoken whose audio hasn't all come back yet, and whether this reply has said anything yet
   private pending = 0;
   private quietSince = 0;
-  // the next sound from Sarvam starts a new piece: its words go to the app as the caption
-  private newPiece = true;
-  // what's been sent to be voiced and not finished yet: sent again on a fresh socket if Sarvam stalls or drops
+  // what's been sent to be voiced and not finished playing yet, in order (unvoiced[0] is the piece being heard)
   private unvoiced: string[] = [];
-  private stall: ReturnType<typeof setTimeout> | null = null;
+  // pieces play one after another: each request starts at once, its sound waits for the one before
+  private voicing: Promise<void> = Promise.resolve();
+  private requests = new Set<AbortController>();
+  // bumped when they talk over it: sound from before is dropped
+  private generation = 0;
+  private lastVoiced = "";
   private saidThisReply = false;
   private fillers = 0;
   private lastHeard = "";
   private announced = new Set<string>();
+  // what they've said this turn so far, and the wait for more when it stopped mid-thought
+  private turn = "";
+  private turnWait: ReturnType<typeof setTimeout> | null = null;
+  private turnSince = 0;
+  // is it them speaking (speech-gate.ts), the last few frames for the start of it, and stretches sent to be heard
+  // whose words haven't come back yet
+  private detector = new SpeechDetector();
+  private gate = new SpeechGate();
+  private preroll: Buffer[] = [];
+  private awaitingWords = 0;
+  private hearing: Promise<void> = Promise.resolve();
+  private keepAlive: ReturnType<typeof setInterval> | null = null;
   private heardAt = 0;
   private firstWordsAt = 0;
   private firstAudioAt = 0;
   private listenedBytes = 0;
   private spokenChars = 0;
-  private pings: ReturnType<typeof setInterval> | null = null;
+  private spokenCredits = 0;
 
   constructor(
     private socket: AppSocket,
@@ -241,77 +306,35 @@ class Call {
     this.socket.on("message", (data: Buffer, binary: boolean) => (binary ? this.listen(data) : this.control(data)));
     this.socket.on("close", () => this.close());
     try {
-      await Promise.all([this.openStt(), this.openTts()]);
+      await this.openStt();
     } catch (error) {
-      this.log.error(error, "voice call: couldn't reach Sarvam");
+      this.log.error(error, "voice call: couldn't reach speech to text");
       this.out({ type: "error", message: "Couldn't connect the call. Try again in a moment.", fatal: true });
       this.socket.close();
       return this.close();
     }
     // they hung up while it connected
     if (this.socket.readyState !== this.socket.OPEN) return this.close();
-    // both sockets close after 60 s with nothing sent; the mic streams all the time, the voice doesn't
-    this.pings = setInterval(() => this.tts?.readyState === WebSocket.OPEN && this.tts.send(JSON.stringify({ type: "ping" })), 30_000);
+    // it only hears them when they speak: between times a moment of silence keeps the socket from closing as idle
+    this.keepAlive = setInterval(() => !this.gate.talking && this.stt?.send(Buffer.alloc(3200)), 15_000);
     this.out({ type: "ready" });
     this.out({ type: "state", state: isReplying(this.chatId) ? "thinking" : "listening" });
     const first = this.ctx.userName?.split(" ")[0];
     if (!isReplying(this.chatId)) this.speak(first ? `Hi ${first}, what can I do for you?` : "Hi, what can I do for you?");
   }
 
-  private sarvam(url: string) {
-    return new WebSocket(url, { headers: { "Api-Subscription-Key": process.env.SARVAM_API_KEY ?? "" } } as unknown as string[]);
-  }
-  private opened(ws: WebSocket) {
-    return new Promise<void>((resolve, reject) => {
-      ws.addEventListener("open", () => resolve(), { once: true });
-      ws.addEventListener("error", () => reject(new Error("Sarvam socket failed")), { once: true });
-      setTimeout(() => reject(new Error("Sarvam socket timed out")), 8000);
-    });
-  }
-
   private async openStt() {
-    const q = new URLSearchParams({ language_code: "auto", model: "saaras:v4", stream_type: "fast", silence_duration_ms: String(SILENCE_MS) });
-    const ws = this.sarvam(`${STT_URL}?${q}`);
-    this.stt = ws;
-    ws.addEventListener("message", (e) => this.onStt(JSON.parse(String(e.data))));
-    ws.addEventListener("close", () => {
-      if (this.closed || this.stt !== ws) return;
-      // dropped mid-call (Sarvam's side, or the network): say so with a sound, and reconnect
+    // manual: it transcribes only what speech-gate.ts says is them, each stretch committed when they stop
+    const stt = liveScribe("manual", (h) => this.stt === stt && this.onStt(h));
+    this.stt = stt;
+    stt.ws.addEventListener("close", () => {
+      if (this.closed || this.stt !== stt) return;
+      // dropped mid-call (their side, or the network): say so with a sound, and reconnect
       this.out({ type: "sound", name: "lost" });
+      this.awaitingWords = 0;
       setTimeout(() => !this.closed && this.openStt().catch((error) => this.fail(error)), 500);
     });
-    await this.opened(ws);
-  }
-
-  private async openTts() {
-    const ws = this.sarvam(`${TTS_URL}?model=${TTS_MODEL}&send_completion_event=true`);
-    this.tts = ws;
-    this.ttsLanguage = "";
-    ws.binaryType = "arraybuffer";
-    ws.addEventListener("message", (e) => {
-      if (this.tts !== ws) return;
-      const m = JSON.parse(String(e.data)) as { type: string; data?: { audio?: string; message?: string } };
-      if (m.type === "audio" && m.data?.audio) {
-        this.watch();
-        if (this.newPiece && this.unvoiced[0]) this.out({ type: "caption", text: this.unvoiced[0] });
-        this.newPiece = false;
-        if (!this.firstAudioAt && this.heardAt) {
-          this.firstAudioAt = Date.now();
-          this.report();
-        }
-        this.speaking = true;
-        if (this.socket.readyState === this.socket.OPEN) this.socket.send(Buffer.from(m.data.audio, "base64"));
-      } else if (m.type === "event" || m.type === "error") {
-        this.newPiece = true;
-        if (m.type === "error") this.log.warn({ error: m.data }, "voice call: Sarvam speech error");
-        this.unvoiced.shift();
-        this.pending = Math.max(0, this.pending - 1);
-        this.watch();
-        this.maybeListening();
-      }
-    });
-    ws.addEventListener("close", () => this.tts === ws && (this.tts = null));
-    await this.opened(ws);
+    await stt.opened;
   }
 
   private fail(error: unknown) {
@@ -322,11 +345,50 @@ class Call {
 
   // --- their side ---
 
+  // each mic frame (100 ms), in order: is it them speaking? Only their speech is sent to be heard
   private listen(pcm: Buffer) {
-    if (this.stt?.readyState !== WebSocket.OPEN) return;
-    this.listenedBytes += pcm.length;
-    // muted: the app sends silence (keeps Sarvam's socket open) and it's sent as silence
-    this.stt.send(JSON.stringify({ event: "audio_input", audio: (this.muted ? Buffer.alloc(pcm.length) : pcm).toString("base64") }));
+    // muted: the app sends silence; it's heard as silence
+    const frame = this.muted ? Buffer.alloc(pcm.length) : Buffer.from(pcm);
+    this.hearing = this.hearing.then(() => this.hear(frame)).catch((error) => this.log.warn({ error: String(error) }, "voice call: speech check failed"));
+  }
+
+  private async hear(frame: Buffer) {
+    if (this.closed) return;
+    const slices = await this.detector.push(new Int16Array(frame.buffer, frame.byteOffset, frame.length >> 1));
+    // its voice paused for them isn't playing: their next words start as easily as any
+    const voiceOn = this.voiceOn() && !this.held;
+    let started = false;
+    let ended = false;
+    for (const s of slices) {
+      const e = this.gate.push(s.p, s.rms, voiceOn);
+      if (e === "start") started = true;
+      else if (e === "end") ended = true;
+    }
+    const stt = this.stt?.ws.readyState === WebSocket.OPEN ? this.stt : null;
+    const send = (b: Buffer) => {
+      this.listenedBytes += b.length;
+      stt?.send(b);
+    };
+    if (started) {
+      // they're talking: its voice waits (playing or about to), so it never talks over them
+      if (!this.held && (this.voiceOn() || this.replying)) {
+        this.held = true;
+        this.out({ type: "pause" });
+      }
+      for (const b of this.preroll) send(b);
+      this.preroll = [];
+      // they're talking: a held turn waits for these words too
+      if (this.turnWait) this.waitForMore(HOLD_MS);
+    }
+    if (this.gate.talking || started || ended) send(frame);
+    else {
+      this.preroll.push(frame);
+      if (this.preroll.length > PREROLL_FRAMES) this.preroll.shift();
+    }
+    if (ended && !this.gate.talking) {
+      stt?.commit();
+      if (stt) this.awaitingWords++;
+    }
   }
 
   private control(data: Buffer) {
@@ -349,7 +411,7 @@ class Call {
     }
   }
 
-  // their turn: nothing being worked on, said, or still to come back from Sarvam
+  // their turn: nothing being worked on, said, or still to come back as words
   private maybeListening() {
     if (!this.replying && !this.speaking && !this.pending) this.out({ type: "state", state: "listening" });
   }
@@ -360,20 +422,54 @@ class Call {
     return this.said.map((s) => s.text).join(" ");
   }
 
-  private onStt(m: { event?: string; text?: string; message?: string; is_fatal?: boolean }) {
-    if (m.event === "transcript.partial" && m.text) {
+  private onStt(h: Heard) {
+    if ("partial" in h && h.partial) {
+      const m = { text: h.partial };
       // talking over Emplio: it stops (three words or more: a cough or an "okay" doesn't, and not its own voice coming back)
-      if (this.speaking && words(m.text).length >= BARGE_IN_WORDS && !isEcho(m.text, this.recentlySaid())) this.hush();
-      if (!this.speaking) this.out({ type: "partial", text: m.text });
-    } else if (m.event === "transcript.final") {
-      const text = (m.text ?? "").trim();
-      if (!text) return;
-      if (this.speaking && isEcho(text, this.recentlySaid())) return;
-      // while it talks, a word or two ("yeah yeah", "okay", "I") is them going along, its own voice leaking back into
-      // the mic, or noise heard as a word: not a turn. Seen on real calls, each one cut it off and got a reply
-      if (offTurn(text, this.voiceOn())) return void this.log.info({ text }, "voice call: ignored a word or two while speaking");
-      void this.heard(text);
-    } else if (m.event === "error") this.log.warn({ m }, "voice call: Sarvam listening error");
+      if ((this.speaking || this.held) && this.gate.talking && words(m.text).length >= BARGE_IN_WORDS && !isEcho(m.text, this.recentlySaid())) this.hush();
+      if (!this.speaking) this.out({ type: "partial", text: this.turn ? `${this.turn} ${m.text}` : m.text });
+    } else if ("final" in h) {
+      this.awaitingWords = Math.max(0, this.awaitingWords - 1);
+      const text = h.final;
+      if (!text) {
+        if (!this.turnWait) this.endTurn();
+        return this.resume();
+      }
+      if (this.speaking && isEcho(text, this.recentlySaid())) return this.resume();
+      // real words: how loud they said them is how loud they speak
+      if (!noiseOnly(text)) this.gate.learn();
+      if (!this.turn) this.turnSince = Date.now();
+      this.turn = this.turn ? `${this.turn} ${text}` : text;
+      // a word or two while its voice is on may be the start of more ("Actually wait, …"): a short wait to see
+      const short = offTurn(this.turn, this.voiceOn());
+      const ends = endsTurn(this.turn) && !noiseOnly(this.turn) && !short;
+      this.log.debug({ text, ends }, "voice call: heard a stretch");
+      if (ends && !this.gate.talking && !this.awaitingWords) this.endTurn();
+      else this.waitForMore(short ? SHORT_HOLD_MS : HOLD_MS);
+    } else if ("error" in h) this.log.warn({ error: h.error }, "voice call: listening error");
+  }
+
+  // still talking when the wait is up, or their words still on the way: wait on, up to HOLD_MAX_MS in all
+  private waitForMore(ms: number) {
+    if (this.turnWait) clearTimeout(this.turnWait);
+    this.turnWait = setTimeout(() => {
+      const more = (this.gate.talking || this.awaitingWords > 0) && Date.now() - this.turnSince < HOLD_MAX_MS;
+      if (more) this.waitForMore(200);
+      else this.endTurn();
+    }, ms);
+  }
+
+  private endTurn() {
+    if (this.turnWait) clearTimeout(this.turnWait);
+    this.turnWait = null;
+    const text = this.turn;
+    this.turn = "";
+    if (!text) return this.resume();
+    // while it talks, a word or two ("yeah yeah", "okay", "I") is them going along, its own voice leaking back into
+    // the mic, or noise heard as a word: not a turn, it carries on. Seen on real calls, each one cut it off
+    if (offTurn(text, this.voiceOn())) return void (this.log.info({ text }, "voice call: ignored a word or two while speaking"), this.resume());
+    if (noiseOnly(text)) return void (this.log.info({ text }, "voice call: ignored a sound that isn't words"), this.resume());
+    void this.heard(text);
   }
 
   // its voice is playing, still to come, or just ended (the room's echo, and the mic catching up)
@@ -381,24 +477,28 @@ class Call {
     return this.speaking || this.pending > 0 || Date.now() - this.quietSince < 1000;
   }
 
+  // what paused its voice came to nothing: it carries on from where it stopped
+  private resume() {
+    if (!this.held || this.gate.talking || this.awaitingWords || this.turn) return;
+    this.held = false;
+    this.out({ type: "resume" });
+  }
+
   private hush() {
+    this.held = false;
     this.hushed = true;
     this.speaking = false;
     this.pending = 0;
     this.unvoiced = [];
-    this.newPiece = true;
-    this.watch();
+    this.stopVoicing();
     this.sentences = new Sentences();
     this.out({ type: "stop" });
-    // what was already sent to be spoken would still come: a fresh socket instead
-    const old = this.tts;
-    this.tts = null;
-    old?.close();
-    this.openTts().catch((error) => this.log.warn(error, "voice call: reopening speech failed"));
   }
 
   private async heard(text: string) {
-    if (this.speaking) this.hush();
+    // they said something new: what it was saying or about to say answers what came before, so it's dropped (the
+    // reply under way wraps up, and the next one sees both)
+    if (this.speaking || this.held || this.pending || this.replying) this.hush();
     this.out({ type: "heard", text });
     this.lastHeard = text;
     if (this.fresh) {
@@ -482,46 +582,71 @@ class Call {
     this.saidThisReply = true;
     this.said.push({ at: Date.now(), text });
     this.spokenChars += text.length;
-    const ws = this.tts;
-    // the socket closed while idle: a fresh one, then everything not yet voiced
-    if (!ws || ws.readyState !== WebSocket.OPEN) return void this.revoice();
-    this.send(ws, text);
-    this.watch();
+    this.voice(text);
   }
 
-  private send(ws: WebSocket, text: string) {
-    const lang = language(text);
-    if (lang !== this.ttsLanguage) {
-      this.ttsLanguage = lang;
-      ws.send(JSON.stringify({ type: "config", data: { language_code: lang, speaker: VOICE, output_audio_codec: "linear16", speech_sample_rate: String(OUT_RATE), min_buffer_size: 30, enable_preprocessing: true, pace: 1, temperature: 0.3 } }));
-    }
-    ws.send(JSON.stringify({ type: "text", data: { text } }));
-    ws.send(JSON.stringify({ type: "flush" }));
+  // one piece: its request starts now; its sound goes to the app once the piece before has all gone
+  private voice(text: string) {
+    const generation = this.generation;
+    const abort = new AbortController();
+    this.requests.add(abort);
+    const previous = this.lastVoiced;
+    this.lastVoiced = text;
+    const lang = language(text) === "hi-IN" ? "hi" : "en";
+    const response = fetch(`${TTS_URL}/${VOICE}/stream?output_format=pcm_${OUT_RATE}&optimize_streaming_latency=2`, {
+      method: "POST",
+      headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "", "Content-Type": "application/json" },
+      body: JSON.stringify({ text, model_id: TTS_MODEL, language_code: lang, voice_settings: VOICE_SETTINGS, ...(previous && { previous_text: previous }) }),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(PIECE_TIMEOUT_MS)]),
+    });
+    response.catch(() => {});
+    const before = this.voicing;
+    this.voicing = (async () => {
+      await before;
+      if (generation !== this.generation) return;
+      try {
+        const res = await response;
+        if (!res.ok || !res.body) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const credits = Number(res.headers.get("character-cost"));
+        this.spokenCredits += Number.isFinite(credits) && res.headers.has("character-cost") ? credits : text.length * CREDITS_PER_CHAR_FALLBACK;
+        let first = true;
+        // 16-bit samples: an odd byte waits for the next chunk
+        let odd: Buffer | null = null;
+        for await (const chunk of res.body) {
+          if (generation !== this.generation) return;
+          let pcm: Buffer = odd ? Buffer.concat([odd, Buffer.from(chunk)]) : Buffer.from(chunk);
+          odd = pcm.length % 2 ? pcm.subarray(pcm.length - 1) : null;
+          if (odd) pcm = pcm.subarray(0, pcm.length - 1);
+          if (!pcm.length) continue;
+          if (first) {
+            first = false;
+            this.out({ type: "caption", text });
+            if (!this.firstAudioAt && this.heardAt) {
+              this.firstAudioAt = Date.now();
+              this.report();
+            }
+          }
+          this.speaking = true;
+          if (this.socket.readyState === this.socket.OPEN) this.socket.send(pcm);
+        }
+      } catch (error) {
+        if (generation === this.generation && !this.closed) this.log.warn({ error: String(error) }, "voice call: a piece wasn't voiced");
+      } finally {
+        this.requests.delete(abort);
+      }
+      if (generation !== this.generation) return;
+      this.unvoiced.shift();
+      this.pending = Math.max(0, this.pending - 1);
+      this.maybeListening();
+    })();
   }
 
-  // waiting on Sarvam: no sound for 4 s means it's stuck (seen once: 20 s of nothing), so start again on a new socket
-  private watch() {
-    if (this.stall) clearTimeout(this.stall);
-    this.stall = this.unvoiced.length ? setTimeout(() => void this.revoice(), 4000) : null;
-  }
-
-  private reopening = false;
-  private async revoice() {
-    if (this.reopening || this.closed) return;
-    this.reopening = true;
-    this.log.warn({ unvoiced: this.unvoiced.length }, "voice call: Sarvam speech stalled or closed, reopening");
-    this.tts?.close();
-    this.tts = null;
-    this.newPiece = true;
-    try {
-      await this.openTts();
-      for (const text of this.unvoiced) this.send(this.tts!, text);
-      this.watch();
-    } catch (error) {
-      this.fail(error);
-    } finally {
-      this.reopening = false;
-    }
+  private stopVoicing() {
+    this.generation++;
+    for (const r of this.requests) r.abort();
+    this.requests.clear();
+    this.voicing = Promise.resolve();
+    this.lastVoiced = "";
   }
 
   private filler() {
@@ -541,31 +666,104 @@ class Call {
   close() {
     if (this.closed) return;
     this.closed = true;
-    if (this.pings) clearInterval(this.pings);
     // called from a new chat and hung up before saying anything: no empty chat left behind
     if (this.fresh) void db.delete(conversations).where(eq(conversations.id, this.chatId)).catch(() => {});
-    if (this.stall) clearTimeout(this.stall);
+    if (this.turnWait) clearTimeout(this.turnWait);
+    if (this.keepAlive) clearInterval(this.keepAlive);
     this.untap();
     this.endCall();
     try {
-      this.stt?.send(JSON.stringify({ event: "end" }));
+      this.stt?.ws.close();
     } catch {}
-    this.stt?.close();
-    this.tts?.close();
+    this.stopVoicing();
     const bill = { workspaceId: this.ctx.workspaceId, userId: this.ctx.userId, conversationId: this.chatId };
     const seconds = Math.ceil(this.listenedBytes / 32000);
     if (seconds) cloud.credit.chargeQuietly(bill, "ai", seconds * LISTEN_USD_PER_SECOND, `Voice call, listening ${seconds}s`);
-    if (this.spokenChars) cloud.credit.chargeQuietly(bill, "ai", this.spokenChars * SPEAK_USD_PER_CHAR, `Voice call, speaking ${this.spokenChars} characters`);
+    if (this.spokenCredits) cloud.credit.chargeQuietly(bill, "ai", this.spokenCredits * SPEAK_USD_PER_CREDIT, `Voice call, speaking ${this.spokenChars} characters`);
   }
 }
 
+// Typing by voice (the mic in the message box, voice-input.tsx), GET /dictate/ws: mic audio in (16 kHz 16-bit mono),
+// out {type: "partial", text} as they speak, {type: "final", text} per stretch (on a pause), and {type: "done"} once
+// {type: "stop"} has had its last words back; {type: "error", message}. Charged by the second of audio.
+function dictate(socket: AppSocket, ctx: Ctx, log: FastifyRequest["log"]) {
+  const out = (m: object) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(m));
+  let bytes = 0;
+  let stopping = false;
+  let ended = false;
+  let last: ReturnType<typeof setTimeout> | undefined;
+  const early: Buffer[] = [];
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(last);
+    out({ type: "done" });
+    stt.ws.close();
+    socket.close();
+    const seconds = Math.ceil(bytes / 32000);
+    if (seconds) cloud.credit.chargeQuietly({ workspaceId: ctx.workspaceId, userId: ctx.userId }, "ai", seconds * LISTEN_USD_PER_SECOND, `Voice to text, ${seconds}s`);
+  };
+  // stopped: the last stretch's words, then done (a beat after, in case a pause's words were still on the way too)
+  const settle = (ms: number) => {
+    clearTimeout(last);
+    last = setTimeout(finish, ms);
+  };
+  const stt = liveScribe("vad", (h) => {
+    if ("partial" in h) out({ type: "partial", text: h.partial });
+    else if ("final" in h) {
+      if (h.final) out({ type: "final", text: h.final });
+      if (stopping) settle(250);
+    } else {
+      log.warn({ error: h.error }, "dictate: listening error");
+      out({ type: "error", message: "Couldn't hear that, try again" });
+    }
+  });
+  socket.on("message", (data: Buffer, binary: boolean) => {
+    if (binary) {
+      if (stopping) return;
+      bytes += data.length;
+      if (stt.ws.readyState === WebSocket.OPEN) stt.send(data);
+      else early.push(Buffer.from(data));
+    } else if (!stopping && JSON.parse(data.toString()).type === "stop") {
+      stopping = true;
+      stt.commit();
+      settle(4000);
+    }
+  });
+  socket.on("close", finish);
+  stt.opened.then(
+    () => {
+      for (const b of early.splice(0)) stt.send(b);
+      if (stopping) stt.commit();
+    },
+    (error) => {
+      log.error(error, "dictate: couldn't reach speech to text");
+      out({ type: "error", message: "Voice can't start right now, try again" });
+      finish();
+    },
+  );
+}
+
 export async function voiceRoutes(app: FastifyInstance) {
+  app.get("/dictate/ws", { websocket: true, preHandler: authorize }, async (socket, req) => {
+    const fail = (message: string) => {
+      socket.send(JSON.stringify({ type: "error", message }));
+      socket.close();
+    };
+    if (!process.env.ELEVENLABS_API_KEY) return fail("Voice needs an ElevenLabs key (ELEVENLABS_API_KEY) on the server.");
+    const ctx = await contextOf(req);
+    if (typeof ctx === "string") return fail(ctx);
+    const paused = await cloud.credit.pausedReason(ctx.workspaceId);
+    if (paused) return fail(paused);
+    dictate(socket, ctx, req.log);
+  });
+
   app.get<{ Querystring: { chat?: string } }>("/voice/ws", { websocket: true, preHandler: authorize }, async (socket, req) => {
     const fail = (message: string) => {
       socket.send(JSON.stringify({ type: "error", message, fatal: true } satisfies Out));
       socket.close();
     };
-    if (!process.env.SARVAM_API_KEY) return fail("Voice calls need a Sarvam key (SARVAM_API_KEY) on the server.");
+    if (!process.env.ELEVENLABS_API_KEY) return fail("Voice calls need an ElevenLabs key (ELEVENLABS_API_KEY) on the server.");
     const ctx = await contextOf(req);
     if (typeof ctx === "string") return fail(ctx);
     const id = typeof req.query.chat === "string" && /^[0-9a-f-]{36}$/i.test(req.query.chat) ? req.query.chat : null;

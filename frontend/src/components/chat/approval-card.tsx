@@ -118,7 +118,8 @@ function Fields({ approval }: { approval: Approval }) {
 
 // An app action Emplio wants to run that sends or changes something, waiting for the person's tap. It sits just
 // above the chat box (chat-view.tsx), not in the scroll, so it's in view whatever was written after it.
-export function ApprovalAsk({ approval }: { approval: Approval }) {
+// inCall: on the call screen, which covers the page's dialogs, so only Allow and Deny (no Always allow or Edit)
+export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?: boolean }) {
   const queryClient = useQueryClient();
   // null: not editing; otherwise the whole input as it's being changed, in a dialog, sent with Allow
   const [draft, setDraft] = useState<Json | null>(null);
@@ -154,7 +155,7 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
           <Button size="sm" onClick={() => answer.mutate({ decision: "once" })}>
             Allow
           </Button>
-          {!approval.oneOff && (
+          {!approval.oneOff && !inCall && (
             <Button
               size="sm"
               variant="outline"
@@ -171,7 +172,7 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
               Always allow
             </Button>
           )}
-          {canEdit && (
+          {canEdit && !inCall && (
             <Button size="sm" variant="ghost" onClick={() => setDraft(structuredClone(input) as Json)}>
               Edit
             </Button>
