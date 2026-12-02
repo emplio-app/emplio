@@ -9,9 +9,12 @@ import { appsCommand, gitLogins } from "./integrations";
 import { AppsError } from "./integrations/types";
 import type { Session } from "./sandbox";
 
-// ponytail: GitHub only; another host is a line here plus an app with a login we hold (GitLab's user is "oauth2")
+// another host is a line here plus an app with a login we hold
+// ponytail: owner/repo paths only, so a GitLab project in a subgroup (group/sub/project) isn't reached; and gitlab.com
+// only, not a business's own GitLab server
 const HOSTS: Record<string, { app: string; name: string; logo: string; user: string }> = {
   "github.com": { app: "github", name: "GitHub", logo: "/logos/github.svg", user: "x-access-token" },
+  "gitlab.com": { app: "gitlab", name: "GitLab", logo: "/logos/gitlab.svg", user: "oauth2" },
 };
 
 const SERVICES = new Set(["git-upload-pack", "git-receive-pack"]);
@@ -190,7 +193,8 @@ export async function gitProxyRoutes(app: FastifyInstance) {
       const who = { workspaceId: c.s.workspaceId, userId: c.s.user.id, conversationId: c.s.conversationId };
 
       if (req.method === "GET") {
-        const logins = await gitLogins(who, h.app);
+        // a login for a GitLab server of the business's own ("<address> <token>") is never sent to gitlab.com
+        const logins = (await gitLogins(who, h.app)).filter((l) => !/\s/.test(l.secret));
         const tries: (typeof logins[number] & { auth: string | null } | { label: null; auth: null })[] = logins.map((l) => ({
           ...l,
           auth: `Basic ${Buffer.from(`${h.user}:${l.secret}`).toString("base64")}`,

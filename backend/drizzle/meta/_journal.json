@@ -176,6 +176,13 @@
       "when": 1795954945136,
       "tag": "20261129122225_automation_test_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796233894326,
+      "tag": "20261202175134_app_credentials",
+      "breakpoints": true
     }
   ]
 }

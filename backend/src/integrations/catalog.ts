@@ -135,6 +135,7 @@ export const CATALOG: CatalogApp[] = [
   own("googleanalytics", "Google Analytics", "productivity", "See who visits your website and what they do: visitors, where they come from, which pages sell, live traffic, and your reports and tracking setup"),
   own("onepassword", "1Password", "productivity", "Use the logins and API keys in your 1Password vault: Emplio signs in and calls APIs with them without ever seeing them"),
   own("github", "GitHub", "developer", "Repositories, issues, pull requests and Actions, and git itself on Emplio's computer"),
+  own("gitlab", "GitLab", "developer", "Projects, issues, merge requests and pipelines on GitLab, and git itself on Emplio's computer"),
 ];
 
 export const catalogApp = (app: string) => CATALOG.find((a) => a.app === app);

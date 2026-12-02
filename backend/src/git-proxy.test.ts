@@ -57,9 +57,11 @@ test("reads the branches a push changes", () => {
 
 test("the command's git is rewritten to the route, in its environment only", () => {
   const { env, proxy } = gitForCommand(s)!;
-  expect(env.GIT_CONFIG_COUNT).toBe("3");
+  expect(env.GIT_CONFIG_COUNT).toBe("6");
   expect(env.GIT_CONFIG_KEY_0).toBe(`url.${proxy}github.com/.insteadOf`);
   expect([env.GIT_CONFIG_VALUE_0, env.GIT_CONFIG_VALUE_1, env.GIT_CONFIG_VALUE_2]).toEqual(["https://github.com/", "git@github.com:", "ssh://git@github.com/"]);
+  expect(env.GIT_CONFIG_KEY_3).toBe(`url.${proxy}gitlab.com/.insteadOf`);
+  expect([env.GIT_CONFIG_VALUE_3, env.GIT_CONFIG_VALUE_4, env.GIT_CONFIG_VALUE_5]).toEqual(["https://gitlab.com/", "git@gitlab.com:", "ssh://git@gitlab.com/"]);
 });
 
 test("tries each connected account, and only reaches git's requests on known hosts", async () => {

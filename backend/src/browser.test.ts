@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BrowserGone, canReopen, keepIndexedDb, keptCookies, namedOrigins, signInPrint, signedInSites, sitesIn, socketUrl, stillRunning } from "./browser";
+import { BrowserGone, canReopen, keepIndexedDb, keptCookies, namedOrigins, withoutSites, signInPrint, signedInSites, sitesIn, socketUrl, stillRunning } from "./browser";
 
 test("the Live browser button lasts 24 hours after the browser last ran", () => {
   const now = Date.now();
@@ -82,4 +82,18 @@ test("only the sites a step names get their saved data back", () => {
   expect(namedOrigins(state, "open web.whatsapp.com and godaddy.com")).toEqual(["https://www.godaddy.com", "https://web.whatsapp.com"]);
   expect(namedOrigins(state, "open godaddy.com", new Set(["https://www.godaddy.com"]))).toEqual([]);
   expect(namedOrigins(state, "print(1)")).toEqual([]);
+});
+
+test("forgetting a site drops its cookies and saved data, subdomains included, and nothing else", () => {
+  const c = (domain: string) => ({ name: "SID", value: "x", domain });
+  const state = {
+    cookies: [c(".google.com"), c("accounts.google.com"), c(".google.co.uk"), c(".notgoogle.com"), c("app.zoho.in")],
+    storage: { "https://mail.google.com": { a: "1" }, "https://app.zoho.in": { b: "2" } },
+    indexedDb: { "https://google.com": [], "https://app.zoho.in": [] },
+    savedAt: "",
+  };
+  const left = withoutSites(state, ["google.com"]);
+  expect(left.cookies.map((x) => x.domain)).toEqual([".google.co.uk", ".notgoogle.com", "app.zoho.in"]);
+  expect(Object.keys(left.storage)).toEqual(["https://app.zoho.in"]);
+  expect(Object.keys(left.indexedDb!)).toEqual(["https://app.zoho.in"]);
 });
