@@ -49,6 +49,11 @@ import { madeRoutes } from "./made";
 import { linkTitleRoutes } from "./link-title";
 import { chargeSleptBoxes } from "./sandbox";
 import { releases, version } from "./changelog";
+import { loadAppCredentials } from "./app-credentials";
+
+// sign-in apps' ids and secrets saved from the console, over the settings file's (app-credentials.ts)
+await loadAppCredentials();
+setInterval(() => void loadAppCredentials().catch((error) => console.error("reloading app credentials failed", error)), 60_000).unref();
 
 // Emplio Cloud's own parts, when this checkout has the private cloud/ folder (cloud.ts)
 if (await loadCloud()) console.log("Emplio Cloud parts loaded");

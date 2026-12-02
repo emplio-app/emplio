@@ -721,6 +721,15 @@ export const logins = pgTable(
   (t) => [uniqueIndex().on(t.workspaceId, t.userId, t.name)],
 );
 
+// Our own sign-in apps' client ids and secrets (GITLAB_CLIENT_ID…), set from the internal console instead of backend/.env,
+// so a new app needs no server change (app-credentials.ts). Encrypted with ENCRYPTION_KEY.
+export const appCredentials = pgTable("app_credentials", {
+  name: text().primaryKey(),
+  value: text().notNull(),
+  updatedBy: text().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
 // MCP servers the business added (mcp.ts): remote tools every chat in it can use.
 export const mcpServers = pgTable(
   "mcp_servers",
