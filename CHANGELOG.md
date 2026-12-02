@@ -2,6 +2,25 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.38 (2026-12-02)
+
+### What's new
+
+- Calls hear you better in noisy places: background chatter, a café or Emplio's own voice coming back no longer turn into stray words like "I" or "huh", and a pause mid-sentence no longer cuts you off.
+- Talk while Emplio is speaking and it pauses at once, then answers what you said; a quick "okay" doesn't stop it. Start talking again before it answers and it waits, then answers both together.
+- Calls use a new, livelier voice that speaks English and Hindi.
+- On a call Emplio keeps answers to a few short sentences, and never reads out links, codes or reference numbers: it puts them in the chat instead.
+- The Allow card shows on the call screen, so you can tap Allow or Deny without leaving the call.
+- Speaking into the message box now shows a waveform, and your words appear as you say them.
+
+### For developers
+
+- Speech to text is ElevenLabs Scribe everywhere (`scribe.ts`): realtime `scribe_v2_realtime` for calls (manual commit) and the message-box mic (new `GET /dictate/ws`, VAD commit, partial/final/done), batch `scribe_v2` for `/transcribe` and Telegram voice notes (no more 25 s Ogg pieces). Sarvam is no longer used; `SARVAM_API_KEY` isn't needed. Text to speech is ElevenLabs Flash v2.5 (voice Chris), one streamed request per piece; needs `ELEVENLABS_API_KEY`.
+- `speech-gate.ts` (new): Silero VAD v5 (`silero_vad.onnx`, onnxruntime-node, one thread, ~1 ms CPU per 32 ms) plus loudness over the room's level and the caller's own level decides when they're speaking; only that audio is sent to be transcribed. While Emplio talks a start needs ~320 ms of surer speech.
+- `voice.ts`: turns end on `endsTurn` (a finished thought) or after a hold; lone sounds (`noiseOnly`) and a word or two over its voice are dropped. Barge-in pauses playback in the app (`pause`/`resume`, resumed from the same point) and stops it on real words; a new turn drops whatever answered the one before. `speakable` drops ids, hashes and file names and never cuts a long link mid-way. Speaking is billed from ElevenLabs' `character-cost` header (`ELEVENLABS_USD_PER_1K_CREDITS`, default 0.22).
+- `chat.ts` `callNote`: 1-2 short sentences, 3 at most (~40 words), even when explaining; ids, links, codes and file names go in a code block, which isn't read aloud.
+- `voice-call.tsx`: `CallOverlay` shows the waiting `ApprovalAsk` (`inCall`: Allow and Deny only). `voice-input.tsx`: streams the mic to `/dictate/ws`, live text into the box via `onLive`, waveform while recording.
+
 ## 1.4.37 (2026-12-02)
 
 ### What's new

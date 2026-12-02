@@ -5,8 +5,11 @@
 // person moves around the app: full screen (CallOverlay), or made small to a pill at the top of any page (CallPill).
 import { ChevronDownIcon, KeyboardIcon, Maximize2Icon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
+import type { Approval } from "@emplio/shared";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { API_URL } from "@/lib/api";
+import { ApprovalAsk, stillWaiting } from "@/components/chat/approval-card";
+import { API_URL, api, approvalsQueryKey } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Phase = "listening" | "thinking" | "working" | "speaking";
@@ -49,7 +52,7 @@ export const onCall = () => state.status === "connecting" || state.status === "l
 // --- the audio side, one per call ---
 
 // mic → 16 kHz 16-bit mono in 100 ms frames, and how loud it is (for the orb)
-const MIC_WORKLET = `
+export const MIC_WORKLET = `
 class Mic extends AudioWorkletProcessor {
   constructor() { super(); this.step = sampleRate / 16000; this.pos = 0; this.lp = 0; this.out = new Int16Array(1600); this.n = 0; this.sq = 0; this.k = 0; }
   process(inputs) {
@@ -81,6 +84,9 @@ type Engine = {
   mic: MediaStream;
   ws: WebSocket;
   playing: Set<AudioBufferSourceNode>;
+  // when each piece started (its time 0), and while paused the pieces still to play
+  startedAt: Map<AudioBufferSourceNode, number>;
+  held: { buf: AudioBuffer; from: number }[] | null;
   // when what's queued to play ends (ctx time)
   until: number;
   micLevel: number;
@@ -166,13 +172,19 @@ function speak(e: Engine, data: ArrayBuffer) {
   const buf = e.ctx.createBuffer(1, pcm.length, 24000);
   const ch = buf.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i]! / 0x8000;
+  // paused while they talk: kept to play when it carries on
+  if (e.held) e.held.push({ buf, from: 0 });
+  else playBuffer(e, buf, 0);
+}
+function playBuffer(e: Engine, buf: AudioBuffer, from: number) {
   const src = e.ctx.createBufferSource();
   src.buffer = buf;
   src.connect(e.out);
   const at = Math.max(e.ctx.currentTime + 0.03, e.until);
-  src.start(at);
-  e.until = at + buf.duration;
+  src.start(at, from);
+  e.until = at + buf.duration - from;
   e.playing.add(src);
+  e.startedAt.set(src, at - from);
   if (state.phase !== "speaking") set({ phase: "speaking", partial: "" });
   src.onended = () => {
     e.playing.delete(src);
@@ -186,7 +198,34 @@ function speak(e: Engine, data: ArrayBuffer) {
     }
   };
 }
+// they started talking: its voice stops where it is, the rest kept (what's playing, from the point reached)
+function pause(e: Engine) {
+  if (e.held) return;
+  const now = e.ctx.currentTime;
+  e.held = [...e.playing]
+    .map((s) => ({ buf: s.buffer!, start: e.startedAt.get(s) ?? now }))
+    .sort((a, b) => a.start - b.start)
+    .map((p) => ({ buf: p.buf, from: Math.max(0, now - p.start) }))
+    .filter((p) => p.from < p.buf.duration - 0.01);
+  for (const s of e.playing) {
+    s.onended = null;
+    try {
+      s.stop();
+    } catch {}
+  }
+  e.playing.clear();
+  e.startedAt.clear();
+  e.until = now;
+}
+// it was nothing: carry on from there
+function resume(e: Engine) {
+  const held = e.held;
+  e.held = null;
+  for (const p of held ?? []) playBuffer(e, p.buf, p.from);
+}
 function hush(e: Engine) {
+  e.held = null;
+  e.startedAt.clear();
   for (const s of e.playing) {
     s.onended = null;
     try {
@@ -223,7 +262,7 @@ export async function startCall(chatId: string, onLive?: () => void) {
   const unloop = await loopbackOut(ctx, out);
   const ws = new WebSocket(`${API_URL.replace(/^http/, "ws")}/voice/ws?chat=${encodeURIComponent(chatId)}`);
   ws.binaryType = "arraybuffer";
-  const e: Engine = { ctx, out, meter, mic, ws, playing: new Set(), until: 0, micLevel: 0, ringing: null, cleanup: () => {} };
+  const e: Engine = { ctx, out, meter, mic, ws, playing: new Set(), startedAt: new Map(), held: null, until: 0, micLevel: 0, ringing: null, cleanup: () => {} };
   engine = e;
   lastServerPhase = "listening";
   play("ring", true);
@@ -284,7 +323,9 @@ export async function startCall(chatId: string, onLive?: () => void) {
         const before = state.caption ? state.caption + " " : "";
         set({ caption: before + text, captionFrom: before.length, heard: "" });
       }, wait);
-    } else if (msg.type === "stop") {
+    } else if (msg.type === "pause") pause(e);
+    else if (msg.type === "resume") resume(e);
+    else if (msg.type === "stop") {
       hush(e);
       clearTimeout(captionTimer);
       clearTimeout(showTimer);
@@ -455,6 +496,14 @@ export function CallOverlay() {
   const open = c.expanded && c.status !== "idle";
   const orb = useOrbMotion(look, open);
   const clock = useClock(c.startedAt, c.status === "live");
+  // the chat's waiting Allow cards: the call covers the chat, so the one waiting shows here too (same query as the
+  // chat's, so answering it in either place, or by saying yes or no, clears both)
+  const { data: cards } = useQuery({
+    queryKey: [...approvalsQueryKey, c.chatId],
+    queryFn: () => api<Approval[]>(`/conversations/${c.chatId}/approvals`),
+    enabled: open && !!c.chatId,
+  });
+  const ask = (cards ?? []).find(stillWaiting);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && minimizeCall();
@@ -545,6 +594,12 @@ export function CallOverlay() {
 
         <Caption line={caption} />
       </main>
+
+      {ask && c.status === "live" && (
+        <div className="relative mx-auto flex max-h-[45dvh] w-full max-w-md flex-col px-4 pb-2 text-foreground">
+          <ApprovalAsk key={ask.id} approval={ask} inCall />
+        </div>
+      )}
 
       <footer className={cn("relative flex items-start justify-center gap-6 px-6 pt-2 pb-8 transition-opacity sm:gap-8 sm:pb-10", c.status === "ended" && "pointer-events-none opacity-0")}>
         <RoundButton label="Type instead" onClick={minimizeCall}>

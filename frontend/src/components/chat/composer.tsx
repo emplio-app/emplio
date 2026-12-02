@@ -127,6 +127,8 @@ type Props = {
 
 export function Composer({ c, onSend, placeholder, busy = false, status, onStop, above, autoFocus, roomy, tip, onCall }: Props) {
   const { input, setInput, quotes, setQuotes, attachments, skillMenu, mentionMenu, marks, canSend, box, addFolder, typeIn } = c;
+  // the box's text when the mic started: the words said go after it
+  const voiceBase = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   return (
@@ -199,7 +201,18 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
             before it lifted, so a tap closed the keyboard without sending; the keyboard goes once it's sent */}
         <div className="flex h-12 items-center gap-1 pr-2" onMouseDown={(e) => e.preventDefault()}>
         <div className="flex">
-          <VoiceInput onText={(text) => setInput((current) => [current.trim(), text].filter(Boolean).join(" "))} />
+          {/* what's said shows in the box as it's said, after whatever was typed before the mic started */}
+          <VoiceInput
+            onLive={(text) => {
+              if (!text) voiceBase.current = input.trim();
+              setInput([voiceBase.current ?? "", text].filter(Boolean).join(" "));
+            }}
+            onText={(text) => {
+              const before = voiceBase.current ?? input.trim();
+              voiceBase.current = null;
+              setInput([before, text].filter(Boolean).join(" "));
+            }}
+          />
         </div>
         {/* not `disabled`: the input group fades itself out when anything inside is disabled */}
         {/* while a reply streams: stop when the box is empty, queue when there's something to send */}

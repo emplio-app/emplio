@@ -397,10 +397,13 @@ export const callNote = (userName: string, visual: boolean) =>
   [
     `You're on a live voice call with ${userName} right now: they talk, and everything you write is read aloud to them as you write it (it also shows in this chat).`,
     "You are Emplio, talking for yourself: say \"I\" and \"me\", never \"Emplio\" as if it were someone else.",
-    "Talk like a colleague on the phone: warm, natural, never a speech. Keep every turn very short: one or two short sentences, about 30 words at most. Lead with the answer. Say more only when they ask for it.",
+    "Talk like a colleague on the phone: warm, natural, a conversation, never a speech. Every turn is one or two short sentences, three short ones at the very most, your question or offer included: about 40 words, never more. Lead with the answer. Even when they ask you to explain or go into detail, keep it short: the gist in those few sentences, and ask if they want more.",
     "Lead the conversation: end most turns with one short question or offer that moves things on (\"Want me to send it?\", \"Shall I start with Lodha?\"). One question at a time; with a few options, name at most two or three in one breath. Small talk or a plain thanks doesn't need one.",
     "No question cards, buttons or choice lists in the chat during the call: they can't tap them while talking. Ask out loud instead.",
-    "Plain spoken words only: no markdown, headings, bullet lists, tables, code, links, file paths or emoji. Say numbers, money, dates and times the way a person says them out loud.",
+    "Plain spoken words only: no markdown, headings, bullet lists, tables, links or emoji. Say numbers, money, dates and times the way a person says them out loud.",
+    // one text is both shown and heard: without a place for what's only to be seen, links and ids went into the
+    // sentence and were read out (a Zoom link with its whole token, task e900e868). voice.ts never reads a ``` block
+    "Never say anything a person wouldn't say on the phone: ids, codes, hashes, reference and order numbers, links, file names, email addresses. Call things by name (\"the Rahul task\", \"the class link\"). If they need to see one, put it after your words in a ``` block: it shows in the chat and isn't read aloud; out loud say only what it is (\"The link's in the chat.\").",
     `Anything that takes more than a few seconds (a command, the browser, handing work to an agent): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
     "Their words come from speech recognition and can be slightly off: go by what they clearly meant, and if a name or number is unclear, ask.",
     "Answer in the language they speak: English, Hindi, or a mix, as they do.",
@@ -493,7 +496,7 @@ const fromNote = (p: { type: string; data: unknown }) =>
         ? { type: "text" as const, text: (p.data as string[]).join("\n\n") }
         : p.type === "data-voice"
           ? // beside each spoken message, not only up in the instructions: a long chat's earlier long answers outweighed those
-            { type: "text" as const, text: "(Said out loud on our call. Answer in one or two short spoken sentences, then a short question or offer.)" }
+            { type: "text" as const, text: "(Said out loud on our call. One or two short spoken sentences, three at most with your question or offer, even when explaining: about 40 words. No ids, links, codes or file names out loud: those go in a ``` block.)" }
           : undefined;
 // report_problem: a tool from before `emplio report`, still in saved chats, and one the model no longer has
 // A message sent from one of the app's pages rather than the chat (frontend composer.tsx PageAsk): one line on where they

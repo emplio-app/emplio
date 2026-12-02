@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { isEcho, Sentences, speakable, yesNo, offTurn } from "./voice";
+import { SpeechGate } from "./speech-gate";
+import { isEcho, Sentences, speakable, yesNo, offTurn, endsTurn, noiseOnly } from "./voice";
 
 test("speakable drops markdown, links and emoji", () => {
   expect(speakable("**Three** clients are late: see [the list](https://x.y/z) 🎉")).toBe("Three clients are late: see the list");
@@ -74,4 +75,51 @@ test("a word or two while it talks isn't a turn; the same when it's quiet is", (
   expect(offTurn("I", true)).toBe(true);
   expect(offTurn("wait, stop there", true)).toBe(false);
   expect(offTurn("Yeah.", false)).toBe(false);
+});
+
+test("endsTurn: a finished thought ends the turn, one cut off mid-way waits", () => {
+  for (const s of ["What is the capital of Japan?", "Book a meeting with Rahul tomorrow at five", "Yes", "Kal paanch baje meeting rakh do", "ठीक है।"]) expect(endsTurn(s)).toBe(true);
+  for (const s of ["I want to book a meeting with", "Send the invoice and", "So um", "Check my email,", "Rahul ko bolo ki", "मुझे बताओ कि", "Let me think..."]) expect(endsTurn(s)).toBe(false);
+});
+
+
+test("noiseOnly: a lone sound isn't a turn, a real short answer is", () => {
+  for (const s of ["I", "Huh?", "hmm", "Uh, um.", "I.", "Oh"]) expect(noiseOnly(s)).toBe(true);
+  for (const s of ["Yes", "No", "Okay", "Rahul", "I do", "Hello?", "haan"]) expect(noiseOnly(s)).toBe(false);
+});
+
+test("SpeechGate: their speech starts and ends; noise, quiet voices and a blip don't", () => {
+  const run = (g: SpeechGate, slices: [p: number, rms: number][], voiceOn = false) => slices.map(([p, r]) => g.push(p, r, voiceOn)).filter(Boolean);
+  const room = (n: number, rms = 150): [number, number][] => Array(n).fill([0.02, rms]);
+  const speech = (n: number, rms = 3000): [number, number][] => Array(n).fill([0.95, rms]);
+  // they speak, then stop
+  expect(run(new SpeechGate(), [...room(30), ...speech(20), ...room(12)])).toEqual(["start", "end"]);
+  // a cough or click: too short to start
+  expect(run(new SpeechGate(), [...room(30), ...speech(3), ...room(12)])).toEqual([]);
+  // a café: voices that are speech, but quiet next to the room (no start), until they speak up close
+  const cafe = new SpeechGate();
+  expect(run(cafe, Array(300).fill([0.8, 600]))).toEqual([]);
+  expect(run(cafe, [...speech(20, 4000), ...room(12, 600)])).toEqual(["start", "end"]);
+  // while Emplio talks, a short burst doesn't start (its voice leaking back); a real attempt to cut in does
+  expect(run(new SpeechGate(), [...room(30), ...speech(7), ...room(12)], true)).toEqual([]);
+  expect(run(new SpeechGate(), [...room(30), ...speech(14), ...room(12)], true)).toEqual(["start", "end"]);
+  // once their voice is known, someone talking nearby (speech, over the room, but well under them) doesn't start
+  const known = new SpeechGate();
+  for (let i = 0; i < 2; i++) { expect(run(known, [...room(30), ...speech(20, 3000), ...room(12)])).toEqual(["start", "end"]); known.learn(); }
+  expect(run(known, [...room(30), ...speech(30, 1200), ...room(12)])).toEqual([]);
+  expect(run(known, [...room(30), ...speech(20, 2600), ...room(12)])).toEqual(["start", "end"]);
+  // a short pause inside a sentence doesn't end it
+  expect(run(new SpeechGate(), [...room(30), ...speech(10), ...room(5), ...speech(10), ...room(12)])).toEqual(["start", "end"]);
+});
+
+test("what nobody says out loud isn't read: ids, hashes, file names, a link cut mid-way; slugs as words", () => {
+  const say = (x: string) => { const s = new Sentences(); return [...s.push(x), ...s.end()].join(" "); };
+  const zoom = "Found the link for today's class: https://us02web.zoom.us/w/86464458252?tk=" + "a".repeat(260) + "&pwd=Txa2hpai4ZUSRon2yxQoxMzrGYki9V.1 It's your personal link.";
+  expect(say(zoom)).toBe("Found the link for today's class: the link It's your personal link.");
+  expect(speakable("The welcome check is task e900e868 (a049086f-0269-4c83-8519-a50d61504079).")).toBe("The welcome check is task.");
+  expect(speakable("It's in emplio-plan-question-draft.md now.")).toBe("It's in the file now.");
+  expect(speakable("The check-new-emplio-sign-ups automation failed.")).toBe("The check new emplio sign ups automation failed.");
+  // what people do say stays: card endings, amounts, issue numbers, years
+  expect(speakable("Cards ending 5347 and 0945, ₹2,95,000, issue 433, in 2026.")).toBe("Cards ending 5347 and 0945, ₹2,95,000, issue 433, in 2026.");
+  expect(say("The link's in the chat.\n```\nhttps://zoom.us/j/123\n```")).toBe("The link's in the chat.");
 });
