@@ -2,6 +2,19 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.40 (2026-12-02)
+
+### What's new
+
+- Connect GitLab: Emplio can work with your GitLab projects, issues, merge requests and pipelines, use git on its computer with your GitLab projects, and start work when something happens there. Connect with a GitLab token, on gitlab.com or your own GitLab server.
+- When a website keeps refusing to sign in (Google saying cookies are off, for example), Emplio can now forget just that site and sign in fresh, and stays signed in everywhere else.
+
+### For developers
+
+- GitLab app (`integrations/own/gitlab`, polled triggers in `polls/gitlab.ts`); git over the git proxy for gitlab.com (user `oauth2`; owner/repo paths only, no subgroups). "Sign in with GitLab" needs `GITLAB_CLIENT_ID` / `GITLAB_CLIENT_SECRET`; without them a pasted token works.
+- `app-credentials.ts` + `app_credentials` table (migration `20261202175134_app_credentials`): sign-in apps' `<APP>_CLIENT_ID` / `<APP>_CLIENT_SECRET` saved encrypted from the internal console, laid over `backend/.env`, reloaded every minute, no restart.
+- `emplio browser forget <site>...` / `emplio.browser.forget(...)`: drops those sites' cookies, local storage and Indexed DB from the open browser and the kept sign-ins (subdomains included); `cookies("clear")` dropped from the agent's list.
+
 ## 1.4.39 (2026-12-02)
 
 ### What's new
