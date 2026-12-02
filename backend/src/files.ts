@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import type { Bill } from "./credit";
 import { cloud } from "./cloud";
+import { LISTEN_USD_PER_SECOND, transcribeFile } from "./scribe";
 import sharp from "sharp";
 
 // the bucket is shared with other products, so everything lives under our prefix
@@ -97,36 +98,15 @@ export async function resolveFiles(history: UIMessage[]): Promise<UIMessage[]> {
   );
 }
 
-// Speech to text with Sarvam. Its quick endpoint takes ≤30s of audio, so a longer Ogg note (Telegram's voice
-// notes) goes in pieces, and the texts are joined.
-// Sarvam's ₹30 an hour (about $0.36), by the second, rounded up per request; charged to the business as AI work.
-// seconds: the recording's length, from the channel or the browser that recorded it (capped at Sarvam's 30s a
-// request; an Ogg note's own length wins, read from the file)
-const SARVAM_USD_PER_SECOND = 0.36 / 3600;
+// A voice note to text (scribe.ts), any length in one go. Charged by the second: an Ogg note's own length wins (read
+// from the file), else the length the channel or the browser that recorded it says.
 export async function transcribe(bytes: Uint8Array, type: string, bill: Bill, seconds: number) {
-  const pieces = type === "audio/ogg" ? oggPieces(bytes, 25) : [bytes];
   const heard = type === "audio/ogg" ? oggSeconds(bytes) : null;
-  const billed = heard != null ? Math.ceil(heard) + pieces.length - 1 : Math.min(Math.ceil(seconds), 30 * pieces.length);
-  cloud.credit.chargeQuietly(bill, "ai", Math.max(1, billed) * SARVAM_USD_PER_SECOND, `Voice note to text, ${Math.max(1, billed)}s`);
-  const texts = await Promise.all(
-    pieces.map(async (piece) => {
-      const form = new FormData();
-      form.append("file", new Blob([new Uint8Array(piece)], { type }), `voice.${type.split("/")[1]}`);
-      form.append("model", "saaras:v4");
-      const res = await fetch("https://api.sarvam.ai/speech-to-text", {
-        method: "POST",
-        headers: { "api-subscription-key": process.env.SARVAM_API_KEY ?? "" },
-        body: form,
-      });
-      if (!res.ok) throw new Error(`Sarvam ${res.status}: ${await res.text()}`);
-      return ((await res.json()) as { transcript: string }).transcript.trim();
-    }),
-  );
-  return texts.join(" ").trim();
+  const billed = Math.max(1, Math.ceil(heard ?? seconds));
+  cloud.credit.chargeQuietly(bill, "ai", billed * LISTEN_USD_PER_SECOND, `Voice note to text, ${billed}s`);
+  return transcribeFile(bytes, type);
 }
 
-// An Ogg Opus file cut between pages into ~secs-long files: each is the header pages plus its audio pages.
-// ponytail: a word can split at a cut, like the web recorder's pieces; Sarvam's batch API if that bites
 // An Ogg Opus file's length: its last page's position, in 48kHz samples; null when it can't be read.
 function oggSeconds(b: Uint8Array) {
   let last = -1n;
@@ -139,31 +119,6 @@ function oggSeconds(b: Uint8Array) {
     at = end;
   }
   return last > 0n ? Number(last) / 48000 : null;
-}
-
-export function oggPieces(b: Uint8Array, secs: number) {
-  const pages: { at: number; end: number; granule: bigint }[] = [];
-  for (let at = 0; at + 27 <= b.length && b[at] === 0x4f && b[at + 1] === 0x67; ) {
-    const n = b[at + 26]!;
-    let end = at + 27 + n;
-    for (let i = 0; i < n; i++) end += b[at + 27 + i]!;
-    pages.push({ at, end, granule: new DataView(b.buffer, b.byteOffset + at + 6, 8).getBigInt64(0, true) });
-    at = end;
-  }
-  const audio = pages.findIndex((p) => p.granule > 0n);
-  if (audio < 1) return [b];
-  const head = b.subarray(0, pages[audio]!.at);
-  const out: Uint8Array[] = [];
-  let from = audio;
-  let start = 0n;
-  pages.forEach((p, i) => {
-    // Opus counts in 48kHz samples; -1 means no packet ends on this page
-    if (i < audio || (i < pages.length - 1 && (p.granule < 0n || p.granule - start < BigInt(secs * 48000)))) return;
-    out.push(Buffer.concat([head, b.subarray(pages[from]!.at, p.end)]));
-    from = i + 1;
-    start = p.granule;
-  });
-  return out;
 }
 
 export async function fileRoutes(app: FastifyInstance) {
@@ -185,7 +140,7 @@ export async function fileRoutes(app: FastifyInstance) {
     return storeFile(ctx.workspaceId, name, type, body);
   });
 
-  // Voice note in, text out. Sarvam's quick endpoint takes ≤30s, so the recorder sends long notes in pieces.
+  // Voice note in, text out (scribe.ts)
   app.post("/transcribe", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
@@ -196,7 +151,7 @@ export async function fileRoutes(app: FastifyInstance) {
       const seconds = Number(req.headers["x-audio-seconds"]) || 30;
       return { text: await transcribe(req.body, type, { workspaceId: ctx.workspaceId, userId: ctx.userId }, seconds) };
     } catch (error) {
-      req.log.error(error, "sarvam transcribe failed");
+      req.log.error(error, "transcribe failed");
       return reply.code(502).send({ error: "Couldn't transcribe that, try again" });
     }
   });
