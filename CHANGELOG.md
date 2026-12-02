@@ -2,6 +2,21 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.39 (2026-12-02)
+
+### What's new
+
+- Calls wait for you to finish: a short pause to think mid-sentence no longer sends half of what you meant. Emplio now listens to how you sound, not just your words, to tell a finished thought from a pause.
+- Carry on talking just after Emplio has picked up what you said, and it puts both parts together into one message and answers that, instead of answering the first half and then the rest separately.
+- No more buzzing "connection lost" sound every few seconds while you're quiet on a call.
+
+### For developers
+
+- `turn-model.ts` (new): Smart Turn v3.2 (pipecat-ai/smart-turn, BSD 2-clause, `smart_turn_v3.onnx` int8 CPU build, 8.7 MB) on onnxruntime-node, fed the last 8 s of the caller's speech this turn as Whisper log-mel features computed in TS (matches Hugging Face's WhisperFeatureExtractor; `turn-model.test.ts`). ~40 ms feature build + inference per check.
+- `voice.ts`: when a stretch ends (speech-gate ~290 ms quiet) the turn model runs alongside the transcription; a turn goes at once only if the words (`endsTurn`) and the voice (p ≥ 0.5) both say done, otherwise it waits 1.2 s more (`UNSURE_HOLD_MS`), in line with Dograh/LiveKit defaults.
+- `voice.ts` join: speaking again within 3 s (`MERGE_MS`) of a turn being sent, before Emplio has started a tool or its voice, stops that reply at once (`chat.ts stopReply`: aborts the reply, jobs go on) and re-asks with the same message id and the two halves joined (`runReply` drops the half answer). If what they add is nothing (a cough, "hmm"), the first half is asked again as it was. A word or two right after their own turn is no longer thrown away as an aside.
+- Listening keep-alive every 5 s instead of 15 s: ElevenLabs closed the realtime socket (code 1000) after ~15 s without audio, and each reconnect played the "lost" sound.
+
 ## 1.4.38 (2026-12-02)
 
 ### What's new
