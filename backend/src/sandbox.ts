@@ -560,8 +560,7 @@ def shape(v, depth=0):
     if not isinstance(v, dict): return "text"
     parts = [(k if PLAIN.fullmatch(k) else "*") + (" " + shape(x, depth + 1) if isinstance(x, (list, dict)) and x and depth < 2 else "") for k, x in list(v.items())[:8]]
     return "{" + ", ".join(parts) + (", ..." if len(v) > 8 else "") + "}"
-def line(r):
-    d = detail(r)
+def line(r, d):
     sent, got = parse(d.get("postData")), reply(d.get("responseBody"))
     back = " returns page" if form_post(r) else " returns " + shape(got) if got else ""
     return (name(r) + " " + str(r.get("status")) + (" sends " + shape(sent) if sent else "") + back)[:160]
@@ -594,18 +593,19 @@ def new():
         fresh = {}
         for r in records():
             if worth(r) and key(r) not in seen and r.get("requestId") not in sent: fresh[key(r)] = r
-        rows = sorted(fresh.values(), key=lambda r: (not same_site(r), r["method"] == "GET"))
+        # the 5 newest, each a look at the browser (about 0.35 s); the rest are only counted
+        more = max(len(fresh) - 5, 0)
+        rows = sorted(list(fresh.values())[-5:], key=lambda r: (not same_site(r), r["method"] == "GET"))
+        details = {r["requestId"]: detail(r) for r in rows}
         if rows:
             with open(SEEN, "a") as f: f.write("".join(k + "\n" for k in fresh))
             print("\n[New calls this page made to its server:")
-            for r in rows[:5]: print(line(r))
-            if len(rows) > 5: print("...and " + str(len(rows) - 5) + " more: emplio browser calls")
+            for r in rows: print(line(r, details[r["requestId"]]))
+            if more: print("...and " + str(more) + " more. To see them all, run: emplio browser calls")
             print("To save time and cost, use these directly with emplio browser send instead of repeating the steps on the page.]")
-        # ponytail: at most 15 per command, each costs a look at the browser; the rest of a busy page is missed until it's seen again in a new browser
-        keep = []
-        for r in [r for r in rows if same_site(r) and (r.get("status") or 0) < 400][:15]:
-            d = detail(r)
-            keep.append(row(r, parse(d.get("postData")), reply(d.get("responseBody"))))
+        # ponytail: only the shown 5 are kept on the server; the rest of a busy page is missed until it's seen again in a new browser
+        keep = [row(r, parse(details[r["requestId"]].get("postData")), reply(details[r["requestId"]].get("responseBody")))
+                for r in rows if same_site(r) and (r.get("status") or 0) < 400]
         print("SITECALLS:" + os.environ["EZ_KEY"] + "\t" + encoded({"page": urlsplit(ab("get", "url").stdout.strip()).netloc, "rows": keep}))
     except Exception:
         pass  # only a hint: never spoils the command it follows

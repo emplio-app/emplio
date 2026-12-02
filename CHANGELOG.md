@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.37 (2026-12-02)
+
+### What's new
+
+- Steps in the browser are quicker, up to about three seconds each on busy sites. After a step, Emplio now shows the 5 newest things the page asked its site for, and says how many more there are.
+
+### For developers
+
+- `sandbox.ts new()` (runs after each browser command): looks closer (`network request <id>`, ~0.35 s each, served one at a time by agent-browser so running them together is no faster) only at the 5 newest new calls, and reuses those looks for the list and the SITECALLS report. It used to look at 5 for the list plus up to 15 again for the report. The rest are counted: "...and N more. To see them all, run: emplio browser calls". Only the 5 shown reach the saved site requests.
+
 ## 1.4.36 (2026-12-01)
 
 ### What's new
