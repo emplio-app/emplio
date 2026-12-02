@@ -13,19 +13,30 @@ import type { WebSocket as AppSocket } from "@fastify/websocket";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { decide, openCardsIn } from "./approvals";
 import { contextOf, type Ctx } from "./auth";
-import { authorize, findConversation, generateTitle, startReply, steer } from "./chat";
-import { eq } from "drizzle-orm";
+import { authorize, findConversation, generateTitle, startReply, steer, stopReply } from "./chat";
+import { and, eq } from "drizzle-orm";
 import { db } from "./db";
-import { conversations } from "./db/schema";
+import { conversations, messages } from "./db/schema";
 import { cloud } from "./cloud";
 import { callStarted, isReplying, tap } from "./live";
 import { SpeechDetector, SpeechGate } from "./speech-gate";
 import { type Heard, LISTEN_USD_PER_SECOND, liveScribe } from "./scribe";
+import { turnOver } from "./turn-model";
 
 // When they stop (speech-gate.ts: ~290 ms without speech) the stretch is committed and its words come back ~600 ms
-// later; whether that ends their turn is endsTurn's call: a finished thought goes at once, one cut off mid-way
-// ("…with", "aur…") or a lone sound ("I", "hmm") waits HOLD_MS for more, and a lone sound with nothing after is dropped
+// later. Whether that ends their turn takes two checks: the words (endsTurn: "…with", "aur…" or a lone "hmm" waits
+// HOLD_MS for more, a lone sound with nothing after is dropped) and the voice (turn-model.ts: a falling tone at the
+// end of a thought, or a held, mid-sentence pause). Both say done: it goes at once (~0.9 s after they stop). The
+// voice says not yet: it waits UNSURE_HOLD_MS more (~2 s of quiet in all), as Dograh and LiveKit do (2-3 s at most).
+// Before: words alone, so "check the invoices… for last month" went off at the first breath
 const HOLD_MS = 1000;
+const UNSURE_HOLD_MS = 1200;
+const DONE = 0.5;
+// they carry on within this long of what they said being sent (and before it starts any work): it's one message, not
+// two. The reply to the first half stops, and the two halves go in again together (as RealtimeVoiceChat and Bolna do)
+const MERGE_MS = 3000;
+// the last 8 s of their speech this turn is what the turn model hears
+const TURN_AUDIO_BYTES = 8 * 32000;
 const SHORT_HOLD_MS = 800;
 // their speech from just before the gate was sure it started (its first syllable)
 const PREROLL_FRAMES = 4;
@@ -272,6 +283,16 @@ class Call {
   private turn = "";
   private turnWait: ReturnType<typeof setTimeout> | null = null;
   private turnSince = 0;
+  // their speech this turn (for the turn model), and its verdict on the stretch that just ended
+  private turnAudio: Buffer[] = [];
+  private turnBytes = 0;
+  private turnCheck: Promise<number> = Promise.resolve(1);
+  // when they last started speaking, and what they last said (to join on if they carry on: MERGE_MS)
+  private spokeAt = 0;
+  private lastAsk: { id: string; text: string; at: number; worked: boolean; sent: Promise<unknown> } | null = null;
+  // they started again soon after (continuing): its reply to what they'd said was stopped as they did, to be asked
+  // again with what they add (or as it was, if that comes to nothing)
+  private joining: Call["lastAsk"] = null;
   // is it them speaking (speech-gate.ts), the last few frames for the start of it, and stretches sent to be heard
   // whose words haven't come back yet
   private detector = new SpeechDetector();
@@ -316,7 +337,9 @@ class Call {
     // they hung up while it connected
     if (this.socket.readyState !== this.socket.OPEN) return this.close();
     // it only hears them when they speak: between times a moment of silence keeps the socket from closing as idle
-    this.keepAlive = setInterval(() => !this.gate.talking && this.stt?.send(Buffer.alloc(3200)), 15_000);
+    // (ElevenLabs hangs up after ~15 s without audio; every 15 s lost that race, and the call buzzed "lost" while they
+    // thought, measured Dec 2026)
+    this.keepAlive = setInterval(() => !this.gate.talking && this.stt?.send(Buffer.alloc(3200)), 5_000);
     this.out({ type: "ready" });
     this.out({ type: "state", state: isReplying(this.chatId) ? "thinking" : "listening" });
     const first = this.ctx.userName?.split(" ")[0];
@@ -327,8 +350,9 @@ class Call {
     // manual: it transcribes only what speech-gate.ts says is them, each stretch committed when they stop
     const stt = liveScribe("manual", (h) => this.stt === stt && this.onStt(h));
     this.stt = stt;
-    stt.ws.addEventListener("close", () => {
+    stt.ws.addEventListener("close", (e) => {
       if (this.closed || this.stt !== stt) return;
+      this.log.warn({ code: e.code, reason: e.reason }, "voice call: listening socket closed, reconnecting");
       // dropped mid-call (their side, or the network): say so with a sound, and reconnect
       this.out({ type: "sound", name: "lost" });
       this.awaitingWords = 0;
@@ -368,8 +392,23 @@ class Call {
     const send = (b: Buffer) => {
       this.listenedBytes += b.length;
       stt?.send(b);
+      this.turnAudio.push(b);
+      this.turnBytes += b.length;
+      while (this.turnBytes - this.turnAudio[0]!.length >= TURN_AUDIO_BYTES) this.turnBytes -= this.turnAudio.shift()!.length;
     };
     if (started) {
+      this.spokeAt = Date.now();
+      // more of what they just said: the reply to it stops now, before it gets to work on half the request
+      if (!this.joining && this.continuing()) {
+        this.joining = this.lastAsk;
+        if (this.speaking || this.pending || this.replying) this.hush();
+        stopReply(this.chatId);
+      }
+      // a new turn: the turn model hears only this one
+      if (!this.turn && !this.awaitingWords) {
+        this.turnAudio = [];
+        this.turnBytes = 0;
+      }
       // they're talking: its voice waits (playing or about to), so it never talks over them
       if (!this.held && (this.voiceOn() || this.replying)) {
         this.held = true;
@@ -388,6 +427,12 @@ class Call {
     if (ended && !this.gate.talking) {
       stt?.commit();
       if (stt) this.awaitingWords++;
+      // ready by the time the words are back (~600 ms); a failure counts as done, as before the model
+      const audio = Buffer.concat(this.turnAudio);
+      this.turnCheck = turnOver(new Int16Array(audio.buffer, audio.byteOffset, audio.length >> 1)).catch((error) => {
+        this.log.warn({ error: String(error) }, "voice call: turn check failed");
+        return 1;
+      });
     }
   }
 
@@ -441,11 +486,17 @@ class Call {
       if (!this.turn) this.turnSince = Date.now();
       this.turn = this.turn ? `${this.turn} ${text}` : text;
       // a word or two while its voice is on may be the start of more ("Actually wait, …"): a short wait to see
-      const short = offTurn(this.turn, this.voiceOn());
+      const short = !this.continuing() && offTurn(this.turn, this.voiceOn());
       const ends = endsTurn(this.turn) && !noiseOnly(this.turn) && !short;
-      this.log.debug({ text, ends }, "voice call: heard a stretch");
-      if (ends && !this.gate.talking && !this.awaitingWords) this.endTurn();
-      else this.waitForMore(short ? SHORT_HOLD_MS : HOLD_MS);
+      if (!ends) return this.waitForMore(short ? SHORT_HOLD_MS : HOLD_MS);
+      // the words sound finished: does the voice?
+      const turn = this.turn;
+      void this.turnCheck.then((p) => {
+        if (this.closed || this.turn !== turn) return;
+        this.log.debug({ text, p }, "voice call: heard a stretch");
+        if (p >= DONE && !this.gate.talking && !this.awaitingWords) this.endTurn();
+        else this.waitForMore(p >= DONE ? HOLD_MS : UNSURE_HOLD_MS);
+      });
     } else if ("error" in h) this.log.warn({ error: h.error }, "voice call: listening error");
   }
 
@@ -464,12 +515,30 @@ class Call {
     this.turnWait = null;
     const text = this.turn;
     this.turn = "";
-    if (!text) return this.resume();
+    if (!text) return void (this.rejoin(), this.resume());
     // while it talks, a word or two ("yeah yeah", "okay", "I") is them going along, its own voice leaking back into
     // the mic, or noise heard as a word: not a turn, it carries on. Seen on real calls, each one cut it off
-    if (offTurn(text, this.voiceOn())) return void (this.log.info({ text }, "voice call: ignored a word or two while speaking"), this.resume());
-    if (noiseOnly(text)) return void (this.log.info({ text }, "voice call: ignored a sound that isn't words"), this.resume());
+    if (!this.continuing() && offTurn(text, this.voiceOn())) return void (this.log.info({ text }, "voice call: ignored a word or two while speaking"), this.resume());
+    if (noiseOnly(text)) return void (this.log.info({ text }, "voice call: ignored a sound that isn't words"), this.rejoin(), this.resume());
     void this.heard(text);
+  }
+
+  // what stopped the reply (joining) came to nothing: what they'd said is answered as it was
+  private rejoin() {
+    const ask = this.joining;
+    if (!ask) return;
+    this.joining = null;
+    this.heardAt = Date.now();
+    this.firstWordsAt = this.firstAudioAt = 0;
+    this.expecting = true;
+    void ask.sent.then(() => startReply(this.ctx, this.chatId, { id: ask.id, role: "user", parts: [{ type: "text", text: ask.text }, { type: "data-voice", data: {} }] }, this.log)).catch((e) => this.log.error(e, "voice call: reply failed to start"));
+  }
+
+  // they started again soon after what they said went in, and nothing has been done or said about it yet: it's
+  // more of the same message (its voice not on yet, so it isn't an echo either)
+  private continuing() {
+    const last = this.lastAsk;
+    return !!last && !last.worked && !this.firstAudioAt && this.spokeAt - last.at < MERGE_MS;
   }
 
   // its voice is playing, still to come, or just ended (the room's echo, and the mic catching up)
@@ -498,8 +567,13 @@ class Call {
   private async heard(text: string) {
     // they said something new: what it was saying or about to say answers what came before, so it's dropped (the
     // reply under way wraps up, and the next one sees both)
+    // more of what they just said (MERGE_MS): see below
+    const prev = this.lastAsk;
+    const merge = this.joining ?? (this.continuing() && prev ? prev : null);
+    this.joining = null;
+    const full = merge ? `${merge.text} ${text}` : text;
     if (this.speaking || this.held || this.pending || this.replying) this.hush();
-    this.out({ type: "heard", text });
+    this.out({ type: "heard", text: full });
     this.lastHeard = text;
     if (this.fresh) {
       this.fresh = false;
@@ -513,15 +587,27 @@ class Call {
       const ok = await decide(card.id, card.workspaceId, card.userId, answer).catch(() => false);
       if (ok) return this.speak(answer === "deny" ? "Okay, I won't." : "Okay, doing it.");
     }
+    // more of what they just said: its reply stops, and the message is the two halves together, answered again from
+    // there (the reply to the first half is dropped: chat.ts runReply drops what came after it)
+    const id = merge?.id ?? generateId();
+    const parts = [{ type: "text" as const, text: full }, { type: "data-voice" as const, data: {} }];
+    if (merge) {
+      await merge.sent;
+      stopReply(this.chatId);
+      await db.update(messages).set({ parts }).where(and(eq(messages.id, id), eq(messages.conversationId, this.chatId)));
+      this.log.info({ text: full }, "voice call: they carried on, joined to what they'd just said");
+    }
+    // a reply already running wraps up after its current step, and this goes in next (the chat's queue does the same)
+    else if (isReplying(this.chatId)) steer(this.chatId);
     this.heardAt = Date.now();
     this.firstWordsAt = this.firstAudioAt = 0;
     this.expecting = true;
-    // a reply already running wraps up after its current step, and this goes in next (the chat's queue does the same)
-    if (isReplying(this.chatId)) steer(this.chatId);
-    const error = await startReply(this.ctx, this.chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }, { type: "data-voice", data: {} }] }, this.log).catch((e) => {
+    const sent = startReply(this.ctx, this.chatId, { id, role: "user", parts }, this.log).catch((e) => {
       this.log.error(e, "voice call: reply failed to start");
       return "Something went wrong.";
     });
+    this.lastAsk = { id, text: full, at: this.heardAt, worked: false, sent };
+    const error = await sent;
     if (error) {
       this.out({ type: "error", message: error });
       this.speak(error);
@@ -557,6 +643,8 @@ class Call {
     } else if (chunk.type === "tool-input-start") {
       if (!this.toolSounded) this.out({ type: "sound", name: "start" });
       this.toolSounded = true;
+      // it's started on what they asked: carrying on is a new message from here
+      if (this.lastAsk) this.lastAsk.worked = true;
       // work before a word: a line so the call isn't silent (it's asked to say it's on it, and mostly doesn't)
       if (!this.saidThisReply && !this.hushed) this.speak(this.filler());
       this.out({ type: "state", state: "working" });

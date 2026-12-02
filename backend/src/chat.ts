@@ -1413,6 +1413,12 @@ export function steer(conversationId: string) {
   return true;
 }
 
+// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on
+export function stopReply(conversationId: string) {
+  running.get(conversationId)?.abort();
+  steering.delete(conversationId);
+}
+
 // The AI provider refused for lack of credit: OpenRouter's 402, or its "requires more credits" / "insufficient" text
 export const outOfCredit = (error: unknown) =>
   (APICallError.isInstance(error) && error.statusCode === 402) ||
