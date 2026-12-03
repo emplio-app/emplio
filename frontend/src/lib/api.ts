@@ -39,6 +39,8 @@ export const isStale = (e: unknown) => /after you read it/.test((e as Error | nu
 export const meQueryKey = ["me"];
 export const conversationsQueryKey = ["conversations"];
 export const tasksQueryKey = ["tasks"];
+// the Tasks page as last seen, filters and all: where a task's chat goes back to (sessionStorage)
+export const TASKS_URL = "tasks-url";
 // every record list and page (clients, contacts, projects, services, stages, fields) sits under this, so a change
 // to one refreshes them all: a project's change shows on its client's page
 export const recordsQueryKey = ["records"];

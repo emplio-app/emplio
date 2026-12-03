@@ -98,6 +98,7 @@ import { dateText, exactDate } from "@/lib/when";
 import { CopyButton } from "./copy-button";
 import { CATEGORY, QUIET, startedText, useStartsProcess } from "./shared";
 import { StageSetup } from "./stage-setup";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 export const initials = (name: string) =>
   name
@@ -1240,7 +1241,7 @@ export function History({ entries }: { entries: HistoryEntry[] }) {
         </Button>
       }
     >
-      {open && (
+      <Collapsible open={open}><CollapsibleContent>
         <>
           <ul className="grid gap-0.5 px-2 pb-1">
             {shown.map((h) => (
@@ -1281,7 +1282,7 @@ export function History({ entries }: { entries: HistoryEntry[] }) {
             </Button>
           )}
         </>
-      )}
+      </CollapsibleContent></Collapsible>
     </Card>
   );
 }

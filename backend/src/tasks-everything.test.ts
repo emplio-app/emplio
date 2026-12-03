@@ -1,0 +1,57 @@
+import { afterAll, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, tasksCommand, updateTask } from "./tasks";
+
+// against the local database, with no model: every task Emplio finishes waits for a look
+const tag = crypto.randomUUID().slice(0, 8);
+const [ws] = await db.insert(workspaces).values({ name: `tasks-all-${tag}` }).returning();
+const [user] = await db.insert(users).values({ email: `tasks-all-${tag}@example.com`, name: "Sarah" }).returning();
+await db.insert(workspaceMembers).values({ workspaceId: ws!.id, userId: user!.id, role: "owner" });
+const who = { workspaceId: ws!.id, userId: user!.id, role: "owner" as const };
+const main = crypto.randomUUID();
+await db.insert(conversations).values({ id: main, workspaceId: ws!.id, userId: user!.id, title: "main", kind: "main" });
+afterAll(async () => {
+  await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+  await db.delete(users).where(eq(users.id, user!.id));
+});
+const task = (values: Partial<typeof tasks.$inferInsert>) =>
+  db.insert(tasks).values({ workspaceId: ws!.id, title: "t", requesterId: user!.id, ...values }).returning().then((r) => r[0]!);
+const get = async (id: string) => (await db.query.tasks.findFirst({ where: eq(tasks.id, id) }))!;
+
+test("Emplio finishing its own task leaves it ready for review; a person's task it marks is done", async () => {
+  const own = await task({ title: "Send the quote", status: "doing" });
+  const theirs = await task({ title: "Call Acme", status: "todo", assigneeId: user!.id });
+  await tasksCommand(who, main, ["done", own.id]);
+  await tasksCommand(who, main, ["update", theirs.id, "--status", "done"]);
+  expect((await get(own.id)).status).toBe("review");
+  expect((await get(theirs.id)).status).toBe("done");
+});
+
+test("ready for review and nobody looked: it resolves itself after a few days", async () => {
+  const old = await task({ status: "review", updatedAt: new Date(Date.now() - (REVIEW_DAYS + 1) * 86_400_000) });
+  const fresh = await task({ status: "review" });
+  await chase();
+  expect((await get(old.id)).status).toBe("done");
+  expect((await get(fresh.id)).status).toBe("review");
+});
+
+test("a task Emplio works in its own chat: what it handed off there stops with it, and an OK card makes it wait", async () => {
+  const chatId = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chatId, workspaceId: ws!.id, userId: user!.id, title: "Task: month end", kind: "background" });
+  const own = await task({ title: "Month end", status: "doing", workConversationId: chatId });
+  await cardAsked(chatId, "Send email");
+  expect(await get(own.id)).toMatchObject({ status: "waiting", waitingOn: "your OK: Send email" });
+  await cardAnswered(chatId);
+  expect(await get(own.id)).toMatchObject({ status: "doing", waitingOn: null });
+  await cardAsked(chatId, "Which bank?", "answer");
+  expect(await get(own.id)).toMatchObject({ status: "waiting", waitingOn: "your answer: Which bank?" });
+  await cardAnswered(chatId);
+  expect((await get(own.id)).status).toBe("doing");
+  const jobChat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: jobChat, workspaceId: ws!.id, userId: user!.id, title: "job", kind: "job" });
+  const [job] = await db.insert(jobs).values({ workspaceId: ws!.id, userId: user!.id, conversationId: chatId, chatId: jobChat, depth: 1, name: "bank feeds", status: "asking", report: "Question: which bank?" }).returning();
+  expect((await updateTask(who, own.id, { status: "cancelled" })).ok).toBe(true);
+  expect((await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }))!.status).toBe("stopped");
+});

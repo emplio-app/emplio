@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { InputEditor, type Json } from "./input-editor";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 const DONE: Record<NonNullable<Approval["decision"]>, string> = {
   once: "Allowed",
@@ -54,6 +55,8 @@ const long = (v: string) => v.length > 240 || v.split("\n").length > 4;
 function Fields({ approval }: { approval: Approval }) {
   // which of Details (what it was asked with) and Output (what it gave back, once run) is open
   const [shownPart, setShownPart] = useState<"details" | "output" | null>(null);
+  // the part last opened, still shown while it slides shut
+  const [lastPart, setLastPart] = useState<"details" | "output">("details");
   const output = approval.result?.output;
   const [opened, setOpened] = useState<string[]>([]);
   // short ones first (to, subject, repo), so the whole ask reads at a glance and the long text comes last
@@ -98,7 +101,7 @@ function Fields({ approval }: { approval: Approval }) {
                 key={part}
                 variant="ghost"
                 size="xs"
-                onClick={() => setShownPart((p) => (p === part ? null : part))}
+                onClick={() => (setLastPart(part), setShownPart((p) => (p === part ? null : part)))}
                 aria-expanded={shownPart === part}
                 className="text-muted-foreground"
               >
@@ -107,11 +110,14 @@ function Fields({ approval }: { approval: Approval }) {
             ),
         )}
       </div>
-      {shownPart && (
-        <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap break-words">
-          {shownPart === "output" ? output : JSON.stringify(approval.input, null, 2)}
-        </pre>
-      )}
+      {/* closing, it keeps showing the part it had until it's shut */}
+      <Collapsible open={!!shownPart}>
+        <CollapsibleContent>
+          <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap break-words">
+            {(shownPart ?? lastPart) === "output" ? output : JSON.stringify(approval.input, null, 2)}
+          </pre>
+        </CollapsibleContent>
+      </Collapsible>
     </>
   );
 }
@@ -238,13 +244,15 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
         </span>
         <ChevronRightIcon className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
-      {open && (
+      <Collapsible open={open}>
+        <CollapsibleContent>
         <div className="flex flex-col gap-3 border-t px-3 py-2.5">
           <div className="text-xs text-muted-foreground">{approval.appName}</div>
           {failed && approval.result?.text && <div className="text-xs break-words text-destructive">{approval.result.text}</div>}
           <Fields approval={approval} />
         </div>
-      )}
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }
