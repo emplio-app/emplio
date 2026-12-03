@@ -581,6 +581,8 @@ export type JobInfo = {
     workers?: string[];
   }[];
   report: string | null;
+  // the job was given more work after this run: whatever this run ended on, it isn't waiting on anyone
+  carriedOn?: boolean;
   // its own chat (a conversation of kind "job"), where it works and the person can talk to it; null: a job
   // from before jobs were chats
   chatId: string | null;
