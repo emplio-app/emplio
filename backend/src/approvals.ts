@@ -115,7 +115,9 @@ export const TEST_NOT_DONE = (action: string, input: unknown) =>
 // editable: the person can change the card's text fields (an email's body) before allowing; the changes are made to
 // `input` itself, so the caller runs what they allowed, and it's handed a note saying what they changed, for Emplio.
 // Only for callers that run that same object (sandbox.ts apps, mcp.ts); not saved tools, whose card shows other words.
-export async function approve(s: Session, action: string, input: unknown, { account, own, wait = true, editable }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void } = {}): Promise<string | null> {
+export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void } = {}): Promise<string | null> {
+  // a task's run (tasks.ts work): nobody is there to tap now, so its card waits in the task's chat and the run moves on
+  const wait = asked && !s.task;
   // "Just do it" counts only where someone is watching; background runs change things only when "Always allow"ed
   const asks = !!own?.alwaysAsk;
   if (s.settings.approvals === "auto" && !s.automation && !asks) return null;
@@ -136,7 +138,6 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     return `error: ${action} is risky, and you can't without ${s.user.name}'s "Always allow". Don't do it another way: hand it to the AI employee as a task (emplio tasks add "<what>" --to ai --notes "${action} with <input>"); it gets ${s.user.name}'s OK first.`;
   if (s.automation)
     return `error: ${action} is risky, and a run nobody is watching may only do what its automation lists under actions: and ${s.user.name} allowed (or what they've said "Always allow" to). Don't do it another way: say in your last message exactly what you'd do, and that it needs adding to the automation's actions and allowing in Automations.`;
-  if (s.task) return `error: ${action} needs ${s.user.name}'s OK first, and nobody can answer in a task's chat. Don't do it another way: set the task to waiting on ${s.user.name} (emplio tasks update <id> --status waiting --waiting "${s.user.name}'s OK to ...") and say exactly what you'd do, so they can say yes in their chat.`;
   // asked live, while code-mode code runs (sandbox.ts liveRoutes): asked after the command instead, as without code mode
   if (s.live && wait) throw new Deferred();
   if (!s.notify) return `error: ${action} needs ${s.user.name}'s OK first, which can't be asked from here. Leave it to the main chat.`;
@@ -158,6 +159,8 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   await db.insert(approvals).values({ id: card.id, workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card });
   notify(s.user.id, CARDS);
   s.notify(card);
+  // asked in a task's chat (by Emplio or an agent it handed to): the task waits on the person until it's answered
+  void import("./tasks").then((t) => t.cardAsked(showIn, card.title)).catch((error) => console.error("marking the task waiting failed", error));
   const keepLater = () => {
     const run = own?.run ?? (() => runAction({ workspaceId: s.workspaceId, userId: s.user.id }, action, input, { conversationId: s.conversationId, account }));
     later.set(card.id, { workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card, run });
@@ -266,6 +269,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   if (w && w.workspaceId === workspaceId && w.userId === userId) {
     if (note) w.edited?.(note);
     w.decide(decision);
+    void import("./tasks").then((t) => t.cardAnswered(w.showIn ?? w.conversationId)).catch(() => {});
     return true;
   }
   const l = later.get(id);
@@ -298,8 +302,13 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   }\nCarry on from where you stopped, without redoing what's done, and report as usual.`;
   // in the chat, so the AI employee knows how it went; an agent's chat: the agent carries on, and its report goes up as usual
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
+  // a task's chat whose run had ended: the task carries on there from this
   void cardAnswered(l.conversationId, told)
-    .then((job) => (job ? undefined : postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] })))
+    .then(async (job) => {
+      if (!job) await postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] });
+      const tasks = await import("./tasks");
+      await (job ? tasks.cardAnswered(l.showIn ?? l.conversationId) : tasks.carryOn(l.conversationId, workspaceId, told));
+    })
     .then(() => notify(userId, ["chats"]))
     .catch(() => {});
   return text;

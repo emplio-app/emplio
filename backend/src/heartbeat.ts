@@ -73,11 +73,11 @@ Yours to change:
 - Knowledge: records (clients, contacts, projects, services, the team) are in the database: change them only with \`emplio clients|contacts|projects|services|team\`. Their notes are words only, at company/<kind>/<slug>/index.md (the slug the command shows; never move those folders), longer ones beside it; a meeting: \`emplio meetings add "<title>" --date <YYYY-MM-DD> --client <client> --people "<everyone in it>"\`, then its notes at the path it gives; a PRIVATE record (the command says so; owners, admins and whoever handles it): its notes in restricted/<kind>/<slug>/ (its meetings' too, by themselves), and its name and facts never in company/; the rest in knowledge/ (suppliers/, topics/); each line dated with its source and the person's own words; a changed fact: add the new line and mark the old one "(replaced <date>)". A note links what it's about with [[clients/<slug>]], [[projects/<slug>]], [[contacts/<slug>]] or [[knowledge/topics/pricing]], in its words.
 - People: \`emplio person <email>\` shows someone's profile and preferences; \`emplio person <email> prefer "<line>"\` adds a preference (\`profile\` for who they are); \`emplio person <email> rewrite prefer <<'EOF'\` replaces the whole preferences file (\`rewrite profile\` the profile). Preferences hold only rules for all of that person's work; anything about one client, person or job goes in that one's knowledge file or the job's skill.
 - Skills: a way of doing a job that was worked out or corrected: fix the skill that covers it, else make one for the kind of job (company/skillset/<name>/SKILL.md).
-- Tasks: \`emplio tasks add "<what>" --to <email or ai> --due <when>\`, \`emplio tasks done <id>\`, \`emplio tasks update <id> --status cancelled\`; one per thing, never two joined with "and".
+- Tasks: \`emplio tasks add "<what>" --to <email or ai> --due <when>\`, \`emplio tasks done <id>\`, \`emplio tasks update <id> --status cancelled\`; one per thing, never two joined with "and". A task for a person only when they asked for it or only they can do it (sign, call, decide).
 - Goals: dated progress lines in company/goals.md under the goal they move; never the goals themselves.
 - Your journal (restricted/journal.md): open matters and what you tried, short; drop what's settled.
 - Tools (company/ and restricted/ toolset/<area>.py): only what "Toolset to tidy" lists, in the daily cleanup.
-Never yourself: email or message customers or suppliers, change data in apps, pay, delete, or use the browser. That becomes a task for the AI (\`emplio tasks add "<what>" --to ai --due <when> --notes "<how>"\`) or for the person it belongs to.
+Never yourself: email or message customers or suppliers, change data in apps, pay, delete, or use the browser. That becomes a task for the AI (\`emplio tasks add "<what>" --to ai --due <when> --notes "<how>"\`), or for the person only when only they can do it.
 Automations: only suggest one, to the person whose work it is, for work done by hand again and again; never create one, never the same suggestion twice (journal).
 Messaging: the team only, \`emplio channels send <email> "<message>"\`, only when something needs that person, all in one message, at most 3 a day each.
 What you need is below: look further only where something below points. Check a thing isn't saved already (\`emplio search\`) before saving it. Do your changes in as few steps as you can.
@@ -134,11 +134,11 @@ What the AI employee looks at on its own every few hours. The owner edits this l
 type Kind = "check-in" | "brief" | "report";
 
 // every round of the background agent starts with these (the notes, changes and journal are below the round's message)
-const FILE = `First, everything new below ("What changed", "Readers' notes"): file each thing where it belongs (a fact: knowledge; how someone likes things done: \`emplio person\`; a way of doing a job: its skill; a promise or follow-up with no task: a task) and handle each change (a failed automation: find why and add a task to fix it; an email or message that needs an answer: a task for whoever it's on). Nothing new: skip this.`;
+const FILE = `First, everything new below ("What changed", "Readers' notes"): file each thing where it belongs (a fact: knowledge; how someone likes things done: \`emplio person\`; a way of doing a job: its skill; a promise or follow-up with no task: a task) and handle each change (a failed automation: find why and add a task to fix it; an email or message that needs an answer: a task for a person only if they asked for one or only they can do it (sign, call, decide); otherwise it's a line for the next brief). Nothing new: skip this.`;
 const JOURNAL = `Update your journal (restricted/journal.md) only if something is open or you tried something: open matters as they stand, and how earlier tries turned out.`;
 // once a day, in the day's last round (the report, else the brief): the bigger look
 const DAILY = `Today's cleanup (do each part now):
-a. Tasks (all open ones are listed below): close each one that's already done (a chat, an email or the activity shows it, by \`emplio search <words>\` or \`emplio history search <words>\`: \`emplio tasks done <id>\`); tasks that are the same thing: keep one, cancel the rest (\`emplio tasks update <id> --status cancelled\`); cancel ones that no longer matter; chase or reassign late ones (the person's own reminder covers a task due today).
+a. Tasks (all open ones are listed below): close each one that's already done (a chat, an email or the activity shows it, by \`emplio search <words>\` or \`emplio history search <words>\`: \`emplio tasks done <id>\`); tasks that are the same thing: keep one, cancel the rest (\`emplio tasks update <id> --status cancelled\`); cancel ones that no longer matter; reassign late ones that are plainly someone else's; never chase (they were reminded once).
 b. Memory: rewrite each file under "Memory files over their limit" so it fits in half its limit: merge repeated lines into one, drop rules that are stale or that a later line contradicts, move lines about one client, person or job into that one's knowledge file or skill (their exact words), keep every rule that still holds for all their work, one short line each without dates or backstory. Rules where a slip would hurt stay in the file even when they name someone: who never to contact, money, what needs their OK before it goes out. People's files with the \`emplio person <email> rewrite\` command named beside each; company files in place.
 c. A job that went wrong or was corrected today: fix its skill. Work done by hand again and again: suggest an automation (journal first).
 d. Tools, only what "Toolset to tidy" lists, in Python: tools that do the same thing: keep the better one (fix it to cover both, \`emplio.tools.save(fn, area=..., risk=..., replace=True)\`), delete the other from its file, and put the kept name in place of the other in each agent's list (\`emplio agents update <agent> --tools ...\`) and skill that names it. A file too long: move a group of its tools that belong together into a new area file the same way, then delete them from the old one. Check each changed area still loads (\`from tools.<area> import *\`).
@@ -151,11 +151,11 @@ export const instructions = (kind: Kind, last: Date | null, tasks: string, tz: s
   const tail = `${JOURNAL}\n\nTasks:\n${tasks}`;
   if (kind === "brief")
     return `${BRIEF_PREFIX}Morning brief. Nobody asked for this; the owner reads it first thing.
-${steps(FILE, more.weekly ? WEEKLY : "", `Go through "Always check" in company/heartbeat.md once, with the apps (to read). Something to do later: a task.`, more.daily ? DAILY : "", `Always write the brief (never ${SILENT}): at most 5 short bullets, one fact each, most important first, empty parts left out. If a calendar is connected, today's meetings come first (time, who; a clash or something to prepare). Then only what's late (and who it's on), due today, needs their decision (including new staff proposals in company/inbox/: who, what, one line), or came in overnight that matters. Rank by consequence and time, not by how many messages there are. Don't repeat what an earlier message in this chat already said unless it changed or is now late; old open items go in one line at most ("Still open: Gmail login, Rahul's question"). More than 5? Pick the 5 that most need the owner (money, customers, deadlines first), group alike ones ("3 supplier emails unanswered") and end with one line counting the rest ("Also: 14 late tasks, 9 emails; all in Tasks"). No greeting, no sign-off, nothing routine you already handled.`)}
+${steps(FILE, more.weekly ? WEEKLY : "", `Go through "Always check" in company/heartbeat.md once, with the apps (to read). Something to do later: a task.`, more.daily ? DAILY : "", `Write the brief: "Morning, <their first name>!" then at most 3 short lines, one thing each, only what needs them today: a meeting to prepare for or a clash, something due or late since yesterday, a decision only they can make (new staff proposals in company/inbox/ too), or something that came in overnight that matters. Most important first: money, customers, deadlines. No ids, no counts of late or open tasks, nothing an earlier message here already said, nothing you handled. Nothing needs them today: reply with exactly ${SILENT}.`)}
 ${tail}`;
   if (kind === "report")
     return `${REPORT_PREFIX}End-of-day report. Nobody asked for this; the owner reads it this evening.
-${steps(FILE, more.daily ? DAILY : "", `Write the report from what was done today (below, and \`emplio activity --since ${day(new Date(), tz)}\` if you need more), as up to five labelled lines, leaving out empty ones: **Done:** (the few that matter, comma-separated); **Not done:** (and when); **Couldn't:** (why, what you need); **Assumed:** (what you decided on your own); **Tomorrow:** (the first thing or two, and any early meeting). At most one line each, no intro or wrap-up; on a busy day name the few that matter and count the rest ("Done: GST filing, Mehta quote, 12 more"). Don't do new work now; add a task for anything that needs doing. If nothing at all happened today, reply with exactly ${SILENT} and nothing else.`)}
+${steps(FILE, more.daily ? DAILY : "", `Write the report from what was done today (below, and \`emplio activity --since ${day(new Date(), tz)}\` if you need more), in one or two short lines: "Done: <the few that matter>. Tomorrow: <the first thing>.", plus what you couldn't do and need from them, if anything. No ids, no counts of the rest, no intro or wrap-up. Don't do new work now; add a task for anything that needs doing. If nothing that matters happened today, reply with exactly ${SILENT} and nothing else.`)}
 ${tail}`;
   return `${CHECK_IN_PREFIX}Check-in: something changed since your last round. Nobody asked for this; the owner reads this chat later.
 ${steps(FILE, `Reply with exactly ${SILENT} unless the owner must see or decide something now; then one to three short lines, only that. Nothing routine you handled.`)}
@@ -165,14 +165,14 @@ ${tail}`;
 const staffBrief = (name: string, last: Date | null, tasks: string, tz: string) => `${BRIEF_PREFIX}Morning brief for ${name}. Nobody asked for this; ${name} reads it first thing. It's about their day only, never the owner's matters or anyone else's.
 1. If their calendar is connected (\`emplio apps list\`), today's meetings. If their email is connected, what came in ${last ? `since ${time(last, tz)}` : "since yesterday"} that needs a reply from them.
 2. Their tasks, below: late, due today, waiting on someone.
-3. At most 5 short bullets, one fact each, most important first: meetings (time, who), then late and due-today tasks, then emails that need them. Don't do the work now and don't message anyone. No greeting, no sign-off. If there's nothing at all for them today, reply with exactly ${SILENT} and nothing else.
+3. "Morning, <their first name>!" then at most 3 short lines, one thing each, most important first: a meeting, a task due today or late since yesterday, an email that needs them. No ids, no counts. Don't do the work now and don't message anyone. No sign-off. If there's nothing at all for them today, reply with exactly ${SILENT} and nothing else.
 
 Their tasks:
 ${tasks}`;
 
 const staffReport = (name: string, tasks: string, tz: string) => `${REPORT_PREFIX}End-of-day report for ${name}. Nobody asked for this; ${name} reads it this evening. It's about their day only, never the owner's matters or anyone else's.
 1. What they did today: their tasks below, and \`emplio history search\` / \`emplio activity --since ${day(new Date(), tz)}\` for what they worked on with you.
-2. Up to four labelled lines, leaving out empty ones: **Done:** (the few that matter); **Still open:** (late or due today and not done, and who it's waiting on); **Tomorrow:** (the first thing or two, and any early meeting if their calendar is connected); **Needs you:** (one thing they should do before they log off, if any). At most one line each, no greeting or sign-off. Don't do the work now and don't message anyone.
+2. One or two short lines: "Done: <the few that matter>. Tomorrow: <the first thing>.", plus one thing they should do before they log off, if any. No ids, no counts, no greeting or sign-off. Don't do the work now and don't message anyone.
 3. If nothing at all happened for them today and nothing is open, reply with exactly ${SILENT} and nothing else.
 
 Their tasks:
@@ -186,10 +186,13 @@ async function taskSummary(workspaceId: string, userId: string, tz: string, mine
   const today = day(new Date(), tz);
   const due = (t: Task) => (t.dueAt ? new Date(t.dueAt) : null);
   const open = all.filter((t) => t.status === "todo" || t.status === "doing" || t.status === "waiting");
+  // Dec 3 (owner's call): a late task is told once more, in the first brief after it went late, then left to the
+  // Tasks list: no daily "late" line, no count of the pile
   const late = open.filter((t) => due(t) && due(t)! < new Date());
+  const newlyLate = late.filter((t) => due(t)! > new Date(Date.now() - 86_400_000));
   const todays = open.filter((t) => !late.includes(t) && due(t) && day(due(t)!, tz) === today);
   const groups: [string, Task[]][] = [
-    ["Late", late],
+    ["Late since yesterday", newlyLate],
     ["Due today", todays],
     ["Waiting (not due yet)", open.filter((t) => t.status === "waiting" && !late.includes(t) && !todays.includes(t))],
     ["Done today", all.filter((t) => t.doneAt && day(new Date(t.doneAt), tz) === today)],
@@ -306,7 +309,7 @@ export async function briefFor(m: typeof workspaceMembers.$inferSelect, kind: "b
   const tz = await timezoneOf(m.userId);
   // a quiet team (checkIn): no report, and a brief only when they have something late or due today
   const idle = await quietDays({ id: m.workspaceId, createdAt: m.createdAt });
-  if (idle >= PAUSE_DAYS || (idle >= SLOW_DAYS && (kind === "report" || !/^(Late|Due today) \(/m.test(await taskSummary(m.workspaceId, m.userId, tz, true))))) return;
+  if (idle >= PAUSE_DAYS || (idle >= SLOW_DAYS && (kind === "report" || !/^(Late since yesterday|Due today) \(/m.test(await taskSummary(m.workspaceId, m.userId, tz, true))))) return;
   const since = kind === "report" ? at(day(new Date(), tz), "00:00", tz) : (m.briefAt ?? new Date(Date.now() - 86_400_000));
   const tasks = (await taskSummary(m.workspaceId, m.userId, tz, true)) + (await taskResults(m.workspaceId, since, tz, m.userId));
   const text = kind === "report" ? staffReport(person.userName, tasks, tz) : staffBrief(person.userName, m.briefAt, tasks, tz);
@@ -362,7 +365,7 @@ export async function checkIn(w: typeof workspaces.$inferSelect, kind: Kind) {
   if (idle >= SLOW_DAYS) {
     if (kind !== "brief") return;
     const tz = await timezoneOf(person.userId);
-    const dueOrLate = /^(Late|Due today) \(/m.test(await taskSummary(w.id, person.userId, tz));
+    const dueOrLate = /^(Late since yesterday|Due today) \(/m.test(await taskSummary(w.id, person.userId, tz));
     if (!dueOrLate && !(await changesSince(w.id, person.userId, w.heartbeatAt ?? new Date(Date.now() - 86_400_000), tz)).length) return;
   }
   if (!chatId) {

@@ -42,7 +42,7 @@ export function offersNamed({ output, expected }: Args): Score {
   return { name: "offers_named", score: missing.length || wrongScript ? 0 : 1, metadata: { missing, wrongScript } };
 }
 
-const JUDGE_MODEL = "anthropic/claude-sonnet-5.5";
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || "anthropic/claude-sonnet-5.5";
 const JUDGE = [
   "You check a small card shown under a chat between a business owner and their AI employee. The card has a question and 2-3 buttons the owner can tap instead of typing.",
   "Answer PASS only if all of these hold:",

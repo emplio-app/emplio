@@ -2,6 +2,84 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.45 (2026-12-03)
+
+### What's new
+
+- Emplio on WhatsApp: chat with Emplio in WhatsApp, send it voice notes, photos and files, and get reports, reminders and OKs there. Connect from your menu → Channels, or just message Emplio's WhatsApp from the number saved in your account. ![](frontend/public/whats-new/1.4.45-whatsapp.webp)
+- If you haven't written for a day, Emplio sends a short note first; tap "Show details" and the full message follows.
+- WhatsApp messages Emplio sends come off your usage, like its other work.
+
+### For developers
+
+- `channels/whatsapp.ts` (new): Meta WhatsApp Cloud API on one shared number. Webhook `/webhooks/whatsapp` (verify token, HMAC-SHA256 signature); links by the web app's wa.me "Connect <token>" message or by a sender number saved on exactly one account; `/new`, `/switch`, `stop`. Outside the 24-hour window messages are held on `channel_links.held` behind one approved utility template (`emplio_task_finished`, `emplio_input_needed`, `emplio_item_ready`, fallback `emplio_account_message`); a reply or the "Show details" button sends them.
+- Migration `whatsapp_window`: `channel_links.last_inbound_at`, `held`. `gather` / `inLine` moved into `channels/index.ts`; a `Notice` kind is passed from jobs, tasks and automations.
+- Billed messages (status `pricing.billable`) are charged as usage kind `messages` (`priceOf`: India, North America, others estimated), once per message id.
+- Env: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_NUMBER`. Without them WhatsApp stays off.
+- The app suggests WhatsApp before Telegram (Channels window, tour, first-run offer, Settings).
+
+## 1.4.44 (2026-12-03)
+
+### What's new
+
+- Quieter, shorter check-ins. The morning brief is a greeting and at most three lines about what needs you today, and none on a day with nothing. The end of day is one or two lines, and none on a quiet day.
+- Fewer tasks out of nowhere: Emplio makes a task for you on its own only when you asked for one or only you can do it, like signing, calling or deciding. Other things are a line in the next brief.
+- One nudge, then quiet: a reminder when a task is due and one more mention in the next brief. The owner hears a task is late only when one person gave it to another.
+- Task names are short, so reminders and the Tasks list read at a glance.
+- On the Tasks page, back closes an open task, and a reload doesn't open it again.
+
+### For developers
+
+- `heartbeat.ts`: brief, report and staff versions reworded (3 lines / 1–2 lines, no ids, no counts, `[SILENT]` when nothing); `taskSummary` lists "Late since yesterday" only (each late task once); the cleanup no longer chases late tasks.
+- `tasks.ts chase`: late escalation only when `requester_id` differs from the assignee and the task isn't from the background chat. `emplio tasks add` refuses titles over 12 words.
+- Tasks page: `?task=<id or its start>` opens a task; opening pushes it to history, closing goes back.
+
+## 1.4.43 (2026-12-03)
+
+### What's new
+
+- A new start for new businesses: pick the kind of work you do (accounting, marketing, legal, software and more), then your business name, website and country. A little confetti when you join.
+- The welcome card is shorter: who Emplio is and what it can do in a few lines, then Show me around.
+- Setup is quicker: Emplio says hello first, reads your website, offers to connect your email to find your clients and team, and asks at most three questions you answer with a tap.
+- New ideas in an empty chat to fit your kind of work, and a Kind of work setting under Settings → Business.
+- Emplio no longer asks for your OK to change a setting to the value it already has.
+- Question cards look cleaner, with a dot to tap on each answer.
+
+### For developers
+
+- `workspaces.kind` (migration `20261203095610_business_kind`), set from the welcome page or `PATCH /workspaces/:id`; kinds, starting jobs, apps and a first process per kind in `shared/src/kinds.ts`.
+- `setup.ts onboarding()`: tap questions with `emplio ask` instead of a typed list, intro before any command, rename only while the name is a placeholder, a first process offered from the kind.
+- `settings.ts`: `emplio settings set` to the current value returns "nothing to change" without an Allow card.
+
+## 1.4.42 (2026-12-03)
+
+### What's new
+
+- When Emplio gives an agent more work in the same chat, the agent's earlier card now says Carried on instead of Needs input.
+
+### For developers
+
+- `JobInfo.carriedOn`: set on a job card's run when a later run follows it (`jobs.ts runOf`); the card shows "Carried on" whatever that run ended on.
+
+## 1.4.41 (2026-12-03)
+
+### What's new
+
+- One Tasks list for everything: what you asked Emplio to do later, scheduled work, and your team's own to-dos. Today shows what needs a look now; All shows everything by day. Pick Everyone, Mine or Emplio, a client, or search, and the list stays that way when you come back.
+- Every task Emplio works on has its own chat. Tap a task to open it, watch the work, and write to it. A back arrow takes you to your list as you left it.
+- When a task needs you, it says Needs input: open it, answer the question or tap Allow, and Emplio carries on from there.
+- Finished work waits as Ready for review. Tap Resolve, or it resolves itself after 3 days.
+- Emplio stays the manager in every task: it hands the doing to your agents and checks what they did. Work it hands off shows as a card in that chat, not as another task.
+- The Today page is now part of Tasks, and groups open and close smoothly.
+
+### For developers
+
+- #441: tasks get `summary` and a `review` status (migration `20261202183336_tasks_everything`, which also turns the last 3 days' failed automation runs into waiting tasks). Automation runs are tasks; a task Emplio does runs in a background chat of its own for its whole life (`tasks.ts work`), with the main chat's rules (`chat.ts managing`: 8 commands of its own, manager notes).
+- Only Emplio hands off: `MAX_DEPTH` 3 → 1. Hand-offs are never tasks; cancelling a task stops what it handed off (`jobs.ts stopJobsIn`).
+- Allow cards and `emplio ask` in a task's run: the card waits in its chat (`approve` doesn't hold the run), the task goes waiting ("your OK: …" / "your answer: …"), and an answer carries it on (`tasks.ts cardAsked`, `cardAnswered`, `carryOn`). A job under a task's chat is no longer treated as unwatched. TASK prompt line and `sandboxPrompt` updated to match.
+- Tasks page filters in the address (`?view=all&who=mine&client=<slug>&q=<words>`); a task's chat opened with `?from=tasks` links back. A task shows as running from Start to the end of its run.
+- shadcn Collapsible for every fold, with a `globals.css` exception so its height animates.
+
 ## 1.4.40 (2026-12-02)
 
 ### What's new

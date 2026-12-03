@@ -3,7 +3,7 @@
 import { splitRef, type Approval, type AskCard as Ask, type ConnectCard as Card, type PlanStep, type SaveLoginCard, type JobInfo } from "@emplio/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
-import { BotIcon, CheckIcon, ChevronRightIcon, CircleHelpIcon, TerminalIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleCheckIcon, CircleIcon, TerminalIcon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { BrowserChip } from "@/components/chat/browser-panel";
@@ -20,6 +20,7 @@ import { MessageResponse } from "@/components/ai-elements/message";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 // a step the agent ran on its computer: a bash command, or Python in code mode
 export const isStep = (type: string) => type === "tool-bash" || type === "tool-python";
@@ -238,7 +239,8 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
           {wording}
         </span>
       </button>
-      {open && (
+      <Collapsible open={open}>
+        <CollapsibleContent>
         <div className="flex flex-col gap-1.5 border-l pl-3">
           {steps.map((p, i) =>
             isThought(p) ? (
@@ -248,7 +250,8 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
             ),
           )}
         </div>
-      )}
+        </CollapsibleContent>
+      </Collapsible>
       {/* only the last run that used it: one way back to the panel, not one per run */}
       {usedBrowser && live && <BrowserChip className="self-start" />}
       {[...new Set(tools.flatMap((p) => p.output?.jobs ?? p.output?.workers ?? []))].map((ref) => (
@@ -293,7 +296,7 @@ function Results({
   );
 }
 
-// A job Emplio handed a task to: one line with what it's on now; open, each of its actions and its report to
+// A hand-off, shown as a card in the chat it was made in: one line with who's on it and what it's doing now; open, each of its actions and its report to
 // Emplio. Polled while it works (it runs on the server, apart from the reply). Its card is one run of the job (run:
 // the prompt it was handed), so an earlier one stays finished when the job is given more work.
 function Job({ id, run }: { id: string; run?: string }) {
@@ -309,6 +312,10 @@ function Job({ id, run }: { id: string; run?: string }) {
   const working = status === "working";
   const now = working ? actions.findLast((a) => !a.done)?.description ?? (actions.length ? "Thinking…" : "Starting…") : null;
   const n = actions.length;
+  // in the Tasks list's words: done but partly or blocked waits on the person too
+  const partly = /^\W*status\W*\s*(partly|blocked)/i.test(w?.report?.trim() ?? "");
+  const said =
+    working ? "Working" : w?.carriedOn ? "Carried on" : status === "stopped" ? "Stopped" : status === "done" && !partly ? "Ready for review" : "Needs input";
   // its time: while it works, counted on each second from what the server last said (no clock of the server's needed)
   const [, tick] = useState(0);
   useEffect(() => {
@@ -320,41 +327,53 @@ function Job({ id, run }: { id: string; run?: string }) {
   return (
     <div className="flex w-full flex-col gap-1.5">
       <div className="w-full rounded-xl border bg-card text-sm">
-        <button
-          type="button"
+        {/* a hand-off has its own thread: "<agent> is on <work>", what it's doing or how it ended */}
+        {/* the whole line opens and closes what it did; only the task's name goes to its thread (the chevron is the
+            keyboard's way in) */}
+        <div
           onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-muted-foreground hover:text-foreground/80"
           data-tip="job"
           data-tip-side="bottom"
-          className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-muted-foreground hover:text-foreground"
         >
           {working ? (
             <Spinner className="size-3.5" />
-          ) : status === "done" ? (
-            <BotIcon className="size-3.5 shrink-0" />
-          ) : status === "asking" ? (
-            <CircleHelpIcon className="size-3.5 shrink-0" />
+          ) : said === "Ready for review" ? (
+            <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          ) : said === "Needs input" ? (
+            <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
           ) : (
-            <XIcon className="size-3.5 shrink-0 text-destructive" />
+            <CircleIcon className="size-3.5 shrink-0" />
           )}
-          <span className="shrink-0 text-xs font-medium text-foreground">{w?.agent ?? w?.name ?? "Emplio"}</span>
+          <span className="min-w-0 flex-1 truncate text-xs">
+            {w?.agent ?? "Emplio"} is on{" "}
+            {w?.chatId ? (
+              <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="font-medium text-foreground underline-offset-4 hover:underline">
+                {w.name}
+              </Link>
+            ) : (
+              <span className="font-medium text-foreground">{w?.name ?? "it"}</span>
+            )}
+          </span>
           {working ? (
             // the same shimmer as Emplio's own "thinking" line
-            <Shimmer as="span" className="min-w-0 flex-1 truncate text-xs">{`· ${now}`}</Shimmer>
+            <Shimmer as="span" className="max-w-[40%] shrink truncate text-xs">{now ?? ""}</Shimmer>
           ) : (
-            <span className="min-w-0 flex-1 truncate text-xs">
-              {isError && !w
-                ? "· couldn't load this work"
-                : status === "done"
-                  ? `· ${n} ${n === 1 ? "action" : "actions"}`
-                  : status === "asking"
-                    ? "· has a question"
-                    : `· ${status}`}            </span>
+            <span className={`shrink-0 text-xs ${said === "Needs input" ? "text-warning" : ""}`}>{isError && !w ? "couldn't load this work" : said}</span>
           )}
           {took !== undefined && <span className="shrink-0 text-xs tabular-nums">{duration(took, working)}</span>}
-          <ChevronRightIcon className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
-        </button>
-        {open && (
+          <button
+            type="button"
+            onClick={(e) => (e.stopPropagation(), setOpen((o) => !o))}
+            aria-expanded={open}
+            aria-label={open ? "Hide what it did" : `Show what it did (${n} ${n === 1 ? "action" : "actions"})`}
+            className="shrink-0 rounded hover:text-foreground"
+          >
+            <ChevronRightIcon className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+          </button>
+        </div>
+        <Collapsible open={open}>
+          <CollapsibleContent>
           <div className="flex flex-col gap-1 border-t px-3 py-2 text-xs text-muted-foreground">
             {actions.map((a) => (
               <div key={a.id} className="flex min-w-0 items-center gap-2">
@@ -373,11 +392,12 @@ function Job({ id, run }: { id: string; run?: string }) {
             )}
             {w?.chatId && (
               <Link href={`/chat/${w.chatId}`} className="mt-1 self-start font-medium text-foreground underline-offset-4 hover:underline">
-                Open chat with {w.agent ?? "Emplio"} →
+                Open the task →
               </Link>
             )}
           </div>
-        )}
+          </CollapsibleContent>
+        </Collapsible>
       </div>
       {/* the jobs it started, under it */}
       {actions.some((a) => (a.jobs ?? a.workers)?.length) && (

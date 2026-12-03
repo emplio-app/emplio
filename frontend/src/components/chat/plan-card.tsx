@@ -5,6 +5,7 @@ import { CheckIcon, ChevronRightIcon, CircleIcon, ListChecksIcon } from "lucide-
 import { useState } from "react";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 // The agent's checklist for a long job (emplio plan): one card per reply, always its latest state. Open while
 // the job runs; once every step is done (or the reply has ended), it folds to one line that opens again.
@@ -34,8 +35,9 @@ export function PlanCard({ steps, live }: { steps: PlanStep[]; live: boolean }) 
         {!open && <Progress value={(done / steps.length) * 100} aria-label={`${done} of ${steps.length} steps done`} className="h-1 w-16 shrink-0" />}
         <ChevronRightIcon className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
-      {open && <Progress value={(done / steps.length) * 100} aria-label={`${done} of ${steps.length} steps done`} className="h-0.5 rounded-none" />}
-      {open && (
+      <Collapsible open={open}>
+        <CollapsibleContent>
+          <Progress value={(done / steps.length) * 100} aria-label={`${done} of ${steps.length} steps done`} className="h-0.5 rounded-none" />
         <ol className="flex flex-col gap-1.5 px-3 py-2.5">
           {steps.map((s, i) => (
             <li key={i} className="flex min-w-0 items-start gap-2 text-xs leading-snug">
@@ -58,7 +60,8 @@ export function PlanCard({ steps, live }: { steps: PlanStep[]; live: boolean }) 
             </li>
           ))}
         </ol>
-      )}
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }

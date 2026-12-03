@@ -64,8 +64,8 @@ export function follow(id: string, userId: string, stream: ReadableStream<UIMess
     reply.watchers.clear();
     toTaps(id, null);
   })();
-  // working marks: in the chat list, or the jobs list for a job's chat
-  notify(userId, ["chats", "jobs"]);
+  // working marks: in the chat list, the jobs list for a job's chat, the Tasks list for a task's
+  notify(userId, ["chats", "jobs", "tasks"]);
   return reply;
 }
 

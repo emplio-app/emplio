@@ -38,12 +38,14 @@ process.env.CODE_MODE = CODE_MODE ? "1" : "0";
 export const BACKGROUND_MODEL = process.env.EVAL_MODEL || MODEL_SETS.save.backgroundModel;
 
 // round: a background round (the owner's check-in), which nobody watches, on the cheaper model; or the name of the
-// automation whose run this is (nobody watches it either, and it hands off like Emplio in a chat)
+// automation whose run this is (nobody watches it either, and it hands off like Emplio in a chat), or TASK: a task's
+// run in its own chat, which works like a chat (cards and questions wait there)
 export const system = (b: Business, round: boolean | string) => [
   emplioPrompt({
     rules: agentRules(b.firm ? { ...ctx, workspaceName: b.firm.name } : ctx, typeof round === "string" ? round : round ? HEARTBEAT : undefined),
     computer: sandboxPrompt(
-      typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, thinker: true, background: true, watched: false } : session,
+      // "task": src/tasks.ts TASK, not imported, so the evals don't load the database
+      round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, thinker: true, background: true, watched: false } : session,
     ),
     team: ["- Meera <meera@kaveri.example>, owner", "- Raj <raj@kaveri.example>, member", "- Priya <priya@kaveri.example>, admin"],
     connected: "- Gmail (meera@kaveri.example)\n- Google Sheets\n- Zoho Books\n- WhatsApp Business",

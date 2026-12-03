@@ -6,7 +6,9 @@ export type Release = { version: string; date: string; changes: Change[] };
 
 export type User = { id: string; email: string; name: string | null };
 // currency: what its prices and fees are in (ISO code: INR, USD, GBP)
-export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string };
+export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string; kind: string | null };
+
+export * from "./kinds";
 
 export type AuthStartRequest = { email: string };
 // notEmailed: no email service on this server, so the code is only in its log
@@ -579,6 +581,8 @@ export type JobInfo = {
     workers?: string[];
   }[];
   report: string | null;
+  // the job was given more work after this run: whatever this run ended on, it isn't waiting on anyone
+  carriedOn?: boolean;
   // its own chat (a conversation of kind "job"), where it works and the person can talk to it; null: a job
   // from before jobs were chats
   chatId: string | null;
@@ -600,7 +604,7 @@ export type DbRows = { columns: string[]; rows: (string | number | null)[][]; to
 export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
 
 // Tasks for people and for the AI (assigneeId null).
-export const TASK_STATUSES = ["todo", "doing", "waiting", "done", "cancelled"] as const;
+export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Task = {
   id: string;
@@ -634,6 +638,8 @@ export type Task = {
   process: { runId: string; name: string; title: string; step: number; of: number; backTo: string | null; inputs: RunInput[] } | null;
   createdAt: string;
   doneAt: string | null;
+  // the latest line on how it's going, shown under its title
+  summary: string | null;
 };
 // client and project: a slug (or, from commands, a name); a project sets its client too. updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
