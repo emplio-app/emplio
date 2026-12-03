@@ -6,7 +6,6 @@ import { BriefcaseIcon,
   BlocksIcon,
   ContactIcon,
   FolderKanbanIcon,
-  SunIcon,
   Building2Icon,
   BookOpenIcon,
   CheckIcon,
@@ -30,14 +29,12 @@ import { BriefcaseIcon,
   Undo2Icon,
   WorkflowIcon,
   UsersIcon,
-  ZapIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useDraft } from "@/components/chat/draft";
 import { takeTour } from "@/components/chat/first-run";
-import { AutomationsDialog } from "@/components/chat/automations-dialog";
 import { ChannelNudge, ChannelsDialog } from "@/components/chat/channels-dialog";
 import { MacNudge } from "@/components/chat/mac-nudge";
 import { BillingMenuItem, CreditMeter } from "@cloud/client";
@@ -91,6 +88,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 export function AppSidebar() {
   const pathname = usePathname();
@@ -187,17 +185,6 @@ export function AppSidebar() {
       {/* everything between the logo and the foot scrolls as one: the menu and the chats */}
       <SidebarContent className="px-1">
         <SidebarMenu className="px-2">
-          {/* what needs a look today, across every client */}
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={pathname.startsWith("/today")}
-              render={<Link href="/today" onClick={() => setOpenMobile(false)} />}
-              className="h-9 font-medium"
-            >
-              <SunIcon />
-              Today
-            </SidebarMenuButton>
-          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
               isActive={!!main && pathname === `/chat/${main.id}`}
@@ -233,7 +220,7 @@ export function AppSidebar() {
                 )}
               </SidebarMenuBadge>
             )}
-            {!!main && !!mainJobs.length && !folded.has(main.id) && jobRows(mainJobs)}
+            {!!main && !!mainJobs.length && <Collapsible open={!folded.has(main.id)}><CollapsibleContent>{jobRows(mainJobs)}</CollapsibleContent></Collapsible>}
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -246,7 +233,7 @@ export function AppSidebar() {
               className="h-9 font-medium"
             >
               <ClipboardListIcon />
-              Work
+              Tasks
             </SidebarMenuButton>
             {(!!dueNow || !!waitingOnMe) && (
               <SidebarMenuBadge className="gap-1 px-0 peer-data-[size=default]/menu-button:top-2">
@@ -439,7 +426,7 @@ export function AppSidebar() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                        {!!under.length && !folded.has(c.id) && jobRows(under)}
+                        {!!under.length && <Collapsible open={!folded.has(c.id)}><CollapsibleContent>{jobRows(under)}</CollapsibleContent></Collapsible>}
                       </>
                     )}
                   </SidebarMenuItem>
@@ -505,8 +492,8 @@ function MoreItems({ pathname, onOpen }: { pathname: string; onOpen: () => void 
         More
         <ChevronDownIcon className={cn("ml-auto transition-transform duration-200", !shown && "-rotate-90")} />
       </SidebarMenuButton>
-      {shown && (
-        <SidebarMenuSub className="mt-0.5 duration-200 animate-in fade-in-0 slide-in-from-top-1 motion-reduce:animate-none">
+      <Collapsible open={shown}><CollapsibleContent>
+        <SidebarMenuSub className="mt-0.5">
           {MORE.map((m) => (
             <SidebarMenuSubItem key={m.href}>
               <SidebarMenuSubButton
@@ -522,7 +509,7 @@ function MoreItems({ pathname, onOpen }: { pathname: string; onOpen: () => void 
             </SidebarMenuSubItem>
           ))}
         </SidebarMenuSub>
-      )}
+      </CollapsibleContent></Collapsible>
     </SidebarMenuItem>
   );
 }
@@ -604,7 +591,6 @@ function UserMenu() {
   const { setOpenMobile } = useSidebar();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [automationsOpen, setAutomationsOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [channelsOpen, setChannelsOpen] = useState(false);
@@ -698,10 +684,6 @@ function UserMenu() {
             <BlocksIcon />
             Integrations
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setAutomationsOpen(true)} data-tip="m-automations" data-tip-side="right">
-            <ZapIcon />
-            Automations
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setChannelsOpen(true)} data-tip="m-channels" data-tip-side="right">
             <MessageCircleIcon />
             Channels
@@ -748,10 +730,6 @@ function UserMenu() {
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <ChannelsDialog open={channelsOpen} onOpenChange={setChannelsOpen} />
       <WhatsNewDialog open={whatsNewOpen} onOpenChange={setWhatsNewOpen} />
-      <AutomationsDialog
-        open={automationsOpen}
-        onOpenChange={setAutomationsOpen}
-      />
       <NewBusinessDialog
         open={newOpen}
         onOpenChange={setNewOpen}

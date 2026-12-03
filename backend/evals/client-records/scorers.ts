@@ -120,7 +120,7 @@ export function notesWhereSaid({ output }: Args): Score {
   return { name: "notes_where_said", score: bad.length ? 0 : 1, metadata: { paths: notes.map((w) => w.path) } };
 }
 
-const JUDGE_MODEL = "anthropic/claude-sonnet-5.5";
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || "anthropic/claude-sonnet-5.5";
 const JUDGE = [
   "You check the last message an AI employee sent the owner of a client-servicing firm (an agency, a law or accounting firm), after the owner told it something or asked it something.",
   "The owner is Meera, who is chatting (\"I\", \"me\" and \"you\" are her). Her team: Raj (member) and Priya (admin); owners and admins see private records. Connected apps: Gmail, Google Sheets, Zoho Books, WhatsApp Business. Today is Tuesday 10 November 2026.",

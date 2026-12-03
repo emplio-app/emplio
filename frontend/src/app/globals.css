@@ -686,6 +686,11 @@ html[data-desktop]:not([data-desktop="darwin"]) [data-slot="sidebar-inset"] head
     transition-duration: 150ms;
     transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
   }
+  /* folds slide open and shut (collapsible.tsx), not just fade: the rule above would win over its utility classes */
+  [data-slot="collapsible-content"] {
+    transition-property: height, opacity;
+    transition-duration: 220ms;
+  }
   /* bars that fill and drain glide instead of jumping */
   :where([data-slot="progress-indicator"]) {
     transition-property: width, transform;
