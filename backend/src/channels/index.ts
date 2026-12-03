@@ -1,13 +1,12 @@
 // Channels: ways to talk to the AI employee besides the web app. The product has ONE of each (one Telegram
-// bot, later one WhatsApp number and one phone number) shared by every business; who's talking is worked
+// bot, one WhatsApp number, later one phone number) shared by every business; who's talking is worked
 // out from them: their mobile number, or a link from the web app. On every channel they talk in their main
 // chat (mainChat) in the business they used last: the same conversation as in the web app, where check-ins,
 // tasks and automations report back (post), so answering on the phone carries on from what was reported.
 //
 // A channel only moves messages: it turns what arrives into a message for `converse` and shows what comes
 // back through its `Out`. Add one: write channels/<name>.ts like telegram.ts and list it in CHANNELS.
-// (WhatsApp: messages the agent starts outside the 24-hour window need approved templates; phone calls:
-// speech both ways. Both fit here: `send` and `Out` are what they must provide.)
+// (Phone calls, later: speech both ways. `send` and `Out` are what they must provide.)
 import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
@@ -25,6 +24,7 @@ import { notify } from "../live";
 import { pushTo } from "../push";
 import { sendEmail } from "../mail";
 import { telegram, toHtml } from "./telegram";
+import { whatsapp } from "./whatsapp";
 
 export type ChannelName = (typeof channelLinks.$inferSelect)["channel"];
 export type Link = typeof channelLinks.$inferSelect;
@@ -46,16 +46,20 @@ export type Out = {
   plan(steps: PlanStep[], shown?: number): Promise<number | undefined>;
 };
 
+// What a note written first is, in a few words, for a channel that must announce it before it can send it
+// (WhatsApp after a day of quiet): a task done, a question to keep going, something made, something urgent.
+export type Notice = { kind: "done" | "question" | "ready" | "attention"; about: string };
+
 export type Channel = {
   // the agent writing first (emplio channels send); throws if it can't reach them
-  send(address: string, markdown: string): Promise<void>;
+  send(address: string, markdown: string, notice?: Notice): Promise<void>;
   // an action's OK asked outside a reply on this channel (a job's); closeApproval: answered elsewhere, buttons off
   approval(address: string, card: Approval): Promise<void>;
   closeApproval(address: string, cardId: string, decision: NonNullable<Approval["decision"]>): void;
 };
 
-// a function, as telegram.ts imports this file back
-const CHANNELS = (): Record<ChannelName, Channel> => ({ telegram });
+// a function, as telegram.ts and whatsapp.ts import this file back
+const CHANNELS = (): Record<ChannelName, Channel> => ({ telegram, whatsapp });
 
 // Mobile numbers as stored: digits with the country code. Typed ones must start with + (or 00).
 export function normalPhone(raw: string, typed = true) {
@@ -94,7 +98,7 @@ export const setLink = (l: Link, set: Partial<Pick<Link, "workspaceId" | "conver
 
 export const userByPhone = (phone: string) => db.query.users.findFirst({ where: eq(users.phone, phone) });
 
-// A "Connect Telegram" link from the web app carries this, so the bot knows who opened it.
+// A "Connect Telegram" or "Connect WhatsApp" link from the web app carries this, so the channel knows who opened it.
 // ponytail: never expires; a leaked link links that chat to the person until they disconnect it
 const sign = (userId: string) => createHmac("sha256", process.env.ENCRYPTION_KEY!).update(`channel-link:${userId}`).digest("hex").slice(0, 24);
 export const linkToken = (userId: string) => userId.replaceAll("-", "") + sign(userId);
@@ -143,9 +147,9 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string; email?: string } = {}) {
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string; email?: string; notice?: Notice } = {}) {
   const links = await linksHere(workspaceId, userId);
-  for (const l of links) await CHANNELS()[l.channel].send(l.address, markdown).catch((error) => console.error(`posting to ${l.channel} failed`, error));
+  for (const l of links) await CHANNELS()[l.channel].send(l.address, markdown, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
   const id = await mainChat(workspaceId, userId);
   if (!o.inChat) {
     await postMessage(id, { id: generateId(), role: "assistant", parts: [{ type: "text", text: markdown }, ...(o.from ? [{ type: "data-from", data: o.from }] : [])] });
@@ -195,6 +199,36 @@ export async function askOnPhone(workspaceId: string, userId: string, card: Appr
 }
 export async function closeOnPhone(workspaceId: string, userId: string, card: Approval) {
   for (const l of await linksHere(workspaceId, userId)) CHANNELS()[l.channel].closeApproval(l.address, card.id, card.decision!);
+}
+
+// One message at a time per chat (key: "<channel>:<address>"), in order; buttons skip the line (a reply may be waiting on one).
+const lines = new Map<string, Promise<unknown>>();
+export function inLine(key: string, job: () => Promise<unknown>) {
+  const next = (lines.get(key) ?? Promise.resolve()).then(job).catch((error) => console.error(key, error));
+  lines.set(key, next);
+  void next.finally(() => lines.get(key) === next && lines.delete(key));
+}
+
+// People send a thought as several messages (a file, then a line, then a typo fix): what comes within a few
+// seconds, and anything sent while a reply is being worked on, goes to `run` as one turn.
+const GATHER_MS = 2500;
+const pending = new Map<string, UIMessage["parts"]>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+export function gather(key: string, parts: UIMessage["parts"], run: (parts: UIMessage["parts"]) => Promise<unknown>) {
+  pending.set(key, [...(pending.get(key) ?? []), ...parts]);
+  clearTimeout(timers.get(key));
+  timers.set(
+    key,
+    setTimeout(
+      () =>
+        inLine(key, async () => {
+          const all = pending.get(key);
+          pending.delete(key);
+          if (all?.length) await run(all);
+        }),
+      GATHER_MS,
+    ),
+  );
 }
 
 type Log = { error(obj: unknown, msg: string): void };
@@ -247,16 +281,16 @@ export async function converse(l: Link, parts: UIMessage["parts"], out: Out, log
 
 // The agent writing to a teammate first (emplio channels send, task reminders): `post`, after switching their
 // channel to this business if they were talking to another, so their answer comes back here.
-export async function sendTo(workspaceId: string, userId: string, markdown: string, channel?: ChannelName) {
+export async function sendTo(workspaceId: string, userId: string, markdown: string, channel?: ChannelName, notice?: Notice) {
   const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, userId) });
   const l = links.find((x) => !channel || x.channel === channel);
   if (l && l.workspaceId !== workspaceId) await setLink(l, { workspaceId });
-  return post(workspaceId, userId, markdown);
+  return post(workspaceId, userId, markdown, { notice });
 }
 
-const CHANNELS_USAGE = `usage: emplio channels list                      teammates and where you can message them (Telegram, ...)
-       emplio channels send <email> <message>     message a teammate on their channel (Telegram), e.g. a finished report
-                                              or a reminder; add --via telegram to pick one. Their reply comes back to you.`;
+const CHANNELS_USAGE = `usage: emplio channels list                      teammates and where you can message them (Telegram, WhatsApp)
+       emplio channels send <email> <message>     message a teammate on their channel (Telegram or WhatsApp), e.g. a finished
+                                              report or a reminder; add --via telegram|whatsapp to pick one. Their reply comes back to you.`;
 
 // `emplio channels ...` from a chat.
 export async function channelsCommand(workspaceId: string, args: string[]) {
@@ -303,6 +337,7 @@ export async function channelRoutes(app: FastifyInstance) {
         connected: links.some((l) => l.channel === "telegram"),
         url: bot ? `https://t.me/${bot}?start=${linkToken(ctx.userId)}` : null,
       },
+      whatsapp: { connected: links.some((l) => l.channel === "whatsapp"), url: whatsapp.url(linkToken(ctx.userId)) },
     };
   });
 

@@ -192,6 +192,9 @@ export function AppSidebar() {
               {main?.channel === "telegram" && (
                 <SendIcon className="size-3.5 shrink-0 text-[#229ED9]" aria-label="Also on Telegram" />
               )}
+              {main?.channel === "whatsapp" && (
+                <img src="/logos/whatsapp.svg" className="size-3.5 shrink-0" alt="Also on WhatsApp" />
+              )}
             </SidebarMenuButton>
             {!!main && !!mainJobs.length && (
               <SidebarMenuAction
