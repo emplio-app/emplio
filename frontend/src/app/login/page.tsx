@@ -60,9 +60,9 @@ export default function LoginPage() {
         sessionStorage.setItem(JUST_JOINED, "1");
       } catch {}
     }
-    // a new business's owner goes straight to the chat (the welcome dialog opens there, and a job typed on the
-    // homepage starts at once); invited people go on as usual
-    router.replace(nextOf() ?? (joined && me.workspaces[0]?.role === "owner" ? "/chat" : "/home"));
+    // a new business's owner picks its kind and name first (/welcome), then the chat, where the welcome dialog opens
+    // and a job picked on the homepage starts; invited people go on as usual
+    router.replace(joined && me.workspaces[0]?.role === "owner" ? "/welcome" : (nextOf() ?? "/home"));
   }, [me, router, joined]);
 
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: meQueryKey });

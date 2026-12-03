@@ -11,7 +11,7 @@ const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] }
 const logo = Fredoka({ variable: "--font-logo", subsets: ["latin"], weight: "500" });
 
 const DESCRIPTION =
-  "Emplio is an AI employee for small businesses. It has its own computer and browser, works with your team from their phones, follows up, prepares reports overnight and checks with you before anything big.";
+  "Emplio is an AI employee for agencies and firms. It knows every client, hands out the work and follows it up, has its own computer and browser, and checks with you before anything reaches a client.";
 
 export const metadata: Metadata = {
   title: { default: "Emplio: an AI employee who never clocks out", template: "%s · Emplio" },
@@ -21,13 +21,14 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "Emplio", statusBarStyle: "default" },
   keywords: [
     "AI employee",
-    "AI employee for small business",
+    "AI employee for agencies",
+    "AI employee for accounting firms",
     "AI assistant for business",
     "AI agent for business",
     "AI employee on your phone",
     "business automation",
     "AI back office",
-    "virtual assistant for small business",
+    "AI for client work",
     "Emplio",
   ],
   openGraph: {

@@ -48,6 +48,8 @@ export const workspaces = pgTable("workspaces", {
   setupSkippedAt: timestamp({ withTimezone: true }),
   // the money its services and projects are priced in, ISO 4217 (records.ts)
   currency: text().notNull().default("INR"),
+  // what kind of business it is (shared kinds.ts), picked on the welcome page; null until picked
+  kind: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   // when someone last sent a message, within 5 minutes. Kept by a database trigger on activity, for the console's list.
   lastActiveAt: timestamp({ withTimezone: true }),
