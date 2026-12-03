@@ -190,6 +190,13 @@
       "when": 1796236416678,
       "tag": "20261202183336_tasks_everything",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796291770211,
+      "tag": "20261203095610_business_kind",
+      "breakpoints": true
     }
   ]
 }
