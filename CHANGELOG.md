@@ -2,6 +2,20 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.46 (2026-12-03)
+
+### What's new
+
+- Calls hear you better: Emplio now listens to the whole call at once instead of short bits, expects English, Hindi or Marathi, and knows how to spell Emplio, your name and your business's name.
+- Calls wait for you to finish: a breath in the middle of a sentence no longer sends half of it, and when you've clearly finished, Emplio answers about a second later.
+- Short answers count: "yes", "sure" or "okay" said once Emplio has stopped talking is heard as your answer, not ignored.
+
+### For developers
+
+- `scribe.ts`: live listening on Scribe v3 Live (`scribe_v3_live`), `language_code=en` with `secondary_languages` hi and mr, keyterms (Emplio, emplio.app, business and user name; dictation too). Calls use `commit_strategy=turn_prediction` with a 2 s silence fallback; partials carry `turn_probability`.
+- `voice.ts`: the call's whole mic stream goes to Scribe (silence in place of the mic while Emplio's voice plays and they aren't cutting in, so its echo isn't heard). Before, only gated stretches were sent and committed after ~290 ms of quiet: Scribe got scraps with no context (wrong languages, misheard names) and every breath ended the turn. A turn ends when Scribe commits, or earlier when Scribe is ≥ 0.7 sure, the words don't stop on a joining word and the gate heard ~0.7 s of quiet (manual commit, ~0.9 s measured). `offTurn` now drops a word or two only when the turn started while Emplio's voice was playing; an OK card's yes/no always counts. The 5 s keep-alive is gone (the stream never stops).
+- `speech-gate.ts` only decides cutting in now. Smart Turn (`turn-model.ts`, `smart_turn_v3.onnx`) removed: Scribe's turn prediction replaces it.
+
 ## 1.4.45 (2026-12-03)
 
 ### What's new
