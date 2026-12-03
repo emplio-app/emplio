@@ -36,7 +36,7 @@ import {
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AskFloat, PageAsk } from "@/components/chat/composer";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -306,12 +306,13 @@ export function TasksPage() {
   // coming back from a task's chat shows the same list. /tasks?client=<slug> is how the Clients page links here.
   const params = useSearchParams();
   const router = useRouter();
-  const setParams = (changes: Record<string, string | null>) => {
+  // push: a step back can undo it (opening a task); filters replace, so back leaves the page rather than undoing each
+  const setParams = (changes: Record<string, string | null>, push = false) => {
     // from the address as it is now, not as this render saw it: two changes close together both stay
     const next = new URLSearchParams(window.location.search);
     for (const [k, v] of Object.entries(changes)) if (v) next.set(k, v); else next.delete(k);
     const s = next.toString();
-    router.replace(s ? `/tasks?${s}` : "/tasks", { scroll: false });
+    (push ? router.push : router.replace)(s ? `/tasks?${s}` : "/tasks", { scroll: false });
   };
   const show = params.get("who") ?? "all";
   const setShow = (v: string) => setParams({ who: v === "all" ? null : v });
@@ -342,10 +343,22 @@ export function TasksPage() {
   const view = params.get("view") === "all" ? "all" : "today";
   const setView = (v: "today" | "all") => setParams({ view: v === "all" ? "all" : null, q: null });
   const projectList = useProjects();
-  // /tasks?task=<id> (an @mentioned task clicked in a chat): open it
-  const askedTask = params.get("task");
-  const [openId, setOpenId] = useState<string | null>(askedTask);
-  useEffect(() => void (askedTask && setOpenId(askedTask)), [askedTask]);
+  // /tasks?task=<id> (an @mentioned task clicked in a chat, or the short code Emplio knows it by): open it
+  const asked = params.get("task");
+  const askedTask = asked && (tasks.data?.find((t) => t.id.startsWith(asked))?.id ?? asked);
+  // The open task is in the address too: opening adds a step, so back (or a phone's back swipe) closes it, and
+  // closing takes that step back, so a reload doesn't open it again.
+  const openId = askedTask;
+  const pushed = useRef(false);
+  const setOpenId = (id: string | null) => {
+    if (id) {
+      pushed.current = true;
+      setParams({ task: id }, true);
+    } else if (pushed.current) {
+      pushed.current = false;
+      router.back();
+    } else setParams({ task: null });
+  };
   const [confirmDialog, confirm] = useConfirm();
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
