@@ -2,6 +2,22 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.44 (2026-12-03)
+
+### What's new
+
+- Quieter, shorter check-ins. The morning brief is a greeting and at most three lines about what needs you today, and none on a day with nothing. The end of day is one or two lines, and none on a quiet day.
+- Fewer tasks out of nowhere: Emplio makes a task for you on its own only when you asked for one or only you can do it, like signing, calling or deciding. Other things are a line in the next brief.
+- One nudge, then quiet: a reminder when a task is due and one more mention in the next brief. The owner hears a task is late only when one person gave it to another.
+- Task names are short, so reminders and the Tasks list read at a glance.
+- On the Tasks page, back closes an open task, and a reload doesn't open it again.
+
+### For developers
+
+- `heartbeat.ts`: brief, report and staff versions reworded (3 lines / 1–2 lines, no ids, no counts, `[SILENT]` when nothing); `taskSummary` lists "Late since yesterday" only (each late task once); the cleanup no longer chases late tasks.
+- `tasks.ts chase`: late escalation only when `requester_id` differs from the assignee and the task isn't from the background chat. `emplio tasks add` refuses titles over 12 words.
+- Tasks page: `?task=<id or its start>` opens a task; opening pushes it to history, closing goes back.
+
 ## 1.4.43 (2026-12-03)
 
 ### What's new
