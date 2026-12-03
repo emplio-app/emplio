@@ -7,18 +7,26 @@
 export const LISTEN_USD_PER_SECOND = 0.4 / 3600;
 
 const REALTIME_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
+// Scribe v3 Live: turn prediction and keyterms. English with Hindi and Marathi: left to guess, it picked the language
+// per short stretch and wrote Russian for Indian English (seen on real calls, Dec 2026).
+// ponytail: fixed languages; the business's own language when one asks for another
+const LANGUAGES = ["language_code=en", "secondary_languages=hi", "secondary_languages=mr"];
 
-export type Heard = { partial: string } | { final: string } | { error: string };
+// turn: on Scribe v3 Live, how sure it is that they've finished their turn (0-1)
+export type Heard = { partial: string; turn?: number } | { final: string } | { error: string };
 
 // A live session: 16 kHz 16-bit mono in, words out as they're said (partial) and per stretch (final).
-// manual: a stretch ends when commit() is called (calls: speech-gate.ts decides); vad: on a pause (typing by voice)
-export function liveScribe(strategy: "manual" | "vad", onHeard: (h: Heard) => void) {
-  const q = new URLSearchParams({ model_id: "scribe_v2_realtime", commit_strategy: strategy, audio_format: "pcm_16000" });
-  if (strategy === "vad") q.set("vad_silence_threshold_secs", "0.8");
-  const ws = new WebSocket(`${REALTIME_URL}?${q}`, { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" } } as unknown as string[]);
+// turn: Scribe commits when it predicts their turn is over, or after 2 s of quiet (calls); vad: on a pause (typing by
+// voice). keyterms: names it should spell right
+export function liveScribe(strategy: "turn" | "vad", onHeard: (h: Heard) => void, keyterms: string[] = []) {
+  const q = new URLSearchParams({ model_id: "scribe_v3_live", audio_format: "pcm_16000" });
+  q.set("commit_strategy", strategy === "turn" ? "turn_prediction" : "vad");
+  q.set("vad_silence_threshold_secs", strategy === "turn" ? "2" : "0.8");
+  for (const t of new Set(keyterms.map((t) => t?.trim().slice(0, 50)).filter(Boolean))) q.append("keyterms", t);
+  const ws = new WebSocket(`${REALTIME_URL}?${q}&${LANGUAGES.join("&")}`, { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" } } as unknown as string[]);
   ws.addEventListener("message", (e) => {
-    const m = JSON.parse(String(e.data)) as { message_type?: string; text?: string; error?: string; message?: string };
-    if (m.message_type === "partial_transcript") onHeard({ partial: m.text ?? "" });
+    const m = JSON.parse(String(e.data)) as { message_type?: string; text?: string; error?: string; message?: string; turn_probability?: number };
+    if (m.message_type === "partial_transcript") onHeard({ partial: m.text ?? "", turn: m.turn_probability });
     else if (m.message_type === "committed_transcript") onHeard({ final: (m.text ?? "").trim() });
     else if (m.message_type?.includes("error")) onHeard({ error: `${m.message_type}: ${m.error ?? m.message ?? ""}` });
   });
