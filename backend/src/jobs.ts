@@ -16,7 +16,7 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 
 import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
-import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone } from "./channels";
+import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
 import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks } from "./db/schema";
@@ -265,7 +265,7 @@ export async function untoldReports(conversationId: string) {
 // A new turn in the chat that started the job (and on the person's phone if that's where they last wrote), once
 // the chat is free. False if no reply came (the business is paused, the AI is down).
 // ponytail: the text of the reply goes to the phone, not approval buttons or files (channels.converse does those)
-export async function wake(w: Pick<Row, "id" | "workspaceId" | "userId" | "conversationId">, text: string) {
+export async function wake(w: Pick<Row, "id" | "workspaceId" | "userId" | "conversationId">, text: string, notice?: Notice) {
   const person = await personFor(w.workspaceId, w.userId);
   if (!person) return true;
   const message: UIMessage = { id: generateId(), role: "user", parts: [{ type: "text", text }] };
@@ -278,7 +278,7 @@ export async function wake(w: Pick<Row, "id" | "workspaceId" | "userId" | "conve
   await quiet(w.conversationId);
   if (!(await wroteFromPhone(w.conversationId))) return true;
   const said = await lastWords(w.conversationId);
-  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true });
+  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true, notice });
   return true;
 }
 
@@ -291,7 +291,8 @@ async function resume(w: Pick<Row, "id" | "workspaceId" | "userId" | "conversati
   for (const r of done) unseen.delete(r.id);
   const note = reportsNote(await Promise.all(done.map(full)), rows.filter((r) => live.has(r.id)).map((r) => r.name), done.some((r) => r.status === "asking"));
   // no reply: the reports wait, and the last reply isn't sent to their phone again
-  if (!(await wake(w, note))) for (const r of done) unseen.add(r.id);
+  const notice = { kind: done.some((r) => r.status === "asking") ? "question" : "done", about: done.map((r) => r.name).join(", ") } as const;
+  if (!(await wake(w, note, notice))) for (const r of done) unseen.add(r.id);
 }
 
 // A question nobody answered in a day isn't waited on any more: like closing it (the close route), so Emplio stops

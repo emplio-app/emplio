@@ -26,7 +26,7 @@ import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
 import { channelLinks, conversations, messages } from "./db/schema";
-import { mainChat } from "./channels";
+import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
@@ -413,7 +413,7 @@ export const callNote = (userName: string, visual: boolean) =>
 export const mainChatNote = (ctx: Pick<Ctx, "userName">) =>
   [
     `## This is ${ctx.userName}'s main chat with you`,
-    "The same conversation in the web app and on their phone (Telegram). What you did on your own (check-ins, tasks, automations) is posted here, with a link to where it was done: open that chat (`emplio history show <chat>`) when they ask about it.",
+    "The same conversation in the web app and on their phone (Telegram or WhatsApp). What you did on your own (check-ins, tasks, automations) is posted here, with a link to where it was done: open that chat (`emplio history show <chat>`) when they ask about it.",
   ].join("\n");
 
 // The person's other chats lately, so "the quote from the other chat" needs no searching first. Dates, not
@@ -765,7 +765,7 @@ async function connectedNow(ctx: Ctx) {
 }
 
 // `via`: where the person wrote this message (a main chat is on the web and their channels at once); none: not from them
-export async function generateReply(ctx: Ctx, id: string, message: UIMessage, log: Log, automation?: string, via?: "web" | "telegram") {
+export async function generateReply(ctx: Ctx, id: string, message: UIMessage, log: Log, automation?: string, via?: "web" | ChannelName) {
   // paused (pausedReason): no reply; background work (check-ins, tasks, automations) sees why as an error
   const paused = await cloud.credit.pausedReason(ctx.workspaceId);
   if (paused)
@@ -790,7 +790,7 @@ export async function generateReply(ctx: Ctx, id: string, message: UIMessage, lo
   }
 }
 
-async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, automation: string | undefined, release: () => void, via?: "web" | "telegram") {
+async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, automation: string | undefined, release: () => void, via?: "web" | ChannelName) {
   if (via) await db.update(conversations).set({ wroteFrom: via }).where(eq(conversations.id, id));
   // Insert the user message; if it already exists (regenerate), drop everything after it.
   await db
@@ -1322,8 +1322,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           // a reply that says nothing ([SILENT], after a job's report) neither marks the chat nor buzzes their phone
           if (answer.includes(SILENT)) return;
           if (!seen) await db.update(conversations).set({ unread: true }).where(eq(conversations.id, id));
-          // they aren't looking at it; background work speaks up through post(), Telegram replies arrive on Telegram
-          if (!inFront && answer && !automation && !job && via !== "telegram" && !stopper.signal.aborted) void pushTo(ctx.userId, answer, id);
+          // they aren't looking at it; background work speaks up through post(), phone channels' replies arrive there
+          if (!inFront && answer && !automation && !job && (!via || via === "web") && !stopper.signal.aborted) void pushTo(ctx.userId, answer, id);
         })
         .catch((error) => log.error(error, "marking reply unread failed"))
         .finally(() => {

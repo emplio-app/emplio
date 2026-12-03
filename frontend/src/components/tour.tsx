@@ -49,7 +49,7 @@ const TOURS: TourDef[] = [
       },
       {
         title: "Your menu",
-        body: "Connect your apps, reach Emplio on Telegram or WhatsApp, and more.",
+        body: "Connect your apps, reach Emplio on WhatsApp or Telegram, and more.",
         at: `${tip("account")}, ${tip("menu")}`,
       },
     ],
@@ -158,7 +158,7 @@ const TOURS: TourDef[] = [
       },
       {
         title: "Channels",
-        body: "Reach Emplio on Telegram or WhatsApp too. Same Emplio, same memory.",
+        body: "Reach Emplio on WhatsApp or Telegram too. Same Emplio, same memory.",
         at: tip("m-channels"),
       },
       {

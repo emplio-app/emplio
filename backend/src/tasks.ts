@@ -18,7 +18,7 @@ import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
 import { generateReply, lastWords, quiet } from "./chat";
 import { isReplying, notify } from "./live";
-import { chatLink, heldBack, mainChat, post, sendTo } from "./channels";
+import { chatLink, heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
 import { clients, conversations, projects, tasks, workspaceMembers, workspaces } from "./db/schema";
@@ -353,17 +353,18 @@ export async function startDueTasks() {
 // ponytail: held in memory; a restart in the wait drops them (each is still in its task's chat and in Tasks)
 const QUIET_MS = 2 * 60_000;
 const MAX_HOLD_MS = 10 * 60_000;
-const held = new Map<string, { lines: string[]; first: number; timer?: ReturnType<typeof setTimeout> }>();
-function report(workspaceId: string, userId: string, line: string) {
+const held = new Map<string, { lines: string[]; first: number; notice: Notice; timer?: ReturnType<typeof setTimeout> }>();
+function report(workspaceId: string, userId: string, line: string, notice: Notice) {
   const key = `${workspaceId}/${userId}`;
-  const h = held.get(key) ?? { lines: [], first: Date.now() };
+  const h = held.get(key) ?? { lines: [], first: Date.now(), notice };
   clearTimeout(h.timer);
   h.lines.push(line);
   held.set(key, h);
   const send = () => {
     held.delete(key);
     const text = h.lines.length === 1 ? h.lines[0]! : [`${h.lines.length} tasks need a look:`, ...h.lines].join("\n\n");
-    void post(workspaceId, userId, text).catch((e) => console.error("task report failed", e));
+    const notice: Notice = h.lines.length === 1 ? h.notice : { kind: "attention", about: `${h.lines.length} tasks` };
+    void post(workspaceId, userId, text, { notice }).catch((e) => console.error("task report failed", e));
   };
   h.timer = setTimeout(send, Math.max(0, Math.min(QUIET_MS, h.first + MAX_HOLD_MS - Date.now())));
 }
@@ -524,8 +525,9 @@ async function run(t: Row, asked: boolean, told?: string) {
   // chat with the way to where it was done, so it reads in context and an answer can follow it up there
   if (!note || !(needsThem || asked)) return;
   const inMain = chatId === (await mainChat(t.workspaceId, person.userId));
-  if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId }).catch((e) => console.error("task report failed", t.id, e)));
-  report(t.workspaceId, person.userId, `${note} [Open](${chatLink(chatId)})`);
+  const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
+  if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
+  report(t.workspaceId, person.userId, `${note} [Open](${chatLink(chatId)})`, notice);
 }
 
 // What the AI is told when one of its tasks starts (work, above); the evals send the same words.
@@ -594,7 +596,8 @@ export async function chase() {
       due.length === 1
         ? `Reminder: "${due[0]!.title}" was due ${when(due[0]!.dueAt!, tz)}. Is it done? Reply here and I'll update it.`
         : [`Reminder: ${due.length} tasks are due. Which are done? Reply here and I'll update them.`, ...due.map((t) => `- ${t.title} (due ${when(t.dueAt!, tz)})`)].join("\n");
-    const sent = await sendTo(workspaceId, assigneeId!, text).catch((error) => (console.error("task reminder failed", assigneeId, error), null));
+    const about = due.length === 1 ? `${due[0]!.title}, due ${when(due[0]!.dueAt!, tz)}` : `${due.length} tasks due`;
+    const sent = await sendTo(workspaceId, assigneeId!, text, undefined, { kind: "attention", about }).catch((error) => (console.error("task reminder failed", assigneeId, error), null));
     for (const t of due) record({ workspaceId, userId: assigneeId, kind: "task", summary: `Reminded about "${t.title}"${sent ? ` on ${sent}` : " (no channel connected)"}` });
   }
 
@@ -638,7 +641,8 @@ export async function chase() {
   for (const [key, lines] of toTell) {
     const [workspaceId, to] = key.split("/") as [string, string];
     const text = lines.length === 1 ? `${lines[0]}.` : [`${lines.length} tasks are two days late:`, ...lines.map((l) => `- ${l}`)].join("\n");
-    const sent = await sendTo(workspaceId, to, text).catch((error) => (console.error("task escalation failed", to, error), null));
+    const about = lines.length === 1 ? lines[0]! : `${lines.length} late tasks`;
+    const sent = await sendTo(workspaceId, to, text, undefined, { kind: "attention", about }).catch((error) => (console.error("task escalation failed", to, error), null));
     record({ workspaceId, userId: to, kind: "task", summary: `Told that ${lines.length} task${lines.length === 1 ? " is" : "s are"} two days late${sent ? ` on ${sent}` : " (no channel connected)"}` });
   }
 }
