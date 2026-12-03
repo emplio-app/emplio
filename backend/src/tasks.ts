@@ -598,25 +598,30 @@ export async function chase() {
     for (const t of due) record({ workspaceId, userId: assigneeId, kind: "task", summary: `Reminded about "${t.title}"${sent ? ` on ${sent}` : " (no channel connected)"}` });
   }
 
+  // Dec 3 (owner's call): only work one person gave another is reported late, to who they report to, else who
+  // gave it. Their own tasks, and ones the background rounds made up (its chat), stay between them and Emplio.
   const late = await db
     .select()
     .from(tasks)
-    .where(and(open, lte(tasks.dueAt, new Date(now.getTime() - 2 * DAY)), isNull(tasks.escalatedAt)));
+    .leftJoin(workspaces, eq(workspaces.heartbeatChatId, tasks.conversationId))
+    .where(
+      and(
+        open,
+        lte(tasks.dueAt, new Date(now.getTime() - 2 * DAY)),
+        isNull(tasks.escalatedAt),
+        isNotNull(tasks.requesterId),
+        sql`${tasks.requesterId} <> ${tasks.assigneeId}`,
+        isNull(workspaces.id),
+      ),
+    )
+    .then((rows) => rows.map((r) => r.tasks));
   const toTell = new Map<string, string[]>();
   for (const t of late) {
-    // who they report to; else whoever asked; else the owner when it was their own idea
     const lead = await db.query.workspaceMembers.findFirst({
       where: and(eq(workspaceMembers.workspaceId, t.workspaceId), eq(workspaceMembers.userId, t.assigneeId!)),
       columns: { reportsTo: true },
     });
-    let to = lead?.reportsTo ?? (t.requesterId !== t.assigneeId ? t.requesterId : null);
-    if (!to) {
-      const [owner] = await db
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, t.workspaceId), eq(workspaceMembers.role, "owner")));
-      to = owner && owner.userId !== t.assigneeId ? owner.userId : null;
-    }
+    const to = lead?.reportsTo ?? t.requesterId;
     // asleep: told once their day starts
     if (to && !(await awake(to))) continue;
     const [claimed] = await db
