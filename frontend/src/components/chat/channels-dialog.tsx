@@ -222,20 +222,20 @@ export function ChannelsPanel() {
 
 const CHANNELS = [
   {
-    name: "telegram",
-    label: "Telegram",
-    logo: null,
-    connected: "Connected. Send /new there to start a fresh chat.",
-    howTo: "Open the bot and press Start, or share your number with it.",
-    qr: "Point the camera at this, open the link, and press Start.",
-  },
-  {
     name: "whatsapp",
     label: "WhatsApp",
     logo: "/logos/whatsapp.svg",
     connected: "Connected. Send /new there to start a fresh chat.",
     howTo: "Open the chat and send the message that's already typed in.",
     qr: "Point the camera at this, open the link, and send the message.",
+  },
+  {
+    name: "telegram",
+    label: "Telegram",
+    logo: null,
+    connected: "Connected. Send /new there to start a fresh chat.",
+    howTo: "Open the bot and press Start, or share your number with it.",
+    qr: "Point the camera at this, open the link, and press Start.",
   },
 ] as const;
 

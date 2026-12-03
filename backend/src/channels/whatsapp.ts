@@ -18,6 +18,7 @@ import type { FastifyInstance } from "fastify";
 import { decide, moveOn } from "../approvals";
 import { personFor } from "../automations";
 import { freshStart, steer } from "../chat";
+import { cloud } from "../cloud";
 import { db } from "../db";
 import { channelLinks, users } from "../db/schema";
 import { storeFile, transcribe } from "../files";
@@ -360,7 +361,24 @@ export const tokenIn = (text: string) => /\b([0-9a-f]{56})\b/.exec(text)?.[1] ??
 // Typed commands; "/" is optional, as WhatsApp has no command menu.
 export const command = (text: string) => /^\/?(new|switch|stop)\s*$/i.exec(text.trim())?.[1]?.toLowerCase() as "new" | "switch" | "stop" | undefined;
 
-const unlinkedHelp = "Hi! I'm Emplio, your team's AI employee. To connect, open Emplio → your menu → Channels → Connect WhatsApp.";
+const unlinkedHelp =
+  "Hi! I'm Emplio, your team's AI employee. To connect, add this number in Emplio → your menu → Channels and message me again, or press Connect WhatsApp there.";
+
+// Their number saved on exactly one account: messaging us from it links them, no code needed. WhatsApp itself proves
+// the number is theirs; the saved one isn't checked, but typing someone else's only lets that person reach your chat.
+// ponytail: numbers are unique when saved (/channels/phone), the limit 2 guards older duplicates
+async function ownerOf(address: string) {
+  const found = await db.query.users.findMany({ where: eq(users.phone, address), columns: { id: true }, limit: 2 });
+  return found.length === 1 ? found[0]!.id : null;
+}
+
+async function welcome(address: string, linked: Link) {
+  const ms = await membershipsOf(linked.userId);
+  return say(
+    address,
+    `You're connected to **${ms.find((m) => m.workspaceId === linked.workspaceId)?.name}**. This is the same chat as in the web app. Send /new to clear the slate (I keep notes)${ms.length > 1 ? ", /switch to change business" : ""}, stop to disconnect.`,
+  );
+}
 
 async function onMessage(msg: Json, address: string) {
   let l = await linkOf(address);
@@ -376,13 +394,20 @@ async function onMessage(msg: Json, address: string) {
     await db.update(channelLinks).set({ lastInboundAt: new Date() }).where(linkWhere(address));
     const me = await db.query.users.findFirst({ where: eq(users.id, linked.userId), columns: { phone: true } });
     if (!me?.phone) await db.update(users).set({ phone: address }).where(eq(users.id, linked.userId)).catch(() => {});
-    const ms = await membershipsOf(linked.userId);
-    return say(
-      address,
-      `You're connected to **${ms.find((m) => m.workspaceId === linked.workspaceId)?.name}**. This is the same chat as in the web app. Send /new to clear the slate (I keep notes)${ms.length > 1 ? ", /switch to change business" : ""}, stop to disconnect.`,
-    );
+    return welcome(address, linked);
   }
-  if (!l) return say(address, unlinkedHelp);
+  if (!l) {
+    // "stop" from a number that isn't linked mustn't link it again
+    const userId = command(text) === "stop" ? null : await ownerOf(address);
+    l = (userId && (await link("whatsapp", address, userId))) || undefined;
+    if (!l) return say(address, unlinkedHelp);
+    await welcome(address, l);
+    // a plain hello needs nothing more; anything else is answered as usual below
+    if (/^\W*(hi|hii+|hello|hey|hlo|namaste)\W*$/i.test(text)) {
+      await db.update(channelLinks).set({ lastInboundAt: new Date() }).where(linkWhere(address));
+      return;
+    }
+  }
   await db.update(channelLinks).set({ lastInboundAt: new Date() }).where(linkWhere(address));
   const wasHeld = await sendHeld(l);
   l = { ...l, held: null };
@@ -457,6 +482,26 @@ export function signatureOk(body: string, header: string, secret: string) {
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
+// What Meta charges us for one message to this number, in USD, from its rate card (what we use: not marketing).
+// ponytail: India and North America, and a high guess for the rest; read the rate card again each quarter
+// (prices change Jan, Apr, Jul and Oct 1) or take it from Meta's billing export once there are many countries
+export function priceOf(address: string, category: string) {
+  const marketing = category === "marketing";
+  if (address.startsWith("91")) return marketing ? 0.0118 : 0.0014;
+  if (address.startsWith("1")) return marketing ? 0.025 : 0.004;
+  return marketing ? 0.06 : 0.01;
+}
+
+// A billed message comes off the business's usage like a model's cost. Meta reports the price on each status
+// (sent, delivered, read): the message id as ref makes it count once.
+async function charge(address: string, messageId: string, category: string) {
+  const l = await linkOf(address);
+  if (!l) return;
+  cloud.credit.chargeQuietly({ workspaceId: l.workspaceId, userId: l.userId }, "messages", priceOf(address, category), `WhatsApp ${category} message`, {
+    ref: `whatsapp:${messageId}`,
+  });
+}
+
 // Meta sends a delivery again until it's answered, for up to a week: messages already taken are skipped.
 // ponytail: in memory; a restart in the middle of a retry could answer one message twice
 const seen = new Set<string>();
@@ -469,8 +514,11 @@ function onDelivery(body: Json) {
         console.log(`whatsapp: ${change.field}`, JSON.stringify(v).slice(0, 500));
         continue;
       }
-      // a message that failed to reach them; sent, delivered and read aren't kept
-      for (const s of v.statuses ?? []) if (s.status === "failed") console.error(`whatsapp: a message to ${s.recipient_id} failed`, JSON.stringify(s.errors ?? []));
+      // a message that failed to reach them; sent, delivered and read aren't kept, except what Meta bills us for
+      for (const s of v.statuses ?? []) {
+        if (s.status === "failed") console.error(`whatsapp: a message to ${s.recipient_id} failed`, JSON.stringify(s.errors ?? []));
+        if (s.pricing?.billable) void charge(String(s.recipient_id), String(s.id), String(s.pricing.category ?? "utility")).catch(() => {});
+      }
       for (const msg of v.messages ?? []) {
         if (seen.has(msg.id)) continue;
         seen.add(msg.id);

@@ -5,7 +5,8 @@ import Fastify from "fastify";
 import { linkToken } from ".";
 import { db } from "../db";
 import { channelLinks, users, workspaceMembers, workspaces } from "../db/schema";
-import { command, pieces, signatureOk, templateText, toWhatsApp, tokenIn, whatsapp, whatsappRoutes, windowOpen } from "./whatsapp";
+import { cloud } from "../cloud";
+import { command, pieces, priceOf, signatureOk, templateText, toWhatsApp, tokenIn, whatsapp, whatsappRoutes, windowOpen } from "./whatsapp";
 
 process.env.ENCRYPTION_KEY ??= "test";
 Object.assign(process.env, { WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "111", WHATSAPP_APP_SECRET: "secret", WHATSAPP_VERIFY_TOKEN: "verify", WHATSAPP_NUMBER: "+1 555 0100" });
@@ -129,7 +130,41 @@ test("a note of a known kind gets its own notice; one Meta hasn't approved falls
   expect(notices()).toEqual([["emplio_input_needed", ["Send the invoice", "allow it to use Gmail for this step?"]]]);
 });
 
+test("a message Meta bills us for comes off the business's usage, once", async () => {
+  expect(priceOf("919876543210", "utility")).toBe(0.0014);
+  expect(priceOf("15550100", "marketing")).toBe(0.025);
+  const charged: unknown[][] = [];
+  const real = cloud.credit.chargeQuietly;
+  cloud.credit.chargeQuietly = (...a: unknown[]) => void charged.push(a);
+  const status = (status: string, billable: boolean) => {
+    const body = JSON.stringify({ entry: [{ changes: [{ field: "messages", value: { statuses: [{ id: "wamid.bill", status, recipient_id: address, pricing: { billable, category: "utility" } }] } }] }] });
+    const sig = `sha256=${createHmac("sha256", "secret").update(body).digest("hex")}`;
+    return app.inject({ method: "POST", url: "/webhooks/whatsapp", headers: { "content-type": "application/json", "x-hub-signature-256": sig }, payload: body });
+  };
+  await status("sent", false);
+  await status("delivered", true);
+  await until(() => charged.length === 1);
+  cloud.credit.chargeQuietly = real;
+  expect(charged[0]!.slice(0, 3)).toEqual([{ workspaceId: ws!.id, userId: user!.id }, "messages", priceOf(address, "utility")]);
+  expect((charged[0]![4] as { ref: string }).ref).toBe("whatsapp:wamid.bill");
+});
+
 test("stop disconnects", async () => {
+  await deliver({ type: "text", text: { body: "stop" } });
+  await until(async () => !(await theLink()));
+});
+
+test("messaging from the number saved on one account links it, no code; stop doesn't", async () => {
+  // the token link above saved this number as theirs, and stop unlinked them
+  sent.length = 0;
+  await deliver({ type: "text", text: { body: "stop" } });
+  await until(() => texts().some((t) => t.includes("Connect WhatsApp")));
+  expect(await theLink()).toBeUndefined();
+
+  sent.length = 0;
+  await deliver({ type: "text", text: { body: "Hi!" } });
+  await until(async () => (await theLink())?.userId === user!.id);
+  await until(() => texts().some((t) => t.includes("You're connected")));
   await deliver({ type: "text", text: { body: "stop" } });
   await until(async () => !(await theLink()));
 });
