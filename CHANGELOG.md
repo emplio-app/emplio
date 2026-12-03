@@ -15,7 +15,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - `channels/whatsapp.ts` (new): Meta WhatsApp Cloud API on one shared number. Webhook `/webhooks/whatsapp` (verify token, HMAC-SHA256 signature); links by the web app's wa.me "Connect <token>" message or by a sender number saved on exactly one account; `/new`, `/switch`, `stop`. Outside the 24-hour window messages are held on `channel_links.held` behind one approved utility template (`emplio_task_finished`, `emplio_input_needed`, `emplio_item_ready`, fallback `emplio_account_message`); a reply or the "Show details" button sends them.
 - Migration `whatsapp_window`: `channel_links.last_inbound_at`, `held`. `gather` / `inLine` moved into `channels/index.ts`; a `Notice` kind is passed from jobs, tasks and automations.
 - Billed messages (status `pricing.billable`) are charged as usage kind `messages` (`priceOf`: India, North America, others estimated), once per message id.
-- Env: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_NUMBER`. Without them WhatsApp stays off.
+- Env: `WHATSAPP_ACCESS_TOKEN` (not the linked-WhatsApp `WHATSAPP_TOKEN`), `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_NUMBER`. Without them WhatsApp stays off.
 - The app suggests WhatsApp before Telegram (Channels window, tour, first-run offer, Settings).
 
 ## 1.4.44 (2026-12-03)

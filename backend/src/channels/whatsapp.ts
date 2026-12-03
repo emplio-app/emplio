@@ -27,7 +27,7 @@ import { askText, converse, findLink, gather, inLine, link, mainChat, membership
 
 type Json = Record<string, any>;
 const env = () => ({
-  token: process.env.WHATSAPP_TOKEN,
+  token: process.env.WHATSAPP_ACCESS_TOKEN,
   phoneId: process.env.WHATSAPP_PHONE_NUMBER_ID,
   wabaId: process.env.WHATSAPP_WABA_ID,
   appSecret: process.env.WHATSAPP_APP_SECRET,
