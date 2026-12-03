@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.42 (2026-12-03)
+
+### Fixes
+
+- When Emplio gives an agent more work in the same chat, the agent's earlier card now says Carried on instead of Needs input.
+
+### For developers
+
+- `JobInfo.carriedOn`: set on a job card's run when a later run follows it (`jobs.ts runOf`); the card shows "Carried on" whatever that run ended on.
+
 ## 1.4.41 (2026-12-03)
 
 ### What's new
