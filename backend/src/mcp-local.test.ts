@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 // @ts-expect-error the app is plain JavaScript
@@ -8,9 +8,15 @@ import { DeviceTransport } from "./mcp";
 
 process.env.ENCRYPTION_KEY ??= "test-key-test-key-test-key-test-key";
 
+// Every Mac made here goes offline after these tests: one left connected answers nothing else, and later files'
+// lookups on the person's computers wait on it (browser-connection.test.ts timed out on the browser list)
+const macs: EventEmitter[] = [];
+afterAll(() => macs.forEach((events) => events.emit("close")));
+
 // the Mac app's end: a real LocalMcp starting a real MCP server, reached through the device link
 function mac(allow: boolean) {
   const events = new EventEmitter();
+  macs.push(events);
   const app = new LocalMcp({ ask: async () => allow, allowed: () => [], remember: () => {}, emit: (m: object) => events.emit("message", JSON.stringify(m)) });
   const socket: Socket = {
     send: (d: string) => {
