@@ -45,13 +45,44 @@ let cached: { at: number; models: ModelOption[]; images: ModelOption[]; tools: M
 const FRESH_MS = 60 * 60 * 1000;
 
 // Newest first within each maker (OpenRouter lists newest first). A failed refresh keeps the last list.
-export const listModels = async () => (await catalogue()).models;
-export const listImageModels = async () => (await catalogue()).images;
+export const listModels = async () => (await catalogue()).models.filter((m) => !banned.has(m.id));
+export const listImageModels = async () => (await catalogue()).images.filter((m) => !banned.has(m.id));
+
+// Models our OpenRouter account blocks answer every call with 403 "Model … is banned", so they never reply (#314,
+// #352: Gemini 4 Neon and Carbon), yet the public catalogue lists them, and only a management key can read the
+// account's block list. So each listed model is asked once a day with a 1-token call, and blocked ones are hidden.
+// ponytail: about a cent a day; a management key's guardrails list would make it free. A business's own key may block
+// other models: not checked
+const banned = new Set<string>();
+const askedAt = new Map<string, number>();
+const ASK_AGAIN_MS = 24 * 60 * 60 * 1000;
+async function checkBans(ids: string[]) {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key || process.env.NODE_ENV === "test") return;
+  const due = ids.filter((id) => Date.now() - (askedAt.get(id) ?? 0) > ASK_AGAIN_MS);
+  for (let i = 0; i < due.length; i += 8)
+    await Promise.all(
+      due.slice(i, i + 8).map(async (id) => {
+        askedAt.set(id, Date.now());
+        try {
+          const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1, ...routing(id) }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (res.status === 403 && /is banned/i.test(await res.text())) banned.add(id);
+          else banned.delete(id);
+        } catch {}
+      }),
+    );
+}
 
 // A model typed in by name ("Custom" in the picker): any OpenRouter model, if it can use tools (the agent
 // works through them). null when it can; else why not.
 export async function customModelProblem(id: string) {
   const tools = (await catalogue()).tools.get(id);
+  if (banned.has(id)) return "Emplio's AI account doesn't allow that model.";
   return tools === undefined ? "OpenRouter has no model by that name." : tools ? null : "that model can't use tools, which Emplio needs.";
 }
 
@@ -87,6 +118,7 @@ async function catalogue() {
       tools: new Map(data.map((m) => [m.id, !!m.supported_parameters?.includes("tools")])),
       painters: new Set(painters.map((m) => m.id)),
     };
+    void checkBans([...cached.models, ...cached.images].map((m) => m.id));
   } catch (error) {
     if (!cached) throw error;
   }
@@ -124,10 +156,43 @@ const metering = (bill: Bill, id: string, ownKey: boolean): LanguageModelMiddlew
   },
 });
 
+// The provider puts a cache mark on an assistant message beside its text, where OpenRouter doesn't pass it on to
+// Anthropic; inside the text it does. Only the next-step card marks one (next-step.ts): checked Nov 28, the card read
+// the chat from the cache with this and nothing without it.
+// ponytail: a rewrite of the request body; drop it once the provider marks assistant text itself
+export function markInText(body: string) {
+  const b = JSON.parse(body) as { messages?: { role: string; content: unknown; cache_control?: unknown }[] };
+  let moved = false;
+  for (const m of b.messages ?? [])
+    if (m.role === "assistant" && m.cache_control && typeof m.content === "string") {
+      m.content = [{ type: "text", text: m.content, cache_control: m.cache_control }];
+      delete m.cache_control;
+      moved = true;
+    }
+  return moved ? JSON.stringify(b) : body;
+}
+const markingFetch: typeof fetch = Object.assign(
+  (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    fetch(url, typeof init?.body === "string" && init.body.includes('"cache_control"') ? { ...init, body: markInText(init.body) } : init),
+  { preconnect: fetch.preconnect },
+);
+
 // Names the app on OpenRouter (its activity page and app rankings) for every request
-const attribution = { appName: "Emplio", appUrl: "https://emplio.app" };
+const attribution = { appName: "Emplio", appUrl: "https://emplio.app", fetch: markingFetch };
 // ours reads OPENROUTER_API_KEY from the environment, like the provider's default instance did
 const ours = createOpenRouter(attribution);
+// Dollars left on our OpenRouter account (not a business's own key); null when it can't be read
+export async function creditLeft(): Promise<number | null> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/credits", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
+    const d = ((await r.json()) as { data?: { total_credits?: number; total_usage?: number } }).data;
+    return r.ok && d ? (d.total_credits ?? 0) - (d.total_usage ?? 0) : null;
+  } catch {
+    return null;
+  }
+}
 
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.

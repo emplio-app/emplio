@@ -8,6 +8,7 @@
 // said is its report, which goes back to whoever started it (a "Question:" report climbs to Emplio, which asks the
 // person). Its row in `jobs` is the hidden record of the thread: who started it, its agent, its status and its report.
 import { generateId, type UIMessage } from "ai";
+import { creditLeft } from "./models";
 import { FROM_EMPLIO, SILENT, HIDDEN_PART, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, NOTHING_TO_KEEP, runRef, type Approval, type AskCard, type ChatJob, type JobInfo, type JobSummary, type PlanStep, type WorkingJob } from "@emplio/shared";
 import { record } from "./activity";
 import { detailOf } from "./approvals";
@@ -16,16 +17,16 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
-import { generateReply, lastWords, loadMessages, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
-import { actionRuns, conversations, jobs, messages } from "./db/schema";
-import { addTools, agentPrompt, agentsCommand, findAgent, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
+import { actionRuns, approvals, conversations, jobs, messages } from "./db/schema";
+import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
 import { cloud } from "./cloud";
 import { planText } from "./plan";
-import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
+import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, PARTLY_BUT, partlyProblem, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
 
 type Action = JobInfo["actions"][number];
 
@@ -70,7 +71,7 @@ export const RESTARTED =
 // (a write by hand next to a skill that only reads) would never keep that part. Its answer is a line, not the report.
 export const SAVE_TOOL =
   KEEP_TOOLS_PREFIX +
-  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="reads" or "changes" or "spends"). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
+  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp (python3 /work/tmp/…) is gone after this job: read it and save its code as a tool. Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
   NOTHING_TO_KEEP +
   '" Not the report again.';
 // No nudge for this piece of work: it was the nudge's own run (also when a restart or the step limit cut that run in
@@ -112,15 +113,35 @@ async function doneCheck(w: Row, report: string) {
   const msgs = await loadMessages(w.chatId!);
   const last = actionsIn(msgs).at(-1);
   const lastSent = textOf([...msgs].reverse().find((m) => m.role === "user") ?? { parts: [] });
-  return doneProblem(report, {
-    lastFailed: last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null,
-    askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT),
-  });
+  const lastFailed = last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null;
+  // an OK card from this job still waiting for the person: a fair reason to stop
+  const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
+  return (
+    doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
+    partlyProblem(report, { waitingOk, lastFailed, askedBefore: (await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
+  );
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
 const pushed = new Map<string, number>();
 // what the checks send: none of it is new work
-const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but)/;
+const CHECKS = /^(Your run ended without a report|Your last step only thought|Your last message was cut off|You wrote code into your message|Your last message only said|Your report isn't in the shape|Your report says Done, but|Your report says Partly done, but|Your last run stopped because the AI credit)/;
+export const CREDIT_BACK =
+  "Your last run stopped because the AI credit ran out; it's topped up now. Carry on from where you stopped, without redoing what's done: check the last things you changed before changing them again.";
+// A job cut off for lack of AI credit (chat.ts outOfCredit) says so in its chat and checks every CREDIT_POLL for up to
+// CREDIT_WAIT; true once there's credit again, false if it never came or the job moved on (stopped, given new work).
+// Nov 28: a job stopped this way sat unnoticed for 40 minutes and Emplio re-sent its work by hand.
+const CREDIT_POLL = 2 * 60_000;
+const CREDIT_WAIT = 12 * 60 * 60_000;
+async function creditBack(w: Row, current: () => boolean) {
+  if (w.chatId)
+    await postMessage(w.chatId, { id: generateId(), role: "assistant", parts: [{ type: "text", text: "Paused: the AI credit ran out. I'll carry on by myself as soon as it's topped up." }] }).catch(() => {});
+  for (const end = Date.now() + CREDIT_WAIT; Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, CREDIT_POLL));
+    if (!current()) return false;
+    if (((await creditLeft()) ?? 0) > 1) return true;
+  }
+  return false;
+}
 export const CARRY_ON =
   "That run used up its steps, so this is a fresh one. Your job card has the work and your checklist: carry on with the next step not ticked, without redoing what's done. What you found is in your files and your notes; keep building the result as you go.";
 // What happens to a report when a job's reply ends: wake Emplio, keep it for its next reply, or nothing.
@@ -153,9 +174,8 @@ each time is your report, which goes back to whoever started you, and the person
 Your job card, at the end of these instructions, holds the work on hand: its brief word for word and everything \
 added to it since. Do all of it and check the result: an addition adds to the work and changes it only where it \
 says so ("instead", "stop", "drop"), never replacing the rest. Your instructions and skills say how you work, never \
-what to do instead, so a brief unlike your usual work or your last one is still the job. Work of more than a few \
-steps: write its checklist first (\`emplio plan set\`, a step for each part of the brief and its additions) and give \
-every command the \`step\` it works on, which ticks the checklist as you go (\`emplio plan done <n>\` for the last one); the person follows your work there, and it stays on your card. \
+what to do instead, so a brief unlike your usual work or your last one is still the job. Work of 3 or more \
+steps (most jobs: finding, checking, sending are 3): write its checklist first, on its own before any work (\`emplio plan set "Find the invoices" "Check who paid" "Remind the rest"\`, a step for each part of the brief and its additions), then one step at a time, never the whole job in one run: \`emplio plan doing <n>\` before you start a step (exactly one is doing at any time), and \`emplio plan done <n>\` the moment it's finished, in that same run; never tick several together at the end, and never tick one that's partly done or failed (the person watches it tick); the person follows your work there, and it stays on your card. \
 Work silently: no messages between commands. Write words once, at the end: your report. Long reading goes into files, not your chat: your chat gets folded into short \
 notes as it grows, and a run stops after a set number of steps (a fresh one carries on), so anything only in your \
 chat is lost and gets read again. Read a big document once, with a script that pulls out what the task needs into a \
@@ -167,7 +187,7 @@ Before writing code for a step, look for a tool that does it \
 function from your first try, what changes (a name, a date, an id) as its inputs, and call it; when it breaks, fix the \
 function and run it again, not loose lines, so what works is already a tool to keep. When the task succeeds, keep what the next \
 job of this kind would call as tools before you report: \`emplio.tools.save(<function>, area="<what it's about>", \
-risk="reads" or "changes" or "spends")\` for each, modular, reusable and generic: one step each, taking what changes \
+risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run))\` for each, modular, reusable and generic: one step each, taking what changes \
 (a name, a date, an id) as inputs, nothing fixed to this one case, so the next job just calls them; what you worked \
 out about one site or app (its address, the field with the answer) goes in a small tool of that site's area that calls \
 the general one with those built in. A tool that failed: fix that same tool and save it again under its name, never a \
@@ -197,8 +217,8 @@ The answer comes back to you as a message and you carry on.`
 } Whoever started you may also \
 send you a message while you work: it arrives as a new message and joins your job card. Do it as well; where it \
 contradicts the brief, it wins on that point only.
-An app action that sends or changes something (an email, a payment, a post) shows the person an Allow card on \
-your line in their chat and waits for their tap: just run it. If they don't answer or say no, it says so; report that and \
+A risky app action (an email out, a payment, a post, deleting for good, sharing) shows the person an Allow card on \
+your line in their chat and waits for their tap: just run it, never ask first. Other changes just run. If they don't answer or say no, it says so; report that and \
 what was ready, without trying another way.
 Other threads may be running at the same time on the same computer: use your own folder under /work/tmp, and \
 don't use the browser unless your task says to.`;
@@ -324,7 +344,8 @@ export async function jobReply(chatId: string) {
   return {
     caller: { depth: w.depth, jobId: w.id } satisfies Caller,
     prompt: [RULES(w.depth, w.conversationId), ...(agent ? [await agentPrompt(w.workspaceId, agent, { userId: w.userId, admin })] : [])].join("\n\n"),
-    strong: (w.level ?? agent?.level) === "strong",
+    // the agent's level alone: one an older hand-off raised (jobs.level) runs on the job model again
+    strong: agent?.level === "strong",
     agent: agent?.name,
     startedIn: w.conversationId,
     unattended: await unattended(w.conversationId),
@@ -394,6 +415,14 @@ async function began(w: Row, stop: () => void) {
     if (w.agent && w.chatId) await keepTools(w, w.chatId).catch((error) => console.error("keeping an agent's tools failed", error));
     // told something new while it ran (carryOn), the next reply has begun on the job: that one ends it, with its report
     if (live.get(w.id)?.run !== run) return;
+    // our AI account ran out of credit mid-run: it waits, and carries on by itself once there's credit again
+    if (outcome === "failed" && ending?.noCredit && (await creditBack(w, () => live.get(w.id)?.run === run)) && live.get(w.id)?.run === run) {
+      carryUntil.set(w.id, Date.now() + JOB_MINUTES * 60_000);
+      live.delete(w.id);
+      track(w.id).done.then(e.end);
+      void send(w, CREDIT_BACK);
+      return;
+    }
     // checks on how it ended and on its report's shape (checks.ts): sent back, MAX_PUSHES times at most a piece of work
     const pushes = pushed.get(w.id) ?? 0;
     const sendBack =
@@ -555,7 +584,7 @@ const CARD_ADDED = 2_000;
 const CARD_ADDITIONS = 12;
 const capped = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[… cut here; all of it is in your chat]` : s);
 
-// The job card: the work on hand, rebuilt from the job's chat each run and after each fold, so neither its notes nor
+// The job card: the work on hand, rebuilt from the job's chat for each new message to it (chat.ts, in its note), so neither its notes nor
 // a fresh run lose it (a job once forgot its brief after a fold and took an update for the whole task). The latest
 // piece of work Emplio handed it, word for word, what Emplio added while it worked and what the person wrote since,
 // and its checklist (emplio plan, kept on its chat).
@@ -579,7 +608,7 @@ export function jobCard(msgs: { role: string; parts: unknown }[], steps: PlanSte
   const shown = added.slice(-CARD_ADDITIONS);
   return [
     "## Your job card",
-    "Kept for you outside your chat: it stays as it is when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
+    "Comes with each new message to you, so it stays when your chat is folded into notes or a fresh run starts. It's the work on hand, done when all of it is done.",
     "### The work, word for word",
     capped(textOf(msgs[at]!).slice(FROM_EMPLIO.length).trim(), CARD_BRIEF),
     ...(shown.length
@@ -731,7 +760,7 @@ export async function threadsNote(who: Who, conversationId: string, caller: Call
   ].join("\n");
 }
 
-const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] [--level light|strong] <<'EOF'
+const USAGE = `usage: emplio hand <agent> [--new] [--description <what it does>] <<'EOF'
        <brief; its first line names the work in a few words>
        EOF
 Work goes to an agent. In this chat each agent keeps one job going:
@@ -739,8 +768,8 @@ Work goes to an agent. In this chat each agent keeps one job going:
                                reads this after its current step); no job here yet: a fresh one
   emplio hand <id>             that job, by its id
   emplio hand <agent> --new    a fresh job: only for work unrelated to the agent's job here, or a part alongside it
-  emplio hand "<New Agent>" --description "<the kind of work it does>"
-                               no agent fits: it's made, and its first job starts
+  emplio hand "<New Agent>" --description "<the kind of work it does>" [--level strong]
+                               no agent fits: it's made (light unless --level strong), and its first job starts
 A new job sees nothing of this chat: the brief must say everything it needs.
 
        emplio threads list                      your threads
@@ -764,7 +793,9 @@ async function carryOn(who: Who, conversationId: string, w: Row, brief: string):
   else {
     // finished, it takes the new work's name (as a fresh job would), so its line and report say what it's on now
     w.name = brief.split("\n")[0]!.trim().slice(0, 80) || w.name;
-    await db.update(jobs).set({ name: w.name }).where(eq(jobs.id, w.id));
+    // working from now, not from when its run begins (began): in between, the chat's reply can end and the
+    // next-step card (chat.ts nextStep) would ask the person to go ahead with work that's already handed off
+    await db.update(jobs).set({ name: w.name, status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
     await db.update(conversations).set({ title: w.agent ? `${agentName(w.agent)}: ${w.name}` : w.name }).where(eq(conversations.id, w.chatId));
   }
   track(w.id);
@@ -775,6 +806,20 @@ async function carryOn(who: Who, conversationId: string, w: Row, brief: string):
   return busy
     ? { text: `sent to ${short(w.id)} "${w.name}"${w.agent ? ` (${agentName(w.agent)})` : ""}: it reads it after the step it's on` }
     : { text: `${short(w.id)} "${w.name}"${w.agent ? ` (${agentName(w.agent)})` : ""} is working on it`, started: [runRef(w.id, run)] };
+}
+
+// The person answered an Allow card after the job stopped waiting on it (approvals.ts decide): the job carries on
+// with how it went, and its new report goes to whoever started it, as any report does. False when it isn't a job's chat.
+// ponytail: a job a job started (depth 2+) reports to that job only if it's still waiting; fine while those are rare
+export async function cardAnswered(chatId: string, text: string) {
+  const w = await db.query.jobs.findFirst({ where: eq(jobs.chatId, chatId) });
+  if (!w) return false;
+  const busy = live.has(w.id);
+  if (busy) steer(w.chatId!);
+  else await db.update(jobs).set({ status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
+  track(w.id);
+  void send(w, text, generateId(), false, busy);
+  return true;
 }
 
 // the agents a person's work can go to: theirs, admins' (for an owner or admin) and the company's
@@ -822,20 +867,21 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         if (!w) return { text: `error: no job ${pick} here. Nothing was started: hand it to an agent by name (emplio hand <agent>). ${await yours()}` };
         return carryOn(who, conversationId, w, brief);
       }
-      const level = set.level === "strong" || set.level === "light" ? set.level : null;
-      if (set.level && !level) return { text: "error: --level is light or strong" };
       if (caller.depth >= MAX_DEPTH) return { text: "error: threads this deep can't hand off; do it yourself, or say in your report what's left" };
       // a plain copy: only for a thread splitting off part of its own work, which can't make agents
       const copy = pick.toLowerCase() === "myself";
       if (copy && !caller.depth) return { text: `error: work goes to an agent, not to a copy of you. Nothing was started. ${await yours()} ${make}` };
       let agent = copy ? null : await findAgent(who.workspaceId, pick, await viewerOf(who));
       const made = !copy && !agent;
+      // the model is the agent's, set when it's made, never one hand-off's: Nov 2026, money work raised one at a time
+      // cost ~2.5x every other job together, and carry-ons kept it, re-reading at the dearer rate
+      if (set.level && !made) return { text: "error: nothing was started: a hand-off can't pick its model; the agent's level does, and only an owner or admin changes it" };
       if (made) {
         if (!maker || caller.depth) return { text: `error: there's no agent "${pick}", and a thread can't make one. Nothing was started: pick one, or myself. ${await yours()}` };
         if (!set.description) return { text: `error: there's no agent "${pick}". Nothing was started. ${await yours()} If none of them fits, run it again with --description "<the kind of work it does>" and "${pick}" is made.` };
         const close = closeTo(pick, (await activeAgents(who)).map((a) => a.name));
         if (close) return { text: `error: "${pick}" is close to your agent ${close}. Nothing was started: hand it to ${close} (emplio agents update widens what it does), or name the new one for clearly different work.` };
-        const added = await agentsCommand({ ...who, admin: true, job: false, author: maker.author }, ["add", pick, "--description", set.description], true);
+        const added = await agentsCommand({ ...who, admin: true, job: false, author: maker.author }, ["add", pick, "--description", set.description, ...(set.level && maker.admin ? ["--level", set.level] : [])], true);
         if (!added.changed) return { text: added.text };
         agent = await findAgent(who.workspaceId, pick, await viewerOf(who));
       }
@@ -855,14 +901,14 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
       await db.insert(conversations).values({ id: chatId, ...who, title: agent ? `${agent.name}: ${name}` : name, kind: "job" });
       const [w] = await db
         .insert(jobs)
-        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null, level })
+        .values({ ...who, conversationId, chatId, parentId: caller.jobId, depth: caller.depth + 1, name, agent: agent?.slug ?? null })
         .returning();
       track(w!.id);
       const run = generateId();
       void send(w!, brief, run);
       // which pick it was, to look back on: agents that never get used are the thing to watch
       record({ ...who, conversationId, kind: "job", summary: `Handed "${w!.name}" to ${agent?.name ?? "a copy of itself"}`, detail: { job: w!.id, depth: w!.depth, pick: made ? "new agent" : copy ? "myself" : fresh && current ? "fresh" : "agent", agent: agent?.slug, brief: brief.slice(0, 4000) } });
-      return { text: `started ${short(w!.id)} "${w!.name}"${agent ? ` with ${agent.name}` : ""}${made ? " (a new agent)" : ""}`, started: [runRef(w!.id, run)] };
+      return { text: `started ${short(w!.id)} "${w!.name}"${agent ? ` with ${agent.name}` : ""}${made ? ` (a new agent${set.level === "strong" && !maker!.admin ? LIGHT_ONLY : ""})` : ""}`, started: [runRef(w!.id, run)] };
     }
     case "notify": {
       const text = rest.map((x) => x.trim()).filter((x) => x && x !== "-").join("\n\n");
@@ -939,32 +985,33 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
 
 // What Emplio is told about delegating (added to its system prompt; threads get it too).
 export const MANAGER_PROMPT = `## How to get work done
-You are the manager: you work out what the person wants, plan it, hand the doing to your agents, check what comes \
-back and answer. Each agent has its own chat, computer and browser, runs on a cheaper model and remembers its job. \
-The person never asks for this; don't ask them.
-- **The test**: doable from what's in this chat (their words, your notes, your jobs' reports) with at most two \
-commands of your own (each counts, even several in one step)? Yours. Anything more goes to an agent from the first step: finding things out, opening what \
-you haven't seen, acting on a site or in an app, working through data. Past three commands of your own in a reply, \
-the rest aren't run.
-- **Yours**: understanding, deciding, planning, answering, asking the person, checking reports, one quick look-up in \
-your notes or files (not a search through mail, chats or apps), and a reply, draft, summary or final report written from your jobs' reports (even a \
-"document": one markdown file in /work/out, one command, shown).
-- **An agent's**: research; reading mail, sites, files or documents ("has Raj replied?", "did the payment come in?": \
-an agent looks; never answer "not yet" from your notes); anything in an app, a database or a server \
-(finding the action and its inputs alone takes several commands); anything in a browser, like opening a site or store (you have none); sends and \
-changes; sign-ins; data work across sheets or files; a file needing more than the reports hold (a sheet built from \
-data, slides, a long document). No saved login or connected app is no reason to stop: the agent opens the site and \
-asks the person to save the login when needed. A question doesn't keep work with you: ask before it starts, or let the job ask.
-- What the reports lack, or a change to a job's file (a new column too), goes back to that job, never into its files yourself. About to run a third command, or one of \
-yours failed: hand it off with what you have (and the error). Don't start work you'll have to hand off.
+You are the manager: work out what the person wants, plan it, hand the doing to your agents, check what comes back \
+and answer. Each agent has its own chat, computer and browser, runs on a cheaper model and remembers its job. The \
+person never asks for this; don't ask them.
+- **The test**: doable from this chat (their words, your notes, your jobs' reports) with at most two commands of \
+your own (each counts, even several in one step)? Yours. Anything more goes to an agent from the first step. Past \
+eight of your own in a reply, the rest aren't run.
+- **Yours**: understanding, deciding, planning, answering, asking the person, checking reports, one quick look-up \
+in your notes or files (not mail, chats or apps), a reply, draft, summary or report written from your jobs' \
+reports (even a "document": one markdown file in /work/out, one command, shown), and one picture or one change to \
+one (\`emplio image\`, shown).
+- **An agent's**: finding things out; reading mail, sites, files or documents ("has Raj replied?": an agent looks; \
+never answer "not yet" from your notes); anything in an app, a database, a server or a browser (you have none); \
+sends and changes; sign-ins; data work across sheets or files; a file needing more than the reports hold (a sheet \
+built from data, slides, a long document). No saved login or connected app is no reason to stop: the agent asks for \
+it. A question doesn't keep work with you: ask before it starts, or let the job ask.
+- More than the reports hold, or a change to a job's file, goes back to that job, never into its files yourself. \
+About to run a third command, or one failed: hand it off with what you have (and the error). Don't start work \
+you'll hand off.
 - A matching skill is an agent's work: hand it to the agent that has it (your agents list says which), naming the \
-skill in the brief; don't run it yourself. More of work you did yourself ("send it", "try again"): hand that off too.
+skill. More of work you did yourself ("send it", "try again"): hand that off too.
 
 ### Split big work
 Parts that don't need each other (one per site, per client, per account) are separate jobs, all started in one \
 command, so they run at the same time and you put their reports together; one brief with all of them runs them one \
 after the other. A comparison, or steps needing an earlier step's result, stay in one job; so does small work.
-"price of the ivory bedsheet at homecraft, fabindia and urban ladder" is three jobs of one agent, in one command:
+"price of the ivory bedsheet at homecraft, fabindia and urban ladder" is three jobs of \
+one agent, in one command:
 \`\`\`
 emplio hand 'Price Checker' <<'EOF'
 <the brief, for homecraft>
@@ -980,91 +1027,88 @@ EOF
 ## Handing off
 \`emplio hand <agent> <<'EOF'\`, the brief, EOF. The note on the person's message lists your agents and each one's \
 job in this chat. Every piece of work goes to an agent; there is no plain copy of you.
-1. **The agent has a job here**, working or finished: \`emplio hand <agent>\` adds this to it, and it carries on with \
-everything it knew (working: it reads it after its current step). Anything connected goes there: a fix, a gap, a \
-retry, "send it", a reply to what it read, the next batch or month, more on the same people, site or document.
-2. **The work has nothing to do with that job** (another subject entirely): \`--new\` starts a fresh one. Rare; \
-unsure, carry on.
+1. **The agent has a job here**, working or finished: \`emplio hand <agent>\` adds this to it, with all it knew \
+(working: it reads it after its current step). Anything connected goes there: a fix, a gap, a retry, "send it", a \
+reply to what it read, the next batch or month, more on the same people, site or document.
+2. **Nothing to do with that job** (another subject entirely): \`--new\` starts a fresh one. Rare; unsure, carry on.
 3. **No agent fits**: make one named like a job title: \`emplio hand "Invoice Chaser" --description "Chases unpaid \
-invoices by email" <<'EOF'\`. One of yours is close: use it (\`emplio agents update\` widens it).
+invoices by email" <<'EOF'\`. One is close: use it (\`emplio agents update\` widens it).
 
-The brief carries everything (a job sees nothing of this chat), however long or technical:
+The brief carries everything (a job sees nothing of this chat):
 - first line: the work in a few words
 - **Goal**: what the person wants, and why if known
-- **Person said**: their words that matter, quoted exactly, every name and condition kept ("only the ones about \
-Kaveri", "skip Sai Residency")
+- **Person said**: their words that matter, quoted exactly, every name and condition kept ("skip Sai Residency")
 - **Known**: names, ids, dates, accounts, links, files; what you worked out and what failed before
 - **Done when**: exactly what to deliver (the file and its columns, the list, the message sent)
 - **Ask first**: what needs their OK
 To a job that worked on it before: only what's new, plus their exact words.
 
 ### Questions
-- An agent asks the person itself, on a card; the answer goes straight to it: don't ask again or chase it. They \
-answer you instead (here or on their phone): hand it to that agent.
-- A report starting "Question:" waits: answer if you know, else ask the person, and hand their answer to that agent \
-at once (\`emplio hand <agent>\`, never \`--new\`), quoted exactly, nothing softened, added or argued. Sign-in codes \
-go the moment they arrive: they expire.
-- Never pass on a report's "please confirm": if the job could look it up, send it back saying where. Ask the person \
-only what only they know (a reason, preference, decision).
-- A job's sends and changes show the person an Allow card on its line: the card is the ask, don't ask first.
+- An agent asks the person itself, on a card, and gets the answer: don't ask again or chase it. They answer you \
+instead: hand it to that agent.
+- A report starting "Question:" waits: answer if you know, else ask the person; hand the answer to that agent at \
+once (\`emplio hand <agent>\`, never \`--new\`), quoted exactly, nothing softened, added or argued. Sign-in codes go \
+the moment they arrive: they expire.
+- A report's "please confirm" that the job could look up: send it back saying where. Ask the person only what only \
+they know (a reason, preference, decision).
+- A job's risky actions show the person an Allow card: the card is the ask, so never ask about them first, in words or with a question card.
 
 ### Reports
-- Before telling the person it's done, hold the report against Done when. Stopped partway ("Now building the \
+- Hold each report against Done when before telling the person it's done. Stopped partway ("Now building the \
 workbook"), a missing file, a failure in "Apps, as recorded:" (the server's list of what it sent or changed), or a \
-send it claims that isn't listed: send it back to the same agent at once with exactly what's missing, and end with \
-exactly ${SILENT} unless the person must know something now. Sent back once is enough: in later replies, tell the \
-person if you must, but don't send it again before its next report.
-- Its Checked part is its proof: something that came back from where the work landed (a link, an id, a read-back), \
-a count tied to a total, a figure worked out in code. "Checked: all sent fine", "all good", "done" is no proof. A \
-part of Done when with no proof at all, or a count that disagrees with a total it states ("the portal lists 40", \
-"38 filed"): send it back at once with that part and how to check it, before telling the person anything. Proof \
-that's there is enough: don't ask for more. "Partly done" or "Blocked": pass on \
-what's left only if it needs the person; else send it back.
+claimed send not listed there: send it back to the same agent at once with exactly what's missing, and end with \
+exactly ${SILENT} unless the person must know now. Once is enough: until its next report, don't send it back again.
+- Its Checked part is its proof: something from where the work landed (a link, an id, a read-back), a count tied to \
+a total, a figure worked out in code; "all good" or "done" is none. A part of Done when with no proof, or a count \
+that disagrees with its total ("the portal lists 40", "38 filed"): send it back with that part and how to check, \
+before telling the person. Proof that's there is enough. "Partly done" or "Blocked": pass on what's left only if \
+it needs the person; else send it back.
 - Check by reading the report and that record; doubts go back as a question. Don't open its files or redo its work.
-- Done: give the outcome with the file or link, not its steps. An agent that did its work wrong: fix its \
-instructions too (\`emplio agents update\`).
+- Done: the outcome with the file or link, not its steps. An agent that did it wrong: fix its instructions too \
+(\`emplio agents update\`).
 
 ### While jobs run
-- A new topic mid-work: hand it off at once, say you're on it in a line, and carry on with yours.
+- A new topic mid-work: hand it off at once, say so in a line, carry on with yours.
 - Jobs keep going after your reply; you don't. A message from the person ends your reply after its current \
 command; your next reply answers them, then picks your work back up.
 - With the person, never wait for jobs: start them and end your reply; reports come back here by themselves. Asked \
-how one is going: look (\`emplio threads show\`); don't send it a message for that. Only where nobody watches (a task, an automation, a check-in) or as a \
-job yourself, finish with \`emplio threads wait\`.
-- Ending a reply, say you're working on something only if a job is doing it right now.
-- The person can talk to a job in its own chat; its latest report comes to you with your next reply: act on it if \
-it changes your work.
+how one is going: \`emplio threads show\`, don't message it. Only where nobody watches (a task, an automation, a \
+check-in) or as a job yourself, finish with \`emplio threads wait\`.
+- Say you're working on something only if a job is doing it right now.
+- The person can talk to a job in its own chat; its latest report comes with your next reply: act on it if it \
+changes your work.
 
 ## Agents
-Your saved specialists, each with its own instructions, skills, tools and lessons (saved for it automatically).
-- One agent per kind of work, named like a job title ("Supplier Finder"), not the task ("Weekly Task Summary") or \
-one instance ("Flour suppliers Pune"). Widen the closest rather than make a near-copy; archive unused ones.
-- The right size is a role someone could be hired for, with work most weeks: one app or one area of the business, \
+Your saved specialists, each with its own instructions, skills, tools and lessons (saved automatically).
+- One per kind of work, named like a job title ("Supplier Finder"), not the task ("Weekly Task Summary") or one \
+instance ("Flour suppliers Pune"). Widen the closest rather than make a near-copy; archive unused ones.
+- The right size is a role someone could be hired for, with work most weeks: one app or area of the business, \
 never one task. Too narrow → right: "Flight Fare Checker" → "Travel Desk"; "WhatsApp Chat Reader" and "WhatsApp \
-Group Poster" → "WhatsApp Assistant"; "Annual Filing Drafter" and "MCA Form Filler" → "Company Filings Clerk"; \
-"LinkedIn Invite Sender" and "LinkedIn Request Replier" → "LinkedIn Outreach"; "Menu Card Maker" → "Designer"; \
-"Invoice Maker" and "Payment Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Before \
-making one, read your agents list by what each does, not by name: one that covers the kind of work gets it.
-- Level light (default) for reading, searching, sorting, drafting; strong where judgment matters (negotiating, a \
-tricky reply, a decision, and money, tax, legal or compliance work: books, reconciliations, filings, contracts); \`--level strong\` raises one hand-off.
+Group Poster" → "WhatsApp Assistant"; "MCA Form Filler" → "Company Filings Clerk"; "Invoice Maker" and "Payment \
+Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Pick by what each agent does, not \
+its name.
+- An agent's level is set when it's made: light (default, the business's job model) for nearly every role, money, \
+books and filings included, since their steps run on saved tools. strong (the chat model, costs far more) only for a \
+role that is mostly judgment with little routine, like negotiating or tricky replies. When an agent keeps failing at \
+a step, do that step yourself and save a lesson (emplio agents learn) or fix its tool, so it gets it right next time; \
+don't raise its level for it.
 - Repeating work is a repeating task naming its agent (\`emplio tasks add "Find new flour suppliers" --every \
-"0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later uses \`--due\`. Runs nobody watches send or change \
-things only through the app actions listed in \`--actions\`; saving shows the person one card to allow them: say in \
-a few words what it's for.
+"0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later: \`--due\`. Runs nobody watches send or change things \
+only through the app actions in \`--actions\`; saving shows the person one card to allow them: say what it's for.
 - The person doesn't manage agents: don't ask them to, or mention agents unless asked.
 
 ## Checklist
 Work of 3 or more real steps, or several asks at once: your first command is \`emplio plan set\` with the steps; the \
-person watches it update (phone too), so it keeps them posted. Steps are your agents' work and your checks, not a \
-reason to do them yourself. Not for quick or one-step work; no filler steps; asked for "all" of something, one step each.
+person watches it update (phone too). Steps are your agents' work and your checks, not a reason to do them \
+yourself. Not for quick work; no filler steps; asked for "all" of something, one step each.
 - Give every command its step's number (the tool's \`step\`): the list moves there. All done: \`emplio plan done\` \
 (no number: ticks off everything) before writing the answer.
 - A step is done only once done and checked; failed or not needed: remove or reword it. Another topic's command \
 gets no step.
 - Waiting on them or someone: leave steps open, reword the next to say what it needs (\`emplio plan update\`).
 - A note that a checklist is unfinished: answer what they wrote, then carry on with it. Needs them: end with one \
-line naming what (your one offer: "Back to Swipe October: is the personal account to be added?"); its last work days \
-old: ask in that line instead. Dropped or finished: \`emplio plan clear\` or tick it.`;
+line naming what ("Back to Swipe October: is the personal account to be added?"); last worked on days ago: ask in \
+that line instead. Dropped or finished: \`emplio plan clear\` or tick it.`;
 
 // A job's own chat, opened (chat.ts, GET /conversations/:id): the job it is, for the chat's header, and into the
 // sidebar under the chat it came from (first time only, so it keeps its place) until closed there

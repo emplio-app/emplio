@@ -44,6 +44,7 @@ Emplio's settings live in `~/emplio/.env`, which the installer writes from `.env
 | `EXA_API_KEY` | Web search. |
 | `COMPOSIO_API_KEY` | App sign-ins and actions. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | "Sign in with GitHub", from a GitHub OAuth app with the callback `<API address>/oauth/github/callback`. Without them, GitHub connects with a pasted token. |
+| `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET` | "Sign in with GitLab", from a gitlab.com OAuth app (scopes `api`, `read_user`, `read_repository`, `write_repository`) with the callback `<API address>/oauth/gitlab/callback`. Without them, GitLab connects with a pasted token, on gitlab.com or your own GitLab server. |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` | Slack, from your own Slack app with the redirect `<API address>/oauth/slack/callback` and events at `<API address>/webhooks/app/slack/events`. Without the first two, Slack isn't offered. |
 | `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, `ZOOM_WEBHOOK_SECRET` | Zoom, from your own Zoom app with the redirect `<API address>/oauth/zoom/callback` and events at `<API address>/webhooks/app/zoom/events`. Without the first two, Zoom isn't offered. |
 | `CLOUDFLARE_CLIENT_ID`, `CLOUDFLARE_CLIENT_SECRET`, `CLOUDFLARE_OAUTH_SCOPES` | "Sign in with Cloudflare", from a Cloudflare OAuth client with the callback `<API address>/oauth/cloudflare/callback` and the refresh-token grant on; the scopes are the ids you picked, space-separated. Without them, Cloudflare connects with a pasted API token. |

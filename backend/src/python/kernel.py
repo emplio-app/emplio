@@ -6,7 +6,7 @@
 # Standard library only: it runs on the cloud computer, a Mac and Windows alike.
 import ast, builtins, json, linecache, os, re, signal, socket, subprocess, sys, threading, time, traceback, _thread
 
-VERSION = "5"  # 2: sessions remember what they define, for emplio.tools.save; 3: tools that use tools pass the check; 4: skills in skillset/; 5: /work in answers is this computer's own folder
+VERSION = "6"  # 2: sessions remember what they define, for emplio.tools.save; 3: tools that use tools pass the check; 4: skills in skillset/; 5: /work in answers is this computer's own folder; 6: Stop stops what the code started
 HERE = os.path.dirname(os.path.abspath(__file__))
 W = os.environ.get("EMPLIO_WORK") or "/work"
 SESSIONS = os.path.join(W, "tmp", ".emplio", "sessions")
@@ -85,7 +85,7 @@ def check_saved(path):
     rel = "/work" + path[len(W):] if path.startswith(W) else path
     if "/toolset/" not in path.replace("\\", "/"):
         return (f"{rel}: skills hold no code any more and nothing loads this file. Keep each function a job would call "
-                f"again as a tool, emplio.tools.save(fn, area=\"<area>\", risk=\"reads|changes|spends\"), name the tools in "
+                f"again as a tool, emplio.tools.save(fn, area=\"<area>\", risk=\"safe|risky\"), name the tools in "
                 f"the skill's SKILL.md (from tools.<area> import <name>), then delete this file.")
     # on a person's own computer /work is a folder in their home: a saved file says /work, never that folder, so it
     # works on the cloud computer too (emplio._load swaps it back here)
@@ -167,6 +167,44 @@ def run_code(ns, code, interrupted=None):
 
 # ---- the session ----
 
+def ended(running, seconds):
+    for _ in range(int(seconds * 10)):
+        if not running.is_set():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def descendants():
+    # every process this one started, and theirs
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    children = {}
+    for line in listed.splitlines():
+        pid, ppid = (int(n) for n in line.split())
+        children.setdefault(ppid, []).append(pid)
+    found, todo = set(), [os.getpid()]
+    while todo:
+        for pid in children.get(todo.pop(), []):
+            if pid not in found:
+                found.add(pid)
+                todo.append(pid)
+    return found
+
+
+def group_others():
+    # the other processes in the session's process group: the programs the code started (ps: on the computer, and a Mac)
+    me, group = os.getpid(), os.getpgid(0)
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,pgid="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pairs = (line.split() for line in listed.splitlines())
+    return {int(pid) for pid, pgid in pairs if int(pgid) == group and int(pid) != me}
+
+
 def serve(key):
     # started from a background command, SIGINT may come ignored: the stop below needs it
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -190,6 +228,7 @@ def serve(key):
     sys.stderr = open(2, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
     captured = []
     lock = threading.Lock()
+    interrupting = threading.Lock()
 
     def drain():
         while True:
@@ -222,28 +261,57 @@ def serve(key):
                     pass
                 gone, running = threading.Event(), threading.Event()
                 running.set()
+                # what was already running when this step began (a server or watcher an earlier step left going):
+                # Stop is for this step, so only what started after is stopped
+                before = group_others() if os.name != "nt" else set()
 
-                def watch(c=conn):
+                # bound now: a next step can start while this one's Stop is still in its grace
+                def watch(c=conn, gone=gone, running=running, before=before):
                     # the client went away (time limit, Stop) while the code runs: interrupt it where it is
                     try:
                         while c.recv(1):
                             pass
                     except OSError:
                         pass
-                    if running.is_set():
+                    # a real signal, to Python and the programs this step started, so a wait inside one (sh,
+                    # subprocess) is cut short too, not just Python (sh("npm i && npm run build") kept building).
+                    # Under the lock: the code can't be ending meanwhile, so the interrupt never lands after it
+                    with interrupting:
+                        if not running.is_set():
+                            return
                         gone.set()
-                        # a real signal, so a wait inside a program it started (sh, subprocess) is cut short too
+                        # ponytail: Windows gets the interrupt only; the desktop app ends the client's tree itself
                         if os.name == "nt":
-                            _thread.interrupt_main()
-                        else:
-                            os.kill(os.getpid(), signal.SIGINT)
+                            return _thread.interrupt_main()
+                        started = group_others() - before
+                        for pid in [os.getpid(), *started]:
+                            try:
+                                os.kill(pid, signal.SIGINT)
+                            except OSError:
+                                pass
+                    # what ignores the interrupt is killed after a grace, as hermes and openclaw do: the programs this
+                    # step had running (not earlier steps', nor ones a next step starts meanwhile), then, if Python
+                    # itself is stuck inside C code, the session (the next run starts a fresh one)
+                    python_done = ended(running, 3)
+                    for pid in started & group_others():
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                    if not python_done and not ended(running, 2):
+                        os._exit(1)
 
                 watcher = threading.Thread(target=watch, daemon=True)
                 watcher.start()
+                status = 130
                 try:
-                    status = run_code(ns, req["code"], gone.is_set)
+                    try:
+                        status = run_code(ns, req["code"], gone.is_set)
+                    finally:
+                        with interrupting:
+                            running.clear()
                 except KeyboardInterrupt:
-                    status = 130
+                    pass
                 running.clear()
                 time.sleep(0.05)  # let the pipe empty
                 with lock:
@@ -349,8 +417,86 @@ def client(key, restart):
 
 
 def once():
-    # a background run: its own process, the same helpers, nothing kept
-    sys.exit(run_code(fresh_namespace(), sys.stdin.read()))
+    # a background run: its own process, the same helpers, nothing kept. The server gives it a time limit
+    # (EMPLIO_LIMIT), its log (EMPLIO_LOG) and a link back (EMPLIO_LIVE): at its end the log's last line says how it
+    # ended, for the AI to wait on, and the server hears it, to let the computer sleep and tell the chat
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # line by line into its log, so a look at it shows how far it got
+    sys.stdout.reconfigure(line_buffering=True)
+    limit = float(os.environ.get("EMPLIO_LIMIT") or 0)
+    timed_out, killed, done = threading.Event(), threading.Event(), threading.Event()
+    running = threading.Event()
+    running.set()
+
+    # stopped by the AI (kill -- -<pid>): it ends as Stop would, and the server only lets the computer sleep
+    def on_term(*_):
+        killed.set()
+        raise KeyboardInterrupt
+
+    if os.name != "nt":
+        signal.signal(signal.SIGTERM, on_term)
+
+    def stop_at_limit():
+        if done.wait(limit):
+            return
+        timed_out.set()
+        if os.name == "nt":
+            return _thread.interrupt_main()
+        # the programs it started (not its process group: a wrapper's group can hold more than this run)
+        started = descendants()
+        for pid in [os.getpid(), *started]:
+            try:
+                os.kill(pid, signal.SIGINT)
+            except OSError:
+                pass
+        ended(running, 3)
+        for pid in started & descendants():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if not ended(running, 2):
+            # Python itself stuck (inside C code): it ends here, saying so
+            print(f"\n[background run ended: stopped at its time limit of {span(limit)}]", flush=True)
+            finished(False)
+            os._exit(1)
+
+    if limit > 0:
+        threading.Thread(target=stop_at_limit, daemon=True).start()
+    try:
+        status = run_code(fresh_namespace(), sys.stdin.read(), timed_out.is_set)
+    except KeyboardInterrupt:
+        status = 130
+    running.clear()
+    done.set()
+    how = f"stopped at its time limit of {span(limit)}" if timed_out.is_set() else "stopped" if killed.is_set() else f"exit {status}"
+    print(f"\n[background run ended: {how}]", flush=True)
+    finished(killed.is_set())
+    sys.exit(status)
+
+
+def span(seconds):
+    return f"{round(seconds / 60)} minutes" if seconds >= 120 else f"{round(seconds)} seconds"
+
+
+def finished(quiet):
+    # the end of the log, for the chat to read; quiet: the AI stopped it itself, so nobody needs telling
+    url, log = os.environ.get("EMPLIO_LIVE"), os.environ.get("EMPLIO_LOG")
+    if not url:
+        return
+    tail = ""
+    try:
+        with open(log, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4000))
+            tail = f.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        pass
+    import urllib.request
+    try:
+        urllib.request.urlopen(urllib.request.Request(url + "/FINISHED" + ("?quiet=1" if quiet else ""), data=tail.encode(), headers={"Content-Type": "text/plain"}), timeout=20).close()
+    except Exception:  # noqa: BLE001 -- the log still says how it ended
+        pass
 
 
 if __name__ == "__main__":

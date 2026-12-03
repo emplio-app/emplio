@@ -363,6 +363,38 @@ elif "url" in a: print(${JSON.stringify(form)})
   rmSync(home, { recursive: true });
 });
 
+test("a busy page lists its 5 newest calls, counts the rest and looks closer at only those 5", async () => {
+  const home = mkdtempSync(join(tmpdir(), "emplio-"));
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  const records = Array.from({ length: 7 }, (_, i) => ({ requestId: `R${i}`, method: "GET", url: `https://busy.test/api/n${i}`, status: 200, resourceType: "Fetch", mimeType: "application/json", headers: {} }));
+  const fake = `#!/usr/bin/env python3
+import json, sys
+a = sys.argv[1:]
+R = ${JSON.stringify(records)}
+if "--json" in a and "requests" in a: print(json.dumps({"data": {"requests": R}}))
+elif "--json" in a and "request" in a:
+    open("${home}/looked", "a").write(a[-1] + "\\n"); print(json.dumps({"data": {**next(r for r in R if r["requestId"] == a[-1]), "responseBody": "{}"}}))
+elif "eval" in a: sys.stdin.read(); print(json.dumps(json.dumps({"page": "busy.test", "blocked": False, "signIn": False})))
+elif "url" in a: print("https://busy.test/")
+`;
+  writeFileSync(join(home, ".local/bin/agent-browser"), fake, { mode: 0o755 });
+  writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
+  const key = `busy${Date.now()}`;
+  const p = Bun.spawn(["bash", "-c", "true" + requestsTrailer(key)], {
+    env: { HOME: home, PATH: `${home}:${process.env.PATH}`, EZ_KEY: key, BROWSER_CDP_URL: "x", BROWSER_SESSION: `s${key}`, BROWSER_POINTER: "p" },
+    cwd: home,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const out = await new Response(p.stdout).text();
+  expect(out).toContain("GET /api/n6 200");
+  expect(out).toContain("GET /api/n2 200");
+  expect(out).not.toContain("GET /api/n1 ");
+  expect(out).toContain("...and 2 more. To see them all, run: emplio browser calls");
+  expect((await Bun.file(join(home, "looked")).text()).trim().split("\n").sort()).toEqual(["R2", "R3", "R4", "R5", "R6"]);
+  rmSync(home, { recursive: true });
+});
+
 test("emplio browser run: a saved script drives the browser, takes arguments, and stops at the first failed step", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
@@ -451,6 +483,21 @@ test("clicking a dropdown by position says to pick its option by name instead", 
   const [, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   expect(err).toContain(`that's a dropdown (Pending, Shipped); clicking can't pick from it. Pick by name: emplio browser select '#status' "<option>"`);
   expect(readFileSync(join(home, "calls"), "utf8")).not.toContain("mouse");
+  rmSync(home, { recursive: true, force: true });
+});
+
+// #390: the dropdown check's pattern once matched everything, so no spot was ever clicked (8 of 8 refused, Nov 26-28)
+test("clicking a plain spot by position moves the mouse there and clicks", async () => {
+  const home = mkdtempSync(join(tmpdir(), "emplio-"));
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\ncase "$*" in *eval*) echo '"320 160"' ;; *) echo done ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
+  const p = Bun.spawn(["bash", "-c", "./emplio browser click 300 150"], { env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: "k", BROWSER_CDP_URL: "x", BROWSER_SESSION: "s-pt", BROWSER_POINTER: "p" }, cwd: home, stdout: "pipe", stderr: "pipe" });
+  const [, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  expect(err).not.toContain("dropdown");
+  const calls = readFileSync(join(home, "calls"), "utf8");
+  expect(calls).toContain("mouse move 320 160");
+  expect(calls).toContain("mouse down left");
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -590,4 +637,20 @@ test("a pickup from the command's end trusts what this server last stored over i
   const listed = "\u001f\n/work/out/a.txt\t1.5\t1\nstray line\n\u001f\n";
   await collectOut(box as never, who as never, false, [], listed);
   expect(stored).toEqual([]);
+});
+
+test("forget asks the server to clear those sites, without touching the browser tool", async () => {
+  const home = mkdtempSync(join(tmpdir(), "emplio-"));
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\necho done\n`, { mode: 0o755 });
+  writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
+  const key = `f${Date.now()}`;
+  const p = Bun.spawn(["bash", "-c", "./emplio browser forget google.com google.co.uk"], { env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: key, BROWSER_CDP_URL: "x", BROWSER_SESSION: "chat-1", BROWSER_POINTER: "p" }, cwd: home, stdout: "pipe", stderr: "pipe" });
+  const out = await new Response(p.stdout).text();
+  expect(out).toContain(`BROWSERFORGET:${key}\t@`);
+  const file = out.match(/\t@(\S+)/)![1]!;
+  expect(Buffer.from(readFileSync(file, "utf8"), "base64").toString().split("\0").slice(0, -1)).toEqual(["google.com", "google.co.uk"]);
+  expect(existsSync(join(home, "calls"))).toBe(false);
+  rmSync(home, { recursive: true, force: true });
+  rmSync(file, { force: true });
 });

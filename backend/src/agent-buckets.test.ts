@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as gitea from "./gitea";
 import * as time from "./time";
-import { agentsCommand, findAgent, listAgents } from "./agents";
+import { agentsCommand, findAgent, LIGHT_ONLY, listAgents } from "./agents";
+import { EMPLIO, jobsCommand } from "./jobs";
 import { toolsetTidy } from "./heartbeat";
 
 // other files spy on these at their top level (mentions.test.ts), which lasts the whole run
@@ -73,6 +74,8 @@ test("a tool that changes things: Just do it runs it now, a live step just hears
   expect(await toolsCommand(s({}), args, runner)).toBe("Allowed, and tools.billing.grant_pro ran:\ngranted");
   expect(ran[0]).toContain('EMPLIO_TOOL_OK"] = "billing.grant_pro"');
   expect(ran[0]).toContain("from tools.billing import grant_pro");
+  // Emplio's own objects (emplio, sh) went by name apart from the inputs: replay gives them back
+  expect(ran[0]).toContain("from emplio._toolset import replay");
   expect(ran[0]).toContain("1234567890123456789");
   expect(await toolsCommand(s({ live: true }), args, runner)).toBe("allowed");
   // ponytail: the background refusal is approve()'s own (approvals.test.ts); git-proxy.test.ts fakes approve for every file
@@ -108,10 +111,27 @@ test("a team agent keeps its maker, and only they or an owner or admin change it
   expect((await findAgent("w", "web-helper"))?.createdBy).toBe("u1");
   for (const sub of ["update", "archive", "remove"]) expect((await agentsCommand(other, [sub, "web-helper", "--level", "strong"])).text).toContain("only whoever made Web Helper");
   expect((await agentsCommand(other, ["learn", "web-helper", "the login moved"])).text).toContain("noted");
-  expect((await agentsCommand(maker, ["update", "web-helper", "--level", "strong"])).text).toContain("updated");
+  expect((await agentsCommand(maker, ["update", "web-helper", "--description", "web work"])).text).toContain("updated");
   expect(files.company!["agents/web-helper/AGENT.md"]).toContain("created_by: u1");
   expect((await agentsCommand({ ...other, admin: true }, ["archive", "web-helper"])).text).toContain("archived");
   // made before makers were kept: owners and admins only
   expect((await agentsCommand(maker, ["archive", "old"])).text).toContain("made before Emplio kept track");
   expect((await agentsCommand({ ...maker, admin: true }, ["archive", "old"])).text).toContain("archived");
+});
+
+test("an agent's level: strong only by an owner or admin, set when it's made, never by one hand-off", async () => {
+  const files = fake({ company: { "agents/clerk/AGENT.md": md("Clerk") } });
+  const as = (admin: boolean) => ({ workspaceId: "w", userId: "u1", admin, job: false, author });
+  // staff: made light, and told so; can't raise one
+  expect((await agentsCommand(as(false), ["add", "Filer", "--description", "files", "--level", "strong"], true)).text).toContain(LIGHT_ONLY);
+  expect(files.company!["agents/filer/AGENT.md"]).toContain("level: light");
+  expect((await agentsCommand(as(false), ["update", "filer", "--level", "strong"])).text).toContain("only an owner or admin changes an agent's level");
+  // an owner or admin: strong when made, and switched later
+  expect((await agentsCommand(as(true), ["add", "Negotiator", "--description", "deals", "--level", "strong"], true)).text).not.toContain(LIGHT_ONLY);
+  expect(files.company!["agents/negotiator/AGENT.md"]).toContain("level: strong");
+  expect((await agentsCommand(as(true), ["update", "clerk", "--level", "strong"])).changed).toBe(true);
+  expect(files.company!["agents/clerk/AGENT.md"]).toContain("level: strong");
+  // a hand-off to an agent that exists can't pick its model
+  const maker = { admin: true, author };
+  expect((await jobsCommand({ workspaceId: crypto.randomUUID(), userId: crypto.randomUUID() }, crypto.randomUUID(), ["hand", "Clerk", "--level", "light", "brief"], EMPLIO, true, maker)).text).toContain("can't pick its model");
 });

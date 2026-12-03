@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import { FROM_EMPLIO, runRef, splitRef, type Approval, type AskCard } from "@emplio/shared";
 import { eq } from "drizzle-orm";
-import { failed, HAND_IT_OFF, notCounted, refusal, remindAt } from "./chat";
+import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
 import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART } from "./jobs";
-import { announces } from "./checks";
-import { SILENT } from "./reader";
+import { announces } from "./checks";import { SILENT } from "./reader";
 
 const card = (id: string, decision?: Approval["decision"]) => ({ id, ...(decision && { decision }) }) as Approval;
 const output = (...approvals: Approval[]) => ({ type: "tool-output-available", output: { approvals } });
@@ -110,12 +109,12 @@ test("the hand-off reminder comes at 2 commands, then every 15", () => {
   expect(at).toEqual([2, 17, 32]);
 });
 
-test("Emplio has no browser, but a brief may mention it; past three of its own commands the rest is an agent's", () => {
+test("Emplio has no browser, but a brief may mention it; past OWN_LIMIT of its own commands the rest is an agent's", () => {
   expect(refusal("emplio browser open https://x.example", 1)).toBeTruthy();
   expect(refusal("emplio logins list; emplio browser snapshot -i", 1)).toBeTruthy();
   expect(refusal("emplio hand \"Price Checker\" <<'EOF'\nOpen it with emplio browser\nEOF", 1)).toBeNull();
-  expect(refusal("python go.py", 3)).toBeNull();
-  expect(refusal("python go.py", 4)).toBe(HAND_IT_OFF);
+  expect(refusal("python go.py", OWN_LIMIT)).toBeNull();
+  expect(refusal("python go.py", OWN_LIMIT + 1)).toBe(HAND_IT_OFF);
   // handing off, asking and setting up are never counted, so they're never refused (nth 0)
   expect(refusal("emplio hand \"Price Checker\" <<'EOF'\nbrief\nEOF", 0)).toBeNull();
 });
@@ -204,6 +203,8 @@ test("a hand-off needs a real pick: nothing starts otherwise, and the list shows
     expect((await hand(["deadbeef", "the brief"])).text).toContain("no job deadbeef");
     // every job has an agent: no plain copy from Emplio
     expect((await hand(["myself", "the brief"], maker)).text).toContain("not to a copy of you");
+    // a new agent's level comes with its making, so a name that's no agent yet still needs its description
+    expect((await hand(["Bookkeeper", "--level", "strong", "the brief"], maker)).text).toContain("--description");
     expect(await started()).toBe(0);
 
     expect(await threadsNote(who, main, EMPLIO)).toBe("");

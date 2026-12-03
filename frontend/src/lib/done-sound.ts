@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { onCall } from "@/components/chat/voice-call";
 
 // A short chime when a chat's reply or a job finishes while Emplio isn't in front of the person (a background tab, or
 // another window has focus). Web only: the Mac and phone apps' own notifications make their sound. On unless turned
@@ -32,6 +33,7 @@ let last = 0;
 export function chime() {
   const now = Date.now();
   if (now - last < 2000) return; // a chat and its job ending together: one chime
+  if (onCall()) return; // a call has its own sounds, in the call
   last = now;
   void new Audio("/sounds/done.mp3").play().catch(() => {});
 }

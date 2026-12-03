@@ -23,6 +23,7 @@ import { exa } from "./exa";
 import { fireflies } from "./fireflies";
 import { fly } from "./fly";
 import { github } from "./github";
+import { gitlab } from "./gitlab";
 import { googlebusiness } from "./googlebusiness";
 import { googlecalendar } from "./googlecalendar";
 import { googledocs } from "./googledocs";
@@ -120,6 +121,8 @@ export type OwnAction = {
   run(input: any, key: string, connection?: string): Promise<unknown>;
   // only looks things up: runs without asking the person first
   readOnly?: boolean;
+  // asks first even if its name doesn't say so (spends credits), or doesn't though it does (@emplio/shared isRisky)
+  risky?: boolean;
 };
 // a login that runs out, and how to get the next one (seconds it lasts, as the app says)
 export type OAuthTokens = { token: string; refreshToken?: string; expiresIn?: number };
@@ -184,7 +187,7 @@ export type OwnApp = {
   };
 };
 
-export const APPS: Record<string, OwnApp> = { asana, clickup, indiamart, exa, fly, vercel, hostinger, fireflies, anthropic, openai, google, openrouter, sarvam, livekit, mailchimp, msg91, plivo, swipe, neon, razorpay, payu, cashfree, shopify, github, stripe, todoist, hubspot, calendly, brevo, notion, airtable, googlebusiness, googlecalendar, googledocs, googlesheets, googlemeet, googlesearchconsole, googleanalytics, slack, bing_webmaster, zoho_billing, zoho_books, zoho_campaigns, zoho_desk, zoho_invoice, zoho_inventory, zoho_mail, zoho, zoom, onepassword, cloudflare, godaddy, namecheap, wix, wordpress, postgresql, mysql, whatsapp_linked, harvest, toggl, clockify, jira, linear, monday, pandadoc, shiprocket, gohighlevel, productive, pipedrive, zendesk, freshdesk, dropbox_sign, trello, klaviyo, activecampaign, webflow, figma, typeform, close, apollo, wrike, smartsheet, teamwork, everhour, chargebee, calcom, karbon, lemlist, plaud, neosapien, fathom, readai, otter, tldv, granola, avoma, fellow, meetgeek, circleback, jamie, leexi, gong, grain, sybill, supernormal };
+export const APPS: Record<string, OwnApp> = { asana, clickup, indiamart, exa, fly, vercel, hostinger, fireflies, anthropic, openai, google, openrouter, sarvam, livekit, mailchimp, msg91, plivo, swipe, neon, razorpay, payu, cashfree, shopify, github, gitlab, stripe, todoist, hubspot, calendly, brevo, notion, airtable, googlebusiness, googlecalendar, googledocs, googlesheets, googlemeet, googlesearchconsole, googleanalytics, slack, bing_webmaster, zoho_billing, zoho_books, zoho_campaigns, zoho_desk, zoho_invoice, zoho_inventory, zoho_mail, zoho, zoom, onepassword, cloudflare, godaddy, namecheap, wix, wordpress, postgresql, mysql, whatsapp_linked, harvest, toggl, clockify, jira, linear, monday, pandadoc, shiprocket, gohighlevel, productive, pipedrive, zendesk, freshdesk, dropbox_sign, trello, klaviyo, activecampaign, webflow, figma, typeform, close, apollo, wrike, smartsheet, teamwork, everhour, chargebee, calcom, karbon, lemlist, plaud, neosapien, fathom, readai, otter, tldv, granola, avoma, fellow, meetgeek, circleback, jamie, leexi, gong, grain, sybill, supernormal };
 
 // An OAuth sign-in on its way: the connection waits under this id, so a sign-in can finish only once
 const PENDING = "oauth-pending:";
@@ -285,6 +288,7 @@ export const own: Provider = {
       description: action.description,
       title: actionTitle(name),
       readOnly: action.readOnly,
+      ...(action.risky !== undefined && { risky: action.risky }),
       input: Object.entries(schema.properties ?? {}).map(([field, p]) => ({
         name: field,
         type: p.enum ? p.enum.join("|") : (p.type ?? "any"),

@@ -2,6 +2,304 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.40 (2026-12-02)
+
+### What's new
+
+- Connect GitLab: Emplio can work with your GitLab projects, issues, merge requests and pipelines, use git on its computer with your GitLab projects, and start work when something happens there. Connect with a GitLab token, on gitlab.com or your own GitLab server.
+- When a website keeps refusing to sign in (Google saying cookies are off, for example), Emplio can now forget just that site and sign in fresh, and stays signed in everywhere else.
+
+### For developers
+
+- GitLab app (`integrations/own/gitlab`, polled triggers in `polls/gitlab.ts`); git over the git proxy for gitlab.com (user `oauth2`; owner/repo paths only, no subgroups). "Sign in with GitLab" needs `GITLAB_CLIENT_ID` / `GITLAB_CLIENT_SECRET`; without them a pasted token works.
+- `app-credentials.ts` + `app_credentials` table (migration `20261202175134_app_credentials`): sign-in apps' `<APP>_CLIENT_ID` / `<APP>_CLIENT_SECRET` saved encrypted from the internal console, laid over `backend/.env`, reloaded every minute, no restart.
+- `emplio browser forget <site>...` / `emplio.browser.forget(...)`: drops those sites' cookies, local storage and Indexed DB from the open browser and the kept sign-ins (subdomains included); `cookies("clear")` dropped from the agent's list.
+
+## 1.4.39 (2026-12-02)
+
+### What's new
+
+- Calls wait for you to finish: a short pause to think mid-sentence no longer sends half of what you meant. Emplio now listens to how you sound, not just your words, to tell a finished thought from a pause.
+- Carry on talking just after Emplio has picked up what you said, and it puts both parts together into one message and answers that, instead of answering the first half and then the rest separately.
+- No more buzzing "connection lost" sound every few seconds while you're quiet on a call.
+
+### For developers
+
+- `turn-model.ts` (new): Smart Turn v3.2 (pipecat-ai/smart-turn, BSD 2-clause, `smart_turn_v3.onnx` int8 CPU build, 8.7 MB) on onnxruntime-node, fed the last 8 s of the caller's speech this turn as Whisper log-mel features computed in TS (matches Hugging Face's WhisperFeatureExtractor; `turn-model.test.ts`). ~40 ms feature build + inference per check.
+- `voice.ts`: when a stretch ends (speech-gate ~290 ms quiet) the turn model runs alongside the transcription; a turn goes at once only if the words (`endsTurn`) and the voice (p ≥ 0.5) both say done, otherwise it waits 1.2 s more (`UNSURE_HOLD_MS`), in line with Dograh/LiveKit defaults.
+- `voice.ts` join: speaking again within 3 s (`MERGE_MS`) of a turn being sent, before Emplio has started a tool or its voice, stops that reply at once (`chat.ts stopReply`: aborts the reply, jobs go on) and re-asks with the same message id and the two halves joined (`runReply` drops the half answer). If what they add is nothing (a cough, "hmm"), the first half is asked again as it was. A word or two right after their own turn is no longer thrown away as an aside.
+- Listening keep-alive every 5 s instead of 15 s: ElevenLabs closed the realtime socket (code 1000) after ~15 s without audio, and each reconnect played the "lost" sound.
+
+## 1.4.38 (2026-12-02)
+
+### What's new
+
+- Calls hear you better in noisy places: background chatter, a café or Emplio's own voice coming back no longer turn into stray words like "I" or "huh", and a pause mid-sentence no longer cuts you off.
+- Talk while Emplio is speaking and it pauses at once, then answers what you said; a quick "okay" doesn't stop it. Start talking again before it answers and it waits, then answers both together.
+- Calls use a new, livelier voice that speaks English and Hindi.
+- On a call Emplio keeps answers to a few short sentences, and never reads out links, codes or reference numbers: it puts them in the chat instead.
+- The Allow card shows on the call screen, so you can tap Allow or Deny without leaving the call.
+- Speaking into the message box now shows a waveform, and your words appear as you say them.
+
+### For developers
+
+- Speech to text is ElevenLabs Scribe everywhere (`scribe.ts`): realtime `scribe_v2_realtime` for calls (manual commit) and the message-box mic (new `GET /dictate/ws`, VAD commit, partial/final/done), batch `scribe_v2` for `/transcribe` and Telegram voice notes (no more 25 s Ogg pieces). Sarvam is no longer used; `SARVAM_API_KEY` isn't needed. Text to speech is ElevenLabs Flash v2.5 (voice Chris), one streamed request per piece; needs `ELEVENLABS_API_KEY`.
+- `speech-gate.ts` (new): Silero VAD v5 (`silero_vad.onnx`, onnxruntime-node, one thread, ~1 ms CPU per 32 ms) plus loudness over the room's level and the caller's own level decides when they're speaking; only that audio is sent to be transcribed. While Emplio talks a start needs ~320 ms of surer speech.
+- `voice.ts`: turns end on `endsTurn` (a finished thought) or after a hold; lone sounds (`noiseOnly`) and a word or two over its voice are dropped. Barge-in pauses playback in the app (`pause`/`resume`, resumed from the same point) and stops it on real words; a new turn drops whatever answered the one before. `speakable` drops ids, hashes and file names and never cuts a long link mid-way. Speaking is billed from ElevenLabs' `character-cost` header (`ELEVENLABS_USD_PER_1K_CREDITS`, default 0.22).
+- `chat.ts` `callNote`: 1-2 short sentences, 3 at most (~40 words), even when explaining; ids, links, codes and file names go in a code block, which isn't read aloud.
+- `voice-call.tsx`: `CallOverlay` shows the waiting `ApprovalAsk` (`inCall`: Allow and Deny only). `voice-input.tsx`: streams the mic to `/dictate/ws`, live text into the box via `onLive`, waveform while recording.
+
+## 1.4.37 (2026-12-02)
+
+### What's new
+
+- Steps in the browser are quicker, up to about three seconds each on busy sites. After a step, Emplio now shows the 5 newest things the page asked its site for, and says how many more there are.
+
+### For developers
+
+- `sandbox.ts new()` (runs after each browser command): looks closer (`network request <id>`, ~0.35 s each, served one at a time by agent-browser so running them together is no faster) only at the 5 newest new calls, and reuses those looks for the list and the SITECALLS report. It used to look at 5 for the list plus up to 15 again for the report. The rest are counted: "...and N more. To see them all, run: emplio browser calls". Only the 5 shown reach the saved site requests.
+
+## 1.4.36 (2026-12-01)
+
+### What's new
+
+- Calls answer again: on a call Emplio heard you but stayed silent after its greeting. Fixed.
+- An empty message box shows a Call button in place of send, on every page and in chats. Calling from a page opens your main chat and starts the call there. The Call button at the top of a chat is gone.
+
+### For developers
+
+- `chat.ts`: `CALL_REASONING` is `"low"`, not `"off"`: anthropic/claude-sonnet-5.5 on OpenRouter returns 400 "Reasoning is mandatory for this endpoint and cannot be disabled", so every spoken turn failed. Low starts the answer in ~0.8 s on it.
+- `composer.tsx`: `Composer` takes `onCall`; with nothing to send (and no reply running) it draws a Call button instead of the send arrow. `PageBox` calls in the main chat; `chat-view.tsx` passes it for its own chats (not jobs or Telegram) and drops the header `CallButton`, now removed.
+
+## 1.4.35 (2026-12-01)
+
+### What's new
+
+- You can call Emplio. Tap Call in any chat, even a new one, and just talk: Emplio answers out loud in a few short sentences, in English or Hindi, and ends by asking what's next. A full-screen view shows Emplio as a glowing orb with your words and its words as they're spoken; "Show chat" shrinks the call to a small bar at the top so you can keep using the app. Talk over Emplio to cut in, mute when you need to, and hear a tone when it needs your OK. Everything said on the call is saved in the chat. ![](frontend/public/whats-new/1.4.35-voice-calls.webp)
+
+### For developers
+
+- `voice.ts` (new): `GET /voice/ws?chat=` streams the mic (16 kHz PCM) to Sarvam streaming speech-to-text (saaras:v4, fast) and the reply to Sarvam streaming text-to-speech (bulbul:v3, speaker shubh: the steadiest male voice measured), as 24 kHz PCM back. Needs `SARVAM_API_KEY`. Spoken turns go through `startReply` with a `data-voice` part; replies are tapped (`live.ts tap`) and voiced as they're written: the first piece at once, then sentences joined to ~160 characters. Barge-in on 3+ words that aren't its own echo; a word or two while it talks is ignored (`offTurn`); yes/no answers an open Allow card (`approvals.ts openCardsIn`); a filler line when a tool starts before anything was said; a stalled or closed speech socket is reopened and the unsaid pieces sent again. A call from a new chat creates it (deleted if hung up before a word). Billed per second listened and per character spoken.
+- `chat.ts`: while a call is on (`live.ts onCall`), `callNote` (short spoken turns, end with a question or offer, no cards) is added, reasoning is off (~1.5 s to first audio vs ~3.5 s at medium), and no next-step card is written. `data-voice` parts reach the model as a one-line reminder.
+- `voice-call.tsx` (new): the call engine outside React (AudioWorklet mic, gapless playback through a WebRTC loopback so echo cancellation covers it, in-call sounds), `CallOverlay` (orb, live captions synced to playback), `CallPill`, `CallButton`. `done-sound.ts` stays quiet during a call.
+
+## 1.4.34 (2026-12-01)
+
+### What's new
+
+- Every step Emplio takes on its computer is about two seconds quicker. It used to redo its setup before each step; now it sets up once per reply, and again only if the work moves to another computer.
+
+### For developers
+
+- `Session.reply` (chat.ts: one object per reply, kept by the `{ ...session }` copy each step gets): `caughtUp`, `perReply`, `writable` and `toldLinks` in `sandbox.ts` are keyed by it (`replyOf`). They were keyed by the session object, which is new each step, so every step re-ran catch-up, the upload of Emplio's files and the install (1.5–2.7 s, seen in 1.4.33's `command timing` lines).
+
+## 1.4.33 (2026-12-01)
+
+### What's new
+
+- Behind the scenes: Emplio now notes how long each part of a step takes, so the slow parts can be found and made faster.
+
+### For developers
+
+- `chat.ts` logs `step timing in chat <id>` (checklist, command, usage check) and `sandbox.ts runInBox` logs `command timing in chat <id>` (waiting its turn, getting the computer ready, running on the computer, emplio requests after it, git and long output, files from out/ and checks) for any step of a second or more.
+
+## 1.4.32 (2026-12-01)
+
+### What's new
+
+- Emplio got faster. The browser now opens in seconds: for people with many saved sign-ins it used to take up to five minutes. And Emplio's replies show up as soon as they're written, instead of rolling in word by word. ![](frontend/public/whats-new/1.4.32-faster.webp)
+
+### For developers
+
+- `browser.ts restoreState`: a new browser gets the saved cookies only (one `Storage.setCookies`). A site's local storage and Indexed DB go back when a step names the site (`namedOrigins`, `restoreNamed` from `sandbox.ts attachBrowser`), once per browser, in a background tab that is closed after. Before, every saved site was visited one by one at start (61 sites took ~270 s).
+- `chat.ts`: `smoothStream` removed. It released 40 words a second, slower than the model writes, and a step after the text (tool calls, the next model call) waited for it to drain.
+
+## 1.4.31 (2026-11-29)
+
+### What's new
+
+- Every automation Emplio sets up is tested straight away. The test does each step for real except sending, paying or changing things outside Emplio: those are only described. Emplio fixes what the test finds and tests again; if it still fails after three tries, it turns the automation off and tells you why. Its steps are saved as reusable tools.
+- One picture, or one change to a picture, is made right in the chat, without waiting for an agent. Pictures are saved as the file type you asked for.
+- Marking a chat done no longer moves its work into the main chat: it stays with the chat, under Done. Work from older chats stays with them too.
+- Links in the plain-text version of Emplio's emails no longer pick up a stray bracket.
+
+### For developers
+
+- `automations.ts`: `emplio automations test <name> [--event <json>]` (`testAutomation`), a run with `automation_runs.test` (migration `automation_test_runs`); `approve()` returns `TEST_NOT_DONE` for every risky step of a test run (`Session.testRun` from `allowedIn`); the result wakes the setup chat (`TEST_DONE_PREFIX`, shown as "Automation tested"). `add`/`update` replies end with how to test; help asks for saved tools (#391).
+- `jobs.ts MANAGER_PROMPT`: one picture or one edit is the manager's own; "past three" → "past eight" to match `OWN_LIMIT` (#385).
+- `image.ts`: converts with sharp to the type `--out` asks for (png by default) (#385).
+- `app-sidebar.tsx`: jobs go under the main chat only when their chat is never listed (automation runs, check-ins) (#393).
+- `channels noteEmail`: markdown links in the text part become "words: url" (#354).
+
+## 1.4.30 (2026-11-29)
+
+### What's new
+
+- Emplio can click a spot it sees on a web page again. Since 1.4.14 every such click was refused by mistake.
+- An automation that got its work done no longer shows as failed because one step along the way went wrong and was retried.
+- Files you asked for show up more reliably: Emplio can do a little more itself before handing work to an agent, so "show me the draft" is never refused, and a file you've seen is shown again when it's updated.
+- A window left open while Emplio updates (in the browser or the Mac app) no longer gets stuck on "This page couldn't load": it reloads by itself, keeping what you were typing.
+- The model picker no longer offers models that can't reply on Emplio's AI account, like Gemini 4 Neon and Carbon.
+
+### For developers
+
+- `sandbox.ts`: `case "$at" in SELECT\\|*)`: in the template string the single backslash was dropped, so the dropdown check matched every `emplio browser click <x> <y>` (#390). New test clicks a plain spot.
+- `automations.ts outcome`: the "problem reported + [SILENT] → failed" rule and `problemIn` are gone; a run fails only on an error, `[NOT DONE]` or no last word (#364).
+- `chat.ts OWN_LIMIT` 3 → 8 (#407). Prompt: a shown file is shown "again each time a job changes it".
+- `app/error.tsx`, `app/global-error.tsx` (`components/reload-once.tsx`): a crash reloads once; a second within a minute shows Reload (#389).
+- `models.ts checkBans`: each listed model gets a 1-token call once a day; ones our OpenRouter account blocks (403 "is banned") are left out of the pickers and refused as a custom pick (#314, #352).
+
+## 1.4.29 (2026-11-29)
+
+### What's new
+
+- When an agent asks for your OK and you tap Allow or Deny later, after it has stopped waiting, the agent now picks up where it left off with the result, finishes the work and reports back to your chat. Before, the action ran but nothing else happened.
+
+### For developers
+
+- `approvals.ts decide`: a card answered after its command stopped waiting, in a job's chat, carries on that job (`jobs.ts cardAnswered`) with what came of it (the action's output, or the no); its report goes up as any report does. Other chats get the result message as before.
+
+## 1.4.28 (2026-11-29)
+
+### What's new
+
+- After you allow an action, its card in the chat has an Output section beside Details, showing what the action gave back, whether it worked or failed.
+
+### For developers
+
+- `approvals.ts outcome` / `decide`: an allowed action's returned output is kept on the card as `result.output` (cut at 4000 characters, with how much was left off), for successful runs too, not only a failure's first line (#411).
+
+## 1.4.27 (2026-11-29)
+
+### What's new
+
+- Far fewer Allow cards. Emplio now asks only before something risky: sending to people outside, deleting for good, spending money, sharing or changing who has access, and team or settings changes. Uploads, edits and moving things to the bin just happen.
+- Tools Emplio saves for itself no longer ask each time. Only a tool marked risky (one that sends, pays, submits a form or deletes, say in a browser) asks, every time it runs, with Always allow still there.
+- A saved tool that uses an app no longer asks twice: the app's own card is the only one.
+- Tapping Always allow on one card now also allows the other cards waiting for the same thing.
+- Emplio no longer asks "shall I go ahead?" in words before something that shows an Allow card.
+
+### For developers
+
+- Saved tool labels are `safe` / `risky` (were `reads` / `changes` / `spends`; old labels still read: reads → safe, spends → risky, `changes` refused on save). Only `risky` tools are guarded (`_toolset.py`).
+- `shared isRisky(action, detail)`: an app's own `risky` mark (`OwnAction.risky`, set on Apollo's credit actions), else a name rule (send, delete, pay, share, permission, mutation, execute…). `approvals.ts` and `mcp.ts` skip the card for actions that aren't risky.
+- `approvals.ts decide`: "always" also allows the other open cards (waiting or kept for later) for the same action.
+- Saved tools take inputs by name, Emplio's own objects under `given` (`_toolset.replay`, from #306).
+- `backend/scripts/relabel-tools.ts`: relabels saved tools in every business (dry run by default, `--apply` writes). Run once after this goes live.
+
+## 1.4.26 (2026-11-29)
+
+### What's new
+
+- Emplio can make a new agent on the smarter chat model when its work is mostly judgment, like negotiating or tricky replies. Most agents still use the cheaper model.
+- Owners and admins can switch any agent between the chat model and the cheaper one on the Team page, or ask Emplio to do it. Agents made from a staff member's chat always start on the cheaper model.
+
+### For developers
+
+- `jobs.ts`: `emplio hand "<New Agent>" --description ... --level strong` makes the agent at that level (owner or admin chats only; staff get light and the note `LIGHT_ONLY`). A hand-off to an existing agent is still refused `--level` (#324).
+- `agents.ts`: `agents update --level` is owners' and admins' only; `agents add --level strong` from a staff chat saves light. `PATCH /agents/:slug {level}` backs the Team page switch.
+
+## 1.4.25 (2026-11-29)
+
+### What's new
+
+- Agents cost much less on long work. An agent that you keep giving new work no longer pays to re-read its whole conversation each time, and agents you're following keep their place for an hour between messages instead of five minutes.
+- Agents keep going instead of stopping early: an agent that stops with work left and nothing in its way is told to carry on, so you and Emplio don't have to push it.
+- If Emplio's AI credit runs out, an agent's work now pauses and says so in its chat, then carries on by itself once credit is back, instead of stopping quietly.
+- Each agent now works on the model it was set up with. Emplio no longer moves single pieces of work to the costlier model, and an agent that uses the chat model shows "Chat model" on the Team page.
+
+### For developers
+
+- `chat.ts`: a job's card (`jobs.ts jobCard`) moved from the system messages into the message's context note (`current.card`, sent every time); ahead of the chat it changed with every ask and checklist tick and broke the provider cache for the whole history. The job's rules and agent prompt are kept with the system prompt in `prompts` for the cache window. Jobs a person follows (`!job.unattended`) cache for an hour.
+- `checks.ts partlyProblem`: a "Partly done" report with no OK card waiting and a last command that worked is sent back once to carry on.
+- `chat.ts outOfCredit` / `creditAlert`: an out-of-credit error on our key mails `PROBLEMS_EMAIL` (once in 30 min); `jobs.ts creditBack` posts "Paused" in the job's chat, checks `models.ts creditLeft` every 2 minutes for up to 12 hours, then carries on with `CREDIT_BACK`.
+- `jobs.ts`: `emplio hand --level` is refused; a job's model is its agent's level only (`jobs.level` no longer read). Prompt: light is the default for nearly every agent.
+
+## 1.4.24 (2026-11-29)
+
+### What's new
+
+- Brain: everything Emplio knows about your business on one map. Clients, people, projects, meetings and notes are dots, and the lines show how they connect. Search for anyone, tap a dot to see what it's linked to, and choose what to show. Find it under Memory. ![](frontend/public/whats-new/1.4.24-company-brain.webp)
+- Edit on an Allow card now opens a window where everything in it can be changed, not just the wording: lists can gain or lose items, groups of details show in their own boxes, yes/no choices are switches. It works for connected apps like Swiggy too.
+- Switches no longer flicker when you turn them on or off in dark mode.
+- Allow cards wait 24 hours for your answer instead of 2.
+- The redo button under Emplio's replies is gone; Try again still shows when a reply fails.
+- A new paid plan starts on the Smarter quality, unless you already picked one.
+
+### For developers
+
+- Approvals: `POST /approvals/:id` `input` is now the whole edited input (any depth); `applyEdits` replaces the waiting action's input in place and tells Emplio each changed path (`items.0.quantity: 3`, `cc.1: removed`).
+- `mcp.ts`: MCP tools' cards are editable; the change note is added to the tool result.
+- `input-editor.tsx`: recursive form for any JSON value, used in the Edit dialog (`approval-card.tsx`).
+- `ui/switch.tsx`: the thumb keeps one colour in dark mode and transitions.
+- `approvals.ts` `VALID_MS`: 24 hours. `chat-view.tsx`: Regenerate action removed from replies.
+- Cloud `purchases.ts` `smarterOnceTheyPay`: a first plan payment sets `modelSet: "default"` when none is saved.
+
+## 1.4.23 (2026-11-28)
+
+### What's new
+
+- Removing, archiving or deleting a client, contact, project, service, process, meeting, stage or field, and making any of them private or shared, now always asks you to Allow first. An automation asks once, when it's set up.
+- Contacts linked to a client no longer show as private when nothing is private.
+- Services: a long price no longer squeezes the name, and "Runs" is now "Starts process".
+- Emplio starts on your message sooner in a long chat, and sending from a page's message box no longer waits for the chat to open.
+
+### For developers
+
+- `sandbox.ts` `recordAsk`/`askFirst`: archive, remove, delete and private/shared changes on records go through `approve` with `alwaysAsk` (unless an automation, allowed at setup).
+- `records.ts` `q()`: columns of the outer table inside raw privacy subqueries are named in full; bare `"id"` bound to the subquery's own table (every linked contact read as private; a handler of any client saw every private project).
+- `chat.ts` `loadMessages(id, from)`: a reply reads parts only from where its notes end; versions grouped once instead of per message; attachments from a jsonb query. A 3,400-message chat: about 1 s to 0.1 s.
+- `api.ts` `fetchChatEarly`: PageBox fetches the main chat while typing; ChatPage takes it.
+
+## 1.4.22 (2026-11-28)
+
+### What's new
+
+- Allow cards have an Edit button: change the wording of an email or message before allowing it, and Emplio is told exactly what you changed.
+- The card under a reply that suggests your next step now comes up whenever there's a clear one, even if you weren't watching when the reply ended, and stays until you answer or close it.
+- It guesses your next move better: once an invoice or quote you asked for is ready, it offers to send it; while an agent is busy on one part of your request, it can offer to start another part.
+- No more "Should I go ahead?" card while an agent is already doing that work, and no card in agents' own chats.
+
+### For developers
+
+- Approvals: an `editable` card takes changed string fields with the decision (`POST /approvals/:id` `input`); the new wording is saved on the card and a note of the changes goes back to Emplio with the result.
+- Next-step card (`next-step.ts`): written by the reply's own model as a fork of the reply's request (Claude Code style), cache marked on the reply's last message so the ask itself is never cache-written; made on the server at each reply's end and kept in `messages.next_step` (new migration), sent live as `nextStep`. Skipped for silent, failed or stopped replies, non-web channels and job/background chats.
+- `models.ts`: a cache mark on an assistant message is moved inside its text, where OpenRouter passes it on.
+- `jobs.ts`: a carried-on job is marked working at once, not when its run begins.
+- Evals: next-step-card 62 cases, right_call 94.9% on Haiku (Sonnet 100% on the new "meanwhile" cases).
+
+## 1.4.21 (2026-11-28)
+
+### What's new
+
+- Clients: keep a list of who the business works for, with their stage, who on the team looks after each one, and short details like a tax number. Each client has a panel with their people, projects, meetings, notes and open work. ![](frontend/public/whats-new/1.4.21-clients-processes.webp)
+- Processes: write down work done the same steps every time (onboarding, a yearly filing, a monthly report) once, and start it for a client. Each step becomes a task for the right person when the one before is done, with due dates, and the Processes page shows where every client stands.
+- Projects, Contacts, Services and Meetings: each has its own page. Tell Emplio about a call and it keeps the meeting with its notes, adds new people and work, and ticks off the step it belonged to.
+- A Today page, a shorter sidebar (the rest is under More), and Emplio's message box at the foot of every page.
+- Private clients: owners and admins can keep a client, with its projects, meetings, tasks and notes, to themselves and whoever handles it.
+- Search on every list page, and notes link to the clients, people and projects they're about.
+- Photos sent from a computer reach WhatsApp as photos, not files.
+- Emplio's instructions are about 13% shorter, so each reply costs a little less.
+
+### For developers
+
+- Records (`records.ts`, `contacts.ts`, `projects.ts`, `services.ts`, `meetings.ts`, `fields.ts`, `private.ts`): clients, contacts, projects, services and meetings in the database with fields, history, archive and privacy; notes files hold only words, linked with `[[folder/slug]]`. 13 new migrations (clients through meetings).
+- Processes (`processes.ts`): files in `company/processes/`, runs in `process_runs`, each step a task; inputs per run (`emplio processes set`), OK steps sent back, started by hand, for each new client or on a schedule.
+- Jobs keep their checklist current (one step doing, ticked as each finishes); scripts run from tmp are kept as tools.
+- `attachFiles`: a file's type comes from its extension in any case (IMG_1234.JPG is image/jpeg).
+- Prompt: records and notes merged into one section, manager rules tightened; meetings converted to Python calls in code mode.
+- Evals: client-records, client-work and process-steps at 90%+ on Haiku; `EVAL_CASES` reruns named cases.
+
+## 1.4.20 (2026-11-28)
+
+### What's new
+
+- After logging out (or deleting your account), the sign-in page starts fresh with an empty email box, instead of the old code screen with the last code still filled in.
+
+### For developers
+
+- `login/page.tsx`: with `cacheComponents` the page stays mounted (hidden) after sign-in, so its email, code and code-sent state came back on the next visit; they are cleared once signed in.
+
 ## 1.4.19 (2026-11-27)
 
 ### What's new

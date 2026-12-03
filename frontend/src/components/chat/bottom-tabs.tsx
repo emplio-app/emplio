@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenIcon, ClipboardListIcon, MessageCircleIcon, UsersIcon } from "lucide-react";
+import { Building2Icon, ClipboardListIcon, MessageCircleIcon, SunIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +10,9 @@ import { useConversations, useMe, useTasks } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 
-// the chat last open on this page load, so Chat goes back to it, not to the main chat (#198)
+// the chat last open, so Chat goes back to it, not to the main chat (#198). Kept in storage too: a reload or the
+// phone relaunching the app empties this (#409).
+const LAST_CHAT = "emplio-last-chat";
 let lastChat: string | undefined;
 
 const TAB = "relative flex min-w-0 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-medium outline-none transition-opacity select-none active:opacity-60 [-webkit-touch-callout:none] [&_svg]:size-5";
@@ -59,7 +61,19 @@ export function BottomTabs() {
   const { data: conversations } = useConversations();
   const { data: me } = useMe();
   const { data: tasks } = useTasks();
-  if (pathname.startsWith("/chat/")) lastChat = pathname.split("/")[2];
+  if (pathname.startsWith("/chat/")) {
+    const id = pathname.split("/")[2];
+    if (id && id !== lastChat) {
+      lastChat = id;
+      try {
+        localStorage.setItem(LAST_CHAT, id);
+      } catch {}
+    }
+  } else if (lastChat === undefined) {
+    try {
+      lastChat = localStorage.getItem(LAST_CHAT) ?? undefined;
+    } catch {}
+  }
   const main = conversations?.find((c) => c.id === lastChat) ?? conversations?.find((c) => c.kind === "main");
   const endOfToday = new Date().setHours(24, 0, 0, 0);
   // what the side menu counts beside Work: waiting on me, and mine due today or late
@@ -69,7 +83,6 @@ export function BottomTabs() {
       (t.assigneeId === me?.user.id && t.status !== "done" && t.status !== "cancelled" && t.dueAt && new Date(t.dueAt).getTime() < endOfToday),
   ).length;
   const onChat = pathname.startsWith("/chat") || pathname.startsWith("/home");
-  const onMemory = pathname.startsWith("/knowledge") || pathname.startsWith("/files") || pathname.startsWith("/database");
   const chatHref = main ? `/chat/${main.id}` : "/home";
 
   const router = useRouter();
@@ -78,7 +91,7 @@ export function BottomTabs() {
   const hrefs = useRef<Record<string, string>>({});
   // the tab just tapped, until its page has opened: telling the bar the old page meanwhile flicked the selection back
   const [pending, setPending] = useState<string>();
-  hrefs.current = { chat: chatHref, work: "/tasks", memory: "/knowledge", team: "/team" };
+  hrefs.current = { today: "/today", chat: chatHref, work: "/tasks", clients: "/clients" };
   useEffect(() => {
     if (!bar) return;
     const listening = bar.addListener("select", ({ id }) => {
@@ -99,7 +112,7 @@ export function BottomTabs() {
     [bar],
   );
   const chatBadge = main?.running || (main?.unread && !onChat) ? "" : undefined;
-  const here = onChat ? "chat" : pathname.startsWith("/tasks") ? "work" : onMemory ? "memory" : pathname.startsWith("/team") ? "team" : undefined;
+  const here = onChat ? "chat" : pathname.startsWith("/tasks") ? "work" : pathname.startsWith("/today") ? "today" : pathname.startsWith("/clients") ? "clients" : undefined;
   if (pending && pending === here) setPending(undefined);
   const selected = pending ?? here;
   useEffect(() => {
@@ -107,10 +120,10 @@ export function BottomTabs() {
     void bar
       .set({
         tabs: [
+          { id: "today", title: "Today", icon: "sun.max", badge: undefined },
           { id: "chat", title: "Chat", icon: "message", badge: chatBadge },
           { id: "work", title: "Work", icon: "checklist", badge: needsMe ? String(needsMe) : undefined },
-          { id: "memory", title: "Memory", icon: "book", badge: undefined },
-          { id: "team", title: "Team", icon: "person.2", badge: undefined },
+          { id: "clients", title: "Clients", icon: "building.2", badge: undefined },
         ],
         selected,
         visible,
@@ -143,6 +156,7 @@ export function BottomTabs() {
   return (
     <nav aria-label="Main" className="bottom-tabs material absolute inset-x-0 bottom-0 z-20 border-t pb-(--safe-bottom) md:hidden">
       <div className="grid h-14 grid-cols-4">
+        {tab("/today", "Today", <SunIcon />, pathname.startsWith("/today"))}
         {tab(
           chatHref,
           "Chat",
@@ -165,8 +179,8 @@ export function BottomTabs() {
           ) : undefined,
           "work",
         )}
-        {tab("/knowledge", "Memory", <BookOpenIcon />, onMemory, undefined, "memory")}
-        {tab("/team", "Team", <UsersIcon />, pathname.startsWith("/team"), undefined, "team")}
+        {/* the rest (Projects, Memory, Team…) is under More in the side menu */}
+        {tab("/clients", "Clients", <Building2Icon />, pathname.startsWith("/clients"))}
       </div>
     </nav>
   );
