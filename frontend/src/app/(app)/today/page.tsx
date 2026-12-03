@@ -1,14 +1,6 @@
-import { Suspense } from "react";
-import { TodayPage } from "@/components/today/today-page";
+import { redirect } from "next/navigation";
 
-// The app layout renders nothing until the login check finishes, so there is no static shell to validate.
-export const instant = false;
-
+// Today is the first view of the Tasks page now; old links and saved tabs land there.
 export default function Page() {
-  // it reads the URL on the client, so it needs a Suspense boundary for the static shell.
-  return (
-    <Suspense>
-      <TodayPage />
-    </Suspense>
-  );
+  redirect("/tasks");
 }
