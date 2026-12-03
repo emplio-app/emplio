@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 const STEPS = [
   { key: "business", title: "Tell Emplio about your business", help: "A line or two is plenty. Emplio reads your website and files and asks about the rest." },
   { key: "apps", title: "Connect the apps you use", help: "Emplio works in them for you: reads your mail, sends invoices, keeps the calendar. You can add more any time." },
-  { key: "phone", title: "Talk to Emplio from your phone", help: "Message it on Telegram like a colleague. It messages you there too, when something's ready or needs your OK." },
+  { key: "phone", title: "Talk to Emplio from your phone", help: "Message it on WhatsApp or Telegram like a colleague. It messages you there too, when something's ready or needs your OK." },
   { key: "memory", title: "Used another AI before?", help: ABOUT },
 ] as const;
 
