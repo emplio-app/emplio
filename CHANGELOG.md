@@ -2,6 +2,23 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.43 (2026-12-03)
+
+### What's new
+
+- A new start for new businesses: pick the kind of work you do (accounting, marketing, legal, software and more), then your business name, website and country. A little confetti when you join.
+- The welcome card is shorter: who Emplio is and what it can do in a few lines, then Show me around.
+- Setup is quicker: Emplio says hello first, reads your website, offers to connect your email to find your clients and team, and asks at most three questions you answer with a tap.
+- New ideas in an empty chat to fit your kind of work, and a Kind of work setting under Settings → Business.
+- Emplio no longer asks for your OK to change a setting to the value it already has.
+- Question cards look cleaner, with a dot to tap on each answer.
+
+### For developers
+
+- `workspaces.kind` (migration `20261203095610_business_kind`), set from the welcome page or `PATCH /workspaces/:id`; kinds, starting jobs, apps and a first process per kind in `shared/src/kinds.ts`.
+- `setup.ts onboarding()`: tap questions with `emplio ask` instead of a typed list, intro before any command, rename only while the name is a placeholder, a first process offered from the kind.
+- `settings.ts`: `emplio settings set` to the current value returns "nothing to change" without an Allow card.
+
 ## 1.4.42 (2026-12-03)
 
 ### What's new

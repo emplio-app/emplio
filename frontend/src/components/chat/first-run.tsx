@@ -4,19 +4,24 @@
 // with (the empty chat's cards), and Telegram offered once they've sent a couple of messages.
 import { SeePlans, track, useCreditStatus } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
+import { kindOf } from "@emplio/shared";
 import type { UIMessage } from "ai";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
+  BriefcaseIcon,
   BellIcon,
   CalendarClockIcon,
   FileTextIcon,
   GlobeIcon,
   MailIcon,
   MegaphoneIcon,
+  MonitorIcon,
   SearchIcon,
   SendIcon,
+  ShieldCheckIcon,
   ShuffleIcon,
+  SparklesIcon,
   TableIcon,
   UsersIcon,
   XIcon,
@@ -32,47 +37,47 @@ import { skipTour, startTour } from "@/components/tour";
 type Capability = { icon: LucideIcon; title: string; what: string; job: string };
 // jobs a chat app can't do (its own browser, your apps, on a schedule, the whole team); the same for every business
 export const CAPABILITIES: Capability[] = [
-  { icon: FileTextIcon, title: "Documents and files", what: "Quotes, price lists, letters and reports, as PDF or Word.", job: "Read my website and turn what we sell into a one-page price list PDF" },
-  { icon: SearchIcon, title: "Research", what: "Looks things up and compares them for you.", job: "Visit the websites of 10 businesses like mine nearby and put their prices in a spreadsheet" },
-  { icon: MegaphoneIcon, title: "Marketing", what: "Posts, ads and offers in your voice.", job: "Read my website, then write a week of Instagram posts that sound like us" },
-  { icon: TableIcon, title: "Spreadsheets", what: "Trackers and sheets, filled in and kept tidy.", job: "Make an order tracker spreadsheet, and every evening tell me which orders are still pending" },
-  { icon: MailIcon, title: "Email and your apps", what: "Reads and drafts email, works in Gmail, Sheets, Slack and more.", job: "Connect my Gmail, read today's enquiries and draft replies for me to approve" },
-  { icon: CalendarClockIcon, title: "Repeating work", what: "Does a job every day or week without being asked.", job: "Every Monday at 9am, check my competitors' websites and tell me what changed" },
-  { icon: GlobeIcon, title: "Its own browser", what: "Opens websites, fills forms and checks pages.", job: "Open my website like a customer would, try every page and form, and list what's broken" },
-  { icon: UsersIcon, title: "Your whole team", what: "Everyone in the business can give it work.", job: "Help me add my team, then send each of them a to-do list every morning" },
+  { icon: FileTextIcon, title: "Documents and files", what: "Proposals, engagement letters, reports and client packs, as PDF or Word.", job: "Read our website and draft a one-page proposal template for new clients, as a Word file" },
+  { icon: SearchIcon, title: "Research", what: "Looks things up and compares them for you.", job: "Research a prospect before my meeting: what they do, who runs it and recent news, on one page" },
+  { icon: MegaphoneIcon, title: "Marketing", what: "Posts, newsletters and case studies in your voice.", job: "Read our website, then write a week of LinkedIn posts about our work that sound like us" },
+  { icon: TableIcon, title: "Spreadsheets", what: "Client trackers and sheets, filled in and kept tidy.", job: "Make a client deadline tracker spreadsheet, and every Monday tell me what's due this week" },
+  { icon: MailIcon, title: "Email and your apps", what: "Reads and drafts email, works in Gmail, Sheets, Slack and more.", job: "Connect my Gmail, read today's client emails and draft replies for me to approve" },
+  { icon: CalendarClockIcon, title: "Repeating work", what: "Does a job every day or week without being asked.", job: "Every Monday at 9am, check which clients still owe us documents or approvals and draft a reminder to each" },
+  { icon: GlobeIcon, title: "Its own browser", what: "Opens client portals and websites, fills forms and checks pages.", job: "Open our website like a new client would, try every page and form, and list what's broken" },
+  { icon: UsersIcon, title: "Your whole team", what: "Everyone on the team can give it work.", job: "Help me add my team, then send each of them their list of client work every morning" },
 ];
 // the empty chat's categories, each with a few starting jobs (the first is the card's own job)
 const CARDS = CAPABILITIES.slice(0, 6);
 const MORE: Record<string, string[]> = {
   "Documents and files": [
-    "Write a friendly quote template I can send to customers, as a Word file",
-    "Turn my last week of emails into a short report as a PDF",
-    "Make a one-page flyer for my best-selling product",
+    "Write a friendly fee proposal template I can send to new clients, as a Word file",
+    "Turn this week's client emails into a short status report as a PDF",
+    "Make a one-page overview of our services for new clients",
   ],
   Research: [
-    "Find 5 customers who might need what I sell and tell me how to reach them",
-    "Check what my competitors charge and tell me if I'm too cheap or too dear",
-    "Read the news about my industry this week and give me the 5 things that matter",
+    "Find 5 businesses that could use our services and tell me how to reach them",
+    "Check what businesses like ours charge for our main services and tell me where we stand",
+    "Read the news in our clients' industries this week and give me the 5 things that matter",
   ],
   Marketing: [
-    "Write 3 offers I could run this month and the message for each",
-    "Read my Google reviews and write a thank-you reply to each one",
-    "Write a WhatsApp message to bring back customers who haven't ordered in a while",
+    "Write a short case study from our best client project this year",
+    "Read our Google reviews and write a thank-you reply to each one",
+    "Write an email to past clients we haven't worked with in a while",
   ],
   Spreadsheets: [
-    "Make a simple expenses sheet and ask me each Friday to fill in the week",
-    "Turn my customer list into a tidy sheet, with duplicates removed",
-    "Build a sheet to track my stock and warn me when something runs low",
+    "Make a sheet of every client with their services, fees and renewal dates",
+    "Turn my client list into a tidy sheet, with duplicates removed",
+    "Build a sheet of hours per client and warn me when a retainer runs over",
   ],
   "Email and your apps": [
-    "Connect my Gmail and tell me which emails need a reply today",
+    "Connect my Gmail and tell me which client emails need a reply today",
     "Read my unread email and give me a 5-line summary every morning",
-    "Connect Slack and post a daily summary of the day's orders",
+    "Connect Slack and post a daily summary of what moved for each client",
   ],
   "Repeating work": [
-    "Every evening at 6pm, send me a summary of what happened today",
-    "Every Friday, remind my team to update the tracker",
-    "Every morning at 8am, tell me what's on for the day",
+    "Every evening at 6pm, send me a summary of what the team got done today",
+    "Every Friday, write each client a short update and send them to me to approve",
+    "Every morning at 8am, tell me which client deadlines are coming up",
   ],
 };
 // what's most useful at this hour comes first
@@ -88,22 +93,27 @@ const dayOfYear = () => Math.floor((Date.now() - new Date(new Date().getFullYear
 // each category shows this long before the next; a CSS animation (paused by hover, reduced motion: none) times it
 const ROTATE_MS = 8000;
 
+// the business's own kind of work first (shared kinds.ts, picked on the welcome page)
+const OWN = "Client work";
+
 export function JobCards({ onPick, paused }: { onPick: (job: string) => void; paused?: boolean }) {
   const [shuffle, setShuffle] = useState(0);
   const [hover, setHover] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
+  const kind = kindOf(useMe().data?.workspaces[0]?.kind);
   const cards = useMemo(() => {
     const hour = new Date().getHours();
     const first = BY_HOUR[hour < 12 ? 0 : hour < 18 ? 1 : 2]!;
     const rank = (t: string) => (first.includes(t) ? first.indexOf(t) : first.length);
-    return [...CARDS].sort((a, b) => rank(a.title) - rank(b.title));
-  }, []);
+    const general = [...CARDS].sort((a, b) => rank(a.title) - rank(b.title));
+    return kind?.jobs.length ? [{ icon: BriefcaseIcon, title: OWN, what: "", job: kind.jobs[0]! }, ...general] : general;
+  }, [kind]);
   const card = cards.find((c) => c.title === picked) ?? cards[0]!;
   const jobs = useMemo(() => {
-    const all = [card.job, ...(MORE[card.title] ?? [])];
+    const all = [card.job, ...(card.title === OWN ? kind!.jobs.slice(1) : (MORE[card.title] ?? []))];
     const start = (dayOfYear() + shuffle) % all.length;
     return [0, 1, 2].map((i) => all[(start + i) % all.length]!);
-  }, [card, shuffle]);
+  }, [card, shuffle, kind]);
 
   const next = () => (setPicked(cards[(cards.indexOf(card) + 1) % cards.length]!.title), setShuffle(0));
 
@@ -173,92 +183,119 @@ export function takeTour(mainChat: string, pathname: string, go: (path: string) 
   skipTour();
   if (pathname === mainChat) return void dispatchEvent(new Event(TOUR));
   try {
-    sessionStorage.setItem(JUST_JOINED, "1");
+    sessionStorage.setItem(JUST_JOINED, "tour");
   } catch {}
   go(mainChat);
 }
 
-export function WelcomeDialog({ onTry, busy }: { onTry: (job: string) => void; busy: boolean }) {
+// a burst of confetti for someone who has just signed up; a few lines of canvas rather than a library
+function confetti() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const c = document.createElement("canvas");
+  c.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:100";
+  c.width = innerWidth;
+  c.height = innerHeight;
+  document.body.append(c);
+  const g = c.getContext("2d")!;
+  const colors = ["#22c55e", "#16a34a", "#facc15", "#38bdf8", "#f472b6", "#a78bfa"];
+  const bits = Array.from({ length: 50 }, (_, i) => {
+    const left = i % 2 === 0;
+    const a = (left ? -60 : -120) * (Math.PI / 180) + (Math.random() - 0.5) * 0.9;
+    const v = 9 + Math.random() * 6;
+    return { x: left ? 0 : c.width, y: c.height * 0.7, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * 6, s: 4 + Math.random() * 3, col: colors[i % colors.length]! };
+  });
+  const start = performance.now();
+  const frame = (t: number) => {
+    g.clearRect(0, 0, c.width, c.height);
+    for (const b of bits) {
+      b.vy += 0.35;
+      b.vx *= 0.99;
+      b.x += b.vx;
+      b.y += b.vy;
+      b.r += 0.1;
+      g.save();
+      g.translate(b.x, b.y);
+      g.rotate(b.r);
+      g.fillStyle = b.col;
+      g.fillRect(-b.s / 2, -b.s / 4, b.s, b.s / 2);
+      g.restore();
+    }
+    if (t - start < 2500) requestAnimationFrame(frame);
+    else c.remove();
+  };
+  requestAnimationFrame(frame);
+}
+
+// what Emplio is, in a few words each
+const POINTS: [LucideIcon, string, string][] = [
+  [MonitorIcon, "Its own computer and browser", "Opens sites, fills in forms and makes files."],
+  [MailIcon, "Works in your apps", "Email, WhatsApp, Drive, Sheets and more."],
+  [CalendarClockIcon, "Follows up for you", "Chases clients and the team, on time."],
+  [UsersIcon, "For the whole team", "Anyone on the team can give it work."],
+  [ShieldCheckIcon, "Asks before it acts", "Nothing goes out without your OK."],
+  [SparklesIcon, "Learns your business", "Remembers your clients and how you work."],
+];
+
+export function WelcomeDialog() {
   const { data: me } = useMe();
   const credit = useCreditStatus().data;
-  const [open, setOpen] = useState(() => {
+  // "1": just signed up (confetti); "tour": the tour again from the account menu
+  const [from] = useState(() => {
     try {
-      if (!sessionStorage.getItem(JUST_JOINED)) return false;
+      const v = sessionStorage.getItem(JUST_JOINED);
+      if (!v) return null;
       sessionStorage.removeItem(JUST_JOINED);
       track("welcome_seen");
-      return true;
+      return v;
     } catch {
-      return false;
+      return null;
     }
   });
+  const [open, setOpen] = useState(!!from);
   useEffect(() => {
+    if (from === "1") confetti();
     const again = () => setOpen(true);
     addEventListener(TOUR, again);
     return () => removeEventListener(TOUR, again);
-  }, []);
+  }, [from]);
   const business = me?.workspaces[0];
   if (!business) return null;
   const owner = business.role === "owner";
   // no free trial (switched off, or the day's are gone): nothing runs until a plan is picked
   const paused = !!credit?.paused;
-  // closing it in any way but Skip starts the guided tour, before they really start
-  const close = (tour: boolean) => {
+  // closing it any way starts the guided tour, before they really start
+  const close = () => {
     setOpen(false);
-    if (tour) startTour();
-    else track("tour_skipped", { step: -1 });
-  };
-  const tryIt = (c: Capability) => {
-    track("welcome_try_clicked", { card: c.title });
-    close(true);
-    onTry(c.job);
+    startTour();
   };
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close(true))}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader className="items-center text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element -- the small logo */}
+          <img src="/icon.svg" alt="" className="mb-2 size-12 rounded-2xl bg-primary/10 p-2.5 ring-1 ring-primary/15" />
           <DialogTitle className="font-heading text-2xl">{owner ? "Meet Emplio, your new employee" : `Welcome to ${business.name}`}</DialogTitle>
-          <DialogDescription>
-            {busy
-              ? "It's already working on your first job. Here's what else you can hand it."
-              : owner
-                ? "Give it work the way you would a person. Here's what it can do."
-                : `Emplio works for the whole team at ${business.name}. Here's what you can hand it.`}
-          </DialogDescription>
+          <DialogDescription>{owner ? "Give it work the way you would a person." : `Emplio works for the whole team at ${business.name}.`}</DialogDescription>
         </DialogHeader>
         {paused && (
           <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
             {inApp() ? "Emplio is paused for this business right now." : owner ? "Free trials are paused right now. Pick a plan and Emplio starts work straight away." : "Emplio is paused until the owner picks a plan."}
           </div>
         )}
-        {/* on a phone the first four, so the sheet fits the screen without scrolling */}
-        <div className="grid grid-cols-1 gap-2 max-sm:[&>:nth-child(n+5)]:hidden sm:grid-cols-2">
-          {CAPABILITIES.map((c) => (
-            <div key={c.title} className="flex items-start gap-3 rounded-xl border p-3">
-              <c.icon className="mt-0.5 size-4 shrink-0 text-primary" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{c.title}</div>
-                <p className="text-sm text-muted-foreground">{c.what}</p>
-              </div>
-              {!paused && (
-                <Button size="sm" variant="outline" className="shrink-0" onClick={() => tryIt(c)}>
-                  Try
-                </Button>
-              )}
-            </div>
+        <ul className="grid grid-cols-1 gap-x-5 gap-y-4 py-2 sm:grid-cols-2">
+          {POINTS.map(([Icon, title, what]) => (
+            <li key={title} className="flex items-start gap-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{title}</span>
+                <span className="block text-sm text-muted-foreground">{what}</span>
+              </span>
+            </li>
           ))}
-        </div>
-        <DialogFooter>
-          {paused && owner ? (
-            <SeePlans />
-          ) : (
-            <>
-              <Button variant="ghost" className="text-muted-foreground" onClick={() => close(false)}>
-                Skip tour
-              </Button>
-              <Button onClick={() => close(true)}>Show me around</Button>
-            </>
-          )}
-        </DialogFooter>
+        </ul>
+        <DialogFooter>{paused && owner ? <SeePlans /> : <Button className="w-full" size="lg" onClick={close}>Show me around</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
   );

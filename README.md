@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h3 align="center">An AI employee your whole team shares, not a personal assistant.</h3>
+<h3 align="center">The AI employee for agencies and firms, shared by the whole team.</h3>
 
 <p align="center">
   <a href="#run-it">Run it</a> ·
@@ -18,7 +18,7 @@
   <a href="LICENSE">AGPL-3.0</a>
 </p>
 
-Emplio is one agent for a whole business. Everyone on the team talks to it, on the web, on Telegram or in the desktop app. It does the work on its own computer and browser, in your apps, and it writes what it learns about the business into git repos you can read.
+Emplio is one agent for a whole client-servicing business: an agency, an accounting or law firm, a consultancy, a studio. Everyone on the team talks to it, on the web, on Telegram or in the desktop app. It knows every client, hands out the work and chases it until it's done, on its own computer and browser and in your apps, and it writes what it learns about the business into git repos you can read.
 
 <p align="center">
   <img src="docs/images/real-session.gif" alt="A real session: Emplio opens Hacker News, hands the job to a Web Researcher agent it sets up, returns a spreadsheet of the top 10 stories, then saves a rule to leave out crypto stories in its memory">

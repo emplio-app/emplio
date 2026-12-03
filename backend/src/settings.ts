@@ -205,6 +205,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
 
   if (key === "my-name") {
     if (!text) return "error: give the name";
+    if (text === me?.name) return `Their name is already ${text}: nothing to change.`;
     const run = async () => {
       await db.update(users).set({ name: text }).where(eq(users.id, who.userId));
       record({ workspaceId: who.workspaceId, userId: who.userId, kind: "settings", summary: `Changed their name from ${me?.name} to ${text}` });
@@ -214,6 +215,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
   if (!canEdit(who.role)) return "error: only the owner or an admin can change the business's settings. Tell them what you'd change and why.";
   if (key === "name") {
     if (!text) return "error: give the business's name";
+    if (text === w?.name) return `The business is already called ${text}: nothing to change.`;
     const run = async () => {
       await db.update(workspaces).set({ name: text }).where(eq(workspaces.id, who.workspaceId));
       record({ workspaceId: who.workspaceId, userId: who.userId, kind: "settings", summary: `Renamed the business from ${w?.name} to ${text}` });
@@ -224,6 +226,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
     const code = text.toUpperCase();
     if (!Intl.supportedValuesOf("currency").includes(code)) return `error: ${text} isn't a currency code (USD, GBP, EUR, INR, AUD...)`;
     const from = await currencyOf(who.workspaceId);
+    if (from === code) return `Prices and fees are already in ${code}: nothing to change.`;
     const run = async () => {
       await db.update(workspaces).set({ currency: code }).where(eq(workspaces.id, who.workspaceId));
       record({ workspaceId: who.workspaceId, userId: who.userId, kind: "settings", summary: `Changed the currency from ${from} to ${code}` });
@@ -238,6 +241,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
   if (bad) return `error: ${bad}`;
   const to = value === null ? `default (${shownValue(key, DEFAULTS[key as keyof Settings])})` : shownValue(key, value);
   const from = shownValue(key, (await savedSettings(who.workspaceId))[key as keyof Settings]);
+  if (from === to) return `${f.label} is already ${to}: nothing to change.`;
   const run = async () => {
     const problem = await changeSettings(who, { [key]: value });
     if (problem) throw new Error(problem);

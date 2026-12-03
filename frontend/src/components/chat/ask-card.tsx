@@ -94,16 +94,11 @@ export function AskCard({ cards }: { cards: Card[] }) {
   return (
     <div ref={box} className="flex w-full max-w-md scroll-mb-40 flex-col gap-3 rounded-xl border bg-card p-3">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => setStep((s) => s - 1)}
-          disabled={step === 0}
-          aria-label="Previous question"
-          className="-ml-1 disabled:invisible"
-        >
-          <ChevronLeftIcon className="size-4" />
-        </Button>
+        {step > 0 && (
+          <Button variant="ghost" size="icon-xs" onClick={() => setStep((s) => s - 1)} aria-label="Previous question" className="-ml-1">
+            <ChevronLeftIcon className="size-4" />
+          </Button>
+        )}
         <span className="tabular-nums">{card ? `Question ${step + 1} of ${cards.length}` : "Your answers"}</span>
         <div className="ml-auto flex gap-1" aria-hidden>
           {cards.map((c, i) => (
@@ -196,6 +191,8 @@ function Question({
   instant?: boolean;
   focus?: boolean;
 }) {
+  // "Something else" below is the way to answer otherwise, so a written-in "Other" goes
+  card = { ...card, options: card.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim())) };
   const parts = answer === undefined ? [] : card.multi ? answer.split(", ") : [answer];
   const picks = card.options.filter((o) => parts.some((p) => same(p, o)));
   const ownAnswer = parts.filter((p) => p.trim() && !card.options.some((o) => same(p, o))).join(", ") || undefined;
@@ -226,7 +223,7 @@ function Question({
                 disabled={locked}
                 onClick={() => tap(o)}
                 aria-pressed={chosen}
-                className={`flex min-h-10 items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                className={`group flex min-h-9 items-center gap-2.5 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ${
                   chosen
                     ? "border-primary bg-primary/10 font-medium text-foreground"
                     : locked
@@ -234,6 +231,11 @@ function Question({
                       : "hover:border-primary/50 hover:bg-muted active:scale-[.99]"
                 }`}
               >
+                {!card.multi && (
+                  <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${chosen ? "border-primary" : "border-muted-foreground/40 group-hover:border-primary/60"}`}>
+                    {chosen && <span className="size-2 rounded-full bg-primary" />}
+                  </span>
+                )}
                 {card.multi && (
                   <span
                     className={`flex size-4 shrink-0 items-center justify-center rounded border transition-colors ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}
@@ -242,7 +244,6 @@ function Question({
                   </span>
                 )}
                 <span className="min-w-0 flex-1">{o}</span>
-                {chosen && !card.multi && <CheckIcon className="size-4 shrink-0 text-primary" />}
               </button>
             );
           })}

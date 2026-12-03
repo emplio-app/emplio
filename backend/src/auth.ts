@@ -8,6 +8,7 @@ import type {
   MeResponse,
   SetNameRequest,
 } from "@emplio/shared";
+import { BUSINESS_KINDS } from "@emplio/shared";
 import { db } from "./db";
 import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/schema";
 import { cloud } from "./cloud";
@@ -54,7 +55,7 @@ export async function currentUser(req: FastifyRequest) {
 // Every business they're on, the one this sign-in has open first (else the first they joined).
 async function workspacesOf(user: { id: string; workspaceId: string | null }) {
   const ws = await db
-    .select({ id: workspaces.id, name: workspaces.name, role: workspaceMembers.role, currency: workspaces.currency })
+    .select({ id: workspaces.id, name: workspaces.name, role: workspaceMembers.role, currency: workspaces.currency, kind: workspaces.kind })
     .from(workspaceMembers)
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .where(eq(workspaceMembers.userId, user.id))
@@ -372,11 +373,11 @@ export async function authRoutes(app: FastifyInstance) {
     },
   );
 
-  // renaming a business (the welcome page's first step), or setting the currency its prices and fees are in: its owner
+  // renaming a business or setting its kind (the welcome page), or setting the currency its prices and fees are in: its owner
   // or an admin. Amounts already kept stay in the currency they were written in.
-  app.patch<{ Params: { id: string }; Body: { name?: string; currency?: string } }>(
+  app.patch<{ Params: { id: string }; Body: { name?: string; currency?: string; kind?: string } }>(
     "/workspaces/:id",
-    { schema: { body: { type: "object", minProperties: 1, additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 100 }, currency: { type: "string", pattern: "^[A-Z]{3}$" } } } } },
+    { schema: { body: { type: "object", minProperties: 1, additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 100 }, currency: { type: "string", pattern: "^[A-Z]{3}$" }, kind: { type: "string", enum: BUSINESS_KINDS.map((k) => k.id) } } } } },
     async (req, reply) => {
       const user = await currentUser(req);
       if (!user) return reply.code(401).send({ error: "Not logged in" });
@@ -385,9 +386,9 @@ export async function authRoutes(app: FastifyInstance) {
       if (w.role === "member") return reply.code(403).send({ error: "Only the owner or an admin can change the business" });
       const name = req.body.name?.trim();
       if (req.body.name !== undefined && !name) return reply.code(400).send({ error: "Name is required" });
-      const { currency } = req.body;
+      const { currency, kind } = req.body;
       if (currency && !Intl.supportedValuesOf("currency").includes(currency)) return reply.code(400).send({ error: `${currency} isn't a currency` });
-      await db.update(workspaces).set({ ...(name && { name }), ...(currency && { currency }) }).where(eq(workspaces.id, w.id));
+      await db.update(workspaces).set({ ...(name && { name }), ...(currency && { currency }), ...(kind && { kind }) }).where(eq(workspaces.id, w.id));
       return { ok: true };
     },
   );

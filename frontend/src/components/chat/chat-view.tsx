@@ -1429,7 +1429,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             </>
           )}
         </div>
-        {!job && <WelcomeDialog onTry={send} busy={busy} />}
+        {!job && <WelcomeDialog />}
         <BrowserPanel tabs={agentBrowsers} active={shownTab} onPick={pickTab} />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>
