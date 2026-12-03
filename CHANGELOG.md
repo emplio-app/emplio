@@ -2,6 +2,25 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.41 (2026-12-03)
+
+### What's new
+
+- One Tasks list for everything: what you asked Emplio to do later, scheduled work, and your team's own to-dos. Today shows what needs a look now; All shows everything by day. Pick Everyone, Mine or Emplio, a client, or search, and the list stays that way when you come back.
+- Every task Emplio works on has its own chat. Tap a task to open it, watch the work, and write to it. A back arrow takes you to your list as you left it.
+- When a task needs you, it says Needs input: open it, answer the question or tap Allow, and Emplio carries on from there.
+- Finished work waits as Ready for review. Tap Resolve, or it resolves itself after 3 days.
+- Emplio stays the manager in every task: it hands the doing to your agents and checks what they did. Work it hands off shows as a card in that chat, not as another task.
+- The Today page is now part of Tasks, and groups open and close smoothly.
+
+### For developers
+
+- #441: tasks get `summary` and a `review` status (migration `20261202183336_tasks_everything`, which also turns the last 3 days' failed automation runs into waiting tasks). Automation runs are tasks; a task Emplio does runs in a background chat of its own for its whole life (`tasks.ts work`), with the main chat's rules (`chat.ts managing`: 8 commands of its own, manager notes).
+- Only Emplio hands off: `MAX_DEPTH` 3 → 1. Hand-offs are never tasks; cancelling a task stops what it handed off (`jobs.ts stopJobsIn`).
+- Allow cards and `emplio ask` in a task's run: the card waits in its chat (`approve` doesn't hold the run), the task goes waiting ("your OK: …" / "your answer: …"), and an answer carries it on (`tasks.ts cardAsked`, `cardAnswered`, `carryOn`). A job under a task's chat is no longer treated as unwatched. TASK prompt line and `sandboxPrompt` updated to match.
+- Tasks page filters in the address (`?view=all&who=mine&client=<slug>&q=<words>`); a task's chat opened with `?from=tasks` links back. A task shows as running from Start to the end of its run.
+- shadcn Collapsible for every fold, with a `globals.css` exception so its height animates.
+
 ## 1.4.40 (2026-12-02)
 
 ### What's new
