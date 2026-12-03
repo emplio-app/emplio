@@ -28,8 +28,8 @@ const TOURS: TourDef[] = [
         at: tip("chat"),
       },
       {
-        title: "Work",
-        body: "Every job Emplio is doing, and tasks for you and your team.",
+        title: "Tasks",
+        body: "Everything Emplio is working on, and tasks for you and your team.",
         at: tip("work"),
       },
       {
@@ -44,7 +44,7 @@ const TOURS: TourDef[] = [
       },
       {
         title: "Your menu",
-        body: "Connect your apps, set up automations, reach Emplio on Telegram or WhatsApp, and more.",
+        body: "Connect your apps, reach Emplio on Telegram or WhatsApp, and more.",
         at: `${tip("account")}, ${tip("menu")}`,
       },
     ],
@@ -54,8 +54,8 @@ const TOURS: TourDef[] = [
     when: on(/^\/tasks/),
     steps: [
       {
-        title: "Work in one place",
-        body: "Follow each job, approve what's waiting on you, and add tasks for yourself, your team or Emplio.",
+        title: "All your tasks in one place",
+        body: "Follow what Emplio is working on, answer what needs you, and add tasks for yourself, your team or Emplio.",
         at: tip("work-page"),
       },
     ],
@@ -144,17 +144,12 @@ const TOURS: TourDef[] = [
   },
   {
     id: "menu",
-    when: () => !!document.querySelector(tip("m-automations")),
+    when: () => !!document.querySelector(tip("m-apps")),
     steps: [
       {
         title: "Integrations",
         body: "Connect the apps you already use, so Emplio can work in them for you.",
         at: tip("m-apps"),
-      },
-      {
-        title: "Automations",
-        body: "Work Emplio repeats on a schedule, like a Monday sales summary. Ask for one in chat and it shows up here.",
-        at: tip("m-automations"),
       },
       {
         title: "Channels",

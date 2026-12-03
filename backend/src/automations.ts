@@ -22,7 +22,7 @@ import { chatLink, heldBack, post } from "./channels";
 import { SILENT } from "./reader";
 import { db } from "./db";
 import { record } from "./activity";
-import { activity, automationRuns, automations, connections, conversations, jobs, users, workspaceMembers, workspaces } from "./db/schema";
+import { activity, automationRuns, automations, connections, conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { listClients, pickClients } from "./clients";
 import { lastAuthor, listFolder, readFile, writeFile } from "./gitea";
 import { connectCard, getAction, getTrigger, listTriggers, runAction, startTrigger, stopTrigger, triggerPlan } from "./integrations";
@@ -388,11 +388,34 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
 
   const text = runMessage(row, person.userName, reason, event, !!testFrom);
   const message: UIMessage = { id: generateId(), role: "user", parts: [{ type: "text", text }] };
+  // every run is a task (tasks.ts) with this chat as its thread, so it shows on the Tasks page while it works and after;
+  // its chat is where it came from too, so Try again carries on there. A test run's is told in the chat that set it up.
+  const { makeTask } = await import("./tasks");
+  const task = testFrom
+    ? null
+    : await makeTask({
+        workspaceId: row.workspaceId,
+        title: row.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()).slice(0, 300),
+        notes: row.prompt,
+        status: "doing",
+        agent: row.agent ? ((await findAgent(row.workspaceId, row.agent, { userId: person.userId, admin: person.role !== "member" }))?.slug ?? null) : null,
+        requesterId: person.userId,
+        conversationId,
+        workConversationId: conversationId,
+      }).catch((error) => (console.error(`automation ${row.name}: making its task failed`, error), null));
   const finish = async (failure: string | null) => {
     await quiet(conversationId);
     // the markers anywhere count, even after a line ("No new notes this run. [SILENT]")
     const words = failure ? null : await lastWords(conversationId);
     const { status, error, said } = outcome(failure, words);
+    // its task: failed, it waits on a look with why; done, ready for review with what came of it. A routine run with
+    // nothing to say leaves no task behind.
+    // ponytail: routine runs' tasks are deleted so an hourly one doesn't fill Resolved; its runs stay in automation_runs
+    if (task) {
+      if (status === "failed") await db.update(tasks).set({ status: "waiting", waitingOn: error!.slice(0, 300), updatedAt: new Date() }).where(eq(tasks.id, task.id));
+      else if (!said) await db.delete(tasks).where(and(eq(tasks.id, task.id), eq(tasks.status, "doing")));
+      else await db.update(tasks).set({ status: "review", summary: said.replace(/\s+/g, " ").slice(0, 300), updatedAt: new Date() }).where(and(eq(tasks.id, task.id), eq(tasks.status, "doing")));
+    }
     if (testFrom) {
       await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
       await quiet(testFrom);
