@@ -67,6 +67,7 @@ import {
   api,
   chatTransport,
   conversationsQueryKey,
+  TASKS_URL,
   useArchiveConversation,
   useConversations,
   useMe,
@@ -1237,7 +1238,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             ) : empty || !liveTitle ? (
               <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">New chat</h1>
             ) : (
-              <EditableTitle id={id} title={liveTitle} />
+              <>
+                {params.get("from") === "tasks" && <BackToTasks />}
+                <EditableTitle id={id} title={liveTitle} />
+              </>
             )}
             <div className="ml-auto flex items-center gap-2">
               {/* out of the sidebar and back to the main chat; its line there still opens it */}
@@ -1639,4 +1643,15 @@ function when(d: Date) {
   if (days === 0) return t;
   if (days === 1) return `Yesterday, ${t}`;
   return `${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}, ${t}`;
+}
+
+// A task's chat opened from the Tasks page (?from=tasks): back to it as it was left, filters and all
+function BackToTasks() {
+  const [href, setHref] = useState("/tasks");
+  useEffect(() => setHref(sessionStorage.getItem(TASKS_URL) ?? "/tasks"), []);
+  return (
+    <Link href={href} aria-label="Back to Tasks" className={buttonVariants({ variant: "ghost", size: "icon", className: "size-8 shrink-0 text-muted-foreground" })}>
+      <ArrowLeftIcon />
+    </Link>
+  );
 }

@@ -600,7 +600,7 @@ export type DbRows = { columns: string[]; rows: (string | number | null)[][]; to
 export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
 
 // Tasks for people and for the AI (assigneeId null).
-export const TASK_STATUSES = ["todo", "doing", "waiting", "done", "cancelled"] as const;
+export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Task = {
   id: string;
@@ -634,6 +634,8 @@ export type Task = {
   process: { runId: string; name: string; title: string; step: number; of: number; backTo: string | null; inputs: RunInput[] } | null;
   createdAt: string;
   doneAt: string | null;
+  // the latest line on how it's going, shown under its title
+  summary: string | null;
 };
 // client and project: a slug (or, from commands, a name); a project sets its client too. updatedAt: as read (the app),
 // refusing the change when it's older than the task's.

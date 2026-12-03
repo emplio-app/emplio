@@ -183,6 +183,13 @@
       "when": 1796233894326,
       "tag": "20261202175134_app_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796236416678,
+      "tag": "20261202183336_tasks_everything",
+      "breakpoints": true
     }
   ]
 }
