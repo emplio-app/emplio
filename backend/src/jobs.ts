@@ -641,7 +641,7 @@ export function runSpan<M extends { id: string; role: string; parts: unknown }>(
   return { msgs: msgs.slice(at, next < 0 ? undefined : next), latest: next < 0 };
 }
 
-async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "report" | "actions" | "ms">> {
+async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "report" | "actions" | "ms" | "carriedOn">> {
   // how long it's been at it: up to now while it works (the card counts on from there), to its end once finished
   const took = (from?: Date, working = w.status === "working") => {
     const end = working ? Date.now() : w.finishedAt?.getTime();
@@ -661,7 +661,7 @@ async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "re
   const last = [...span.msgs].reverse().find((m) => m.role === "assistant" && textOf(m).trim());
   const text = last ? textOf(last).trim() : "";
   const ended = runEnd(span.msgs, all[all.indexOf(span.msgs.at(-1)!) + 1]);
-  return { status: asks(text) ? "asking" : "done", report: text || null, actions, ...(ended && { ms: ended - sentAt(span.msgs[0]!) }) };
+  return { status: asks(text) ? "asking" : "done", report: text || null, carriedOn: true, actions, ...(ended && { ms: ended - sentAt(span.msgs[0]!) }) };
 }
 
 const sentAt = (m: UIMessage) => new Date((m.metadata as { createdAt: Date | string }).createdAt).getTime();

@@ -315,7 +315,7 @@ function Job({ id, run }: { id: string; run?: string }) {
   // in the Tasks list's words: done but partly or blocked waits on the person too
   const partly = /^\W*status\W*\s*(partly|blocked)/i.test(w?.report?.trim() ?? "");
   const said =
-    working ? "Working" : status === "stopped" ? "Stopped" : status === "done" && !partly ? "Ready for review" : "Needs input";
+    working ? "Working" : w?.carriedOn ? "Carried on" : status === "stopped" ? "Stopped" : status === "done" && !partly ? "Ready for review" : "Needs input";
   // its time: while it works, counted on each second from what the server last said (no clock of the server's needed)
   const [, tick] = useState(0);
   useEffect(() => {
