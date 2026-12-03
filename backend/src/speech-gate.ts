@@ -1,3 +1,5 @@
+// Since Dec 2026 this only decides when they cut in over Emplio's voice (and so when the mic's sound, not silence, goes
+// to Scribe while it talks); Scribe itself hears the whole call and says when their turn is over (voice.ts).
 // Is the person on the call speaking to Emplio right now? Decided here, not by the speech-to-text service: fed
 // everything, its own voice detector (tuned sensitive) turned room noise, a café's chatter and Emplio's own voice
 // leaking back into the mic into words ("I", "huh", "so") that became turns, and it ended turns on any pause.
