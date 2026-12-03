@@ -33,6 +33,11 @@ const TOURS: TourDef[] = [
         at: tip("work"),
       },
       {
+        title: "Clients",
+        body: "Everyone you work for, with their people, projects and the work that repeats each month.",
+        at: tip("clients"),
+      },
+      {
         title: "Memory",
         body: "What Emplio has learned about your business, plus its files and tables.",
         at: tip("memory"),

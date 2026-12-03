@@ -6,7 +6,9 @@ export type Release = { version: string; date: string; changes: Change[] };
 
 export type User = { id: string; email: string; name: string | null };
 // currency: what its prices and fees are in (ISO code: INR, USD, GBP)
-export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string };
+export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string; kind: string | null };
+
+export * from "./kinds";
 
 export type AuthStartRequest = { email: string };
 // notEmailed: no email service on this server, so the code is only in its log

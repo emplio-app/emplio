@@ -4,10 +4,12 @@
 // with (the empty chat's cards), and Telegram offered once they've sent a couple of messages.
 import { SeePlans, track, useCreditStatus } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
+import { kindOf } from "@emplio/shared";
 import type { UIMessage } from "ai";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
+  BriefcaseIcon,
   BellIcon,
   CalendarClockIcon,
   FileTextIcon,
@@ -42,7 +44,7 @@ export const CAPABILITIES: Capability[] = [
   { icon: MailIcon, title: "Email and your apps", what: "Reads and drafts email, works in Gmail, Sheets, Slack and more.", job: "Connect my Gmail, read today's client emails and draft replies for me to approve" },
   { icon: CalendarClockIcon, title: "Repeating work", what: "Does a job every day or week without being asked.", job: "Every Monday at 9am, check which clients still owe us documents or approvals and draft a reminder to each" },
   { icon: GlobeIcon, title: "Its own browser", what: "Opens client portals and websites, fills forms and checks pages.", job: "Open our website like a new client would, try every page and form, and list what's broken" },
-  { icon: UsersIcon, title: "Your whole team", what: "Everyone at the firm can give it work.", job: "Help me add my team, then send each of them their list of client work every morning" },
+  { icon: UsersIcon, title: "Your whole team", what: "Everyone on the team can give it work.", job: "Help me add my team, then send each of them their list of client work every morning" },
 ];
 // the empty chat's categories, each with a few starting jobs (the first is the card's own job)
 const CARDS = CAPABILITIES.slice(0, 6);
@@ -54,7 +56,7 @@ const MORE: Record<string, string[]> = {
   ],
   Research: [
     "Find 5 businesses that could use our services and tell me how to reach them",
-    "Check what firms like ours charge for our main services and tell me where we stand",
+    "Check what businesses like ours charge for our main services and tell me where we stand",
     "Read the news in our clients' industries this week and give me the 5 things that matter",
   ],
   Marketing: [
@@ -91,22 +93,27 @@ const dayOfYear = () => Math.floor((Date.now() - new Date(new Date().getFullYear
 // each category shows this long before the next; a CSS animation (paused by hover, reduced motion: none) times it
 const ROTATE_MS = 8000;
 
+// the business's own kind of work first (shared kinds.ts, picked on the welcome page)
+const OWN = "Client work";
+
 export function JobCards({ onPick, paused }: { onPick: (job: string) => void; paused?: boolean }) {
   const [shuffle, setShuffle] = useState(0);
   const [hover, setHover] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
+  const kind = kindOf(useMe().data?.workspaces[0]?.kind);
   const cards = useMemo(() => {
     const hour = new Date().getHours();
     const first = BY_HOUR[hour < 12 ? 0 : hour < 18 ? 1 : 2]!;
     const rank = (t: string) => (first.includes(t) ? first.indexOf(t) : first.length);
-    return [...CARDS].sort((a, b) => rank(a.title) - rank(b.title));
-  }, []);
+    const general = [...CARDS].sort((a, b) => rank(a.title) - rank(b.title));
+    return kind?.jobs.length ? [{ icon: BriefcaseIcon, title: OWN, what: "", job: kind.jobs[0]! }, ...general] : general;
+  }, [kind]);
   const card = cards.find((c) => c.title === picked) ?? cards[0]!;
   const jobs = useMemo(() => {
-    const all = [card.job, ...(MORE[card.title] ?? [])];
+    const all = [card.job, ...(card.title === OWN ? kind!.jobs.slice(1) : (MORE[card.title] ?? []))];
     const start = (dayOfYear() + shuffle) % all.length;
     return [0, 1, 2].map((i) => all[(start + i) % all.length]!);
-  }, [card, shuffle]);
+  }, [card, shuffle, kind]);
 
   const next = () => (setPicked(cards[(cards.indexOf(card) + 1) % cards.length]!.title), setShuffle(0));
 
@@ -224,9 +231,9 @@ const POINTS: [LucideIcon, string, string][] = [
   [MonitorIcon, "Its own computer and browser", "Opens sites, fills in forms and makes files."],
   [MailIcon, "Works in your apps", "Email, WhatsApp, Drive, Sheets and more."],
   [CalendarClockIcon, "Follows up for you", "Chases clients and the team, on time."],
-  [UsersIcon, "For the whole team", "Anyone at the firm can give it work."],
+  [UsersIcon, "For the whole team", "Anyone on the team can give it work."],
   [ShieldCheckIcon, "Asks before it acts", "Nothing goes out without your OK."],
-  [SparklesIcon, "Learns your firm", "Remembers your clients and how you work."],
+  [SparklesIcon, "Learns your business", "Remembers your clients and how you work."],
 ];
 
 export function WelcomeDialog() {
