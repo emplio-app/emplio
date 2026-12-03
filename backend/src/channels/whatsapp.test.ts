@@ -9,7 +9,7 @@ import { cloud } from "../cloud";
 import { command, pieces, priceOf, signatureOk, templateText, toWhatsApp, tokenIn, whatsapp, whatsappRoutes, windowOpen } from "./whatsapp";
 
 process.env.ENCRYPTION_KEY ??= "test";
-Object.assign(process.env, { WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "111", WHATSAPP_APP_SECRET: "secret", WHATSAPP_VERIFY_TOKEN: "verify", WHATSAPP_NUMBER: "+1 555 0100" });
+Object.assign(process.env, { WHATSAPP_ACCESS_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "111", WHATSAPP_APP_SECRET: "secret", WHATSAPP_VERIFY_TOKEN: "verify", WHATSAPP_NUMBER: "+1 555 0100" });
 
 // Meta's side: every Graph call is kept here instead of sent
 const sent: { path: string; body: any }[] = [];
