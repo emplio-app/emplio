@@ -4,7 +4,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ## 1.4.42 (2026-12-03)
 
-### Fixes
+### What's new
 
 - When Emplio gives an agent more work in the same chat, the agent's earlier card now says Carried on instead of Needs input.
 
