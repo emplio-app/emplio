@@ -522,7 +522,7 @@ function Editor({ name, onDone }: { name: string; onDone: () => void }) {
             required
             pattern="[a-z0-9][a-z0-9\-]*"
             title="lowercase letters, digits and dashes"
-            placeholder="name, like daily-sales-summary"
+            placeholder="name, like monthly-client-report"
             aria-label="Name"
             value={newName}
             onChange={(e) => setNewName(e.target.value.toLowerCase())}

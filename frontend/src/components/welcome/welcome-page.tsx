@@ -117,7 +117,7 @@ export function WelcomePage() {
                 <div className="grid gap-4">
                   <label className="grid gap-1.5 text-sm font-medium">
                     Business name
-                    <Input autoFocus value={shownName} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="Bluepine Coffee" />
+                    <Input autoFocus value={shownName} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="Northwind Advisory" />
                   </label>
                   <label className="grid gap-1.5 text-sm font-medium">
                     What do you do?
@@ -125,13 +125,13 @@ export function WelcomePage() {
                       value={about}
                       onChange={(e) => setAbout(e.target.value)}
                       rows={3}
-                      placeholder="We roast specialty coffee and sell it to cafés and online."
+                      placeholder="We're a 12-person accounting firm. We do the books, tax and payroll for about 60 small businesses."
                     />
                   </label>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="grid gap-1.5 text-sm font-medium">
                       Website
-                      <Input type="url" inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="bluepinecoffee.com" />
+                      <Input type="url" inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="northwindadvisory.com" />
                     </label>
                     <label className="grid gap-1.5 text-sm font-medium">
                       Country
