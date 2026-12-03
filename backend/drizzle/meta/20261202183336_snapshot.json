@@ -1,5 +1,5 @@
 {
-  "id": "9c45ee79-e43f-4b55-8fc4-fba5de02fc06",
+  "id": "4ef9efe1-0c94-488a-9c63-dbb75dc1ff23",
   "prevId": "36e673ba-6f3c-4e44-8d01-7b895ae55a40",
   "version": "7",
   "dialect": "postgresql",
@@ -1052,18 +1052,6 @@
         "conversation_id": {
           "name": "conversation_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_inbound_at": {
-          "name": "last_inbound_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "held": {
-          "name": "held",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -5164,6 +5152,12 @@
         },
         "waiting_on": {
           "name": "waiting_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "summary": {
+          "name": "summary",
           "type": "text",
           "primaryKey": false,
           "notNull": false

@@ -2,7 +2,7 @@
 // a thread: a sub-agent with its own fresh context, the same computer, the same prompt and the same commands, which
 // gives back only its report. Several started together run at once. Emplio stays a manager: it plans, delegates,
 // checks reports and answers, so its own context holds decisions and results rather than every command's output.
-// Threads may hand off too, MAX_DEPTH levels down. Each thread is a chat of its own (a conversation of kind "job"):
+// Threads don't hand off further (MAX_DEPTH): Emplio manages, agents do, and it checks what they did. Each thread is a chat of its own (a conversation of kind "job"):
 // the brief is its first message, and it works there like any reply does (chat.ts runs it, with its rules, agent and
 // model from jobReply below), so the person can open it, watch it and write to it like any chat. Whatever it last
 // said is its report, which goes back to whoever started it (a "Question:" report climbs to Emplio, which asks the
@@ -19,7 +19,7 @@ import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
 import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
-import { actionRuns, approvals, conversations, jobs, messages } from "./db/schema";
+import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
@@ -33,7 +33,9 @@ type Action = JobInfo["actions"][number];
 // Who runs `emplio hand` or `emplio threads`: Emplio in the chat (depth 0) or one of its threads (1), theirs (2) and so on.
 export type Caller = { depth: number; jobId: string | null };
 export const EMPLIO: Caller = { depth: 0, jobId: null };
-const MAX_DEPTH = 3;
+// Dec 3: 3 → 1, owner's call: only Emplio hands off (in a person's chat or a task's), so nothing nests. A hand-off
+// isn't a task: it's a card in the chat it was made in, and that chat's task (if any) holds it
+const MAX_DEPTH = 1;
 
 // Jobs whose chat is replying now, so wait and stop can reach them: done resolves when the reply ends. Made when
 // a job is started or told something, before its reply begins, so a wait right after doesn't miss it.
@@ -355,13 +357,21 @@ export async function jobReply(chatId: string) {
   };
 }
 
-// Started from a run nobody watches (an automation, a task, a check-in), or from a job that was: that run's chat.
+// Started from a run nobody watches (an automation, a check-in), or from a job that was: that run's chat.
 // What Emplio tells it then runs the same way, with what that run may do (an automation's allowed actions) and no
 // card nobody would see. What the person writes in its chat is watched (chat.ts).
+// A task's own chat (tasks.ts work) counts as watched: its cards and questions wait there for the person, as in a chat.
 async function unattended(chatId: string): Promise<string | null> {
   const root = await startedIn(chatId);
   const chat = await db.query.conversations.findFirst({ where: eq(conversations.id, root), columns: { kind: true } });
-  return chat?.kind === "background" ? root : null;
+  if (chat?.kind !== "background") return null;
+  const [own] = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .leftJoin(automationRuns, eq(automationRuns.conversationId, root))
+    .where(and(eq(tasks.workConversationId, root), isNull(automationRuns.id)))
+    .limit(1);
+  return own ? null : root;
 }
 
 // The chat a job's chat goes back to, through any jobs that started it; any other chat is its own.
@@ -632,7 +642,7 @@ export function runSpan<M extends { id: string; role: string; parts: unknown }>(
   return { msgs: msgs.slice(at, next < 0 ? undefined : next), latest: next < 0 };
 }
 
-async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "report" | "actions" | "ms">> {
+async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "report" | "actions" | "ms" | "carriedOn">> {
   // how long it's been at it: up to now while it works (the card counts on from there), to its end once finished
   const took = (from?: Date, working = w.status === "working") => {
     const end = working ? Date.now() : w.finishedAt?.getTime();
@@ -652,7 +662,7 @@ async function runOf(w: Row, run?: string): Promise<Pick<JobInfo, "status" | "re
   const last = [...span.msgs].reverse().find((m) => m.role === "assistant" && textOf(m).trim());
   const text = last ? textOf(last).trim() : "";
   const ended = runEnd(span.msgs, all[all.indexOf(span.msgs.at(-1)!) + 1]);
-  return { status: asks(text) ? "asking" : "done", report: text || null, actions, ...(ended && { ms: ended - sentAt(span.msgs[0]!) }) };
+  return { status: asks(text) ? "asking" : "done", report: text || null, carriedOn: true, actions, ...(ended && { ms: ended - sentAt(span.msgs[0]!) }) };
 }
 
 const sentAt = (m: UIMessage) => new Date((m.metadata as { createdAt: Date | string }).createdAt).getTime();
@@ -782,6 +792,20 @@ A new job sees nothing of this chat: the brief must say everything it needs.
                                                 said something it must act on now`;
 
 export type JobsReply = { text: string; started?: string[] };
+
+// The job stops (working) or stops waiting (on a question, or after failing)
+async function stopJob(id: string) {
+  owed.delete(id);
+  untold.delete(id);
+  live.get(id)?.stop();
+  await db.update(jobs).set({ status: "stopped" }).where(and(eq(jobs.id, id), inArray(jobs.status, ["asking", "failed"])));
+}
+
+// A task cancelled while Emplio works on it in its chat: what it handed off there stops too
+export async function stopJobsIn(chatId: string) {
+  const rows = await db.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.conversationId, chatId), inArray(jobs.status, ["working", "asking", "failed"])));
+  for (const r of rows) await stopJob(r.id);
+}
 
 // New work for a job that has one: running, it reads it after its current step; finished, it carries on with everything it knew.
 async function carryOn(who: Who, conversationId: string, w: Row, brief: string): Promise<JobsReply> {

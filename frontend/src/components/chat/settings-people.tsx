@@ -3,6 +3,7 @@
 // Settings' Business and You tabs: the business's name (owner and admins change it) and the person's own name, email
 // and phone. Each saves on its own, at once; Emplio can change the same with `emplio settings`, after an Allow.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { BUSINESS_KINDS } from "@emplio/shared";
 import { useState } from "react";
 import { DangerZone } from "@cloud/client";
 import { ChannelsDialog } from "@/components/chat/channels-dialog";
@@ -61,6 +62,23 @@ function CurrencyRow({ id, saved, disabled }: { id: string; saved: string; disab
   );
 }
 
+// what kind of business it is (shared kinds.ts): picked on the welcome page; picks the starting jobs Emplio offers
+function KindRow({ id, saved, disabled }: { id: string; saved: string | null; disabled: boolean }) {
+  const queryClient = useQueryClient();
+  const m = useMutation({ mutationFn: (kind: string) => api(`/workspaces/${id}`, { kind }, "PATCH"), onSuccess: () => queryClient.invalidateQueries({ queryKey: meQueryKey }) });
+  const items = BUSINESS_KINDS.map((k) => ({ value: k.id, label: k.label }));
+  return (
+    <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_18rem] sm:gap-6">
+      <div className="grid content-start gap-1">
+        <Label>Kind of work</Label>
+        <p className="text-xs text-muted-foreground">Emplio suggests work that fits it.</p>
+        {m.error && <p className="text-xs text-destructive">{m.error.message}</p>}
+      </div>
+      <SearchPicker items={items} value={saved ?? ""} label="Kind of work" search="Search" empty="Nothing matches." onChange={(k) => k !== saved && !disabled && m.mutate(k)} className="w-full" />
+    </div>
+  );
+}
+
 export function BusinessTab() {
   const business = useMe().data?.workspaces[0];
   if (!business) return null;
@@ -80,6 +98,7 @@ export function BusinessTab() {
             disabled={!canEdit}
             save={(name) => api(`/workspaces/${business.id}`, { name }, "PATCH")}
           />
+          <KindRow id={business.id} saved={business.kind} disabled={!canEdit} />
           <CurrencyRow id={business.id} saved={business.currency} disabled={!canEdit} />
         </CardContent>
       </Card>

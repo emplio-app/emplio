@@ -19,6 +19,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { api, useClients, useMe, useProjects } from "@/lib/api";
 import Link from "next/link";
 import { AskFloat } from "@/components/chat/composer";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 const teamQueryKey = ["team"];
 const initials = (name: string) =>
@@ -413,7 +414,7 @@ function Agents({ list, searching, limit, makerOf, onStrong }: { list: AgentInfo
       </div>
     );
   return (
-    <ul className="divide-y rounded-xl border bg-card">
+    <ul className="divide-y overflow-hidden rounded-xl border bg-card">
       {list.slice(0, limit).map((a) => {
         const open = shown === a.slug;
         const maker = a.createdBy && makerOf(a.createdBy);
@@ -444,7 +445,7 @@ function Agents({ list, searching, limit, makerOf, onStrong }: { list: AgentInfo
               )}
               <ChevronRightIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
             </button>
-            {open && (
+            <Collapsible open={open}><CollapsibleContent>
               <div className="grid gap-3 px-4 pb-4 pl-16 text-xs text-muted-foreground">
                 {a.bucket === "company" && (
                   <span>
@@ -500,7 +501,7 @@ function Agents({ list, searching, limit, makerOf, onStrong }: { list: AgentInfo
                   )}
                 </div>
               </div>
-            )}
+            </CollapsibleContent></Collapsible>
           </li>
         );
       })}

@@ -1581,8 +1581,9 @@ const codeModeNote = (name: string, admin: boolean, agent: boolean, seconds: num
 export function sandboxPrompt(s: Session, agent = false) {
   const name = s.user.name;
   const admin = isAdmin(s);
-  // a check-in, automation or task: nobody is watching, so nothing that needs them to click or answer
-  const bg = !!(s.automation || s.task);
+  // a check-in or automation: nobody is watching, so nothing that needs them to click or answer. A task's run is
+  // like a chat: its cards and questions wait in its chat for them (tasks.ts)
+  const bg = !!s.automation;
   const py = codeMode();
   const manager = !agent;
   // a check-in, brief or report: nobody to show files to or learn preferences from in the moment (heartbeat.ts has its own brief)
@@ -2725,6 +2726,8 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       if (typeof reply === "string") lines.push(reply);
       else {
         asks.push(reply);
+        // a task's run: the question waits in its chat, and the task on them (tasks.ts)
+        if (s.task) void import("./tasks").then((t) => t.cardAsked(s.conversationId, reply.question, "answer")).catch((error) => console.error("marking the task waiting failed", error));
         lines.push("Asked; the card with your question and its answers is in the chat. End your reply now, without repeating the question (a few words at most): their answer comes as their next message.");
       }
     }
@@ -2835,7 +2838,7 @@ export function ask(s: Pick<Session, "automation" | "task" | "notify" | "user">,
   const args = input[0] === "--text" ? input.slice(2) : input;
   const multi = args.includes("--multi");
   const [question, ...options] = args.filter((a) => a !== "--multi");
-  if (s.automation || s.task || !s.notify)
+  if (s.automation || !s.notify)
     return `error: nobody can answer here. Don't ask: do what you can, and say in your last message what ${s.user.name} has to decide.`;
   if (!question?.trim()) return 'usage: emplio ask <question> [answer]...   e.g. emplio ask "Which supplier?" "Acme" "Bharat Traders"   (no answers: they type one)';
   const answers = [...new Set(options.map((o) => o.trim()).filter(Boolean))];

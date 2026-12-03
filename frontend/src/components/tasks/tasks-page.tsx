@@ -10,10 +10,15 @@ import type {
 } from "@emplio/shared";
 import {
   BotIcon,
-  Building2Icon,
-  CalendarIcon,
+  BriefcaseIcon,
   CheckIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleSlashIcon,
+  EllipsisIcon,
+  ContrastIcon,
+  LoaderCircleIcon,
   ClipboardListIcon,
   MessageSquareIcon,
   PlayIcon,
@@ -29,10 +34,9 @@ import {
   ArrowUpRightIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AskFloat, PageAsk } from "@/components/chat/composer";
-import { Fragment, useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -78,22 +82,23 @@ import { useConfirm } from "@/components/confirm";
 import { Textarea } from "@/components/ui/textarea";
 import { ClientPicker } from "@/components/clients/client-picker";
 import { PrivateSwitch } from "@/components/clients/clients-page";
-import { api, processRunsQueryKey, tasksQueryKey, useClients, useMe, useProjects, useTasks } from "@/lib/api";
+import { api, processRunsQueryKey, TASKS_URL, tasksQueryKey, useClients, useMe, useProjects, useTasks } from "@/lib/api";
 import { inputText } from "@/lib/process-inputs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Repeating } from "@/components/tasks/repeating";
+import { RecordSheet } from "@/components/things/things";
+import { daysAway, dayText } from "@/lib/when";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 const STATUS: { value: TaskStatus; label: string }[] = [
   { value: "todo", label: "To do" },
   { value: "doing", label: "Doing" },
   { value: "waiting", label: "Waiting" },
+  { value: "review", label: "Ready for review" },
   { value: "done", label: "Done" },
   { value: "cancelled", label: "Cancelled" },
 ];
-const LABEL = Object.fromEntries(
-  STATUS.map((s) => [s.value, s.label]),
-) as Record<TaskStatus, string>;
 const AI = "ai";
 // a picker value for one of Emplio's agents
 const AGENT = "agent:";
@@ -155,67 +160,49 @@ const byDue = (a: Task, b: Task) =>
   (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") ||
   b.createdAt.localeCompare(a.createdAt);
 const WEEK = 7 * 86_400_000;
+// tasks a group shows before "Show N more"
+const FEW = 5;
 
-const initials = (name: string) =>
-  name
-    .split(" ")
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
+// Emplio's work in the words of its own list: what state it's in, then the latest line on it
+const SAID: Record<TaskStatus, string> = { todo: "Idle", doing: "Working", waiting: "Needs input", review: "Ready for review", done: "Resolved", cancelled: "Stopped" };
+// a day heading for the All view: Today, Yesterday, a weekday this week, else the date
+function dayLabel(iso: string) {
+  const n = -daysAway(iso);
+  if (n <= 0) return "Today";
+  if (n === 1) return "Yesterday";
+  const d = new Date(iso);
+  if (n < 7) return d.toLocaleDateString("en-GB", { weekday: "long" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+}
+// how long ago, short: 5m, 3h, 2d
+function ago(iso: string) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+}
 
-function Person({ t, short }: { t: Task; short?: boolean }) {
-  return (
-    <span
-      className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
-      title={t.assigneeName}
-    >
-      {t.assigneeId ? (
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary/10 text-[0.65rem] font-semibold text-primary">
-          {initials(t.assigneeName)}
-        </span>
-      ) : (
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-foreground text-background">
-          <BotIcon className="size-3" />
-        </span>
-      )}
-      {!short && (
-        <span className="truncate">
-          {t.assigneeId ? t.assigneeName : (t.agentName ?? "Emplio")}
-        </span>
-      )}
-    </span>
+// a task row's body: a link into its chat when it has one, else a button
+function Open({ chat, onClick, className, children }: { chat: string | null; onClick: () => void; className: string; children: ReactNode }) {
+  return chat ? (
+    // from=tasks: its chat shows a way back here, filters kept (chat-view.tsx)
+    <Link href={`/chat/${chat}?from=tasks`} className={className}>{children}</Link>
+  ) : (
+    <button type="button" onClick={onClick} className={className}>{children}</button>
   );
 }
 
-function Due({ t }: { t: Task }) {
-  if (!t.dueAt) return null;
+// one glance says where it is: dotted idle, spinning while Emplio works, half-filled when it needs you, ticked when done;
+// a person's own task is a plain box to tick
+function StatusIcon({ t }: { t: Task }) {
+  if (t.status === "done") return <CircleCheckIcon className="size-5 text-muted-foreground" />;
+  if (t.status === "cancelled") return <CircleSlashIcon className="size-5 text-muted-foreground/60" />;
+  if (t.status === "waiting") return <ContrastIcon className="size-5 text-warning" />;
+  if (t.status === "review") return <CircleCheckIcon className="size-5 text-emerald-600 dark:text-emerald-400" />;
+  if (t.running) return <LoaderCircleIcon className="size-5 animate-spin text-info" />;
+  if (!t.assigneeId) return <CircleDashedIcon className="size-5 text-muted-foreground" />;
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground",
-        isLate(t) && "font-medium text-destructive",
-      )}
-    >
-      <CalendarIcon className="size-3" />
-      {dueText(t.dueAt)}
+    <span className="grid size-[1.1rem] place-items-center rounded-[0.3rem] border-2 border-muted-foreground/40 group-hover:border-primary">
+      <CheckIcon className="size-3 opacity-0 group-hover:opacity-40" strokeWidth={3} />
     </span>
-  );
-}
-
-function StatusPill({ status }: { status: TaskStatus }) {
-  if (status === "todo") return null;
-  return (
-    <Badge
-      className={cn(
-        status === "doing" && "bg-info/10 text-info",
-        status === "waiting" && "bg-warning/10 text-warning",
-        (status === "done" || status === "cancelled") &&
-          "bg-muted text-muted-foreground",
-      )}
-    >
-      {LABEL[status]}
-    </Badge>
   );
 }
 
@@ -314,30 +301,72 @@ function useTaskActions(onRemoved?: () => void) {
 export function TasksPage() {
   const { data: me } = useMe();
   const tasks = useTasks();
-  const { update, people, clients } = useTaskActions();
-  const [show, setShow] = useState("all");
-  // /tasks?client=<slug> (from the Clients page): that client's
+  const { update, start, people, clients } = useTaskActions();
+  // The filters live in the address (?view=all&who=mine&client=<slug>&q=<words>), so a reload, a shared link or
+  // coming back from a task's chat shows the same list. /tasks?client=<slug> is how the Clients page links here.
   const params = useSearchParams();
-  const askedClient = params.get("client");
-  const [client, setClient] = useState(askedClient ?? "all");
-  useEffect(() => setClient(askedClient ?? "all"), [askedClient]);
+  const router = useRouter();
+  // push: a step back can undo it (opening a task); filters replace, so back leaves the page rather than undoing each
+  const setParams = (changes: Record<string, string | null>, push = false) => {
+    // from the address as it is now, not as this render saw it: two changes close together both stay
+    const next = new URLSearchParams(window.location.search);
+    for (const [k, v] of Object.entries(changes)) if (v) next.set(k, v); else next.delete(k);
+    const s = next.toString();
+    (push ? router.push : router.replace)(s ? `/tasks?${s}` : "/tasks", { scroll: false });
+  };
+  const show = params.get("who") ?? "all";
+  const setShow = (v: string) => setParams({ who: v === "all" ? null : v });
+  const client = params.get("client") ?? "all";
+  const setClient = (v: string) => setParams({ client: v === "all" ? null : v });
+  // the way back from a task's chat comes here (chat-view.tsx BackToTasks)
+  useEffect(() => sessionStorage.setItem(TASKS_URL, params.size ? `/tasks?${params}` : "/tasks"), [params]);
   const clientItems = [
     { value: "all", label: "All clients" },
     ...(clients.data ?? []).filter((c) => c.stageCategory !== "past" || c.slug === client).map((c) => ({ value: c.slug, label: c.name })),
   ];
-  const [query, setQuery] = useState("");
+  // typed into at once; into the address a moment after the typing stops
+  const [query, setQuery] = useState(params.get("q") ?? "");
+  useEffect(() => {
+    if (query === (params.get("q") ?? "")) return;
+    const t = setTimeout(() => setParams({ q: query || null }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+  const filtered = show !== "all" || client !== "all" || !!query;
+  const [searching, setSearching] = useState(false);
   const [showDone, setShowDone] = useState(false);
-  // /tasks?task=<id> (an @mentioned task clicked in a chat): open it
-  const askedTask = params.get("task");
-  const [openId, setOpenId] = useState<string | null>(askedTask);
-  useEffect(() => void (askedTask && setOpenId(askedTask)), [askedTask]);
+  // the groups opened past their first few
+  const [more, setMore] = useState<string[]>([]);
+  // the groups folded shut
+  const [folded, setFolded] = useState<string[]>([]);
+  // Today: only what needs a look now; All: every open task. A search always looks through all of them.
+  const view = params.get("view") === "all" ? "all" : "today";
+  const setView = (v: "today" | "all") => setParams({ view: v === "all" ? "all" : null, q: null });
+  const projectList = useProjects();
+  // /tasks?task=<id> (an @mentioned task clicked in a chat, or the short code Emplio knows it by): open it
+  const asked = params.get("task");
+  const askedTask = asked && (tasks.data?.find((t) => t.id.startsWith(asked))?.id ?? asked);
+  // The open task is in the address too: opening adds a step, so back (or a phone's back swipe) closes it, and
+  // closing takes that step back, so a reload doesn't open it again.
+  const openId = askedTask;
+  const pushed = useRef(false);
+  const setOpenId = (id: string | null) => {
+    if (id) {
+      pushed.current = true;
+      setParams({ task: id }, true);
+    } else if (pushed.current) {
+      pushed.current = false;
+      router.back();
+    } else setParams({ task: null });
+  };
   const [confirmDialog, confirm] = useConfirm();
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const all = (tasks.data ?? [])
     .filter((t) =>
       show === "mine"
-        ? t.assigneeId === me?.user.id || t.requesterId === me?.user.id
+        ? // the ones you do yourself, and Emplio's that wait on your word (asking Emplio for something doesn't make it yours)
+          t.assigneeId === me?.user.id || (!t.assigneeId && t.status === "waiting" && t.requesterId === me?.user.id)
         : show === "ai"
           ? !t.assigneeId
           : true,
@@ -354,9 +383,38 @@ export function TasksPage() {
       new Date(t.dueAt).getTime() < endOfToday) ||
     (!t.assigneeId && t.status === "waiting" && t.requesterId === me?.user.id);
   const needsYou = openTasks.filter(needsMe);
-  const rest = openTasks.filter((t) => !needsMe(t));
-  const emplioOn = rest.filter((t) => !t.assigneeId);
-  const comingUp = rest.filter((t) => !!t.assigneeId);
+  const review = openTasks.filter((t) => t.status === "review" && !needsMe(t));
+  const rest = openTasks.filter((t) => !needsMe(t) && t.status !== "review");
+  // the Today view: what needs you, what's ready, then whatever is late, due today, stuck with someone else or due
+  // this week; the rest is on track and only under All
+  const days = (t: Task) => (t.dueAt ? daysAway(t.dueAt) : Infinity);
+  const othersHold = rest.filter((t) => !!t.assigneeId && t.status === "waiting");
+  const dated = rest.filter((t) => !othersHold.includes(t));
+  const projectsSoon = (projectList.data ?? [])
+    .filter((p) => p.status === "active" && p.dueOn && daysAway(p.dueOn) <= 7 && (client === "all" || p.client.slug === client))
+    .sort((a, b) => a.dueOn!.localeCompare(b.dueOn!));
+  const showing = words.length ? "all" : view;
+  const groups =
+    showing === "today"
+      ? [
+          { label: "Needs you", items: needsYou },
+          { label: "Ready for review", items: review },
+          { label: "Late", items: dated.filter((t) => days(t) < 0) },
+          { label: "Due today", items: dated.filter((t) => days(t) === 0) },
+          { label: "Waiting on others", items: othersHold },
+          { label: "This week", items: dated.filter((t) => days(t) > 0 && days(t) < 7) },
+        ]
+      : // All: every open task by the day it last moved, latest first, like a feed
+        [...openTasks]
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .reduce<{ label: string; items: Task[] }[]>((acc, t) => {
+            const label = dayLabel(t.updatedAt);
+            const last = acc[acc.length - 1];
+            if (last?.label === label) last.items.push(t);
+            else acc.push({ label, items: [t] });
+            return acc;
+          }, []);
+  const nothingToday = showing === "today" && !groups.some((g) => g.items.length) && !projectsSoon.length;
   // done this week, latest first (a search looks through all of them)
   const finished = all
     .filter(
@@ -372,6 +430,7 @@ export function TasksPage() {
   // done asks first, then offers an undo for a few seconds; reopening a done one needs neither
   const toggle = (t: Task) => {
     if (!isOpen(t)) return update.mutate({ id: t.id, status: "todo" });
+    if (t.status === "review") return resolve(t);
     confirm({
       title: "Mark this done?",
       description: <>&ldquo;{t.title}&rdquo;</>,
@@ -390,88 +449,78 @@ export function TasksPage() {
     });
   };
 
-  const row = (t: Task) => (
-    <li
-      key={t.id}
-      className="group flex items-start gap-3 px-2 py-2.5 hover:bg-muted sm:rounded-lg"
-    >
-      <button
-        type="button"
-        onClick={() => toggle(t)}
-        aria-label={
-          isOpen(t) ? `Mark "${t.title}" done` : `Reopen "${t.title}"`
-        }
-        className={cn(
-          "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2 transition-colors",
-          isOpen(t)
-            ? "border-muted-foreground/40 hover:border-primary hover:bg-primary/10"
-            : "border-primary bg-primary text-primary-foreground",
-        )}
-      >
-        <CheckIcon
-          className={cn(
-            "size-3",
-            isOpen(t) && "opacity-0 group-hover:opacity-40",
-          )}
-          strokeWidth={3}
-        />
-      </button>
-      <button
-        type="button"
-        onClick={() => setOpenId(t.id)}
-        className="grid min-w-0 flex-1 gap-1 text-left"
-      >
-        <span className="flex items-start gap-2">
-          <span
-            className={cn(
-              "min-w-0 flex-1 text-sm font-medium",
-              !isOpen(t) && "text-muted-foreground line-through",
-            )}
+  const resolve = (t: Task) => {
+    update.mutate({ id: t.id, status: "done" });
+    toast("Resolved", { description: t.title, action: { label: "Undo", onClick: () => update.mutate({ id: t.id, status: t.status }) } });
+  };
+
+  const row = (t: Task): ReactNode => {
+    const mine = !!t.assigneeId;
+    const chat = mine ? null : (t.workConversationId ?? t.conversationId);
+    return (
+      <li key={t.id} className="grid">
+        <div className="group relative flex items-start gap-3 rounded-lg px-2 py-2.5 hover:bg-muted">
+          <button
+            type="button"
+            onClick={() => toggle(t)}
+            aria-label={isOpen(t) ? `Mark "${t.title}" done` : `Reopen "${t.title}"`}
+            className="mt-0.5 grid size-5 shrink-0 place-items-center"
           >
-            {t.title}
-          </span>
-          <StatusPill status={t.status} />
-        </span>
-        {(t.notes || t.waitingOn) && (
-          <span className="truncate text-xs text-muted-foreground">
-            {t.waitingOn ? `Waiting on ${t.waitingOn}` : t.notes}
-          </span>
-        )}
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {t.clientName && client === "all" && (
-            <Badge variant="secondary" className="max-w-48">
-              <Building2Icon className="text-muted-foreground" />
-              <span className="min-w-0 truncate">{t.clientName}</span>
-            </Badge>
-          )}
-          {t.project && <span className="max-w-48 truncate text-xs text-muted-foreground">{t.project.name}</span>}
-          <Person t={t} />
-          <Due t={t} />
-          {t.requesterName && t.requesterId !== t.assigneeId && (
-            <span className="text-xs text-muted-foreground">
-              asked by {t.requesterName}
+            <StatusIcon t={t} />
+          </button>
+          {/* Emplio's work opens straight into its chat, where it happens; the rest (and the ⋯) open its details */}
+          <Open chat={chat} onClick={() => setOpenId(t.id)} className="grid min-w-0 flex-1 gap-0.5 text-left">
+            <span className="flex items-start gap-3">
+              <span className={cn("min-w-0 flex-1 text-[0.95rem] font-medium leading-snug", !isOpen(t) && "text-muted-foreground")}>
+                {t.title}
+              </span>
+              <span className={cn("shrink-0 pt-0.5 text-xs text-muted-foreground", chat && "sm:group-hover:invisible sm:group-has-focus-visible:invisible")} title={new Date(t.updatedAt).toLocaleString()}>
+                {ago(t.updatedAt)}
+              </span>
             </span>
+            <span className="truncate text-sm text-muted-foreground">
+              {mine ? (
+                <>
+                  {t.assigneeName.split(" ")[0]}
+                  {t.dueAt && <> · <span className={cn(isLate(t) && "text-destructive")}>Due {dueText(t.dueAt).toLowerCase()}</span></>}
+                  {(t.waitingOn ? `Waiting on ${t.waitingOn}` : t.notes) && ` · ${t.waitingOn ? `Waiting on ${t.waitingOn}` : t.notes}`}
+                </>
+              ) : (
+                <>
+                  {/* "doing" with nothing at work on it (set by hand, or its run died) is idle, not working */}
+                  <span className={cn(t.status === "waiting" && "text-warning")}>{t.status === "doing" && !t.running ? "Idle" : SAID[t.status]}</span>
+                  {(t.status === "waiting" ? t.waitingOn : (t.summary ?? t.notes)) && ` · ${t.status === "waiting" ? t.waitingOn : (t.summary ?? t.notes)}`}
+                </>
+              )}
+              {t.clientName && client === "all" && ` · ${t.clientName}`}
+            </span>
+          </Open>
+          {chat && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Details of "${t.title}"`}
+              className="-my-1 shrink-0 text-muted-foreground sm:absolute sm:top-1.5 sm:right-1 sm:my-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+              onClick={() => setOpenId(t.id)}
+            >
+              <EllipsisIcon />
+            </Button>
           )}
-        </span>
-      </button>
-      {/* Emplio stopped for their word: answer where it asked */}
-      {!t.assigneeId && t.status === "waiting" && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          nativeButton={false}
-          render={
-            <Link
-              href={`/chat/${t.workConversationId ?? t.conversationId ?? ""}`}
-            />
-          }
-        >
-          Answer
-        </Button>
-      )}
-    </li>
-  );
+          {/* the one thing to do from the list: start Emplio on it, or sign off its work */}
+          {!mine && (t.status === "todo" || t.status === "doing") && !t.running && (
+            <Button size="sm" variant="outline" className="shrink-0 rounded-full" onClick={() => start.mutate(t.id)} disabled={start.isPending && start.variables === t.id}>
+              Start
+            </Button>
+          )}
+          {t.status === "review" && (
+            <Button size="sm" variant="outline" className="shrink-0 rounded-full" onClick={() => resolve(t)}>
+              Resolve
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -483,9 +532,12 @@ export function TasksPage() {
       >
         <SidebarTrigger />
         <h1 className="px-2 font-sans text-sm font-medium tracking-normal">
-          Work
+          Tasks
         </h1>
         <div className="ml-auto flex items-center gap-2">
+          <Button variant="ghost" size="icon-sm" aria-label="Search tasks" onClick={() => setSearching(true)}>
+            <SearchIcon />
+          </Button>
           {clientItems.length > 1 && (
             <ClientPicker
               items={clientItems}
@@ -517,14 +569,38 @@ export function TasksPage() {
               ))}
             </SelectContent>
           </Select>
+          {filtered && (
+            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => (setQuery(""), setSearching(false), setParams({ who: null, client: null, q: null }))}>
+              <XIcon />
+              <span className="max-sm:sr-only">Clear</span>
+            </Button>
+          )}
         </div>
       </header>
 
       <div className="under-tabs flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-4 py-4 sm:gap-6 sm:py-6">
+          <div role="tablist" aria-label="Which tasks" className="flex items-center gap-1">
+            {(["today", "all"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={showing === v}
+                onClick={() => (setView(v), setQuery(""), setSearching(false))}
+                className={cn(
+                  "rounded-lg px-2.5 py-1 font-heading text-lg font-semibold tracking-tight transition-colors",
+                  showing === v ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {v === "today" ? "Today" : "All"}
+              </button>
+            ))}
+          </div>
+
           <QuickAdd people={people} clientId={client === "all" ? null : client} />
 
-          <div className="flex shrink-0 items-center gap-2">
+          {(searching || !!query) && <div className="flex shrink-0 items-center gap-2">
             <InputGroup className="flex-1">
               <InputGroupAddon>
                 <SearchIcon />
@@ -534,20 +610,22 @@ export function TasksPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search tasks"
                 aria-label="Search tasks"
+                autoFocus
+                onKeyDown={(e) => e.key === "Escape" && (setQuery(""), setSearching(false))}
               />
-              {query && (
+              {(query || searching) && (
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton
                     size="icon-xs"
-                    onClick={() => setQuery("")}
-                    aria-label="Clear search"
+                    onClick={() => (setQuery(""), setSearching(false))}
+                    aria-label="Close search"
                   >
                     <XIcon />
                   </InputGroupButton>
                 </InputGroupAddon>
               )}
             </InputGroup>
-          </div>
+          </div>}
 
           {tasks.isPending ? (
             <div className="grid gap-3">
@@ -557,36 +635,103 @@ export function TasksPage() {
             </div>
           ) : (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
-              {[
-                { label: "Needs you", items: needsYou },
-                { label: "Emplio is on it", items: emplioOn },
-                { label: "Coming up", items: comingUp },
-              ]
+              {groups
                 .filter((g) => g.items.length)
                 .map((g) => (
                   <section key={g.label} className="grid gap-1">
-                    <h2
-                      className={cn(
-                        "px-2 font-sans text-xs font-medium tracking-normal text-muted-foreground",
-                        g.label === "Needs you" &&
-                          "text-warning",
-                      )}
-                    >
-                      {g.label}{" "}
-                      <span className="font-normal">{g.items.length}</span>
+                    {/* each group folds away under its heading */}
+                    <h2 className="font-sans text-sm font-normal tracking-normal">
+                      <button
+                        type="button"
+                        onClick={() => setFolded(folded.includes(g.label) ? folded.filter((l) => l !== g.label) : [...folded, g.label])}
+                        aria-expanded={!folded.includes(g.label)}
+                        className="flex items-center gap-1.5 px-2 pb-1 text-muted-foreground hover:text-foreground"
+                      >
+                        {g.label} · {g.items.length}
+                        <ChevronRightIcon className={cn("size-4 transition-transform", !folded.includes(g.label) && "rotate-90")} />
+                      </button>
                     </h2>
-                    <ul className="divide-y sm:divide-y-0">
-                      {g.items.map(row)}
-                    </ul>
+                    <Collapsible open={!folded.includes(g.label)}>
+                      <CollapsibleContent className="grid">
+                        {/* five at a time, the rest a tap away; a search shows every match */}
+                        <ul className="grid">
+                          {(more.includes(g.label) || words.length ? g.items : g.items.slice(0, FEW)).map(row)}
+                        </ul>
+                        {g.items.length > FEW && !words.length && (
+                          <button
+                            type="button"
+                            onClick={() => setMore(more.includes(g.label) ? more.filter((l) => l !== g.label) : [...more, g.label])}
+                            className="justify-self-start px-2 pt-1 pl-10 text-sm text-muted-foreground hover:text-foreground"
+                          >
+                            {more.includes(g.label) ? "Show less" : `Show ${g.items.length - FEW} more`}
+                          </button>
+                        )}
+                      </CollapsibleContent>
+                    </Collapsible>
                   </section>
                 ))}
-              {!words.length && <Repeating />}
+              {showing === "today" && !!projectsSoon.length && (
+                <section className="grid gap-1">
+                  <h2 className="font-sans text-sm font-normal tracking-normal">
+                    <button
+                      type="button"
+                      onClick={() => setFolded(folded.includes("projects") ? folded.filter((l) => l !== "projects") : [...folded, "projects"])}
+                      aria-expanded={!folded.includes("projects")}
+                      className="flex items-center gap-1.5 px-2 pb-1 text-muted-foreground hover:text-foreground"
+                    >
+                      Projects due soon · {projectsSoon.length}
+                      <ChevronRightIcon className={cn("size-4 transition-transform", !folded.includes("projects") && "rotate-90")} />
+                    </button>
+                  </h2>
+                  <Collapsible open={!folded.includes("projects")}>
+                    <CollapsibleContent>
+                      <ul className="grid">
+                        {projectsSoon.map((p) => (
+                          <li key={p.id}>
+                            <Link
+                              href={`?open=${encodeURIComponent(`projects/${p.slug}`)}`}
+                              className="flex items-start gap-3 rounded-lg px-2 py-2.5 hover:bg-muted"
+                            >
+                              <BriefcaseIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                              <span className="grid min-w-0 flex-1 gap-0.5">
+                                <span className="text-[0.95rem] font-medium leading-snug">{p.name}</span>
+                                <span className="truncate text-sm text-muted-foreground">
+                                  {p.client.name} ·{" "}
+                                  <span className={cn(daysAway(p.dueOn!) < 0 && "text-destructive")}>{dayText(p.dueOn!, { late: daysAway(p.dueOn!) < 0 })}</span>
+                                  {p.lead && ` · ${p.lead.name} leads`}
+                                </span>
+                              </span>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </section>
+              )}
+              {nothingToday && (
+                <div className="grid justify-items-center gap-2 py-12 text-center">
+                  <span className="grid size-12 place-items-center rounded-full bg-muted">
+                    <CheckIcon className="size-5 text-muted-foreground" />
+                  </span>
+                  <p className="text-sm font-medium">You&rsquo;re all caught up</p>
+                  <p className="max-w-xs text-sm text-muted-foreground">
+                    Nothing is late, due or waiting on you this week.{" "}
+                    {!!openTasks.length && (
+                      <button type="button" className="underline underline-offset-2" onClick={() => setView("all")}>
+                        See all {openTasks.length} open tasks
+                      </button>
+                    )}
+                  </p>
+                </div>
+              )}
+              {showing === "all" && !words.length && <Repeating />}
               {!openTasks.length && words.length > 0 && (
                 <p className="py-12 text-center text-sm text-muted-foreground">
                   No open tasks match &ldquo;{query.trim()}&rdquo;.
                 </p>
               )}
-              {!openTasks.length && !words.length && (
+              {!openTasks.length && !words.length && showing === "all" && (
                 <div className="grid justify-items-center gap-2 py-12 text-center">
                   <span className="grid size-12 place-items-center rounded-full bg-muted">
                     <ClipboardListIcon className="size-5 text-muted-foreground" />
@@ -598,28 +743,23 @@ export function TasksPage() {
                   </p>
                 </div>
               )}
-              {!!finished.length && (
+              {showing === "all" && !!finished.length && (
                 <section className="grid gap-1">
-                  <Button
-                    variant="ghost"
-                    size="xs"
+                  <button
+                    type="button"
                     onClick={() => setShowDone(!showDone)}
-                    className="justify-self-start text-muted-foreground"
+                    className="flex items-center gap-1.5 justify-self-start px-2 pb-1 text-sm text-muted-foreground hover:text-foreground"
                   >
-                    <ChevronRightIcon
-                      className={cn(
-                        "size-3.5 transition-transform",
-                        showDone && "rotate-90",
-                      )}
-                    />
-                    {words.length ? "Done" : "Done this week"}{" "}
-                    <span className="font-normal">{finished.length}</span>
-                  </Button>
-                  {showDone && (
-                    <ul className="divide-y sm:divide-y-0">
-                      {finished.slice(0, 50).map(row)}
-                    </ul>
-                  )}
+                    Resolved · {finished.length}
+                    <ChevronRightIcon className={cn("size-4 transition-transform", showDone && "rotate-90")} />
+                  </button>
+                  <Collapsible open={showDone}>
+                    <CollapsibleContent>
+                      <ul className="grid">
+                        {finished.slice(0, 50).map(row)}
+                      </ul>
+                    </CollapsibleContent>
+                  </Collapsible>
                 </section>
               )}
             </div>
@@ -628,6 +768,8 @@ export function TasksPage() {
       </div>
 
       <TaskSheet id={openId} onClose={() => setOpenId(null)} />
+      {/* a project opened from Today (?open=projects/x) */}
+      <RecordSheet />
       {confirmDialog}
     </div>
   );
@@ -838,7 +980,7 @@ function QuickAdd({ people, clientId }: { people: People; clientId: string | nul
   });
   return (
     <form
-      className="grid gap-2 rounded-xl border bg-background p-2 shadow-xs focus-within:ring-2 focus-within:ring-ring/30"
+      className="grid gap-2 rounded-xl border bg-background p-1.5 shadow-xs focus-within:ring-2 focus-within:ring-ring/30"
       onSubmit={(e) => {
         e.preventDefault();
         if (title.trim())
@@ -855,7 +997,8 @@ function QuickAdd({ people, clientId }: { people: People; clientId: string | nul
           className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* who and when only once there is something to add */}
+      {!!title.trim() && <div className="flex flex-wrap items-center gap-2">
         <WhoSelect
           people={people}
           value={who}
@@ -878,7 +1021,7 @@ function QuickAdd({ people, clientId }: { people: People; clientId: string | nul
         >
           Add task
         </Button>
-      </div>
+      </div>}
       {add.error && (
         <p className="px-1 text-sm text-destructive">{add.error.message}</p>
       )}
@@ -965,6 +1108,14 @@ function TaskDetails({
       </SheetHeader>
 
       <div className="grid flex-1 content-start gap-4 overflow-y-auto p-4">
+        {/* its chat, first thing, whenever it has one: what was done and where to reply */}
+        {t.workConversationId && !(t.running || t.status === "doing") && (
+          <Button className="w-full" nativeButton={false} render={<Link href={`/chat/${t.workConversationId}`} />} data-tip="t-work">
+            <MessageSquareIcon />
+            Open chat
+          </Button>
+        )}
+        {t.summary && !t.assigneeId && <p className="text-sm text-muted-foreground">{t.summary}</p>}
         {/* from the moment Start is pressed: what it's doing and where to watch (its own chat, once it has one) */}
         {!t.assigneeId && (t.running || t.status === "doing") && (
           <div className="flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary">
@@ -972,7 +1123,7 @@ function TaskDetails({
             <span className="min-w-0 flex-1">{t.workConversationId ? "Emplio is working on this now." : "Emplio is starting on this…"}</span>
             {t.workConversationId && (
               <Button variant="ghost" size="xs" className="shrink-0 text-primary hover:text-primary" nativeButton={false} render={<Link href={`/chat/${t.workConversationId}`} />}>
-                Watch
+                Open chat
                 <ArrowUpRightIcon />
               </Button>
             )}
@@ -1094,20 +1245,8 @@ function TaskDetails({
           />
         </div>
 
-        {(t.conversationId || t.workConversationId) && (
+        {t.conversationId && t.conversationId !== t.workConversationId && (
           <div className="flex flex-wrap gap-2">
-            {t.workConversationId && (
-              <Button
-                variant="outline"
-                size="sm"
-                nativeButton={false}
-                render={<Link href={`/chat/${t.workConversationId}`} />}
-                data-tip="t-work"
-              >
-                <BotIcon />
-                See the AI&apos;s work on it
-              </Button>
-            )}
             {/* picked up in the chat it came from: one link does for both */}
             {t.conversationId && t.conversationId !== t.workConversationId && (
               <Button

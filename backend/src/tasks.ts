@@ -9,7 +9,7 @@
 // or in a new background chat when there's none (added on the Tasks page, or the chat was deleted). The background agent's hand-offs always get a new one.
 // Its last words reach that person in their main chat (and on their phone), with a link when it was done elsewhere.
 import { generateId, type UIMessage } from "ai";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { TASK_PREFIX, TASK_STATUSES, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
 import { record } from "./activity";
@@ -17,11 +17,11 @@ import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
 import { generateReply, lastWords, quiet } from "./chat";
-import { isReplying } from "./live";
+import { isReplying, notify } from "./live";
 import { chatLink, heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
-import { clients, conversations, jobs, projects, tasks, workspaceMembers, workspaces } from "./db/schema";
+import { clients, conversations, projects, tasks, workspaceMembers, workspaces } from "./db/schema";
 import { findClient, labelChat, listClients } from "./clients";
 import { findProject } from "./projects";
 import { handles, stale, visibleProject } from "./records";
@@ -34,6 +34,8 @@ type Row = typeof tasks.$inferSelect;
 const OPEN: TaskStatus[] = ["todo", "doing", "waiting"];
 const AI = "the AI employee";
 const DAY = 24 * 3_600_000;
+// days a task waits in review before it resolves itself
+export const REVIEW_DAYS = 3;
 // generateReply's marker for a task run (chat.ts, approvals.ts)
 export const TASK = "task";
 
@@ -87,7 +89,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     conversationId: t.conversationId,
     workConversationId: t.workConversationId,
     // "doing" says it was picked up, not that a run is going now (a run cut off, or set by hand)
-    running: !!t.workConversationId && isReplying(t.workConversationId),
+    running: working.has(t.id) || (!!t.workConversationId && isReplying(t.workConversationId)),
     chases: t.chases,
     client: (t.clientId && clientOf.get(t.clientId)?.slug) ?? null,
     clientName: (t.clientId && clientOf.get(t.clientId)?.name) ?? null,
@@ -97,6 +99,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     process: processOf(t, runs.get(t.runId ?? "")),
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
+    summary: t.summary,
     assigneeName: t.assigneeId ? (names.get(t.assigneeId) ?? "(left the team)") : AI,
   }));
 }
@@ -292,9 +295,12 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
   const task = await one(row!);
   const what = input.status === "done" ? "Finished" : input.status === "cancelled" ? "Cancelled" : "Changed";
   // a process's step done (or cancelled: skipped): its next step starts
-  if ((input.status === "done" || input.status === "cancelled") && OPEN.includes(t.status) && row!.runId)
+  if ((input.status === "done" || input.status === "review" || input.status === "cancelled") && OPEN.includes(t.status) && row!.runId)
     await stepFinished(row!).catch((error) => console.error("moving the process on failed", t.id, error));
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "task", summary: `${what} task "${task.title}"` });
+  // one Emplio was working on in its chat: what it handed off there stops too
+  if (input.status === "cancelled" && t.workConversationId && OPEN.includes(t.status))
+    await import("./jobs").then((j) => j.stopJobsIn(t.workConversationId!)).catch((error) => console.error("stopping its hand-offs failed", t.id, error));
   if (!task.assigneeId) void startDueTasks().catch((error) => console.error("starting tasks failed", error));
   return { ok: true, task };
 }
@@ -370,10 +376,20 @@ export async function startTask(w: Who, id: string) {
   if (t.assigneeId) return { ok: false as const, error: "only the AI employee's own tasks can be started here" };
   const paused = await heldBack(w.workspaceId);
   if (paused) return { ok: false as const, error: paused };
+  // "doing" with nothing at work on it for 10 minutes (set by hand, or its run died with a restart) starts again too
+  const stale = t.status === "doing" && !(t.workConversationId && isReplying(t.workConversationId));
   const [claimed] = await db
     .update(tasks)
     .set({ status: "doing", waitingOn: null, updatedAt: new Date() })
-    .where(and(eq(tasks.id, t.id), isNull(tasks.assigneeId), inArray(tasks.status, ["todo", "waiting"])))
+    .where(
+      and(
+        eq(tasks.id, t.id),
+        isNull(tasks.assigneeId),
+        stale
+          ? and(eq(tasks.status, "doing"), lt(tasks.updatedAt, new Date(Date.now() - 10 * 60_000)))
+          : inArray(tasks.status, ["todo", "waiting"]),
+      ),
+    )
     .returning();
   if (!claimed) return { ok: false as const, error: "it's already being worked on or finished" };
   // they pressed Start: they want to hear how it went, whatever happens
@@ -381,10 +397,55 @@ export async function startTask(w: Who, id: string) {
   return { ok: true as const, task: await one(claimed) };
 }
 
+// An Allow card or a question asked in a task's own chat, by Emplio or an agent it handed to: the task waits on the
+// person until it's answered (Needs input), and the card waits in that chat
+const OK = "your OK: ";
+const ANSWER = "your answer: ";
+const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
+const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
+export async function cardAsked(chatId: string, what: string, kind: "ok" | "answer" = "ok") {
+  const waitingOn = `${kind === "ok" ? OK : ANSWER}${what}`.slice(0, 300);
+  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), eq(tasks.status, "doing")));
+}
+// answered: a card tapped, or they wrote in its chat (`wrote`: whatever it waited on, they're on it now): back to
+// being worked on
+export async function cardAnswered(chatId: string, wrote = false) {
+  await db
+    .update(tasks)
+    // the line it ended on asked them, which is out of date now
+    .set({ status: "doing", waitingOn: null, ...(wrote && { summary: null }), updatedAt: new Date() })
+    .where(and(ownTask(chatId), eq(tasks.status, "waiting"), wrote ? undefined : onThem));
+}
+// answered after Emplio's run there ended: it carries on in that chat, told how the card went
+export async function carryOn(chatId: string, workspaceId: string, text: string) {
+  const [claimed] = await db
+    .update(tasks)
+    .set({ status: "doing", waitingOn: null, updatedAt: new Date() })
+    .where(and(ownTask(chatId), eq(tasks.workspaceId, workspaceId), eq(tasks.status, "waiting"), onThem))
+    .returning();
+  if (claimed) void work(claimed, true, text).catch((error) => console.error("task run failed", claimed.id, error));
+}
+
 // The result reaches the person straight away only when it needs them (it's waiting on someone, or it failed) or
 // they started it by hand (`asked`). Otherwise (done, or put off to try again) it's left for their morning brief
 // and end-of-day report, which read the activity log: a pile of tasks no longer means a pile of messages.
-async function work(t: Row, asked = false) {
+// Tasks whose run is under way, from its start (before its reply begins) to its end (waiting on agents included):
+// shown as working, with no Start button
+// ponytail: in memory, one server; a restart drops them, and their tasks show as idle with Start
+const working = new Set<string>();
+
+// text: what it's told instead of the task (carryOn, above)
+async function work(t: Row, asked = false, told?: string) {
+  working.add(t.id);
+  try {
+    await run(t, asked, told);
+  } finally {
+    working.delete(t.id);
+    // ponytail: told to whoever asked; a task nobody asked for runs as the owner, whose list catches up on its next load
+    if (t.requesterId) notify(t.requesterId, ["tasks"]);
+  }
+}
+async function run(t: Row, asked: boolean, told?: string) {
   // as whoever asked (their apps, what they may see); the owner when nobody did
   let userId = t.requesterId;
   if (!userId || !(await personFor(t.workspaceId, userId))) {
@@ -396,35 +457,37 @@ async function work(t: Row, asked = false) {
   }
   const person = userId && (await personFor(t.workspaceId, userId));
   if (!person) return;
-  // the chat it came from, while it's still there and still theirs; not the background agent's (heartbeat.ts), which
-  // stays its own, nor their main chat, which a long job would crowd: those get a chat of its own, and only the
-  // result is posted back
+  // One task, one chat for its whole life: its own, made the first time it runs and worked in again on every run after
+  // (a Try again carries on where it left off). Never the chat it was set up in, which a long job would crowd; that
+  // one is only pointed at below, and the result reaches them in their main chat.
   const w = await db.query.workspaces.findFirst({ where: eq(workspaces.id, t.workspaceId), columns: { heartbeatChatId: true } });
   const from =
     t.conversationId && t.conversationId !== w?.heartbeatChatId
       ? await db.query.conversations.findFirst({ where: and(eq(conversations.id, t.conversationId), eq(conversations.userId, person.userId)) })
       : null;
-  const source = from?.kind === "main" ? null : from;
-  const chatId = source?.id ?? crypto.randomUUID();
-  if (!source) await db.insert(conversations).values({ id: chatId, workspaceId: t.workspaceId, userId: person.userId, title: `Task: ${t.title}`.slice(0, 80), kind: "background" });
+  const own =
+    t.workConversationId && t.workConversationId !== w?.heartbeatChatId
+      ? await db.query.conversations.findFirst({
+          where: and(eq(conversations.id, t.workConversationId), eq(conversations.userId, person.userId), eq(conversations.kind, "background")),
+        })
+      : null;
+  const chatId = own?.id ?? crypto.randomUUID();
+  if (!own) await db.insert(conversations).values({ id: chatId, workspaceId: t.workspaceId, userId: person.userId, title: `Task: ${t.title}`.slice(0, 80), kind: "background" });
   await db.update(tasks).set({ workConversationId: chatId }).where(eq(tasks.id, t.id));
-  // they're mid-conversation there: generateReply waits for that reply (holdChat)
+  // they may be answering in its chat right now: generateReply waits for that reply (holdChat)
   // ponytail: waits in memory; a restart meanwhile leaves it doing (shown as such), like any task cut off by one
   const id = t.id.slice(0, 8);
   // its agent's own chat (the agent added it there): it does it itself, rather than hand it to a copy of itself
-  const handTo =
-    t.agent && !(source?.kind === "job" && (await db.query.jobs.findFirst({ where: eq(jobs.chatId, source.id), columns: { agent: true } }))?.agent === t.agent)
-      ? (await one(t)).agentName
-      : null;
-  const text = taskMessage({
+  const handTo = t.agent ? (await one(t)).agentName : null;
+  const text = told ?? taskMessage({
     id,
     title: t.title,
     asker: person.userName,
     due: t.dueAt ? when(t.dueAt, await timezoneOf(person.userId)) : null,
     run: t.chases,
     notes: t.notes,
-    here: !!source,
-    mainChat: from && !source ? from.id.slice(0, 8) : null,
+    here: false,
+    mainChat: from?.kind === "main" ? from.id.slice(0, 8) : null,
     handTo,
     agent: t.agent,
   });
@@ -447,6 +510,7 @@ async function work(t: Row, asked = false) {
       .set({ status: "waiting", waitingOn: error ? "a fix: the AI hit an error" : `a look from ${person.userName}`, updatedAt: new Date() })
       .where(eq(tasks.id, t.id));
   const last = await lastWords(chatId);
+  if (last) await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, t.id));
   const note = error ? `I couldn't finish "${t.title}": something went wrong. It's waiting in Tasks.` : last && `"${t.title}": ${last}`;
   record({
     workspaceId: t.workspaceId,
@@ -497,6 +561,11 @@ export function startTasks() {
 // overlapping tick) never sends it twice.
 export async function chase() {
   const now = new Date();
+  // ready for review and nobody looked: resolved by itself, kept under Resolved
+  await db
+    .update(tasks)
+    .set({ status: "done", doneAt: now })
+    .where(and(eq(tasks.status, "review"), lte(tasks.updatedAt, new Date(now.getTime() - REVIEW_DAYS * DAY))));
   const zones = new Map<string, string>();
   const zone = async (userId: string) => zones.get(userId) ?? zones.set(userId, await timezoneOf(userId)).get(userId)!;
   const awake = async (userId: string) => {
@@ -532,25 +601,30 @@ export async function chase() {
     for (const t of due) record({ workspaceId, userId: assigneeId, kind: "task", summary: `Reminded about "${t.title}"${sent ? ` on ${sent}` : " (no channel connected)"}` });
   }
 
+  // Dec 3 (owner's call): only work one person gave another is reported late, to who they report to, else who
+  // gave it. Their own tasks, and ones the background rounds made up (its chat), stay between them and Emplio.
   const late = await db
     .select()
     .from(tasks)
-    .where(and(open, lte(tasks.dueAt, new Date(now.getTime() - 2 * DAY)), isNull(tasks.escalatedAt)));
+    .leftJoin(workspaces, eq(workspaces.heartbeatChatId, tasks.conversationId))
+    .where(
+      and(
+        open,
+        lte(tasks.dueAt, new Date(now.getTime() - 2 * DAY)),
+        isNull(tasks.escalatedAt),
+        isNotNull(tasks.requesterId),
+        sql`${tasks.requesterId} <> ${tasks.assigneeId}`,
+        isNull(workspaces.id),
+      ),
+    )
+    .then((rows) => rows.map((r) => r.tasks));
   const toTell = new Map<string, string[]>();
   for (const t of late) {
-    // who they report to; else whoever asked; else the owner when it was their own idea
     const lead = await db.query.workspaceMembers.findFirst({
       where: and(eq(workspaceMembers.workspaceId, t.workspaceId), eq(workspaceMembers.userId, t.assigneeId!)),
       columns: { reportsTo: true },
     });
-    let to = lead?.reportsTo ?? (t.requesterId !== t.assigneeId ? t.requesterId : null);
-    if (!to) {
-      const [owner] = await db
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, t.workspaceId), eq(workspaceMembers.role, "owner")));
-      to = owner && owner.userId !== t.assigneeId ? owner.userId : null;
-    }
+    const to = lead?.reportsTo ?? t.requesterId;
     // asleep: told once their day starts
     if (to && !(await awake(to))) continue;
     const [claimed] = await db
@@ -581,7 +655,7 @@ export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or em
                                         may see; --due: due by now; --done: finished too)
        emplio tasks search <words>                tasks with every word in the title, notes or waiting-on, done ones too
        emplio tasks show <id>                     one task in full
-       emplio tasks add <title> [options]         a new task, asked for by this chat's person
+       emplio tasks add <title> [options]         a new task, asked for by this chat's person; a short title, 8 words at most ("Reply to Taroon on MSME ETA"), the details in --notes
        emplio tasks update <id> [options]         change one
        emplio tasks done <id>                     mark it finished
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
@@ -625,7 +699,12 @@ export const line = (t: Task, tz: string) =>
 // asked by code (the Python library): a task as data
 const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt ? new Date(t.dueAt).toISOString() : null, assignee: t.assigneeName, agent: t.agentName, waiting_on: t.waitingOn ?? null, asked_by: t.requesterName ?? null, client: t.clientName ?? null, project: t.project?.name ?? null });
 
+// Emplio finishing one of its own tasks leaves it ready for review: the person resolves it (or it resolves itself after
+// REVIEW_DAYS). A person's task it marks done for them (they said so) is done.
+const finishedAs = (t: Pick<Row, "assigneeId"> | undefined): TaskStatus => (t && !t.assigneeId ? "review" : "done");
+
 export async function tasksCommand(w: Who, conversationId: string, args: string[], repeat?: (name: string, file: string) => Promise<string>, data = false) {
+  const finished = async (id: string) => finishedAs(await find(w, id));
   const [sub, ...rest] = args;
   const tz = await timezoneOf(w.userId);
   const words: string[] = [];
@@ -725,6 +804,10 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     const t = (await listTasks(w, { old: true })).find((x) => x.id.startsWith(words[0]!));
     return t ? show(t) : `error: no task ${words[0]}`;
   }
+  // Dec 3 (owner's call): a title is what reminders, briefs and the Tasks list show, so it stays short
+  const titleWords = words.join(" ").split(/\s+/).filter(Boolean).length;
+  if (sub === "add" && titleWords > 12)
+    return `error: that title is ${titleWords} words: give it a short one, 8 words at most ("Reply to Taroon on MSME ETA"), and put the details in --notes`;
   if (sub === "add" && words.length && opts.every !== undefined) {
     if (!repeat || w.role === "member") return "error: only the owner or an admin can set up repeating tasks";
     // a person each time it comes round (a task for them); none or ai: Emplio does it
@@ -766,11 +849,12 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     const i = await input();
     if (typeof i === "string") return i;
     if (!Object.keys(i).length) return USAGE;
+    if (i.status === "done") i.status = await finished(words[0]);
     const r = await updateTask(w, words[0], i, conversationId);
     return r.ok ? `updated ${show(r.task)}` : `error: ${r.error}`;
   }
   if (sub === "done" && words[0]) {
-    const r = await updateTask(w, words[0], { status: "done" }, conversationId);
+    const r = await updateTask(w, words[0], { status: await finished(words[0]) }, conversationId);
     return r.ok ? `done: ${r.task.title}` : `error: ${r.error}`;
   }
   if (sub === "remove" && words[0]) {
