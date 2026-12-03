@@ -342,8 +342,9 @@ export function TasksPage() {
   const view = params.get("view") === "all" ? "all" : "today";
   const setView = (v: "today" | "all") => setParams({ view: v === "all" ? "all" : null, q: null });
   const projectList = useProjects();
-  // /tasks?task=<id> (an @mentioned task clicked in a chat): open it
-  const askedTask = params.get("task");
+  // /tasks?task=<id> (an @mentioned task clicked in a chat, or the short code Emplio knows it by): open it
+  const asked = params.get("task");
+  const askedTask = asked && (tasks.data?.find((t) => t.id.startsWith(asked))?.id ?? asked);
   const [openId, setOpenId] = useState<string | null>(askedTask);
   useEffect(() => void (askedTask && setOpenId(askedTask)), [askedTask]);
   const [confirmDialog, confirm] = useConfirm();
