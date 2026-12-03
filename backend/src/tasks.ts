@@ -651,7 +651,7 @@ export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or em
                                         may see; --due: due by now; --done: finished too)
        emplio tasks search <words>                tasks with every word in the title, notes or waiting-on, done ones too
        emplio tasks show <id>                     one task in full
-       emplio tasks add <title> [options]         a new task, asked for by this chat's person
+       emplio tasks add <title> [options]         a new task, asked for by this chat's person; a short title, 8 words at most ("Reply to Taroon on MSME ETA"), the details in --notes
        emplio tasks update <id> [options]         change one
        emplio tasks done <id>                     mark it finished
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
@@ -800,6 +800,10 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     const t = (await listTasks(w, { old: true })).find((x) => x.id.startsWith(words[0]!));
     return t ? show(t) : `error: no task ${words[0]}`;
   }
+  // Dec 3 (owner's call): a title is what reminders, briefs and the Tasks list show, so it stays short
+  const titleWords = words.join(" ").split(/\s+/).filter(Boolean).length;
+  if (sub === "add" && titleWords > 12)
+    return `error: that title is ${titleWords} words: give it a short one, 8 words at most ("Reply to Taroon on MSME ETA"), and put the details in --notes`;
   if (sub === "add" && words.length && opts.every !== undefined) {
     if (!repeat || w.role === "member") return "error: only the owner or an admin can set up repeating tasks";
     // a person each time it comes round (a task for them); none or ai: Emplio does it
