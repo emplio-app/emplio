@@ -54,7 +54,7 @@ import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
-import { TASK } from "./tasks";
+import { cardAnswered, TASK } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
@@ -595,7 +595,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
     `You are Emplio, the AI employee of "${ctx.workspaceName}", shared by its owner and staff.`,
     "Get better with use: what you do a second time or work out the hard way becomes a skill or tool (Skills, below); fix it there when it breaks or is corrected, so no mistake happens twice.",
     automation === TASK
-      ? `One of your tasks came due (the last message), asked for by ${who}. Nobody is watching or will answer questions: do the work, then update the task as its message says. Your last message goes to ${ctx.userName}: one or two short lines, the result and anything they must decide.`
+      ? `One of your tasks came due (the last message), asked for by ${who}. Nobody is watching now: do the work, then update the task as its message says. A question (\`emplio ask\`) or an OK card waits in this chat for ${ctx.userName}, and the task waits on them until they answer. Your last message goes to ${ctx.userName}: one or two short lines, the result and anything they must decide.`
       : automation === HEARTBEAT
         ? ctx.role === "owner"
           ? `This is your background round, not a message from a person: you work as ${ctx.userName} (the owner), who reads this chat later. Nobody is watching or will answer questions. Do what the round's message says.`
@@ -831,6 +831,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let { summary: notes, summaryUpto, contextTokens } = chat;
   // a job's own chat: it replies as the job (jobs.ts), whoever wrote
   const job = chat.kind === "job" ? await jobReply(id) : null;
+  // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
+  if (!automation && chat.kind === "background") await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
   // visual replies only draw in the web app; their instructions stay in for a main chat on the phone too (its
@@ -1078,6 +1080,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     toldFailed = true;
     return FAILED_NOTE;
   };
+  // Emplio as manager: in a person's chat, and in a task's own chat, which works the same way (tasks.ts work).
+  // Automations and check-ins run alone, with their own rules.
+  const managing = !automation || automation === TASK;
   const longRun = (nth: number, result: Record<string, unknown>) => {
     // a checklist that moved is news for them too (nudge)
     if (result.plan) heard = Date.now();
@@ -1086,7 +1091,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       return null;
     }
     if (!nth || !remindAt(nth)) return null;
-    return longRunNote(nth, !!automation);
+    return longRunNote(nth, !managing);
   };
   // Emplio's bash, and its threads' (jobs.ts): `emplio hand` acts for whoever runs it
   // `guard`: this run's check for commands that keep failing (stuck.ts)
@@ -1108,7 +1113,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const run = code !== undefined ? pythonCommand(session, code, { restart: (input as { restart?: boolean }).restart, background }) : command;
       // counted as it starts: several commands in one step run side by side
       const nth = notCounted(command) ? 0 : ++byHand;
-      const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && !automation ? refusal(command, nth) : null);
+      const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && managing ? refusal(command, nth) : null);
       const refused = !!refusedWith;
       if (!refused) steps.push(description);
       record({
@@ -1129,7 +1134,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const judged = <T extends Record<string, unknown>>(result: T) => {
         const said = [
           guard.check(command, result),
-          ...(caller.jobId ? [] : [!automation && skillNote(nth, command), !automation && failedOnce(nth, result, code !== undefined), longRun(nth, result), nudge()]),
+          ...(caller.jobId ? [] : [managing && skillNote(nth, command), managing && failedOnce(nth, result, code !== undefined), longRun(nth, result), nudge()]),
         ]
           .filter(Boolean)
           .join("\n\n");

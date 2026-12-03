@@ -90,7 +90,7 @@ async function chatMentions(who: Who, q: string): Promise<Mention[]> {
 }
 
 // the tasks they can see (open ones first, as listTasks orders by due date); id is the task's id
-const STATUS = { todo: "To do", doing: "Doing", waiting: "Waiting", done: "Done", cancelled: "Cancelled" } as const;
+const STATUS = { todo: "To do", doing: "Doing", waiting: "Waiting", review: "Ready for review", done: "Done", cancelled: "Cancelled" } as const;
 const taskMentions = async (who: Who): Promise<Mention[]> =>
   (await listTasks(who, {}))
     .sort((a, b) => Number(["done", "cancelled"].includes(a.status)) - Number(["done", "cancelled"].includes(b.status)))

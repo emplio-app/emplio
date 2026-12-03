@@ -1,7 +1,7 @@
 // Runs Emplio's own instructions (../emplio.ts) for the made-up firm (../client-work/firm.ts) over work inside
 // processes already going, and marks which run or task it moved, and how. `bun run eval evals/process-steps` in
 // backend; see ../README.md.
-import { MODEL_SETS } from "@emplio/shared";
+import { MODEL_SETS, TASK_PREFIX } from "@emplio/shared";
 import { Eval } from "braintrust";
 import { appendFileSync } from "node:fs";
 import type { Said } from "../emplio";
@@ -28,6 +28,8 @@ async function work({ business, chat }: Input, name: string): Promise<Said> {
       return nth && remindAt(nth) ? `${result}\n\n${longRunNote(nth, false)}` : result;
     },
     12,
+    // a task's step, run as the app runs one (src/tasks.ts work); the rest are messages in a chat
+    JSON.stringify(chat[0]?.content ?? "").includes(JSON.stringify(TASK_PREFIX).slice(1, -1)) ? "task" : false,
   );
   if (process.env.EVAL_DUMP) {
     const c = (await (await import("./cases")).cases()).find((x) => x.name === name)!;

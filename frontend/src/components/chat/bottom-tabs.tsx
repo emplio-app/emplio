@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2Icon, ClipboardListIcon, MessageCircleIcon, SunIcon } from "lucide-react";
+import { Building2Icon, ClipboardListIcon, MessageCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -91,7 +91,7 @@ export function BottomTabs() {
   const hrefs = useRef<Record<string, string>>({});
   // the tab just tapped, until its page has opened: telling the bar the old page meanwhile flicked the selection back
   const [pending, setPending] = useState<string>();
-  hrefs.current = { today: "/today", chat: chatHref, work: "/tasks", clients: "/clients" };
+  hrefs.current = { chat: chatHref, work: "/tasks", clients: "/clients" };
   useEffect(() => {
     if (!bar) return;
     const listening = bar.addListener("select", ({ id }) => {
@@ -112,7 +112,7 @@ export function BottomTabs() {
     [bar],
   );
   const chatBadge = main?.running || (main?.unread && !onChat) ? "" : undefined;
-  const here = onChat ? "chat" : pathname.startsWith("/tasks") ? "work" : pathname.startsWith("/today") ? "today" : pathname.startsWith("/clients") ? "clients" : undefined;
+  const here = onChat ? "chat" : pathname.startsWith("/tasks") ? "work" : pathname.startsWith("/clients") ? "clients" : undefined;
   if (pending && pending === here) setPending(undefined);
   const selected = pending ?? here;
   useEffect(() => {
@@ -120,9 +120,8 @@ export function BottomTabs() {
     void bar
       .set({
         tabs: [
-          { id: "today", title: "Today", icon: "sun.max", badge: undefined },
           { id: "chat", title: "Chat", icon: "message", badge: chatBadge },
-          { id: "work", title: "Work", icon: "checklist", badge: needsMe ? String(needsMe) : undefined },
+          { id: "work", title: "Tasks", icon: "checklist", badge: needsMe ? String(needsMe) : undefined },
           { id: "clients", title: "Clients", icon: "building.2", badge: undefined },
         ],
         selected,
@@ -155,8 +154,7 @@ export function BottomTabs() {
 
   return (
     <nav aria-label="Main" className="bottom-tabs material absolute inset-x-0 bottom-0 z-20 border-t pb-(--safe-bottom) md:hidden">
-      <div className="grid h-14 grid-cols-4">
-        {tab("/today", "Today", <SunIcon />, pathname.startsWith("/today"))}
+      <div className="grid h-14 grid-cols-3">
         {tab(
           chatHref,
           "Chat",
@@ -171,7 +169,7 @@ export function BottomTabs() {
         )}
         {tab(
           "/tasks",
-          "Work",
+          "Tasks",
           <ClipboardListIcon />,
           pathname.startsWith("/tasks"),
           needsMe ? (

@@ -662,9 +662,13 @@ export const tasks = pgTable(
     // the AI's own, done by one of its agents: the agent's slug ("inbox-triage"), its run hands it over (`emplio hand`)
     agent: text(),
     requesterId: uuid().references(() => users.id, { onDelete: "set null" }),
-    status: text({ enum: ["todo", "doing", "waiting", "done", "cancelled"] }).notNull().default("todo"),
+    // review: Emplio (or its agent) says it's finished; the person resolves it (done), or it resolves itself after
+    // REVIEW_DAYS (tasks.ts)
+    status: text({ enum: ["todo", "doing", "waiting", "review", "done", "cancelled"] }).notNull().default("todo"),
     // who or what it's waiting on, while status is waiting
     waitingOn: text(),
+    // the latest line on how it's going (a report's first lines, a run's last words), shown under its title
+    summary: text(),
     dueAt: timestamp({ withTimezone: true }),
     // the chat it came from
     conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
