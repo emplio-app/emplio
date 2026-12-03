@@ -164,9 +164,9 @@ export const conversations = pgTable(
     readDueAt: timestamp({ withTimezone: true }),
     readAt: timestamp({ withTimezone: true }),
     // where the person talks in it: the web app, or a channel (channels/)
-    channel: text({ enum: ["web", "telegram"] }).notNull().default("web"),
+    channel: text({ enum: ["web", "telegram", "whatsapp"] }).notNull().default("web"),
     // where they last wrote from, which matters in a main chat (it's on both): what finishes later goes only there
-    wroteFrom: text({ enum: ["web", "telegram"] }).notNull().default("web"),
+    wroteFrom: text({ enum: ["web", "telegram", "whatsapp"] }).notNull().default("web"),
     // main: the person's main chat; background: a check-in, task or automation working on its own,
     // whose result is posted to the main chat; chat: one the person started
     // job: a job's own chat (jobs.ts), opened from its line in the chat that started it
@@ -199,13 +199,17 @@ export const conversations = pgTable(
 export const channelLinks = pgTable(
   "channel_links",
   {
-    channel: text({ enum: ["telegram"] }).notNull(),
-    // the channel's id for them: a Telegram chat id, later a phone number
+    channel: text({ enum: ["telegram", "whatsapp"] }).notNull(),
+    // the channel's id for them: a Telegram chat id, a WhatsApp number (digits)
     address: text().notNull(),
     userId: uuid().notNull().references(() => users.id, { onDelete: "cascade" }),
     workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     // ponytail: no longer used (they talk in their main chat, mainChatId); dropped with briefChatId later
     conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
+    // WhatsApp: their last message. For 24 hours after it anything can be sent; after that only an approved
+    // template, so what Emplio says meanwhile waits in `held` until they tap the template's "Show details" (whatsapp.ts)
+    lastInboundAt: timestamp({ withTimezone: true }),
+    held: jsonb().$type<{ texts: string[]; approvals: Approval[] }>(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.channel, t.address] }), index().on(t.userId)],

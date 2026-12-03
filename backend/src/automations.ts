@@ -425,7 +425,7 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
     record({ workspaceId: row.workspaceId, userId: person.userId, conversationId, kind: "automation", summary: `Automation "${row.name}" ${error ? `failed: ${error}` : "finished"}` });
     await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
     // what came of it, in their main chat (and on their phone): always a failure, a success unless it was routine
-    if (said) await post(row.workspaceId, person.userId, `**Automation "${row.name}"** ${said}\n\n[Open the run](${chatLink(conversationId)})`, { from: conversationId });
+    if (said) await post(row.workspaceId, person.userId, `**Automation "${row.name}"** ${said}\n\n[Open the run](${chatLink(conversationId)})`, { from: conversationId, notice: { kind: error ? "attention" : "ready", about: `${row.name} update` } });
   };
   void (async () => {
     const log = { error: (obj: unknown, msg: string) => console.error(`automation ${row.name}: ${msg}`, obj) };

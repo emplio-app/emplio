@@ -18,7 +18,6 @@ import {
   MegaphoneIcon,
   MonitorIcon,
   SearchIcon,
-  SendIcon,
   ShieldCheckIcon,
   ShuffleIcon,
   SparklesIcon,
@@ -377,13 +376,13 @@ export function TelegramOffer({ messages }: { messages: UIMessage[] }) {
     } catch {}
   };
   // on a laptop there's no bot (the live server has it), but the card still shows, to see how it looks
-  const bot = !!data?.telegram.url || process.env.NODE_ENV === "development";
-  if (gone || sent < 2 || !data || data.telegram.connected || !bot) return <ChannelsDialog open={open} onOpenChange={setOpen} />;
+  const bot = !!data?.telegram.url || !!data?.whatsapp?.url || process.env.NODE_ENV === "development";
+  if (gone || sent < 2 || !data || data.telegram.connected || data.whatsapp?.connected || !bot) return <ChannelsDialog open={open} onOpenChange={setOpen} />;
   return (
     <>
       <div className="mb-2 flex items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-sm">
-        <SendIcon className="size-4 shrink-0 text-[#229ED9]" />
-        <span className="min-w-0 flex-1 text-muted-foreground">Get Emplio on your phone: chat in Telegram and get its reports there.</span>
+        <img src="/logos/whatsapp.svg" className="size-4 shrink-0" alt="" />
+        <span className="min-w-0 flex-1 text-muted-foreground">Get Emplio on your phone: chat on WhatsApp or Telegram and get its reports there.</span>
         <Button size="sm" className="shrink-0" onClick={() => (track("telegram_offer_clicked"), close(), setOpen(true))}>
           Connect
         </Button>

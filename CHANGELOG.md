@@ -2,6 +2,22 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.45 (2026-12-03)
+
+### What's new
+
+- Emplio on WhatsApp: chat with Emplio in WhatsApp, send it voice notes, photos and files, and get reports, reminders and OKs there. Connect from your menu → Channels, or just message Emplio's WhatsApp from the number saved in your account. ![](frontend/public/whats-new/1.4.45-whatsapp.webp)
+- If you haven't written for a day, Emplio sends a short note first; tap "Show details" and the full message follows.
+- WhatsApp messages Emplio sends come off your usage, like its other work.
+
+### For developers
+
+- `channels/whatsapp.ts` (new): Meta WhatsApp Cloud API on one shared number. Webhook `/webhooks/whatsapp` (verify token, HMAC-SHA256 signature); links by the web app's wa.me "Connect <token>" message or by a sender number saved on exactly one account; `/new`, `/switch`, `stop`. Outside the 24-hour window messages are held on `channel_links.held` behind one approved utility template (`emplio_task_finished`, `emplio_input_needed`, `emplio_item_ready`, fallback `emplio_account_message`); a reply or the "Show details" button sends them.
+- Migration `whatsapp_window`: `channel_links.last_inbound_at`, `held`. `gather` / `inLine` moved into `channels/index.ts`; a `Notice` kind is passed from jobs, tasks and automations.
+- Billed messages (status `pricing.billable`) are charged as usage kind `messages` (`priceOf`: India, North America, others estimated), once per message id.
+- Env: `WHATSAPP_ACCESS_TOKEN` (not the linked-WhatsApp `WHATSAPP_TOKEN`), `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_NUMBER`. Without them WhatsApp stays off.
+- The app suggests WhatsApp before Telegram (Channels window, tour, first-run offer, Settings).
+
 ## 1.4.44 (2026-12-03)
 
 ### What's new

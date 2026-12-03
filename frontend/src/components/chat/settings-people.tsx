@@ -126,7 +126,7 @@ export function YouTab() {
           </div>
           <div className="grid gap-3 sm:grid-cols-[1fr_18rem] sm:gap-6">
             <div className="grid content-start gap-1">
-              <span className="text-sm font-medium">Phone and Telegram</span>
+              <span className="text-sm font-medium">Phone, WhatsApp and Telegram</span>
               <p className="text-xs text-muted-foreground">Your mobile number, and Emplio on your phone.</p>
             </div>
             <Button variant="outline" onClick={() => setChannels(true)}>

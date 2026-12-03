@@ -9,7 +9,7 @@ import { personFor } from "../automations";
 import { freshStart, steer } from "../chat";
 import { storeFile, transcribe } from "../files";
 import { connectLink } from "../integrations";
-import { askText, converse, findLink, link, mainChat, membershipsOf, normalPhone, setLink, tokenUser, userByPhone, type Channel, type Link, type Out } from ".";
+import { askText, converse, findLink, gather, inLine, link, mainChat, membershipsOf, normalPhone, setLink, tokenUser, userByPhone, type Channel, type Link, type Out } from ".";
 
 type Json = Record<string, any>;
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -244,25 +244,12 @@ async function onMessage(msg: Json) {
 
   const parts = await partsOf(msg, l.workspaceId, l.userId);
   if (typeof parts === "string") return say(chat, parts);
-  // people send a thought as several messages (a file, then a line, then a typo fix): gather what comes
-  // within a few seconds, and anything sent while a reply is being worked on, into one turn
-  pending.set(chat, [...(pending.get(chat) ?? []), ...parts]);
-  clearTimeout(timers.get(chat));
-  timers.set(
-    chat,
-    setTimeout(() => inLine(chat, () => reply(chat)), GATHER_MS),
-  );
+  gather(`telegram:${chat}`, parts, (all) => reply(chat, all));
 }
 
-const GATHER_MS = 2500;
-const pending = new Map<string, UIMessage["parts"]>();
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
-
-async function reply(chat: string) {
-  const parts = pending.get(chat);
-  pending.delete(chat);
+async function reply(chat: string, parts: UIMessage["parts"]) {
   const l = await findLink("telegram", chat);
-  if (!parts?.length || !l) return;
+  if (!l) return;
   // "typing…" lasts 5 seconds; keep it up while the reply is worked on
   const typing = setInterval(() => void api("sendChatAction", { chat_id: chat, action: "typing" }).catch(() => {}), 4500);
   void api("sendChatAction", { chat_id: chat, action: "typing" }).catch(() => {});
@@ -291,14 +278,6 @@ async function onButton(q: Json) {
   // the buttons go once used; the answer stays under the message
   if (note && q.message)
     await api("editMessageReplyMarkup", { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note, callback_data: "done" }]] } }).catch(() => {});
-}
-
-// one message at a time per chat, in order; buttons skip the line (a reply may be waiting on one)
-const lines = new Map<string, Promise<unknown>>();
-function inLine(chat: string, job: () => Promise<unknown>) {
-  const next = (lines.get(chat) ?? Promise.resolve()).then(job).catch((error) => console.error(`telegram ${chat}`, error));
-  lines.set(chat, next);
-  void next.finally(() => lines.get(chat) === next && lines.delete(chat));
 }
 
 let bot: Promise<string | null> | null = null;
@@ -344,7 +323,7 @@ export const telegram: Channel & { username(): Promise<string | null>; start(): 
                   moveOn(id).ids.forEach((card) => closeCard(chat, card, SKIPPED));
                 })
                 .catch(() => {})
-                .then(() => inLine(chat, () => onMessage(msg)));
+                .then(() => inLine(`telegram:${chat}`, () => onMessage(msg)));
             }
           }
         } catch (error) {

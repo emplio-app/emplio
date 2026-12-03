@@ -23,7 +23,7 @@ export type MeResponse = { user: User; workspaces: Workspace[] };
 // running: a reply is being written right now; unread: one finished while the chat wasn't open
 // channel: where the person talks in it (the web app, or Telegram)
 // kind main: the person's main chat (the same one on their phone), listed first
-export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram"; kind: "chat" | "main"; archived: boolean };
+export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean };
 // A job's own chat, as GET /conversations/:id adds it: the job it is
 // from: the chat that started it, for the way back in its header (the main chat is called that, not by its title)
 export type ChatJob = { id: string; name: string; agent: string | null; status: JobInfo["status"]; from: { id: string; title: string } | null };

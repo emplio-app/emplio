@@ -40,6 +40,7 @@ Emplio's settings live in `~/emplio/.env`, which the installer writes from `.env
 | `RESEND_API_KEY` | Sign-in codes and invites by email. Without it, codes go to the log. |
 | `RESEND_FROM` | The address those emails come from. |
 | `TELEGRAM_BOT_TOKEN` | Your own Telegram bot, made with @BotFather. |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_NUMBER` | Your own number on Meta's WhatsApp Cloud API: a system user's permanent token, the number's ids, your Meta app's secret, a verify token you also enter with the webhook `<API address>/webhooks/whatsapp` (subscribed to `messages`), and the number. Emplio asks Meta to approve its message templates on start. |
 | `EXA_API_KEY` | Web search. |
 | `COMPOSIO_API_KEY` | App sign-ins and actions. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | "Sign in with GitHub", from a GitHub OAuth app with the callback `<API address>/oauth/github/callback`. Without them, GitHub connects with a pasted token. |

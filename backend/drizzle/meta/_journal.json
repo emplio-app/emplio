@@ -197,6 +197,13 @@
       "when": 1796291770211,
       "tag": "20261203095610_business_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796302796703,
+      "tag": "20261203125956_whatsapp_window",
+      "breakpoints": true
     }
   ]
 }
