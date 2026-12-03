@@ -14,7 +14,7 @@ const DESCRIPTION =
   "Emplio is an AI employee for agencies and firms. It knows every client, hands out the work and follows it up, has its own computer and browser, and checks with you before anything reaches a client.";
 
 export const metadata: Metadata = {
-  title: { default: "Emplio: an AI employee who never clocks out", template: "%s · Emplio" },
+  title: { default: "Emplio: the AI employee for agencies and firms", template: "%s · Emplio" },
   description: DESCRIPTION,
   applicationName: "Emplio",
   // added to an iPhone's home screen, it opens as its own app (Android: manifest.ts)
@@ -34,16 +34,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "Emplio",
-    title: "Emplio: an AI employee who never clocks out",
-    description: "Its own computer, works with your team from their phones, checks with you before anything big.",
+    title: "Emplio: the AI employee for agencies and firms",
+    description: "Knows every client and your whole team, does the work in your apps and follows up until it’s done.",
     locale: "en_IN",
     // a plain file: the opengraph-image convention would hang an image off every route, including /chat's catch-all
-    images: [{ url: ogImage, width: 1200, height: 630, alt: "Emplio: an AI employee who never clocks out" }],
+    images: [{ url: ogImage, width: 1200, height: 630, alt: "Emplio: the AI employee for agencies and firms" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Emplio: an AI employee who never clocks out",
-    description: "Its own computer, works with your team from their phones, checks with you before anything big.",
+    title: "Emplio: the AI employee for agencies and firms",
+    description: "Knows every client and your whole team, does the work in your apps and follows up until it’s done.",
     images: [ogImage],
   },
   // a self-hosted install stays out of search engines; Emplio Cloud's own site (siteMetadata) is meant to be found
