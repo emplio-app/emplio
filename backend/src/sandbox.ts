@@ -72,7 +72,7 @@ export type Session = {
   allowedActions?: string[];
   // and everything that automation lists, allowed or not: a saved tool not on it was made later, and runs anyway
   listedActions?: string[];
-  // where the person is talking: "web", or a phone channel like "telegram" (no live browser beside the chat there)
+  // where the person is talking: "web", or a phone channel like "telegram" or "whatsapp" (no live browser beside the chat there)
   channel?: string;
   // one of the AI's tasks, run on its own (tasks.ts): nobody is watching either, but gated actions are refused
   // straight away instead of run, so the task waits for the person instead
@@ -724,7 +724,7 @@ usage() {
   echo "       emplio export chats|activity|tasks [file]     all of one kind as JSON lines in a file, to grep, jq and pipe"
   echo "       emplio history                                 search and read this person's past chats: emplio history help"
   echo "       emplio activity [words]                        what's been done in this business, by whom and when: emplio activity help"
-  echo "       emplio channels                                message teammates on Telegram (and later WhatsApp): emplio channels help"
+  echo "       emplio channels                                message teammates on Telegram or WhatsApp: emplio channels help"
   echo "       emplio db                                      the business's own SQL database: emplio db help"
   echo "       emplio plan                                    the checklist the person sees for a job of several steps: emplio plan help"
   echo "       emplio tasks                                   tasks for people and for you, with due dates: emplio tasks help"

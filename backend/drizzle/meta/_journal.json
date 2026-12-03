@@ -71,6 +71,13 @@
       "when": 1795030376837,
       "tag": "20261118193256_connection_problems",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795845040993,
+      "tag": "20261128055040_whatsapp_window",
+      "breakpoints": true
     }
   ]
 }
