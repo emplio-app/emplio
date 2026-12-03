@@ -10,6 +10,8 @@ import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InputEditor, type Json } from "./input-editor";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 
@@ -50,7 +52,9 @@ export const stillWaiting = (a: Approval) => !a.decision && (!a.expiresAt || Dat
 const long = (v: string) => v.length > 240 || v.split("\n").length > 4;
 
 function Fields({ approval }: { approval: Approval }) {
-  const [details, setDetails] = useState(false);
+  // which of Details (what it was asked with) and Output (what it gave back, once run) is open
+  const [shownPart, setShownPart] = useState<"details" | "output" | null>(null);
+  const output = approval.result?.output;
   const [opened, setOpened] = useState<string[]>([]);
   // short ones first (to, subject, repo), so the whole ask reads at a glance and the long text comes last
   const shown = fields(approval.input)
@@ -71,13 +75,14 @@ function Fields({ approval }: { approval: Approval }) {
                     {v}
                   </div>
                   {long(v) && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="link"
+                      size="xs"
                       onClick={() => setOpened((o) => (folded ? [...o, k] : o.filter((x) => x !== k)))}
-                      className="mt-0.5 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                      className="mt-0.5 h-auto p-0 text-muted-foreground hover:text-foreground"
                     >
                       {folded ? "Show all" : "Show less"}
-                    </button>
+                    </Button>
                   )}
                 </dd>
               </div>
@@ -85,17 +90,26 @@ function Fields({ approval }: { approval: Approval }) {
           })}
         </dl>
       )}
-      <button
-        type="button"
-        onClick={() => setDetails((d) => !d)}
-        aria-expanded={details}
-        className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRightIcon className={`size-3 transition-transform ${details ? "rotate-90" : ""}`} /> Details
-      </button>
-      {details && (
+      <div className="-ml-2 flex gap-1 self-start">
+        {(["details", "output"] as const).map(
+          (part) =>
+            (part === "details" || output) && (
+              <Button
+                key={part}
+                variant="ghost"
+                size="xs"
+                onClick={() => setShownPart((p) => (p === part ? null : part))}
+                aria-expanded={shownPart === part}
+                className="text-muted-foreground"
+              >
+                <ChevronRightIcon className={`size-3 transition-transform ${shownPart === part ? "rotate-90" : ""}`} /> {part === "details" ? "Details" : "Output"}
+              </Button>
+            ),
+        )}
+      </div>
+      {shownPart && (
         <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap break-words">
-          {JSON.stringify(approval.input, null, 2)}
+          {shownPart === "output" ? output : JSON.stringify(approval.input, null, 2)}
         </pre>
       )}
     </>
@@ -104,11 +118,17 @@ function Fields({ approval }: { approval: Approval }) {
 
 // An app action Emplio wants to run that sends or changes something, waiting for the person's tap. It sits just
 // above the chat box (chat-view.tsx), not in the scroll, so it's in view whatever was written after it.
-export function ApprovalAsk({ approval }: { approval: Approval }) {
+// inCall: on the call screen, which covers the page's dialogs, so only Allow and Deny (no Always allow or Edit)
+export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?: boolean }) {
   const queryClient = useQueryClient();
+  // null: not editing; otherwise the whole input as it's being changed, in a dialog, sent with Allow
+  const [draft, setDraft] = useState<Json | null>(null);
+  const input = approval.input;
+  const canEdit = !!approval.editable && !!input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length > 0;
   const answer = useMutation({
-    mutationFn: (decision: "once" | "always" | "deny") => api(`/approvals/${approval.id}`, { decision }),
-    onMutate: (decision) => haptic(decision === "deny" ? "tap" : "success"),
+    mutationFn: ({ decision, edited }: { decision: "once" | "always" | "deny"; edited?: Json }) =>
+      api(`/approvals/${approval.id}`, { decision, ...(edited !== undefined && decision !== "deny" && { input: edited }) }),
+    onMutate: ({ decision }) => (setDraft(null), haptic(decision === "deny" ? "tap" : "success")),
     onSettled: () => queryClient.invalidateQueries({ queryKey: approvalsQueryKey }),
   });
   // "Always allow" turns this card off for good, so a misclick could let an email or payment go out unchecked (#209)
@@ -128,14 +148,14 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
       </div>
       {answer.isPending || answer.isSuccess ? (
         <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Spinner className="size-3" /> {answer.variables === "deny" ? "Denying…" : "Running…"}
+          <Spinner className="size-3" /> {answer.variables?.decision === "deny" ? "Denying…" : "Running…"}
         </div>
       ) : (
         <div className="flex shrink-0 flex-wrap items-center gap-2" data-tip="approve">
-          <Button size="sm" onClick={() => answer.mutate("once")}>
+          <Button size="sm" onClick={() => answer.mutate({ decision: "once" })}>
             Allow
           </Button>
-          {!approval.oneOff && (
+          {!approval.oneOff && !inCall && (
             <Button
               size="sm"
               variant="outline"
@@ -145,20 +165,44 @@ export function ApprovalAsk({ approval }: { approval: Approval }) {
                   description: `${titleOf(approval)} in ${approval.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
                   action: "Confirm",
                   safe: true,
-                  onConfirm: () => answer.mutate("always"),
+                  onConfirm: () => answer.mutate({ decision: "always" }),
                 })
               }
             >
               Always allow
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => answer.mutate("deny")}>
+          {canEdit && !inCall && (
+            <Button size="sm" variant="ghost" onClick={() => setDraft(structuredClone(input) as Json)}>
+              Edit
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => answer.mutate({ decision: "deny" })}>
             Deny
           </Button>
           {answer.error && <span className="w-full text-xs text-destructive">{answer.error.message}</span>}
         </div>
       )}
       {confirmDialog}
+      <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
+        <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit before allowing</DialogTitle>
+            <DialogDescription>
+              {titleOf(approval)} in {approval.appName} runs with what you leave here.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
+            {draft !== null && <InputEditor value={draft} onChange={setDraft} />}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => answer.mutate({ decision: "once", edited: draft! })}>Allow with changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
@@ -177,7 +221,7 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
   const failed = allowed && approval.result?.ok === false;
   return (
     <div className="flex w-full max-w-md flex-col rounded-xl border bg-card text-sm">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
         <AppLogo src={approval.logo} className="size-5" />
         <span className="min-w-0 flex-1 truncate text-xs font-medium">{titleOf(approval)}</span>
         <span className={`flex shrink-0 items-center gap-1 text-xs ${allowed && !failed ? "text-primary" : failed ? "text-destructive" : "text-muted-foreground"}`}>

@@ -105,6 +105,7 @@ const toConnection = async (c: Row): Promise<Connection> => ({
   status: moved(c) ? "expired" : c.status,
   ...(moved(c) ? { problem: MOVED } : c.problem && { problem: c.problem }),
   createdAt: c.createdAt.toISOString(),
+  updatedAt: c.updatedAt.toISOString(),
 });
 
 // This person's connections of one app, oldest first.
@@ -123,6 +124,29 @@ function uniqueLabel(name: string, others: Row[]) {
   let label = name;
   for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${name} ${n}`;
   return label;
+}
+
+// A new account whose sign-in came back as one this person already has: the provider's page went straight to the
+// account they were signed in to there (Composio's Google pages never ask which). The account it already is, by the
+// name the provider gave; none for a reconnect or an app that gives no name (they can't be told apart).
+export function alreadyConnected<T extends Pick<Row, "id" | "app" | "label" | "oldExternalId">>(c: T, name: string | null, others: T[]) {
+  const want = name?.trim().toLowerCase();
+  if (!want || c.label || c.oldExternalId) return undefined;
+  return others.find((o) => o.id !== c.id && o.app === c.app && (o.label ?? appName(o.app)).toLowerCase() === want);
+}
+
+// That account takes the new login, as a reconnect would, and the copy goes: one account, not "me@x.com 2".
+async function joinInto(into: Row, c: Row, login: Pick<Row, "provider" | "externalId" | "secret" | "refreshToken" | "expiresAt">) {
+  for (const old of [into.externalId, into.oldExternalId])
+    if (old && old !== login.externalId) await providerOf(into).removeSignIn(old).catch((error) => console.warn("removing the old sign-in failed", error));
+  await db.delete(connections).where(eq(connections.id, c.id));
+  const [updated] = await db
+    .update(connections)
+    .set({ ...login, oldExternalId: null, status: "active", problem: null, updatedAt: new Date() })
+    .where(eq(connections.id, into.id))
+    .returning();
+  record({ workspaceId: c.workspaceId, userId: c.userId, kind: "connection", summary: `Signed in to ${appName(c.app)} (${labelOf(into)}) again: it was already connected` });
+  return updated ?? into;
 }
 
 // The connection to use for an app: the account named (label or id), or the only one. Several and none
@@ -178,13 +202,12 @@ async function refresh(c: Row): Promise<Row | null> {
     return back ?? c;
   }
   if (next === "finish") await providerOf(c).removeSignIn(c.oldExternalId!).catch((error) => console.warn("removing the old sign-in failed", error));
-  const label =
-    status === "active" && !c.label
-      ? uniqueLabel(
-          (await providerOf(c).accountName?.(c.externalId).catch(() => null)) ?? appName(c.app),
-          (await accounts(c, c.app)).filter((o) => o.id !== c.id),
-        )
-      : c.label;
+  const naming = status === "active" && !c.label;
+  const name = naming ? ((await providerOf(c).accountName?.(c.externalId).catch(() => null)) ?? null) : null;
+  const others = naming ? (await accounts(c, c.app)).filter((o) => o.id !== c.id) : [];
+  const same = alreadyConnected(c, name, others);
+  if (same) return joinInto(same, c, { provider: c.provider, externalId: c.externalId, secret: c.secret, refreshToken: c.refreshToken, expiresAt: c.expiresAt });
+  const label = naming ? uniqueLabel(name ?? appName(c.app), others) : c.label;
   if (status === c.status && label === c.label && next !== "finish") return c;
   // a sign-in just finished: whatever was wrong with the old one is gone with it
   const signedIn = c.status === "pending" && status === "active";
@@ -281,7 +304,8 @@ export async function listConnections(who: Who): Promise<Connection[]> {
     .where(and(eq(connections.workspaceId, who.workspaceId), eq(connections.userId, who.userId)))
     .orderBy(connections.app, connections.createdAt);
   const checked = await Promise.all(rows.map((c) => (c.status === "pending" || !c.label ? refresh(c) : recheck(c))));
-  return Promise.all(checked.filter((c) => c !== null).map(toConnection));
+  // a sign-in that joined an account already there comes back as that account: once each
+  return Promise.all([...new Map(checked.filter((c) => c !== null).map((c) => [c.id, c])).values()].map(toConnection));
 }
 
 // One of this person's connections by id (the app's routes), or a reason.
@@ -397,7 +421,7 @@ const MAX_FILE = 100 * 1024 * 1024;
 
 // {"file": "<path>"} anywhere in an action's input: that file from the agent's computer, read by `read`.
 // ponytail: an app input that is itself an object with only a string "file" key would be taken for one
-const attachFiles = (input: unknown, read?: (path: string) => Promise<Uint8Array>) =>
+export const attachFiles = (input: unknown, read?: (path: string) => Promise<Uint8Array>) =>
   mapDeep(input, async (v) => {
     if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "file") return undefined;
     const path = (v as { file: unknown }).file;
@@ -408,7 +432,8 @@ const attachFiles = (input: unknown, read?: (path: string) => Promise<Uint8Array
     });
     if (bytes.length > MAX_FILE) throw new AppsError(`${path} is over 100 MB`);
     const name = basename(path);
-    return new AppFile(name, Bun.file(name).type.split(";")[0]!, bytes);
+    // by its extension in any case: a phone's IMG_1234.JPG is a photo, not a document
+    return new AppFile(name, Bun.file(name.toLowerCase()).type.split(";")[0]!, bytes);
   });
 
 // readFile: reads a file from the agent's computer, for files attached to the input
@@ -954,6 +979,13 @@ export async function integrationRoutes(app: FastifyInstance) {
     try {
       const { secret, label, refreshToken, expiresAt } = await provider.finishSignIn!(name, req.query.code, s.back, req.query);
       const others = (await accounts(row, name)).filter((o) => o.id !== row.id);
+      const same = alreadyConnected(row, label, others);
+      if (same) {
+        await joinInto(same, row, { provider: own.name, externalId: same.id, secret: encrypt(secret), refreshToken: refreshToken ? encrypt(refreshToken) : null, expiresAt: expiresAt ?? null });
+        const back = new URL(s.back);
+        back.searchParams.set("same", name);
+        return reply.redirect(back.href);
+      }
       const named = row.label ?? uniqueLabel(label ?? appName(name), others);
       await db.update(connections).set({ externalId: row.id, oldExternalId: null, problem: null, secret: encrypt(secret), refreshToken: refreshToken ? encrypt(refreshToken) : null, expiresAt: expiresAt ?? null, status: "active", label: named, updatedAt: new Date() }).where(eq(connections.id, row.id));
       record({ workspaceId: row.workspaceId, userId: row.userId, kind: "connection", summary: `Connected ${appName(name)} (${named})` });
@@ -966,10 +998,23 @@ export async function integrationRoutes(app: FastifyInstance) {
 
   // Back from the provider's sign-in page. No login needed: it only re-checks the true status with the
   // provider, so a stranger hitting it changes nothing. Always lands on our own frontend.
-  app.get<{ Params: { id: string }; Querystring: { chat?: string; popup?: string } }>("/connections/:id/done", async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { chat?: string; popup?: string; same?: string } }>("/connections/:id/done", async (req, reply) => {
     const id = /^[0-9a-f-]{36}$/.test(req.params.id) ? req.params.id : null;
     const row = id ? await db.query.connections.findFirst({ where: eq(connections.id, id) }) : null;
-    if (row) await refresh(row);
+    const after = row ? await refresh(row) : null;
+    // the same account as one already connected (joinInto): say so, and how to add a different one
+    const same = after && after.id !== row!.id ? after.app : APP.test(req.query.same ?? "") ? req.query.same : null;
+    if (same) {
+      const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? `/${req.query.chat}` : "";
+      const name = esc(appName(same));
+      // Gmail, Google Drive...: the account is signed out of at Google, not the app
+      const at = /^(gmail|google)/.test(same) ? "Google" : name;
+      return reply
+        .type("text/html")
+        .send(
+          `<!doctype html><meta charset="utf-8"><title>Already connected</title><div style="font:15px/1.5 system-ui;padding:24px;max-width:440px"><p><b>That ${name} account was already connected</b>, so nothing new was added (its sign-in is fresh now).</p><p>To add a different account, sign out of ${at} in this browser, or open Emplio in a private window, then press Connect again and sign in with the other account.</p>${req.query.popup === "1" ? "<p>You can close this window.</p>" : `<p><a href="${FRONTEND_URL()}/chat${chat}">Back to the chat</a></p>`}</div>`,
+        );
+    }
     if (req.query.popup === "1")
       return reply
         .type("text/html")

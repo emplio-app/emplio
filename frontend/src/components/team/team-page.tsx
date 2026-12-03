@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/confirm";
@@ -15,7 +16,9 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { api, useMe } from "@/lib/api";
+import { api, useClients, useMe, useProjects } from "@/lib/api";
+import Link from "next/link";
+import { AskFloat } from "@/components/chat/composer";
 
 const teamQueryKey = ["team"];
 const initials = (name: string) =>
@@ -42,12 +45,14 @@ export function TeamPage() {
 
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
   const [admin, setAdmin] = useState(false);
   const add = useMutation({
     mutationFn: (body: AddMemberRequest) => api<TeamMember>("/team", body),
     onSuccess: () => {
       setEmail("");
       setName("");
+      setTitle("");
       setAdmin(false);
       setAdding(false);
       void refresh();
@@ -61,6 +66,11 @@ export function TeamPage() {
     mutationFn: ({ id, reportsTo }: { id: string; reportsTo: string | null }) => api(`/team/${id}`, { reportsTo }, "PATCH"),
     onSettled: refresh,
   });
+  const retitle = useMutation({
+    mutationFn: ({ id, title }: { id: string; title: string | null }) => api(`/team/${id}`, { title }, "PATCH"),
+    onSettled: refresh,
+  });
+  const [titling, setTitling] = useState<string | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => api(`/team/${id}`, undefined, "DELETE"),
     onSettled: refresh,
@@ -75,6 +85,10 @@ export function TeamPage() {
   const q = query.trim().toLowerCase();
   const shown = (team.data ?? []).filter((m) => !q || `${m.name ?? ""} ${m.email}`.toLowerCase().includes(q));
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => api<AgentInfo[]>("/agents"), enabled: open });
+  const setLevel = useMutation({
+    mutationFn: ({ slug, strong }: { slug: string; strong: boolean }) => api(`/agents/${slug}`, { level: strong ? "strong" : "light" }, "PATCH"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["agents"] }),
+  });
   const agentsShown = (agents.data ?? []).filter((a) => !q || `${a.name} ${a.description} ${a.skills.join(" ")}`.toLowerCase().includes(q));
   // a big team: one section at a time, or both with the first few of each
   const [view, setView] = useState<"all" | "people" | "agents">("all");
@@ -87,11 +101,22 @@ export function TeamPage() {
     return id === me?.user.id ? "you" : m && label(m);
   };
 
+  // what each looks after: the clients they handle, the projects they lead
+  const clients = useClients().data ?? [];
+  const projects = useProjects().data ?? [];
+  const doesFor = (m: TeamMember) => {
+    const handles = clients.filter((c) => c.handlers.some((h) => h.id === m.id)).map((c) => c.name);
+    const leads = projects.filter((p) => p.lead?.id === m.id).map((p) => p.name);
+    const few = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(", ")} +${l.length - 3}` : l.join(", "));
+    return [handles.length && `Handles ${few(handles)}`, leads.length && `Leads ${few(leads)}`].filter(Boolean).join(" · ");
+  };
+
   const myRole = me?.workspaces[0]?.role;
   const canManage = myRole === "owner" || myRole === "admin";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <AskFloat />
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3" data-tip="team-page" data-tip-side="bottom">
         <SidebarTrigger />
         <h1 className="px-2 font-sans text-sm font-medium tracking-normal">Team</h1>
@@ -103,7 +128,7 @@ export function TeamPage() {
           )}
         </div>
       </header>
-      <div className="under-tabs min-h-0 flex-1 overflow-y-auto">
+      <div className="under-tabs flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-10 px-4 py-6 sm:py-8">
           <div className="-mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
             <nav className="flex flex-wrap items-center gap-1" aria-label="Show">
@@ -119,7 +144,7 @@ export function TeamPage() {
                 </Button>
               ))}
             </nav>
-            <InputGroup className="h-8 w-full sm:ml-auto sm:w-56">
+            <InputGroup className="w-full sm:ml-auto sm:w-56">
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
@@ -155,6 +180,7 @@ export function TeamPage() {
                   {shown.slice(0, limit(shown.length)).map((m) => (
                     <li key={m.id} className="px-4 py-3">
                       <div className="flex items-center gap-3">
+                        <Person slug={m.slug}>
                         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
                           {initials(label(m))}
                         </span>
@@ -165,7 +191,7 @@ export function TeamPage() {
                           </div>
                           <div className="truncate text-xs text-muted-foreground">
                             {[
-                              m.name && m.email,
+                              m.title ?? (m.name && m.email),
                               m.reportsTo &&
                                 `reports to ${(() => {
                                   const l = team.data?.find((x) => x.id === m.reportsTo);
@@ -175,12 +201,14 @@ export function TeamPage() {
                               .filter(Boolean)
                               .join(" · ")}
                           </div>
+                          {doesFor(m) && <div className="truncate text-xs text-muted-foreground/80">{doesFor(m)}</div>}
                         </div>
+                        </Person>
                         <Badge variant={m.role === "member" ? "outline" : "secondary"}>{ROLE_LABEL[m.role]}</Badge>
                         {canManage && m.role !== "owner" && m.id !== me?.user.id && (
                           <DropdownMenu>
                             <DropdownMenuTrigger
-                              render={<Button variant="ghost" size="icon" className="size-7" aria-label={`Manage ${m.name ?? m.email}`} />}
+                              render={<Button variant="ghost" size="icon-sm" aria-label={`Manage ${m.name ?? m.email}`} />}
                             >
                               <MoreHorizontalIcon />
                             </DropdownMenuTrigger>
@@ -195,6 +223,7 @@ export function TeamPage() {
                               >
                                 {m.role === "admin" ? "Make staff" : "Make admin"}
                               </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => setTitling(m.id)}>{m.title ? "Change job title" : "Set job title"}</DropdownMenuItem>
                               <DropdownMenuItem onClick={() => setPicking(m.id)}>
                                 {m.reportsTo ? "Change who they report to" : "Set who they report to"}
                               </DropdownMenuItem>
@@ -215,6 +244,19 @@ export function TeamPage() {
                           </DropdownMenu>
                         )}
                       </div>
+                      {titling === m.id && (
+                        <form
+                          className="mt-3"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const v = String(new FormData(e.currentTarget).get("title") ?? "").trim();
+                            if (v !== (m.title ?? "")) retitle.mutate({ id: m.id, title: v || null });
+                            setTitling(null);
+                          }}
+                        >
+                          <Input autoFocus name="title" defaultValue={m.title ?? ""} placeholder={`${label(m)}'s job title, e.g. Senior accountant`} aria-label="Job title" onFocus={(e) => e.currentTarget.select()} onBlur={(e) => e.currentTarget.form?.requestSubmit()} onKeyDown={(e) => e.key === "Escape" && setTitling(null)} />
+                        </form>
+                      )}
                       {picking === m.id && (
                         <Combobox
                           items={[null, ...(team.data ?? []).filter((x) => x.id !== m.id)]}
@@ -269,7 +311,7 @@ export function TeamPage() {
                   Specialists Emplio hands work to. It sets them up and keeps them up to date; to change one, tell Emplio in the chat. A team agent can be changed by whoever made it or an owner or admin.
                 </p>
               </div>
-              <Agents list={agents.isPending ? undefined : agentsShown} searching={!!q} limit={limit(agentsShown.length)} makerOf={makerOf} />
+              <Agents list={agents.isPending ? undefined : agentsShown} searching={!!q} limit={limit(agentsShown.length)} makerOf={makerOf} onStrong={canManage ? (slug, strong) => setLevel.mutate({ slug, strong }) : undefined} />
               {agentsShown.length > limit(agentsShown.length) && (
                 <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => setView("agents")}>
                   Show all {agentsShown.length} agents
@@ -293,6 +335,7 @@ export function TeamPage() {
               add.mutate({
                 email,
                 name: name || undefined,
+                title: title.trim() || undefined,
                 role: admin ? "admin" : "member",
               });
             }}
@@ -307,6 +350,7 @@ export function TeamPage() {
                 onChange={(e) => setEmail(e.target.value)}
               />
               <Input placeholder="Full name" aria-label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input className="sm:col-span-2" placeholder="Job title (optional), e.g. Account manager" aria-label="Job title" value={title} onChange={(e) => setTitle(e.target.value)} />
             </div>
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -326,9 +370,24 @@ export function TeamPage() {
   );
 }
 
+// a person, opening their notes (company/team/<slug>/index.md: what they're good at, how they like to work)
+function Person({ slug, children }: { slug: string | null; children: React.ReactNode }) {
+  return slug ? (
+    <Link
+      href={`/knowledge?file=${encodeURIComponent(`company/team/${slug}/index.md`)}`}
+      className="-my-1.5 -ml-2 flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 pr-0 pl-2 text-left hover:bg-muted"
+    >
+      {children}
+    </Link>
+  ) : (
+    <div className="flex min-w-0 flex-1 items-center gap-3">{children}</div>
+  );
+}
+
 // Emplio's agents: read-only rows, opened for what each does, its skills and what it has learned. Emplio
 // makes, improves and retires them as it works; changing one is a word in chat.
-function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undefined; searching: boolean; limit: number; makerOf: (id: string) => string | undefined }) {
+// onStrong: owners and admins only, the light/strong switch
+function Agents({ list, searching, limit, makerOf, onStrong }: { list: AgentInfo[] | undefined; searching: boolean; limit: number; makerOf: (id: string) => string | undefined; onStrong?: (slug: string, strong: boolean) => void }) {
   const [shown, setShown] = useState<string | null>(null);
   if (!list)
     return (
@@ -364,7 +423,7 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
               type="button"
               aria-expanded={open}
               onClick={() => setShown(open ? null : a.slug)}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
             >
               <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted">
                 <BotIcon className="size-4 text-muted-foreground" />
@@ -374,6 +433,7 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
                   {a.name}
                   {a.bucket !== "company" && <span className="ml-2 text-xs font-normal text-muted-foreground">{a.bucket === "me" ? "Only you" : "Admins only"}</span>}
                   {maker && maker !== "you" && <span className="ml-2 text-xs font-normal text-muted-foreground">Created by {maker}</span>}
+                  {a.strong && <span className="ml-2 text-xs font-normal text-muted-foreground">Chat model</span>}
                 </span>
                 <span className={cn("block text-xs text-muted-foreground", !open && "truncate")}>{a.description}</span>
               </span>
@@ -391,6 +451,17 @@ function Agents({ list, searching, limit, makerOf }: { list: AgentInfo[] | undef
                     {maker ? `Created by ${maker}. ` : ""}
                     {maker === "you" ? "You or an owner or admin can change it." : maker ? `${maker} or an owner or admin can change it.` : "An owner or admin can change it."}
                   </span>
+                )}
+                {onStrong ? (
+                  <label className="flex items-center justify-between gap-3">
+                    <span>
+                      <span className="block font-medium text-foreground">Use the chat model</span>
+                      Smarter for work that is mostly judgment, and costs far more. Off: the cheaper job model.
+                    </span>
+                    <Switch checked={!!a.strong} onCheckedChange={(on) => onStrong(a.slug, on)} />
+                  </label>
+                ) : (
+                  a.strong && <span>It works on your chat model, which costs more, because its work is mostly judgment. An owner or admin can move it to the cheaper model.</span>
                 )}
                 {!!a.skills.length && (
                   <div className="grid gap-1.5">

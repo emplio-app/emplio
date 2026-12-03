@@ -55,9 +55,9 @@ def buy(n):
     return n
 `;
   expect(toolsIn("gmail", py)).toEqual([
-    { name: "gmail.search", signature: "search(q, account, limit=10)", description: "Find mails, at most limit.", risk: "only reads" },
-    { name: "gmail.send", signature: "send(to, body: str, account=\"office\")", description: "Send a mail. Returns dict.", risk: "changes things" },
-    { name: "gmail.buy", signature: "buy(n)", description: "(no description)", risk: "spends money" },
+    { name: "gmail.search", signature: "search(q, account, limit=10)", description: "Find mails, at most limit.", risk: "safe" },
+    { name: "gmail.send", signature: "send(to, body: str, account=\"office\")", description: "Send a mail. Returns dict.", risk: "risky: asks first" },
+    { name: "gmail.buy", signature: "buy(n)", description: "(no description)", risk: "risky: asks first" },
   ]);
 });
 
@@ -95,7 +95,7 @@ test("a tool moved to another file by a split is still found under its old name,
   };
   const read = async (area: string) => files[area] ?? null;
   expect(await toolDefined(read, "users.grant")).toMatchObject({ name: "users.grant", signature: "grant(ws, run)" });
-  expect(await toolDefined(read, "users.latest")).toMatchObject({ name: "users.latest", signature: "latest(n, run)", risk: "only reads" });
+  expect(await toolDefined(read, "users.latest")).toMatchObject({ name: "users.latest", signature: "latest(n, run)", risk: "safe" });
   expect(await toolDefined(read, "users.signups_since")).toMatchObject({ name: "users.signups_since", signature: "signups_since(ts, run)" });
   // gone, or a loop of re-exports: not found, never stuck
   expect(await toolDefined(read, "users.with_backoff")).toBeNull();

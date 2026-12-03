@@ -156,15 +156,10 @@ export function AppLogo({ src, className = "size-10" }: { src?: string; classNam
 
 export function ConnectButton({ busy, onClick, label = "Connect" }: { busy: boolean; onClick: () => void; label?: string }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-70"
-    >
+    <Button onClick={onClick} disabled={busy}>
       {busy && <Spinner className="size-3" />}
       {busy ? "Waiting…" : label}
-    </button>
+    </Button>
   );
 }
 
@@ -188,23 +183,36 @@ export function ConnectCard({ card }: { card: Card }) {
       : undefined
     : data?.find((c) => c.app === card.app && c.status === "active" && (card.connection ? c.id === card.connection : !card.existing?.includes(c.id)));
   const connected = !!done;
+  // signed in from this card as an account already connected (the server keeps it as that account, not a copy):
+  // the one it signed in again, changed since the button was pressed (its last change then, not this device's clock)
+  // ponytail: any change counts, so a rename of that account meanwhile would read the same; a flag if that bites
+  const [pressed, setPressed] = useState<Map<string, string> | null>(null);
+  const again =
+    !done && pressed && !card.mcp && !card.connection
+      ? data?.find((c) => c.app === card.app && c.status === "active" && pressed.has(c.id) && pressed.get(c.id) !== c.updatedAt)
+      : undefined;
   // once connected from this card, tell the chat so the AI employee carries on
   const send = useContext(ChatSendContext);
   const started = useRef(false);
   useEffect(() => {
-    if (!done || !started.current) return;
+    if (!(done || again) || !started.current) return;
     started.current = false;
-    send?.(card.mcp ? `I've signed in to ${card.name}.` : `I've connected ${card.name}${done.label !== card.name ? ` (${done.label})` : ""}.`);
-  }, [done, send, card.name]);
+    if (again) send?.(`I signed in, but it was ${again.label} again, which was already connected, so no new ${card.name} account was added.`);
+    else if (done) send?.(card.mcp ? `I've signed in to ${card.name}.` : `I've connected ${card.name}${done.label !== card.name ? ` (${done.label})` : ""}.`);
+  }, [done, again, send, card.name]);
+  // Gmail, Google Drive...: the account is signed out of at Google, not the app
+  const signOutOf = /^(gmail|google)/.test(card.app) ? "Google" : card.name;
   return (
     <div className="flex w-full max-w-sm items-center gap-3 rounded-xl border bg-card p-3">
       <AppLogo src={card.logo} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{card.name}</div>
-        <div className="truncate text-xs text-muted-foreground">
+        <div className={`text-xs text-muted-foreground ${again ? "" : "truncate"}`}>
           {done
             ? `Ready to use · ${done.label}`
-            : card.existing?.length && !card.connection
+            : again
+              ? `That was ${again.label} again. For another account, sign out of ${signOutOf} or use a private window, then try again.`
+              : card.existing?.length && !card.connection
               ? "Connect another account"
               : card.keyField && !card.signIn
                 ? `Add your ${card.keyField.label} so I can use it`
@@ -216,8 +224,10 @@ export function ConnectCard({ card }: { card: Card }) {
       ) : (
         <ConnectButton
           busy={connecting === (card.connection ?? card.app)}
+          label={again ? "Try again" : undefined}
           onClick={() => {
             started.current = true;
+            setPressed(new Map((data ?? []).filter((c) => card.existing?.includes(c.id)).map((c) => [c.id, c.updatedAt])));
             connect(card);
           }}
         />

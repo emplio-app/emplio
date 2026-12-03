@@ -27,7 +27,8 @@ export const canReopen = (usedAt: Date | null, now = Date.now()) => !!usedAt && 
 
 // owner: whose sign-ins it carries (unknown for one picked up after a restart until a command uses it)
 // keeper/print: a computer's browser saves its sign-ins as they change (keepSignIns)
-export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string> };
+// saved/restored: the person's kept sign-ins as this browser started, and the sites whose saved data it has been given back
+export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string>; saved?: BrowserState | null; restored?: Set<string> };
 const open = new Map<string, Promise<LiveBrowser>>();
 
 // Whose browser: the person's own Chrome while their computer is connected (device-browser.ts), else the cloud's.
@@ -176,17 +177,36 @@ const ROBOT_CHECK = /^(_abck|bm_[a-z]+|ak_bmsc|akm_.*|__cf_bm|cf_clearance|datad
 export const keptCookies = <T extends { name: string }>(cookies: T[]) => cookies.filter((c) => !ROBOT_CHECK.test(c.name));
 
 // Put a kept state into a fresh browser: cookies, then each site's local storage and Indexed DB.
+// Cookies only, all at once: one call however many sites. Each site's own saved data (local storage, Indexed DB) needs a
+// page of that site, so it goes back only when a step names the site (restoreSites); putting back every saved site at
+// the start took minutes for someone with 61.
 export async function restoreState(cdpUrl: string, state: BrowserState) {
   const cdp = await devtools(cdpUrl);
   try {
     await cdp.send("Storage.setCookies", { cookies: keptCookies(state.cookies) });
-    const { targetInfos } = await cdp.send("Target.getTargets");
-    const tab = (targetInfos as { targetId: string; type: string }[]).find((t) => t.type === "page");
-    if (!tab) return;
-    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
+  } finally {
+    cdp.close();
+  }
+}
+
+// The saved sites whose host's site appears in the step's words (its code or command), not yet put back in this browser.
+export const namedOrigins = (state: BrowserState, text: string, done: Set<string> = new Set()) => {
+  const words = text.toLowerCase();
+  return [...new Set([...Object.keys(state.storage), ...Object.keys(state.indexedDb ?? {})])].filter((origin) => {
+    const site = URL.canParse(origin) ? siteOf(new URL(origin).host) : "";
+    return !done.has(origin) && site.includes(".") && words.includes(site);
+  });
+};
+
+// Those sites' saved data, written from a tab of its own on each (robots.txt), closed after, so the page in use stays put
+async function restoreSites(cdpUrl: string, state: BrowserState, origins: string[]) {
+  const cdp = await devtools(cdpUrl);
+  let targetId: string | undefined;
+  try {
+    targetId = (await cdp.send("Target.createTarget", { url: "about:blank", background: true })).targetId as string;
+    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const run = async (expression: string) => (await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
-    // these can only be written from a page of that site: open a tiny one (robots.txt) on each
-    for (const origin of new Set([...Object.keys(state.storage), ...Object.keys(state.indexedDb ?? {})])) {
+    for (const origin of origins) {
       await cdp.send("Page.navigate", { url: `${origin}/robots.txt` }, sessionId);
       for (let i = 0; i < 20 && (await run("location.origin").catch(() => null)) !== origin; i++) await Bun.sleep(250);
       const items = state.storage[origin];
@@ -194,10 +214,19 @@ export async function restoreState(cdpUrl: string, state: BrowserState) {
       const dbs = state.indexedDb?.[origin];
       if (dbs) await within5s(run(indexedDbJob({ dbs })));
     }
-    await cdp.send("Page.navigate", { url: "about:blank" }, sessionId);
   } finally {
+    if (targetId) await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
     cdp.close();
   }
+}
+
+// Before a step that names a site: that site's saved data, once per browser
+export async function restoreNamed(live: LiveBrowser, text: string) {
+  if (!live.saved) return;
+  const origins = namedOrigins(live.saved, text, live.restored);
+  if (!origins.length) return;
+  for (const o of origins) (live.restored ??= new Set()).add(o);
+  await restoreSites(live.cdpUrl, live.saved, origins);
 }
 
 export async function stopBrowser(conversationId: string) {
@@ -270,6 +299,7 @@ const start = async (conversationId: string, owner: Owner, size?: Size) => {
   const live = toLive(await startOn(conversationId, owner, size));
   if (!isDeviceBrowser(live.id) && deviceBrowserFor(owner.userId)) stayInCloud.add(live.id);
   const saved = await savedState(owner).catch(() => null);
+  live.saved = saved;
   // Always put back, even where a browser service's own profile keeps sign-ins: the latest ones may have been made in the
   // person's own Chrome (or the cloud's, for that Chrome), and saved here only. Only Indexed DB databases the browser doesn't already have get written.
   if (saved && (saved.cookies.length || Object.keys(saved.storage).length || Object.keys(saved.indexedDb ?? {}).length))
@@ -494,6 +524,62 @@ export async function pageChecked(conversationId: string, workspaceId: string, e
   return moved && got.data.blocked
     ? `[${got.data.page} turned this browser away, so it has moved to a local connection in the person's country. Open the page again. If it's still refused, the site refuses automated browsers: say so rather than keep trying.]`
     : null;
+}
+
+// `emplio browser forget <site>...`: those sites' cookies, local storage and Indexed DB gone, from the open browser and the
+// kept copy, so the next sign-in there starts clean (Google's CookieMismatch after sign-ins carried over from another
+// browser). Every other site stays signed in. A site covers its subdomains: google.com is accounts.google.com too.
+const ofSites = (sites: string[]) => (host: string) => {
+  const h = host.replace(/^\./, "").split(":")[0]!.toLowerCase();
+  return sites.some((s) => h === s || h.endsWith(`.${s}`));
+};
+const hostOfOrigin = (origin: string) => URL.canParse(origin) ? new URL(origin).host : origin;
+
+export const withoutSites = (state: BrowserState, sites: string[]): BrowserState => {
+  const mine = ofSites(sites);
+  const others = <T>(o: Record<string, T> = {}) => Object.fromEntries(Object.entries(o).filter(([origin]) => !mine(hostOfOrigin(origin))));
+  return { ...state, cookies: state.cookies.filter((c) => !mine(c.domain)), storage: others(state.storage), indexedDb: others(state.indexedDb) };
+};
+
+export async function browserForget(conversationId: string, owner: Owner, words: string[]) {
+  const urls = words.map((w) => (/^[a-z]+:\/\//i.test(w) ? w : `https://${w}`));
+  const sites = [...new Set(urls.map((u) => (URL.canParse(u) ? siteOf(new URL(u).host) : "")))];
+  if (!sites.length || sites.some((s) => !s.includes("."))) return "usage: emplio browser forget <site>... e.g. emplio browser forget google.com google.co.uk";
+  const mine = ofSites(sites);
+  const saved = await savedState(owner);
+  let cookies = 0;
+  const live = await openBrowser(conversationId);
+  if (live) {
+    const cdp = await devtools(live.cdpUrl);
+    try {
+      const all = (await cdp.send("Storage.getCookies")).cookies as Cookie[];
+      const kept = all.filter((c) => !mine(c.domain));
+      cookies = all.length - kept.length;
+      // the browser-wide session has no "delete these": clear the jar, put the others back
+      if (cookies) {
+        await cdp.send("Storage.clearCookies");
+        await cdp.send("Storage.setCookies", { cookies: kept });
+      }
+      const { targetInfos } = await cdp.send("Target.getTargets");
+      const origins = new Set<string>();
+      for (const s of sites) for (const h of [s, `www.${s}`]) origins.add(`https://${h}`);
+      for (const c of all.filter((c) => mine(c.domain))) origins.add(`https://${c.domain.replace(/^\./, "")}`);
+      for (const t of targetInfos as { url: string }[]) if (/^https?:/.test(t.url) && mine(new URL(t.url).host)) origins.add(new URL(t.url).origin);
+      for (const o of Object.keys({ ...saved?.storage, ...saved?.indexedDb })) if (mine(hostOfOrigin(o))) origins.add(o);
+      for (const origin of origins)
+        await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage,indexeddb,cache_storage,service_workers" }).catch(() => {});
+      live.print = signInPrint(kept);
+      live.signedIn = undefined;
+    } finally {
+      cdp.close();
+    }
+  }
+  if (saved) {
+    const left = withoutSites(saved, sites);
+    cookies = Math.max(cookies, saved.cookies.length - left.cookies.length);
+    await db.update(workspaceMembers).set({ browserState: encrypt(JSON.stringify({ ...left, savedAt: new Date().toISOString() })) }).where(memberWhere(owner));
+  }
+  return `Forgot ${sites.join(", ")}: ${cookies} cookies and the sites' saved data, in this browser and the kept sign-ins. Other sites are still signed in. Open the page again and sign in fresh.`;
 }
 
 // `emplio browser local`: url is the page it's on, remembered for next time.

@@ -12,7 +12,7 @@
 // them before running a command it hasn't run before.
 // ponytail: started fresh for each job (no memory between calls); keep it running if a server needs that.
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { type ConnectCard, KEY_MASK, mcpLogo, type McpServer, type McpServerInput, type McpTool, type SaveLoginCard } from "@emplio/shared";
+import { type ConnectCard, isRisky, KEY_MASK, mcpLogo, type McpServer, type McpServerInput, type McpTool, type SaveLoginCard } from "@emplio/shared";
 import { auth, type OAuthClientProvider, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -310,7 +310,7 @@ function answerText(result: { content?: unknown; structuredContent?: unknown; is
 // --- the emplio command --------------------------------------------------------------------------------------
 
 const USAGE = `usage: emplio mcp list                              the business's MCP servers
-       emplio mcp tools <server> [words]           its tools (read-only ones run without an OK); same as emplio apps actions <server>
+       emplio mcp tools <server> [words]           its tools (only risky ones ask for an OK); same as emplio apps actions <server>
        emplio mcp info <server> <tool>             a tool's input (JSON schema); same as emplio apps info <server>.<tool>
        emplio mcp call <server> <tool> '<json>'    run it; same as emplio apps run <server>.<tool> '<json>' (long JSON: - <<'JSON' ... JSON)
        emplio mcp add <name> <https url> [--key] [--header "Name: value"]...   owner/admin chats
@@ -377,13 +377,13 @@ export async function mcpCommand(s: Session, args: string[], park: (name: string
         const words = rest.join(" ").toLowerCase().split(/\s+/).filter(Boolean);
         const shown = list.filter((t) => words.every((w) => `${t.name} ${t.description}`.toLowerCase().includes(w)));
         if (!shown.length) return words.length ? "No tools match." : "This server has no tools.";
-        return shown.map((t) => `${row.name}.${t.name}${t.readOnly ? "" : " (asks for an OK)"}\t${t.description.split("\n")[0]!.slice(0, 200)}`).join("\n");
+        return shown.map((t) => `${row.name}.${t.name}${isRisky(t.name, t) ? " (asks for an OK)" : ""}\t${t.description.split("\n")[0]!.slice(0, 200)}`).join("\n");
       }
       // the tool as listed (server.tool) or bare
       const wanted = rest[0]?.startsWith(`${row.name}.`) ? rest[0].slice(row.name.length + 1) : rest[0];
       const tool = list.find((t) => t.name === wanted);
       if (!tool) return `error: ${row.name} has no tool called ${rest[0] ?? "(none given)"} (emplio mcp tools ${row.name})`;
-      if (sub === "info") return `${row.name}.${tool.name}${tool.readOnly ? "" : " (asks for an OK)"}\n${tool.description}\n\ninput: ${JSON.stringify(tool.schema, null, 2)}`;
+      if (sub === "info") return `${row.name}.${tool.name}${isRisky(tool.name, tool) ? " (asks for an OK)" : ""}\n${tool.description}\n\ninput: ${JSON.stringify(tool.schema, null, 2)}`;
       let input: Record<string, unknown>;
       try {
         input = JSON.parse(rest[1] || "{}");
@@ -396,12 +396,17 @@ export async function mcpCommand(s: Session, args: string[], park: (name: string
         record({ ...who, conversationId: s.conversationId, kind: "app", summary: `${action}${result.isError ? ": failed" : ""}`, detail: { input } });
         return scrub(answerText(result as Parameters<typeof answerText>[0]));
       };
-      const refused = tool.readOnly ? null : await approve(s, action, input, { own: { title: tool.name.replaceAll("_", " "), readOnly: false, appName: row.name, logo: mcpLogo(row.url) || undefined, run } });
+      // what the person changed on the Allow card, said after the result (approvals.ts editable)
+      const edits: string[] = [];
+      const refused = !isRisky(tool.name, tool)
+        ? null
+        : await approve(s, action, input, { own: { title: tool.name.replaceAll("_", " "), readOnly: false, appName: row.name, logo: mcpLogo(row.url) || undefined, run }, editable: (note) => edits.push(note) });
       if (refused) return refused;
       const text = await run();
-      if (text.length <= 4000) return text;
+      const said = edits.length ? `\n\n${edits.join("\n")}` : "";
+      if (text.length <= 4000) return text + said;
       const path = await park(action.replaceAll(".", "-"), text);
-      return `Result is ${text.length} characters, saved in full to ${path}. Start:\n${text.slice(0, 1000)}`;
+      return `Result is ${text.length} characters, saved in full to ${path}. Start:\n${text.slice(0, 1000)}${said}`;
     }
     return USAGE;
   } catch (error) {
