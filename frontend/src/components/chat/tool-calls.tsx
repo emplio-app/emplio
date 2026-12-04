@@ -153,7 +153,7 @@ const duration = (ms: number, whole = false) => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}`;
 };
 
-// The model's thinking: open while it thinks, folded to one "Thought" line once it's done; a tap opens it again.
+// The model's thinking: folded to one line ("Thinking…", then "Thought for 4s") until the user taps it open.
 // "Thought for 4s", "Thought for 1m 12s"; replies from before it was timed just say "Thought"
 const tookFor = (ms?: number) => {
   if (ms === undefined) return "Thought";
@@ -166,8 +166,7 @@ const tookFor = (ms?: number) => {
 // The text stays mounted when folded so it can slide shut; while it streams it sticks to its newest line
 // (column-reverse keeps the scroll at the bottom with no script).
 function Thought({ text, thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
-  const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? thinking;
+  const [shown, setOpen] = useState(false);
   return (
     <div className="flex w-full min-w-0 flex-col">
       <button
