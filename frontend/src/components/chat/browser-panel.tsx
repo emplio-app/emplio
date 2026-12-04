@@ -294,13 +294,14 @@ export function usePanelWidth(key = "browser-panel-width") {
 
 // the side panel's shell, shared with the file panel: beside the chat on wide screens, full screen on phones and
 // tablets (clear of the status bar and home bar there), its left edge dragged to resize
-export function SidePanel({ label, widthKey, children }: { label: string; widthKey?: string; children: (dragging: boolean) => React.ReactNode }) {
+// expanded: covers the whole page, as it already does on a phone
+export function SidePanel({ label, widthKey, expanded, children }: { label: string; widthKey?: string; expanded?: boolean; children: (dragging: boolean) => React.ReactNode }) {
   const panel = usePanelWidth(widthKey);
   return (
     <aside
       aria-label={label}
       style={{ "--panel-w": panel.width ? `${panel.width}px` : "min(50%, 960px)" } as React.CSSProperties}
-      className="fixed inset-0 z-40 flex flex-col bg-background pt-(--safe-top) pb-(--safe-bottom) animate-in fade-in slide-in-from-right-4 duration-200 lg:relative lg:pt-0 lg:pb-0 lg:z-auto lg:w-(--panel-w) lg:max-w-[calc(100%-420px)] lg:shrink-0 lg:border-l"
+      className={`fixed inset-0 z-40 flex flex-col bg-background pt-(--safe-top) pb-(--safe-bottom) animate-in fade-in slide-in-from-right-4 duration-200 ${expanded ? "" : "lg:relative lg:pt-0 lg:pb-0 lg:z-auto lg:w-(--panel-w) lg:max-w-[calc(100%-420px)] lg:shrink-0 lg:border-l"}`}
     >
       <div
         role="separator"
@@ -309,7 +310,7 @@ export function SidePanel({ label, widthKey, children }: { label: string; widthK
         title="Drag to resize · double-click to reset"
         onPointerDown={panel.onPointerDown}
         onDoubleClick={panel.reset}
-        className={`absolute inset-y-0 -left-1.5 z-10 hidden w-3 cursor-col-resize lg:block after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary/40 ${panel.dragging ? "after:bg-primary/60" : ""}`}
+        className={`absolute inset-y-0 -left-1.5 z-10 hidden w-3 cursor-col-resize ${expanded ? "" : "lg:block"} after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary/40 ${panel.dragging ? "after:bg-primary/60" : ""}`}
       />
       {children(panel.dragging)}
     </aside>
