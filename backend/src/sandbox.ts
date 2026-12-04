@@ -1141,7 +1141,7 @@ PY
     # chats and activity by the server, with the same rules as emplio history and emplio activity
     shift
     [ $# -gt 0 ] || { echo "usage: emplio search <words>   (every word, any case)" >&2; exit 2; }
-    echo "== Files"
+    echo "== Folders on this computer"
     # a file matches with every word anywhere in it; shown: its lines with every word, else its first line with any
     files="$(grep -rliI --exclude-dir=.git -F -- "$1" "$W/company" "$W/restricted" "$W/shared" "$W/me" "$W/in" 2>/dev/null)"
     for w in "\${@:2}"; do [ -n "$files" ] && files="$(printf '%s\\n' "$files" | tr '\\n' '\\0' | xargs -0 grep -liIF -- "$w")"; done
@@ -1160,6 +1160,8 @@ PY
       n=$(printf '%s\\n' "$hits" | wc -l)
       [ "$n" -gt 30 ] && echo "$((n - 30)) more lines not shown: grep the files yourself."
     else echo "(none)"; fi
+    echo; echo "== Saved files (emplio files get <id or name> copies one here)"
+    req FILES search "$@"
     echo; echo "== Past chats"
     req HIST search "$@"
     echo; echo "== Activity"
@@ -1345,7 +1347,7 @@ function computerChanged(s: Session, box: Box) {
   const was = toldComputer.get(s.conversationId);
   toldComputer.set(s.conversationId, kind);
   if (!was || was === kind) return undefined;
-  return `${COMPUTER[kind](s.user.name)} (${kind === "cloud" ? `${s.user.name}'s computer went offline` : "it came online"}). company/, me/ and restricted/ are as of the last save; /work/tmp and anything not yet saved stayed on the other computer.`;
+  return `${COMPUTER[kind](s.user.name)} (${kind === "cloud" ? `${s.user.name}'s computer went offline` : "it came online"}). company/, me/ and restricted/ are as of the last save; /work/tmp and anything not yet saved stayed on the other computer. Files made in /work/out there are in Files: emplio files get <name> copies one here; don't make them again.`;
 }
 
 // Rules every chat gets in its system prompt. What's particular to one business lives in its
