@@ -209,13 +209,20 @@ export function isEcho(heard: string, said: string) {
   return h.filter((w) => s.has(w)).length / h.length >= 0.75;
 }
 
-// A short spoken answer to an OK card: allow once, deny, or null when it's something else (then it's a message)
+// A short spoken answer to an OK card: allow once, deny, or null when it's something else (then it's a message).
+// Only "deny" is acted on: a spoken yes never allows a risky action (#433), it takes a tap on the card (spokenAnswer).
 const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|send it|send|allow|approve|approved|haan|han|ha|haa|theek hai|thik hai|kar do|bhej do|हाँ|हां|हा|ठीक है|कर दो|भेज दो)(?=[\s,.!]|$)/;
 const NO = /^(no|nope|don't|do not|dont|cancel|stop|deny|nahi|nahin|mat|मत|नहीं|नही|ना)(?=[\s,.!]|$)/;
 export function yesNo(text: string): "once" | "deny" | null {
   const t = text.toLowerCase().trim();
   if (t.split(/\s+/).length > 6) return null;
   return YES.test(t) ? "once" : NO.test(t) ? "deny" : null;
+}
+// What a call does with a short answer while an OK card waits: a no denies it, a yes is told to tap Allow (the card
+// stays up, so it isn't skipped as a message would), anything else goes in as a message.
+export function spokenAnswer(text: string): "tap" | "deny" | null {
+  const answer = yesNo(text);
+  return answer === "once" ? "tap" : answer;
 }
 
 // Did they finish their thought, or pause in the middle of it? From the words alone: a sentence ending on a joining
@@ -582,13 +589,14 @@ class Call {
       this.fresh = false;
       void generateTitle({ workspaceId: this.ctx.workspaceId, userId: this.ctx.userId, conversationId: this.chatId }, text);
     }
-    // an OK card waiting: "yes" / "no" answers it
+    // an OK card waiting: "no" denies it; "yes" doesn't allow it, only a tap on the card does (#433)
     const cards = openCardsIn(this.chatId);
-    const answer = cards.length ? yesNo(text) : null;
-    if (answer) {
+    const answer = cards.length ? spokenAnswer(text) : null;
+    if (answer === "tap") return this.speak("Tap Allow on the card to go ahead.");
+    if (answer === "deny") {
       const card = cards[0]!;
-      const ok = await decide(card.id, card.workspaceId, card.userId, answer).catch(() => false);
-      if (ok) return this.speak(answer === "deny" ? "Okay, I won't." : "Okay, doing it.");
+      const ok = await decide(card.id, card.workspaceId, card.userId, "deny").catch(() => false);
+      if (ok) return this.speak("Okay, I won't.");
     }
     // more of what they just said: its reply stops, and the message is the two halves together, answered again from
     // there (the reply to the first half is dropped: chat.ts runReply drops what came after it)
@@ -661,7 +669,7 @@ class Call {
       for (const c of cards) {
         this.announced.add(c.id);
         this.out({ type: "sound", name: "ask" });
-        this.speak(`I need your okay to ${c.title.replace(/^./, (l) => l.toLowerCase())}. Say yes or no, or tap the card.`);
+        this.speak(`I need your okay to ${c.title.replace(/^./, (l) => l.toLowerCase())}. Tap Allow on the card, or say no.`);
       }
     }
   }

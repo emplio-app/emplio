@@ -198,7 +198,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
 }
 
 // The cards waiting for an answer in this chat (asked there, or by an agent and shown there), oldest first: a voice
-// call answers them out loud (voice.ts)
+// call denies them out loud, never allows them (voice.ts spokenAnswer)
 export function openCardsIn(conversationId: string) {
   const here = (c: { conversationId: string; showIn: string | null }) => c.conversationId === conversationId || c.showIn === conversationId;
   return [...waiting.values(), ...later.values()].filter(here).map((c) => ({ id: c.card.id, title: c.card.title, workspaceId: c.workspaceId, userId: c.userId }));
