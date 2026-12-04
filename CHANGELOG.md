@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.50 (2026-12-04)
+
+### What's new
+
+- Filling in a saved login now finds the sign-in page even when older tabs from the same site are still open (the MCA portal leaves error pages behind), instead of saying there's no box to type into.
+
+### For developers
+
+- `logins.fill` no longer takes the first tab on the login's site: it tries every tab on the site, the one in front first, and types into the first that has a box for the login.
+
 ## 1.4.49 (2026-12-04)
 
 ### What's new
