@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.48 (2026-12-04)
+
+### What's new
+
+- The website is shorter and easier to read on a phone, and shows more of the work Emplio can take on: reports, proposals, portals and follow-ups, not only chasing.
+
+### For developers
+
+- Site description and sharing text (`layout.tsx`) now say Emplio knows your firm, your clients and your team, and does the work. Homepage and firm page changes are in the cloud repo (`landing.tsx`, `firms.ts`).
+
 ## 1.4.47 (2026-12-04)
 
 ### What's new
