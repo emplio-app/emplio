@@ -11,7 +11,7 @@ const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] }
 const logo = Fredoka({ variable: "--font-logo", subsets: ["latin"], weight: "500" });
 
 const DESCRIPTION =
-  "Emplio is an AI employee for agencies and firms. It knows every client, hands out the work and follows it up, has its own computer and browser, and checks with you before anything reaches a client.";
+  "Emplio is an AI employee for agencies and firms. It knows your firm, your clients and your team, and does the work: reports, proposals, portals, follow-ups. It checks with you before anything reaches a client.";
 
 export const metadata: Metadata = {
   title: { default: "Emplio: the AI employee for agencies and firms", template: "%s · Emplio" },
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "Emplio",
     title: "Emplio: the AI employee for agencies and firms",
-    description: "Knows every client and your whole team, does the work in your apps and follows up until it’s done.",
+    description: "Knows your firm, your clients and your team, and does the work.",
     locale: "en_IN",
     // a plain file: the opengraph-image convention would hang an image off every route, including /chat's catch-all
     images: [{ url: ogImage, width: 1200, height: 630, alt: "Emplio: the AI employee for agencies and firms" }],
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Emplio: the AI employee for agencies and firms",
-    description: "Knows every client and your whole team, does the work in your apps and follows up until it’s done.",
+    description: "Knows your firm, your clients and your team, and does the work.",
     images: [ogImage],
   },
   // a self-hosted install stays out of search engines; Emplio Cloud's own site (siteMetadata) is meant to be found
