@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SpeechGate } from "./speech-gate";
-import { isEcho, Sentences, speakable, yesNo, offTurn, endsTurn, noiseOnly } from "./voice";
+import { isEcho, Sentences, speakable, spokenAnswer, yesNo, offTurn, endsTurn, noiseOnly } from "./voice";
 
 test("speakable drops markdown, links and emoji", () => {
   expect(speakable("**Three** clients are late: see [the list](https://x.y/z) 🎉")).toBe("Three clients are late: see the list");
@@ -68,6 +68,11 @@ test("yes and no to a card, in English and Hindi", () => {
   expect(yesNo("nahi rehne do")).toBe("deny");
   expect(yesNo("yes but first change the second message to say Monday instead")).toBe(null);
   expect(yesNo("not now")).toBe(null);
+  // #433: a spoken yes never allows a card, it's told to tap; a spoken no still denies
+  expect(spokenAnswer("go ahead")).toBe("tap");
+  expect(spokenAnswer("haan bhej do")).toBe("tap");
+  expect(spokenAnswer("No.")).toBe("deny");
+  expect(spokenAnswer("send it to Rahul instead, and add the price")).toBe(null);
 });
 
 test("a word or two while it talks isn't a turn; the same when it's quiet is", () => {
