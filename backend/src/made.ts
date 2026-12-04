@@ -72,8 +72,12 @@ export async function listMade(w: Who, words?: string, limit = 200, source?: Row
 // by its id or the first 8 characters of it
 const find = (w: Who, id: string) => db.query.madeFiles.findFirst({ where: and(visible(w), sql`${madeFiles.id}::text like ${`${id.toLowerCase()}%`}`) });
 
-export async function getMade(w: Who, id: string) {
-  const row = await find(w, id);
+// the newest one by this exact name: a file made in another chat or on another computer, not in out/ here
+const findByName = (w: Who, name: string) =>
+  db.query.madeFiles.findFirst({ where: and(visible(w), eq(madeFiles.name, name.trim())), orderBy: desc(madeFiles.updatedAt) });
+
+export async function getMade(w: Who, id: string, byName = false) {
+  const row = (await find(w, id)) ?? (byName ? await findByName(w, id) : undefined);
   return row ? { ...(await toMade([row], w.workspaceId))[0]!, text: row.text } : null;
 }
 
@@ -155,7 +159,7 @@ export async function shareMade(w: Who, id: string, on: boolean, conversationId?
 const USAGE = `usage: emplio files list                       what you've made, newest first (with each one's id)
        emplio files search <words>             by name or the words inside
        emplio files show <name or id>          put it in this chat, to see or download (a name: the file in /work/out/)
-       emplio files get <id>                   a copy in /work/tmp/files/ to read, edit or attach
+       emplio files get <id or name>           a copy in /work/tmp/files/ to read, edit or attach (a name: the newest by that name)
        emplio files rename <id> <new name>
        emplio files share <id>                 a link anyone can open, no sign-in (for clients); unshare <id> stops it
        emplio files remove <id>
@@ -179,9 +183,10 @@ export async function filesCommand(
     const list = await listMade(w, sub === "search" ? rest.join(" ") : undefined, 30);
     return list.length ? list.map(line).join("\n") : sub === "search" ? "No files match." : "Nothing made yet.";
   }
-  const id = rest[0];
+  const id = sub === "get" || sub === "show" ? rest.join(" ") : rest[0];
   if (!id) return USAGE;
-  const f = await getMade(w, id);
+  // get and show also take a name (a file name can have spaces); rename, share and remove only an id
+  const f = await getMade(w, id, sub === "get" || sub === "show");
   if (!f) return `error: no file ${id} (emplio files list)`;
   if (sub === "show") return { text: `Shown in the chat: ${f.name}. Don't write a link or path to it.`, shown: { id: f.id, url: f.url, filename: f.name, mediaType: f.mediaType } };
   if (sub === "get") return get(f);

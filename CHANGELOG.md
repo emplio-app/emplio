@@ -2,6 +2,19 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.47 (2026-12-04)
+
+### What's new
+
+- When Emplio moves its work to another of your computers (say you open your iMac in the morning), it now picks up the files it already made from your Files instead of saying they're lost and making them again.
+- Emplio's search now looks through your Files too, by file name and the words inside.
+
+### For developers
+
+- `emplio files get` (and `show`) take a file's name as well as its id: the newest file by that exact name the person may see (`made.ts` `findByName`). `rename`, `share` and `remove` still take only an id.
+- `emplio search`: the on-disk section is now "== Folders on this computer"; a new "== Saved files" section runs `emplio files search` over Files. Before, "== Files" only grepped the computer's folders, so a file made on another computer read as missing.
+- The note after a computer switch says files made in /work/out there are in Files and to fetch them with `emplio files get <name>`.
+
 ## 1.4.46 (2026-12-03)
 
 ### What's new

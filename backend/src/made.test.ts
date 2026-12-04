@@ -62,3 +62,16 @@ test("an attached file is its own file, never a version of one Emplio made, and 
   await uploadRead(ws!.id, sent.url, "Mansha Auto board brief");
   expect((await listMade(asMember, "mansha")).map((f) => f.source)).toEqual(["upload"]);
 });
+
+test("get finds a stored file by its name, the newest one, so another computer can fetch it", async () => {
+  const older = await recordMade(asOwner, chat!.id, { ...pdf(4), filename: "NIDHI 01 Architecture.pdf" }, 10, "");
+  await Bun.sleep(5);
+  const [other] = await db.insert(conversations).values({ id: crypto.randomUUID(), workspaceId: ws!.id, userId: owner!.id, title: "Redo" }).returning();
+  const newer = await recordMade(asOwner, other!.id, { ...pdf(5), filename: "NIDHI 01 Architecture.pdf" }, 20, "");
+  let got = "";
+  const reply = await filesCommand(asOwner, chat!.id, ["get", "NIDHI", "01", "Architecture.pdf"], async (f) => (got = f.id));
+  expect(reply).toBe(newer);
+  expect(got).not.toBe(older);
+  expect(await filesCommand(asOwner, chat!.id, ["remove", "NIDHI 01 Architecture.pdf"], async () => "")).toStartWith("error: no file");
+  expect(await filesCommand(asMember, chat!.id, ["get", "NIDHI 01 Architecture.pdf"], async () => "")).toStartWith("error: no file");
+});
