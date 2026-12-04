@@ -4,7 +4,7 @@
 // that reads files and turns them into text for one that doesn't.
 import { MODEL_PROVIDERS, modelFor, type ModelJob, type ModelOption, type Settings } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { APICallError, wrapLanguageModel, type LanguageModelMiddleware } from "ai";
 import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import type { Bill } from "./credit";
@@ -194,12 +194,42 @@ export async function creditLeft(): Promise<number | null> {
   }
 }
 
+// The host is busy (429): try again three times quickly, then after 10, 20 and 30 s, before the reply fails. The
+// SDK's own retries (all within ~6 s) are switched off for it by marking the last 429 not retryable, so the
+// waits don't multiply. ponytail: fixed waits; the host's Retry-After (often 60 s) is ignored on purpose.
+const BUSY_WAITS = [1_000, 1_000, 10_000, 20_000, 30_000];
+const busy = (e: unknown) => APICallError.isInstance(e) && e.statusCode === 429;
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done, fail) => {
+    if (signal?.aborted) return fail(signal.reason);
+    const t = setTimeout(() => (signal?.removeEventListener("abort", stop), done()), ms);
+    const stop = () => (clearTimeout(t), fail(signal?.reason));
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+export const retryBusy = (waits = BUSY_WAITS): LanguageModelMiddleware => {
+  const again = async <T>(call: () => PromiseLike<T>, signal?: AbortSignal) => {
+    for (let i = 0; ; i++)
+      try {
+        return await call();
+      } catch (e) {
+        if (!busy(e)) throw e;
+        if (i >= waits.length) throw Object.assign(e as APICallError, { isRetryable: false });
+        await pause(waits[i], signal);
+      }
+  };
+  return {
+    specificationVersion: "v4",
+    wrapGenerate: ({ doGenerate, params }) => again(doGenerate, params.abortSignal),
+    wrapStream: ({ doStream, params }) => again(doStream, params.abortSignal),
+  };
+};
+
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.
 export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bill: Bill) =>
   wrapLanguageModel({
     model: (settings.openrouterKey ? createOpenRouter({ apiKey: settings.openrouterKey, ...attribution }) : ours)(id, routing(id)),
-    middleware: metering(bill, id, !!settings.openrouterKey),
+    middleware: [metering(bill, id, !!settings.openrouterKey), retryBusy()],
   });
 
 // The model a job runs on (modelFor), ready to call.

@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.49 (2026-12-04)
+
+### What's new
+
+- When the AI model is busy, Emplio now keeps trying for about a minute (three quick tries, then after 10, 20 and 30 seconds) before showing "The AI model is busy right now".
+
+### For developers
+
+- `retryBusy` middleware in `models.ts` retries a 429 on every model call with waits of 1, 1, 10, 20 and 30 s, then marks the error not retryable so the SDK's own retries don't multiply the waits. Test in `models-busy.test.ts`.
+
 ## 1.4.48 (2026-12-04)
 
 ### What's new
