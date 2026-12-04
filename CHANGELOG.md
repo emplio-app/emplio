@@ -2,16 +2,6 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
-## 1.4.49 (2026-12-04)
-
-### What's new
-
-- During a call, the small call pill no longer gets in the way: drag it anywhere on the screen and it stays there, even after you close the app. On a phone it's just a small circle; tap ">" for mute and end call, or tap the circle to open the call.
-
-### For developers
-
-- `CallPill` (`voice-call.tsx`) sits in a full-frame room and moves with `translate`; its spot is saved as fractions of that room in `localStorage["call-pill-pos"]`, and kept inside on resize, rotation, the keyboard and ">" via a `ResizeObserver`. Under 5px of movement is a tap; a drag swallows the click that follows. Alt+arrow keys move it. `[-webkit-app-region:no-drag]` so the desktop app's top row doesn't take the drag.
-
 ## 1.4.48 (2026-12-04)
 
 ### What's new
