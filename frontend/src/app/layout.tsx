@@ -7,7 +7,8 @@ import { ogImage, SiteHead, siteMetadata } from "@cloud/site";
 
 const sans = DM_Sans({ variable: "--font-dm-sans", subsets: ["latin"], axes: ["opsz"] });
 const heading = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: ["latin"], axes: ["opsz"] });
-const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] });
+// code only, inside the app: fetched when used, not ahead of every page
+const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"], preload: false });
 const logo = Fredoka({ variable: "--font-logo", subsets: ["latin"], weight: "500" });
 
 const DESCRIPTION =
