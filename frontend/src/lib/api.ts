@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Client, ClientField, FieldKind, ClientPage, ClientStage, Contact, ConversationSummary, HistoryEntry, MeResponse, Process, ProcessRun, Project, Service, Task } from "@emplio/shared";
-import { WebSocketChatTransport } from "ai";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -139,6 +138,8 @@ export function useTasks() {
 
 // who /auth/me last said is signed in (null: nobody); undefined until it first answers
 let signedInAs: string | null | undefined;
+// what to drop when someone else signs in: the chat's connection adds its own close here (chat-view.tsx)
+export const onSignInChange = new Set<() => void>();
 
 export function useMe() {
   return useQuery({
@@ -149,7 +150,7 @@ export function useMe() {
       // Signed out and back in (as anyone) without a page load: the open chat connection still carries the old,
       // deleted sign-in, so every message would fail. Drop it; the next message opens one with the new sign-in.
       const id = me?.user.id ?? null;
-      if (id && signedInAs !== undefined && signedInAs !== id) chatTransport.close();
+      if (id && signedInAs !== undefined && signedInAs !== id) onSignInChange.forEach((drop) => drop());
       signedInAs = id;
       return me;
     },
@@ -194,14 +195,6 @@ export function useConversations() {
     queryFn: () => api<ConversationSummary[]>("/conversations"),
   });
 }
-
-// Every chat talks over one shared connection (the server's /chat/ws): replies stream in on it, and opening a
-// chat whose reply is still being written replays it and follows it live.
-export const chatTransport = new WebSocketChatTransport({
-  url: `${API_URL}/chat/ws`,
-  // the server loads history itself; only send what's new
-  prepareSendMessagesRequest: ({ messages }) => ({ messages: messages.slice(-1) }),
-});
 
 // The server's nudges (/events): refetch the lists it says changed (a reply started or finished, a new title, an OK
 // card), so the sidebar's working and unread marks stay current. Reconnects after a drop.

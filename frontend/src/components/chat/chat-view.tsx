@@ -4,7 +4,17 @@ import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
-import type { FileUIPart, UIMessage } from "ai";
+import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
+
+// Every chat talks over one shared connection (the server's /chat/ws): replies stream in on it, and opening a
+// chat whose reply is still being written replays it and follows it live. Made here, not in lib/api.ts, so pages
+// that only fetch (the website) don't load the chat's streaming code.
+const chatTransport = new WebSocketChatTransport({
+  url: `${API_URL}/chat/ws`,
+  // the server loads history itself; only send what's new
+  prepareSendMessagesRequest: ({ messages }) => ({ messages: messages.slice(-1) }),
+});
+onSignInChange.add(() => chatTransport.close());
 import { onCall, startCall, typedOnCall, useCall } from "@/components/chat/voice-call";
 import {
   ArrowDownIcon,
@@ -65,8 +75,9 @@ const replyFailed = (message: string) =>
 import {
   approvalsQueryKey,
   api,
-  chatTransport,
+  API_URL,
   conversationsQueryKey,
+  onSignInChange,
   TASKS_URL,
   useArchiveConversation,
   useConversations,
