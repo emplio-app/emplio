@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.51 (2026-12-07)
+
+### What's new
+
+- Linked WhatsApp can now send a first message to someone new, whose number isn't saved and who hasn't written before. Each new number gets one message, and nothing more until they write back, and at most 20 new numbers a day, so your number isn't flagged.
+
+### For developers
+
+- `whatsapp/`: `CheckSend` allows one message to an unknown person (`cold` table, `ColdDay = 20` per day); a second waits until they write back. Unknown groups are still refused. `whatsapp_linked` send rules reworded. Needs the WhatsApp worker redeployed.
+
 ## 1.4.50 (2026-12-04)
 
 ### What's new
