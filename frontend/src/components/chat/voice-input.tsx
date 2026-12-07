@@ -45,15 +45,19 @@ function typeInto(el: HTMLTextAreaElement, text: string) {
 const join = (parts: string[]) => parts.map((p, i) => (i < parts.length - 1 ? p.replace(/(\.\.\.|…|-)$/, "") : p)).filter(Boolean).join(" ");
 
 // onLive: the words so far, as they're said ("" when it starts); onText: all of it, once it's done
-export function VoiceInput({ onText, onLive }: { onText: (text: string) => void; onLive?: (text: string) => void }) {
+export function VoiceInput({ onText, onLive, onRecording }: { onText: (text: string) => void; onLive?: (text: string) => void; onRecording?: (on: boolean) => void }) {
   const [state, setState] = useState<State>("idle");
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
   const [error, setError] = useState<string | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
-  const props = useRef({ onText, onLive });
-  props.current = { onText, onLive };
+  const props = useRef({ onText, onLive, onRecording });
+  props.current = { onText, onLive, onRecording };
+
+  // the composer gives the box its own line while this shows its bar (composer.tsx)
+  const active = state === "recording" || state === "finishing";
+  useEffect(() => props.current.onRecording?.(active), [active]);
 
   useEffect(() => {
     if (state !== "recording") return;
@@ -164,11 +168,11 @@ export function VoiceInput({ onText, onLive }: { onText: (text: string) => void;
     setState("recording");
   }
 
-  if (state === "recording" || state === "finishing")
+  if (active)
     return (
-      <div className="flex min-w-0 items-center gap-2 rounded-full bg-muted py-1 pr-1 pl-3">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-muted pr-0.5 pl-3">
         {/* the waveform, in the box: how loud they are, the last ~3 seconds */}
-        <div aria-hidden className="flex h-5 items-center gap-[2px]">
+        <div aria-hidden className="flex h-5 min-w-0 flex-1 items-center justify-between">
           {levels.map((l, i) => (
             <span
               key={i}
