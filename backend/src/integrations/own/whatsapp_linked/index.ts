@@ -24,7 +24,7 @@ const message = z.string().min(1).max(200).describe("The message's id, from get_
 const phones = z.array(z.string().min(1).max(30)).min(1).max(50).describe("Phone numbers with country code, like +15551234567");
 const group = z.string().min(1).max(200).describe("The group: its id from list_chats (ending @g.us) or its exact name");
 const channel = z.string().min(1).max(300).describe("The channel: its id from list_channels (ending @newsletter) or its link (whatsapp.com/channel/...)");
-const RULES = "Only to people and groups this WhatsApp already chats with, and at most 60 an hour and 300 a day when replying to a chat that wrote in the last day, otherwise 20 an hour and 150 a day (shared with every send), so the number isn't flagged.";
+const RULES = "Only to people and groups this WhatsApp already chats with, plus one first message to up to 20 new numbers a day (nothing more to a new number until it writes back), and at most 60 an hour and 300 a day when replying to a chat that wrote in the last day, otherwise 20 an hour and 150 a day (shared with every send), so the number isn't flagged.";
 
 // a file from the computer, as the WhatsApp server takes it (nothing when there's none)
 function fileBody(f: unknown) {
@@ -208,7 +208,7 @@ export const whatsapp_linked: OwnApp = {
     },
     send_message: {
       description:
-        "Send a text message from this WhatsApp, as the person. Only to people and groups it already chats with, and at most 60 an hour (300 a day) for chats that wrote in the last day, 20 an hour (150 a day) otherwise, so the number isn't flagged; for new numbers or bulk messages use the WhatsApp Business API instead. WhatsApp formatting: *bold*, _italic_.",
+        "Send a text message from this WhatsApp, as the person. Only to people and groups it already chats with, plus one first message to up to 20 new numbers a day (nothing more to a new number until it writes back), and at most 60 an hour (300 a day) for chats that wrote in the last day, 20 an hour (150 a day) otherwise, so the number isn't flagged; for bulk messages to new numbers use the WhatsApp Business API instead. WhatsApp formatting: *bold*, _italic_.",
       input: z.object({
         to: chat.describe("Who to send it to: a chat id from list_chats, a phone number with country code, or the chat's exact name"),
         text: z.string().min(1).max(65_000).describe("The message"),
