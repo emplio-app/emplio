@@ -129,6 +129,8 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
   const { input, setInput, quotes, setQuotes, attachments, skillMenu, mentionMenu, marks, canSend, box, addFolder, typeIn } = c;
   // the box's text when the mic started: the words said go after it
   const voiceBase = useRef<string | null>(null);
+  // while recording, the text gets its own line and the voice bar the one below
+  const [recording, setRecording] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   return (
@@ -147,7 +149,7 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
         </PromptInputHeader>
       )}
       {/* one line, send at its end; the tools sit under the box */}
-      <div className="flex w-full items-end">
+      <div className={cn("flex w-full items-end", recording && "flex-wrap pb-2")}>
       {/* on a phone a row under the box is wasted height: attach, skill and mention fold into one + in it */}
       {/* by the first line, not floating under a new chat's taller box */}
       <div className={cn("hidden h-12 items-center pl-2 pointer-coarse:flex", roomy && "self-start")} onMouseDown={(e) => e.preventDefault()}>
@@ -173,7 +175,7 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div className="relative min-w-0 flex-1">
+      <div className={cn("relative min-w-0 flex-1", recording && "order-first basis-full")}>
         <HighlightLayer text={input} marks={marks} />
         <PromptInputTextarea
           ref={box}
@@ -193,16 +195,17 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
           }}
           placeholder={placeholder}
           autoFocus={autoFocus}
-          className={cn("px-5 py-3 text-[0.9rem] leading-6 placeholder:truncate pointer-coarse:px-1", roomy ? "min-h-24" : "min-h-0")}
+          className={cn("px-5 py-3 text-[0.9rem] leading-6 placeholder:truncate pointer-coarse:px-1", recording && "pointer-coarse:px-5", roomy ? "min-h-24" : "min-h-0")}
         />
       </div>
         {/* mic and send share one row, centred on each other and on the first line of text */}
         {/* a press keeps the focus in the box: losing it dropped the keyboard and moved send from under the finger
             before it lifted, so a tap closed the keyboard without sending; the keyboard goes once it's sent */}
-        <div className="flex h-12 items-center gap-1 pr-2" onMouseDown={(e) => e.preventDefault()}>
-        <div className="flex">
+        <div className={cn("flex h-12 items-center gap-1 pr-2", recording && "min-w-0 flex-1")} onMouseDown={(e) => e.preventDefault()}>
+        <div className={cn("flex", recording && "min-w-0 flex-1")}>
           {/* what's said shows in the box as it's said, after whatever was typed before the mic started */}
           <VoiceInput
+            onRecording={setRecording}
             onLive={(text) => {
               if (!text) voiceBase.current = input.trim();
               setInput([voiceBase.current ?? "", text].filter(Boolean).join(" "));
