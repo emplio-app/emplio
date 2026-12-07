@@ -90,6 +90,7 @@ create trigger if not exists messages_au after update of text on messages begin
   insert into messages_fts (rowid, text) values (new.rowid, new.text);
 end;
 create table if not exists sends (ts integer not null);
+create table if not exists cold (jid text primary key, ts integer not null);
 create table if not exists reactions (chat text not null, message text not null, who text not null, emoji text not null, ts integer not null, primary key (chat, message, who));
 create table if not exists votes (chat text not null, message text not null, who text not null, options text not null, ts integer not null, primary key (chat, message, who));
 create table if not exists events (id integer primary key autoincrement, ts integer not null, kind text not null, chat text not null,
@@ -360,6 +361,25 @@ func (s *Store) NoteSend(reply bool) {
 	now := time.Now()
 	s.q.ExecContext(bg, "insert into sends (ts, reply) values (?, ?)", now.UnixMilli(), reply)
 	s.q.ExecContext(bg, "delete from sends where ts < ?", now.Add(-24*time.Hour).UnixMilli())
+}
+
+// NoteCold: a first message went to a new number.
+func (s *Store) NoteCold(jid string) {
+	s.q.ExecContext(bg, "insert into cold (jid, ts) values (?, ?) on conflict (jid) do nothing", jid, time.Now().UnixMilli())
+}
+
+// ColdAt: when a new number got its first message (milliseconds), 0 if never.
+func (s *Store) ColdAt(jid string) int64 {
+	var ts int64
+	s.q.QueryRowContext(bg, "select ts from cold where jid = ?", jid).Scan(&ts)
+	return ts
+}
+
+// ColdSent counts new numbers first messaged in the last d.
+func (s *Store) ColdSent(d time.Duration) int {
+	var n int
+	s.q.QueryRowContext(bg, "select count(*) from cold where ts > ?", time.Now().Add(-d).UnixMilli()).Scan(&n)
+	return n
 }
 
 // HeardFrom: someone other than this account wrote in the chat since (milliseconds).
