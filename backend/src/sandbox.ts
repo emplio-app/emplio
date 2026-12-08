@@ -2982,6 +2982,13 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     if (now - last >= 500) steps.push(`${name} ${((now - last) / 1000).toFixed(1)}s`);
     last = now;
   };
+  // the browser is started before the line, not in it: starting one (a site loading, a stuck tab) can take a long
+  // time, and the line holds every other command of this person's meanwhile (Dec 8: every chat froze behind a
+  // job's browser). Not when it would be refused anyway (below)
+  const browser =
+    (usesBrowser(command) || (codeMode() && browserOpen(s.conversationId))) && !(usesBrowser(command) && browserRefused(s))
+      ? await attachBrowser(s, command)
+      : undefined;
   const ran = await withRoom(boxKey(s), MAX_COMMANDS, async () => {
     inLine = last = Date.now();
     if (signal?.aborted) return null;
@@ -3041,10 +3048,9 @@ async function runInBox(s: Session, command: string, background: boolean, signal
     // code mode: a function an earlier step wrote that drives the browser doesn't say so when it's called, so while
     // this chat's browser is up every step gets it
     // a function that isn't up and doesn't say so gets it when it first uses it instead (BROWSER in liveRoutes)
-    if (usesBrowser(command) || (codeMode() && browserOpen(s.conversationId))) {
-      const got = await attachBrowser(s, command);
-      browserId = got.id;
-      env = { ...env, ...got.env };
+    if (browser) {
+      browserId = browser.id;
+      env = { ...env, ...browser.env };
     }
     used.add(boxKey(s));
     // plain git reaches GitHub through this server, which holds the login (git-proxy.ts)
