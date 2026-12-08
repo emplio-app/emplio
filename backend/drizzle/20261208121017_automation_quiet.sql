@@ -1,0 +1,1 @@
+ALTER TABLE "automations" ADD COLUMN "quiet" boolean DEFAULT false NOT NULL;

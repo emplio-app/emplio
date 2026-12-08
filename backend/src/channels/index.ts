@@ -15,7 +15,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
-import { generateReply, postMessage } from "../chat";
+import { generateReply, noteCard, postMessage } from "../chat";
 import { db } from "../db";
 import { channelLinks, conversations, users, workspaceMembers, workspaces } from "../db/schema";
 import { readStored } from "../files";
@@ -147,22 +147,50 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string; email?: string; notice?: Notice } = {}) {
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string; email?: string; notice?: Notice; automation?: string } = {}) {
   const links = await linksHere(workspaceId, userId);
-  for (const l of links) await CHANNELS()[l.channel].send(l.address, markdown, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
   const id = await mainChat(workspaceId, userId);
+  // a phone or an inbox gets the first lines only; the rest waits in the chat
+  const brief = shortNote(markdown, chatLink(id));
+  for (const l of links) await CHANNELS()[l.channel].send(l.address, brief, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
   if (!o.inChat) {
-    await postMessage(id, { id: generateId(), role: "assistant", parts: [{ type: "text", text: markdown }, ...(o.from ? [{ type: "data-from", data: o.from }] : [])] });
+    const messageId = generateId();
+    await postMessage(id, {
+      id: messageId,
+      role: "assistant",
+      parts: [
+        { type: "text", text: markdown },
+        ...(o.from ? [{ type: "data-from" as const, data: o.from }] : []),
+        // an automation's: "Stop telling me" under it (automations.ts quiet)
+        ...(o.automation ? [{ type: "data-automation" as const, data: o.automation }] : []),
+      ],
+    });
     await db.update(conversations).set({ unread: true }).where(eq(conversations.id, id));
+    // its buttons, like a reply's; a note still goes out if they can't be written
+    void noteCard(workspaceId, userId, id, messageId, markdown).catch((error) => console.error("note card failed", error));
   }
   notify(userId, ["chats"]);
-  void pushTo(userId, markdown, id);
+  void pushTo(userId, brief, id);
   if (!links.length && o.email) {
     const user = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { email: true } });
     // sendEmail never throws: a lost email mustn't stop the check-in
-    if (user) await sendEmail(user.email, o.email, ...noteEmail(markdown, chatLink(id)));
+    if (user) await sendEmail(user.email, o.email, ...noteEmail(brief, chatLink(id)));
   }
   return links[0]?.channel ?? null;
+}
+
+// What a phone or an inbox gets of a note: whole lines up to about 40 words, then a link to the rest in the chat
+export function shortNote(markdown: string, link: string) {
+  const count = (s: string) => s.split(/\s+/).filter(Boolean).length;
+  if (count(markdown) <= 45) return markdown;
+  const kept: string[] = [];
+  let n = 0;
+  for (const line of markdown.split("\n")) {
+    if (n + count(line) > 40 && kept.some((l) => l.trim())) break;
+    kept.push(n + count(line) > 40 ? line.split(/\s+/).slice(0, 30).join(" ") + "…" : line);
+    n += count(line);
+  }
+  return `${kept.join("\n").trim()}\n\n[More in Emplio](${link})`;
 }
 
 // A note as an email: the markdown as its text, and as HTML with a button to their main chat, where it now is.
