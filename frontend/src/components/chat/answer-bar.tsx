@@ -109,7 +109,10 @@ export function AnswerBar({
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el) return onRoom(0);
+    if (!el) {
+      onRoom(0);
+      return;
+    }
     onRoom(el.offsetHeight);
     const watch = new ResizeObserver(() => onRoom(el.offsetHeight));
     watch.observe(el);
