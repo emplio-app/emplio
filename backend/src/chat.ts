@@ -714,6 +714,19 @@ const keptStep = async (messageId: string) =>
   (await db.query.messages.findFirst({ where: eq(messages.id, messageId), columns: { nextStep: true } }))?.nextStep ?? undefined;
 const keepStep = (messageId: string, card: NextStep | null) => db.update(messages).set({ nextStep: { card } }).where(eq(messages.id, messageId));
 
+// A note nobody asked for (channels post: a brief, a check-in, an automation's result): its buttons, written by the
+// card writer on the background model from the note alone, so it can be answered with a tap like a reply
+export async function noteCard(workspaceId: string, userId: string, conversationId: string, messageId: string, text: string) {
+  const settings = await settingsFor(workspaceId);
+  const fork = { model: modelForJob(settings, "backgroundModel", { workspaceId, userId, conversationId }), tools: {}, providerOptions: {} };
+  const { card } = await writeNextStep(fork, "You are Emplio, this business's AI employee. You just sent the message below on your own; nobody asked for it.", [
+    { role: "assistant", content: text },
+  ]);
+  await keepStep(messageId, card);
+  if (card) notify(userId, ["nextStep"]);
+  return card;
+}
+
 async function lastTurns(conversationId: string) {
   return (await loadMessages(conversationId)).filter((m) => m.role === "user" || m.role === "assistant");
 }

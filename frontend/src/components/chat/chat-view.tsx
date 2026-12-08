@@ -2,7 +2,7 @@
 
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 import { toast } from "sonner";
@@ -1078,18 +1078,22 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
               thinking(message)
             ) : (
               <>
-                <ReplyContext value={messages[i + 1]?.role === "user" && !isHidden(messages[i + 1]!) ? userFacingText(textOf(messages[i + 1]!)) : undefined}>
-                  <AssistantParts
-                    message={message}
-                    streaming={isLast && status === "streaming"}
-                    renderText={(t, streaming) => (
-                      // a draft in an earlier reply was already answered: only Copy stays (quote-draft.tsx)
-                      <DraftQuoteContext value={isLast ? draftActions : { ...draftActions, done: true }}>
-                        <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />
-                      </DraftQuoteContext>
-                    )}
-                  />
-                </ReplyContext>
+                {/* a note nobody asked for (a brief, a check-in, an automation's result): its first lines, Show more for the rest */}
+                <Folded when={message.parts.some((p) => p.type === "data-from" || p.type === "data-automation")}>
+                  <ReplyContext value={messages[i + 1]?.role === "user" && !isHidden(messages[i + 1]!) ? userFacingText(textOf(messages[i + 1]!)) : undefined}>
+                    <AssistantParts
+                      message={message}
+                      streaming={isLast && status === "streaming"}
+                      renderText={(t, streaming) => (
+                        // a draft in an earlier reply was already answered: only Copy stays (quote-draft.tsx)
+                        <DraftQuoteContext value={isLast ? draftActions : { ...draftActions, done: true }}>
+                          <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />
+                        </DraftQuoteContext>
+                      )}
+                    />
+                  </ReplyContext>
+                </Folded>
+                {automationOf(message) && <StopTelling name={automationOf(message)!} />}
                 {isLast && busy && thinking(message)}
               </>
             )}
@@ -1596,7 +1600,34 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
 // enough markdown in a sent message to be worth formatting: **bold**, `code`, a list, a heading or a fenced block
 const MARKDOWN = /\*\*\S|`[^`\n]+`|^\s*(?:[-*+]|\d+\.)\s+\S|^#{1,6}\s|^```/m;
 
-function LongText({ children, markdown }: { children: React.ReactNode; markdown?: boolean }) {
+// a note Emplio sent on its own folds to 4 lines; anything else is shown as it is
+const Folded = ({ when, children }: { when: boolean; children: React.ReactNode }) =>
+  when ? (
+    <LongText markdown clamp="line-clamp-4">
+      {children}
+    </LongText>
+  ) : (
+    children
+  );
+
+// the automation a note came from (backend channels post), for its "Stop telling me"
+const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
+
+// Under an automation's note: its later runs go only in the evening report (automations.ts quiet); Undo turns them back on
+function StopTelling({ name }: { name: string }) {
+  const [quiet, setQuiet] = useState(false);
+  const set = useMutation({
+    mutationFn: (q: boolean) => api(`/automations/${encodeURIComponent(name)}/quiet`, { quiet: q }),
+    onSuccess: (_, q) => setQuiet(q),
+  });
+  return (
+    <Button variant="link" size="sm" disabled={set.isPending} onClick={() => set.mutate(!quiet)} className="h-auto self-start p-0 text-xs text-muted-foreground hover:text-foreground">
+      {quiet ? "Off: only in the evening report. Undo" : "Stop telling me about this"}
+    </Button>
+  );
+}
+
+function LongText({ children, markdown, clamp = "line-clamp-8" }: { children: React.ReactNode; markdown?: boolean; clamp?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -1606,7 +1637,7 @@ function LongText({ children, markdown }: { children: React.ReactNode; markdown?
   }, [children, open]);
   return (
     <>
-      <div ref={ref} className={cn("[overflow-wrap:anywhere]", !markdown && "whitespace-pre-wrap", !open && "line-clamp-8")}>
+      <div ref={ref} className={cn("[overflow-wrap:anywhere]", !markdown && "whitespace-pre-wrap", !open && clamp)}>
         {children}
       </div>
       {long && (

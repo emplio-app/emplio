@@ -373,6 +373,8 @@ export const automations = pgTable(
     schedule: text(),
     timezone: text(),
     enabled: boolean().notNull(),
+    // its person turned its messages off ("Stop telling me" under one): what came of it goes only in the evening report
+    quiet: boolean().notNull().default(false),
     prompt: text().notNull(),
     // the agent its runs hand the work to (company/agents/<slug>, agents.ts); null: Emplio does it
     agent: text(),

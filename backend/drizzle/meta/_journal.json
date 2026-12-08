@@ -204,6 +204,13 @@
       "when": 1796302796703,
       "tag": "20261203125956_whatsapp_window",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796731817612,
+      "tag": "20261208121017_automation_quiet",
+      "breakpoints": true
     }
   ]
 }

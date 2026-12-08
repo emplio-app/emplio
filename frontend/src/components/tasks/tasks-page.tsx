@@ -87,6 +87,7 @@ import { inputText } from "@/lib/process-inputs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Repeating } from "@/components/tasks/repeating";
+import { NeedsYou } from "@/components/tasks/needs-you";
 import { RecordSheet } from "@/components/things/things";
 import { daysAway, dayText } from "@/lib/when";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
@@ -397,8 +398,6 @@ export function TasksPage() {
   const groups =
     showing === "today"
       ? [
-          { label: "Needs you", items: needsYou },
-          { label: "Ready for review", items: review },
           { label: "Late", items: dated.filter((t) => days(t) < 0) },
           { label: "Due today", items: dated.filter((t) => days(t) === 0) },
           { label: "Waiting on others", items: othersHold },
@@ -414,7 +413,9 @@ export function TasksPage() {
             else acc.push({ label, items: [t] });
             return acc;
           }, []);
-  const nothingToday = showing === "today" && !groups.some((g) => g.items.length) && !projectsSoon.length;
+  // first on Today: one card at a time for each of them (needs-you.tsx), mine due and Emplio's to answer or check
+  const deck = showing === "today" ? [...needsYou, ...review] : [];
+  const nothingToday = showing === "today" && !deck.length && !groups.some((g) => g.items.length) && !projectsSoon.length;
   // done this week, latest first (a search looks through all of them)
   const finished = all
     .filter(
@@ -454,9 +455,17 @@ export function TasksPage() {
     toast("Resolved", { description: t.title, action: { label: "Undo", onClick: () => update.mutate({ id: t.id, status: t.status }) } });
   };
 
+  // one of Emplio's older tasks with no chat of its own yet: it gets one now, and opens there
+  const openOwnChat = async (t: Task) => {
+    const { chatId } = await api<{ chatId: string | null }>(`/tasks/${t.id}/chat`, {});
+    if (chatId) router.push(`/chat/${chatId}?from=tasks`);
+    else setOpenId(t.id);
+  };
+
   const row = (t: Task): ReactNode => {
     const mine = !!t.assigneeId;
-    const chat = mine ? null : (t.workConversationId ?? t.conversationId);
+    // its own chat, never the one it came from (a check-in, say)
+    const chat = mine ? null : t.workConversationId;
     return (
       <li key={t.id} className="grid">
         <div className="group relative flex items-start gap-3 rounded-lg px-2 py-2.5 hover:bg-muted">
@@ -469,7 +478,7 @@ export function TasksPage() {
             <StatusIcon t={t} />
           </button>
           {/* Emplio's work opens straight into its chat, where it happens; the rest (and the ⋯) open its details */}
-          <Open chat={chat} onClick={() => setOpenId(t.id)} className="grid min-w-0 flex-1 gap-0.5 text-left">
+          <Open chat={chat} onClick={() => (mine ? setOpenId(t.id) : void openOwnChat(t))} className="grid min-w-0 flex-1 gap-0.5 text-left">
             <span className="flex items-start gap-3">
               <span className={cn("min-w-0 flex-1 text-[0.95rem] font-medium leading-snug", !isOpen(t) && "text-muted-foreground")}>
                 {t.title}
@@ -635,6 +644,12 @@ export function TasksPage() {
             </div>
           ) : (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+              <NeedsYou
+                items={deck}
+                onDone={(t) => (t.status === "review" ? resolve(t) : update.mutate({ id: t.id, status: "done" }))}
+                onTomorrow={(t) => update.mutate({ id: t.id, dueAt: new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA") })}
+                onDetails={(t) => setOpenId(t.id)}
+              />
               {groups
                 .filter((g) => g.items.length)
                 .map((g) => (
