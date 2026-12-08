@@ -1543,7 +1543,7 @@ export const commandList = (agent: boolean) =>
           "plan.set(*steps); plan.done(*n); plan.update(n, step); plan.clear()",
         ]
       : [
-          "ask(question, *answers, multi=False, input=None)  # 2-4 answers to tap, none: open question",
+          "ask(question, *answers, multi=False, input=None)  # 2-4 answers to tap, a * before the one you'd pick (\"*Acme\"); none: open question",
           "hand(agent_or_job_id, input=brief, new=False, description=None)  # finishes after the run",
           "files.show(name_or_id); files.share(id)",
           "tasks.add(title, to=\"ai\"|\"me\"|email, due=\"YYYY-MM-DD[ HH:MM]\", notes=None, client=None, project=None, private=None, agent=None, every=\"<cron>\", actions=\"app.action,...\")",
@@ -1635,7 +1635,7 @@ Skills (listed below): how the business (company/skillset/<name>/${admin ? "" : 
 
 Output is text only: \`emplio view <file>\` shows you an image or PDF; check your work with it before calling it done.
 ${only(manager, `${bg ? "" : py ? `Questions for ${name}: one \`emplio ask\` each, all in one run, then end your reply in a few words.
-` : `Questions: when ${name} must decide something, ask with \`emplio ask "<question>" "<answer>" ...\` (2 to 4 short answers to tap; none for an open one; \`--multi\` when several apply). Something to read first (a draft, a list) goes on stdin: \`emplio ask "Send this?" "Send it" "Change it" <<'EOF'\`. Several questions: one \`emplio ask\` each, in one command. Then end your reply in a few words.
+` : `Questions: when ${name} must decide something, ask with \`emplio ask "<question>" "<answer>" ...\` (2 to 4 short answers to tap, a * before the one you'd pick: \`"*Acme"\`; none for an open one; \`--multi\` when several apply). Something to read first (a draft, a list) goes on stdin: \`emplio ask "Send this?" "Send it" "Change it" <<'EOF'\`. Several questions: one \`emplio ask\` each, in one command. Then end your reply in a few words.
 `}
 Team: \`emplio team list\`; ${admin && !bg ? "adding people (ask their full name), roles and managers: `emplio help`." : "only the owner or an admin changes it."}
 
@@ -2843,12 +2843,15 @@ export function ask(s: Pick<Session, "automation" | "task" | "notify" | "user">,
   if (s.automation || !s.notify)
     return `error: nobody can answer here. Don't ask: do what you can, and say in your last message what ${s.user.name} has to decide.`;
   if (!question?.trim()) return 'usage: emplio ask <question> [answer]...   e.g. emplio ask "Which supplier?" "Acme" "Bharat Traders"   (no answers: they type one)';
-  const answers = [...new Set(options.map((o) => o.trim()).filter(Boolean))];
+  // a leading * marks the answer Emplio would pick: shown first on the card, and what a swipe right takes
+  const starred = options.findIndex((o) => o.trim().startsWith("*"));
+  const answers = [...new Set(options.map((o) => o.trim().replace(/^\*\s*/, "")).filter(Boolean))];
+  const pick = starred >= 0 ? answers.indexOf(options[starred]!.trim().replace(/^\*\s*/, "")) : -1;
   if (answers.length > 6) return "error: at most 6 answers to tap; they can always type their own.";
   if (answers.some((a) => a.length > 80)) return "error: keep each answer under 80 characters; put details in the question.";
   if (multi && answers.length < 2) return "error: --multi needs at least 2 answers to pick from.";
   if (text && text.length > 3000) return "error: keep the text under 3000 characters; save a longer one as a file for them to open, and ask about that.";
-  return { id: crypto.randomUUID(), question: question.trim().slice(0, 500), options: answers, ...(multi && { multi }), ...(text && { text }) };
+  return { id: crypto.randomUUID(), question: question.trim().slice(0, 500), options: answers, ...(multi && { multi }), ...(text && { text }), ...(pick >= 0 && !multi && { pick }) };
 }
 
 // one step at a time per box, so syncs, out/ pickups and saves from different chats never interleave

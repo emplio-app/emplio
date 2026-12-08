@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
@@ -23,7 +23,8 @@ import { haptic } from "@/lib/haptics";
 // The buttons always sit here, at the thumb, so they never move as the chat scrolls.
 export type BarItem =
   | { kind: "approval"; key: string; approval: Approval }
-  | { kind: "ask"; key: string; cards: Ask[] }
+  // from: the agent asking, when it isn't Emplio; reply: where its answer goes (an agent's own chat), else the chat
+  | { kind: "ask"; key: string; cards: Ask[]; from?: string; reply?: (text: string) => void }
   | { kind: "next"; key: string; card: NextStep };
 
 // Places with their own Enter or typing (a dialog, a field other than the chat box): Cmd/Ctrl+Enter there isn't for the bar
@@ -53,6 +54,10 @@ export const draftOf = (input: unknown) => {
   const body = field(input, BODY);
   return body && body.length > 15 ? { to: field(input, TO), subject: field(input, SUBJECT), body: plain(body) } : undefined;
 };
+
+// one line for a waiting item, in the list under the one showing
+const lineOf = (i: BarItem) =>
+  i.kind === "approval" ? `${titleOf(i.approval)} · ${i.approval.appName}` : i.kind === "ask" ? (i.from ? `${i.from}: ` : "") + i.cards[0]!.question : i.card.question;
 
 // quick changes for words someone will read; anything else is changed by saying what
 const WORDING = ["Shorter", "Warmer", "More formal"];
@@ -219,7 +224,7 @@ export function AnswerBar({
         return;
       }
       const message = several ? cards.map((q) => `${q.question} ${all[q.id]!.trim()}`).join("\n") : text;
-      act(text, () => send(message));
+      act(text, () => (current.reply ?? send)(message));
     };
     const toggle = (o: string) => setPicks((p) => ({ ...p, [c.id]: picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o] }));
     const next = qi < cards.length - 1 ? "Next" : several ? "Send answers" : "Send";
@@ -230,7 +235,9 @@ export function AnswerBar({
     );
     title = c.question.replace(/\s*(pick|choose|select) (all|any) that apply\.?$/i, "");
     // one yes-or-no-like question: its first answer is the main one (Cmd/Ctrl+Enter)
-    if (!several && !c.multi && options[0] && !changes(options[0])) primary = () => answer(options[0]!);
+    // the main answer: Emplio's pick, else the first one when it's a lone question
+    const best = c.pick !== undefined ? c.options[c.pick] : !several ? options[0] : undefined;
+    if (!c.multi && best && !changes(best)) primary = () => answer(best);
     if (c.multi && picked.length) primary = () => answer(picked.join(", "));
     body =
       mode !== "answer" ? (
@@ -271,7 +278,7 @@ export function AnswerBar({
             {options.map((o, i) => {
               // pick-many: ticked; pick-one: the answer already given, when they come back to it
               const on = c.multi ? picked.includes(o) : answers[c.id] === o;
-              const main = !c.multi && !several && i === 0 && !changes(o);
+              const main = !c.multi && o === best && !changes(o) && (!several || answers[c.id] === undefined);
               return (
                 <Button
                   key={o}
@@ -283,6 +290,7 @@ export function AnswerBar({
                   {on && <CheckIcon />}
                   {changes(o) && <PencilIcon />}
                   {o}
+                  {main && c.pick !== undefined && <SparklesIcon className="opacity-70" aria-label="Emplio's pick" />}
                 </Button>
               );
             })}
@@ -332,11 +340,31 @@ export function AnswerBar({
     );
   }
 
-  // Cmd/Ctrl+Enter takes the main answer, before the chat box sees it (it would send what's typed)
+  // Cmd/Ctrl+Enter takes the main answer, before the chat box sees it (it would send what's typed);
+  // when nothing is being typed: E change, L later (the next one), J/K move through what's waiting
+  const canChange = current?.kind === "approval" || (current?.kind === "ask" && !!current.cards[0]?.text);
+  const later = () => (open.length > 1 ? skip() : current?.kind === "next" ? onCloseNext() : undefined);
   const primaryRef = useRef(primary);
   primaryRef.current = mode === "answer" ? primary : undefined;
+  const keysRef = useRef<Record<string, () => void>>({});
+  keysRef.current =
+    mode === "answer" && current
+      ? {
+          ...(canChange && { e: () => setMode("change") }),
+          l: later,
+          j: () => open.length > 1 && skip(),
+          k: () => open.length > 1 && setAt(open[(index - 1 + open.length) % open.length]!.key),
+        }
+      : {};
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
+      const key = keysRef.current[e.key.toLowerCase()];
+      const typing = (e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"]');
+      if (key && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
+        e.preventDefault();
+        key();
+        return;
+      }
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || !primaryRef.current) return;
       if ((e.target as Element).closest?.(NOT_FOR_THE_BAR)) return;
       e.preventDefault();
@@ -348,8 +376,10 @@ export function AnswerBar({
   }, []);
 
   if (!current) return null;
+  const others = open.filter((i) => i !== current);
   return (
     <div ref={box} className={className}>
+      <Swipe onRight={mode === "answer" ? primary : undefined} onLeft={mode === "answer" && (open.length > 1 || current.kind === "next") ? later : undefined}>
       <Card size="sm" className="max-h-[min(34rem,62dvh)] gap-3 px-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200">
         {current && (
           <>
@@ -360,7 +390,10 @@ export function AnswerBar({
                 </span>
               )}
               {current.kind === "approval" && <AppLogo src={current.approval.logo} className="size-5" />}
-              <p className="min-w-0 flex-1 text-[0.9rem] leading-snug font-medium">{title}</p>
+              <p className="min-w-0 flex-1 text-[0.9rem] leading-snug font-medium">
+                {current.kind === "ask" && current.from && <span className="mr-1.5 text-muted-foreground">{current.from}:</span>}
+                {title}
+              </p>
               {open.length > 1 && (
                 <Button variant="ghost" size="xs" onClick={skip} className="shrink-0 text-muted-foreground">
                   Skip <ChevronRightIcon />
@@ -373,6 +406,23 @@ export function AnswerBar({
               )}
             </div>
             {body}
+            {/* the rest of what's waiting, a line each: tap one to answer it now */}
+            {mode === "answer" && others.length > 0 && (
+              <div className="-mx-3 -mb-1 flex shrink-0 flex-col border-t px-1.5 pt-1.5">
+                {others.slice(0, 3).map((i) => (
+                  <button
+                    key={i.key}
+                    type="button"
+                    onClick={() => setAt(i.key)}
+                    className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <span className={`size-1.5 shrink-0 rounded-full ${i.kind === "approval" ? "bg-warning" : "bg-primary/60"}`} />
+                    <span className="min-w-0 flex-1 truncate">{lineOf(i)}</span>
+                  </button>
+                ))}
+                {others.length > 3 && <span className="px-1.5 py-1 text-xs text-muted-foreground">{others.length - 3} more after these</span>}
+              </div>
+            )}
           </>
         )}
         {confirmDialog}
@@ -402,6 +452,61 @@ export function AnswerBar({
           </DialogContent>
         </Dialog>
       </Card>
+      </Swipe>
+    </div>
+  );
+}
+
+// On a phone, swipe the card: right takes the main answer (Emplio's pick), left leaves it for later.
+// A swipe is a sideways drag past a third of the card; anything less springs back, and a drag isn't a tap.
+function Swipe({ children, onRight, onLeft }: { children: ReactNode; onRight?: () => void; onLeft?: () => void }) {
+  const [dx, setDx] = useState(0);
+  const start = useRef<{ x: number; y: number; w: number; id: number } | null>(null);
+  const moved = useRef(false);
+  const allowed = (d: number) => (d > 0 ? !!onRight : !!onLeft);
+  const hint = dx > 0 ? "Emplio's pick" : "Later";
+  return (
+    <div
+      className="relative touch-pan-y"
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || (!onRight && !onLeft)) return;
+        start.current = { x: e.clientX, y: e.clientY, w: e.currentTarget.offsetWidth, id: e.pointerId };
+        moved.current = false;
+      }}
+      onPointerMove={(e) => {
+        const s = start.current;
+        if (!s || e.pointerId !== s.id) return;
+        const d = e.clientX - s.x;
+        if (!moved.current && (Math.abs(d) < 12 || Math.abs(e.clientY - s.y) > Math.abs(d))) return;
+        moved.current = true;
+        setDx(allowed(d) ? d : d / 6);
+      }}
+      onPointerUp={() => {
+        const s = start.current;
+        start.current = null;
+        if (!s) return;
+        const far = Math.abs(dx) > s.w / 3 && allowed(dx);
+        setDx(0);
+        if (far) {
+          haptic("success");
+          (dx > 0 ? onRight : onLeft)?.();
+        }
+      }}
+      onPointerCancel={() => ((start.current = null), setDx(0))}
+      onClickCapture={(e) => {
+        if (moved.current) {
+          e.stopPropagation();
+          e.preventDefault();
+          moved.current = false;
+        }
+      }}
+    >
+      {dx !== 0 && (
+        <div className={`absolute inset-0 flex items-center rounded-xl px-5 text-sm font-medium ${dx > 0 ? "justify-start bg-primary/15 text-primary" : "justify-end bg-muted text-muted-foreground"}`}>
+          {allowed(dx) && hint}
+        </div>
+      )}
+      <div style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? "none" : "transform 200ms ease-out" }}>{children}</div>
     </div>
   );
 }
