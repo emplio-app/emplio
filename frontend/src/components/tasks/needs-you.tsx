@@ -42,7 +42,7 @@ export function NeedsYou({ items, onDone, onTomorrow, onDetails }: { items: Task
   return (
     <section aria-label="Needs you" className="grid gap-2">
       <div className="flex items-center justify-between">
-        <h2 className="font-sans text-sm font-medium tracking-normal">Needs you · {deck.length}</h2>
+        <h2 className="px-2 font-sans text-sm font-medium tracking-normal">Needs you · {deck.length}</h2>
         {deck.length > 1 && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Button variant="ghost" size="icon-xs" aria-label="Previous" onClick={back}>
@@ -96,7 +96,7 @@ function DecisionCard({ t, onLeave, onSkip, onDone, onTomorrow, onDetails }: { t
   const buttons = card?.buttons ?? [];
 
   return (
-    <Card className="relative gap-3 py-4 shadow-sm animate-in fade-in slide-in-from-right-4 duration-200 motion-reduce:animate-none">
+    <Card className="relative gap-3 shadow-sm animate-in fade-in slide-in-from-right-4 duration-200 motion-reduce:animate-none">
       <CardHeader className="gap-1 px-4">
         <p className={cn("text-xs text-muted-foreground", (kind === "ok" || kind === "answer" || late) && "text-warning")}>
           {kind === "mine" ? (late ? "Late" : "Due today") : LABEL[kind]}
@@ -106,7 +106,7 @@ function DecisionCard({ t, onLeave, onSkip, onDone, onTomorrow, onDetails }: { t
         <CardTitle className="text-base leading-snug">{t.title}</CardTitle>
       </CardHeader>
       <CardContent className="grid gap-3 px-4">
-        {said && <p className="line-clamp-3 text-sm text-muted-foreground">{said}</p>}
+        {said && <p className="line-clamp-3 text-sm text-muted-foreground first-letter:uppercase">{said}</p>}
         {ask.isPending && ask.fetchStatus !== "idle" ? (
           <div className="grid gap-2">
             <Skeleton className="h-4 w-2/3" />
@@ -180,7 +180,7 @@ function DecisionCard({ t, onLeave, onSkip, onDone, onTomorrow, onDetails }: { t
         )}
       </CardContent>
       {!typing && (
-        <CardFooter className="gap-1 px-2 pt-0">
+        <CardFooter className="gap-1 bg-transparent px-2 py-1.5">
           {(kind === "check" || (kind === "answer" && buttons.length > 0)) && (
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setTyping(true)}>
               <PencilIcon />
