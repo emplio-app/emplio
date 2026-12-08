@@ -83,3 +83,48 @@ export async function writeNextStep(fork: Fork, instructions: string | SystemMod
   if (toolCalls.length || finishReason === "length") return { card: null, said: text };
   return { card: parseNextStep(text), said: text };
 }
+
+// The reply's own buttons: a last line `[ask: Send it to Sarah now? | Yes, send it | Not yet]` it writes for a web chat
+// (BUTTONS_NOTE), taken out of the text before anyone sees it. The question, then 2 to 4 answers; anything else is no card.
+export const BUTTONS_NOTE = `People here tap rather than type. When your reply asks something, offers something, lists things to act on, or reports something with a plain next move, end it with one last line \`[ask: <question> | <answer> | <answer>]\`: the question under 15 words, then 2 to 4 answers of 1 to 4 words in their voice, the one that moves things forward first (\`[ask: Send it to Sarah now? | Yes, send it | Not yet]\`). They never see that line, only its buttons, so your reply still asks in words. Leave it out for small talk, while you or your agents are still working, after \`emplio ask\` or an OK card, and when the answer has to be typed (an amount, a date, a name, a link).`;
+const ASK_LINE = /^[ \t]*\[ask:([^\n]*)\][ \t]*$/gm;
+export function parseAskLine(inside: string): NextStep | null {
+  const [question, ...buttons] = inside.split("|").map((x) => x.trim());
+  if (!question || question.length > 200 || buttons.length < 2 || buttons.length > 4) return null;
+  if (buttons.some((b) => !b || b.length > 40 || promises(b))) return null;
+  return { summary: question, question, buttons };
+}
+
+// Takes the ask line out of the reply's text as it streams; onCard gets the last good one. A line that could still
+// become one ("[as") waits for its next words, so it never flashes on screen.
+export function askLine<C extends { type: string; id?: string; text?: string }>(onCard: (card: NextStep) => void) {
+  const held = new Map<string, string>();
+  const take = (text: string) =>
+    text.replace(ASK_LINE, (_line, inside: string) => {
+      const card = parseAskLine(inside);
+      if (card) onCard(card);
+      return "";
+    });
+  return new TransformStream<C, C>({
+    transform(chunk, out) {
+      if (chunk.type === "text-delta" && chunk.id !== undefined) {
+        const all = (held.get(chunk.id) ?? "") + (chunk.text ?? "");
+        const cut = all.lastIndexOf("\n") + 1;
+        const tail = all.slice(cut).trimStart();
+        const waiting = tail && ("[ask:".startsWith(tail) || tail.startsWith("[ask:"));
+        const now = waiting ? all.slice(0, cut) : all;
+        held.set(chunk.id, waiting ? all.slice(cut) : "");
+        // a finished line may still be one (more came after it on the next line)
+        const shown = now.includes("[ask:") ? take(now) : now;
+        if (shown) out.enqueue({ ...chunk, text: shown });
+        return;
+      }
+      if (chunk.type === "text-end" && chunk.id !== undefined && held.get(chunk.id)) {
+        const rest = take(held.get(chunk.id)!);
+        held.delete(chunk.id);
+        if (rest) out.enqueue({ type: "text-delta", id: chunk.id, text: rest } as C);
+      }
+      out.enqueue(chunk);
+    },
+  });
+}
