@@ -8,6 +8,7 @@
 // asked, with their apps and view: back in the chat they came from, with everything said there,
 // or in a new background chat when there's none (added on the Tasks page, or the chat was deleted). The background agent's hand-offs always get a new one.
 // Its last words reach that person in their main chat (and on their phone), with a link when it was done elsewhere.
+import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -523,7 +524,9 @@ async function run(t: Row, asked: boolean, told?: string) {
   const needsThem = !!error || after?.status === "waiting";
   // done in their main chat: it's there already, only their phone needs it; done elsewhere: posted to the main
   // chat with the way to where it was done, so it reads in context and an answer can follow it up there
-  if (!note || !(needsThem || asked)) return;
+  // nothing new since its last run ("Adam still hasn't replied" again): no message, the task shows it
+  const again = !!last && !!now?.summary && sameAsk(last, now.summary);
+  if (!note || !(needsThem || asked) || (again && !error)) return;
   const inMain = chatId === (await mainChat(t.workspaceId, person.userId));
   const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
   if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
@@ -548,7 +551,7 @@ export function taskMessage(o: { id: string; title: string; asker: string; due: 
     `- finished: \`emplio tasks done ${o.id}\``,
     `- needs a person (a decision, an OK, a reply): \`emplio tasks update ${o.id} --status waiting --waiting "<who and what>"\``,
     `- can't be done yet: \`emplio tasks update ${o.id} --status todo --due <when to try again>\` (it starts again then)`,
-    `End with a line or two for ${o.asker}: what you did, the result, anything they must decide.`,
+    `End with one line of under 12 simple words for ${o.asker}: the result, or what they must decide. Nothing new since the last run: say so in under 12 simple words.`,
   ].join("\n");
 }
 
@@ -559,6 +562,9 @@ export function startTasks() {
 // Reminders and escalations for people's tasks; called every minute, sent only in the receiver's own work hours
 // (HOURS on their clock). Each send is claimed with a compare-and-set first, so a second server (or an
 // overlapping tick) never sends it twice.
+// a task's name in a reminder: a few words, not its whole brief
+const clip = (title: string) => (title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title);
+
 export async function chase() {
   const now = new Date();
   // ready for review and nobody looked: resolved by itself, kept under Resolved
@@ -594,8 +600,8 @@ export async function chase() {
     const tz = await zone(assigneeId!);
     const text =
       due.length === 1
-        ? `Reminder: "${due[0]!.title}" was due ${when(due[0]!.dueAt!, tz)}. Is it done? Reply here and I'll update it.`
-        : [`Reminder: ${due.length} tasks are due. Which are done? Reply here and I'll update them.`, ...due.map((t) => `- ${t.title} (due ${when(t.dueAt!, tz)})`)].join("\n");
+        ? `"${clip(due[0]!.title)}" was due ${when(due[0]!.dueAt!, tz)}. Done?`
+        : [`${due.length} tasks due:`, ...due.map((t) => `- ${clip(t.title)}`)].join("\n");
     const about = due.length === 1 ? `${due[0]!.title}, due ${when(due[0]!.dueAt!, tz)}` : `${due.length} tasks due`;
     const sent = await sendTo(workspaceId, assigneeId!, text, undefined, { kind: "attention", about }).catch((error) => (console.error("task reminder failed", assigneeId, error), null));
     for (const t of due) record({ workspaceId, userId: assigneeId, kind: "task", summary: `Reminded about "${t.title}"${sent ? ` on ${sent}` : " (no channel connected)"}` });
