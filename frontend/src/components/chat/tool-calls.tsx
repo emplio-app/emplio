@@ -3,7 +3,8 @@
 import { splitRef, type Approval, type AskCard as Ask, type ConnectCard as Card, type PlanStep, type SaveLoginCard, type JobInfo } from "@emplio/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleCheckIcon, CircleIcon, TerminalIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, CircleCheckIcon, CircleIcon, TerminalIcon, XIcon } from "lucide-react";
+import { MessageResponse } from "@/components/ai-elements/message";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { BrowserChip } from "@/components/chat/browser-panel";
@@ -307,85 +308,99 @@ function Job({ id, run }: { id: string; run?: string }) {
     .find((l) => l.length > 3);
   return (
     <div className="flex w-full flex-col gap-1.5">
-      <div className="w-full rounded-xl border bg-card text-sm">
+      <div className="w-full overflow-hidden rounded-xl border bg-card text-sm">
         {/* a hand-off has its own thread: who's on it and since when on top; under it what it's doing now, or once it's
-            done, what it found. The whole card opens what it did; the task's name opens its thread */}
+            done, what it found. Icons sit in one column and words in the next, open or shut, so everything lines up */}
         <div
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-xl px-3 py-2 text-muted-foreground hover:text-foreground/80"
+          className="grid w-full min-w-0 cursor-pointer grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 px-3 py-2.5 text-muted-foreground transition-colors hover:bg-muted/40"
           data-tip="job"
           data-tip-side="bottom"
           title={w?.name}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <span className="grid size-4 place-items-center">
             {working ? (
               <Spinner className="size-3.5" />
             ) : said === "Ready for review" ? (
-              <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <CircleCheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
             ) : said === "Needs input" ? (
-              <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
+              <CircleAlertIcon className="size-3.5 text-warning" />
             ) : (
-              <CircleIcon className="size-3.5 shrink-0" />
+              <CircleIcon className="size-3.5" />
             )}
-            <span className="min-w-0 flex-1 truncate text-xs">
+          </span>
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="min-w-0 flex-1 truncate">
               <span className="font-medium text-foreground">{w?.agent ?? "Emplio"}</span>
               {!working && <span className={said === "Needs input" ? "text-warning" : ""}> · {isError && !w ? "couldn't load this work" : said}</span>}
             </span>
             {/* the OKs it got, as one line: each still waiting is its own card below (and in the bar) */}
             {!!allowed && (
-              <span className="shrink-0 text-xs">
+              <span className="shrink-0">
                 {allowed} {allowed === 1 ? "OK" : "OKs"} given
               </span>
             )}
-            {took !== undefined && <span className="shrink-0 text-xs tabular-nums">{duration(took, working)}</span>}
+            {took !== undefined && <span className="shrink-0 tabular-nums">{duration(took, working)}</span>}
             <button
               type="button"
               onClick={(e) => (e.stopPropagation(), setOpen((o) => !o))}
               aria-expanded={open}
               aria-label={open ? "Hide what it did" : `Show what it did (${n} ${n === 1 ? "action" : "actions"})`}
-              className="shrink-0 rounded hover:text-foreground"
+              className="-m-1 grid size-6 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-foreground"
             >
-              <ChevronRightIcon className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+              <ChevronDownIcon className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
             </button>
           </div>
-          <div className="min-w-0 pl-5.5 text-xs">
-            {working ? (
-              // the same shimmer as Emplio's own "thinking" line
-              <Shimmer as="span" className="block truncate">{now ?? ""}</Shimmer>
-            ) : (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-foreground/80">{found ?? w?.name}</span>
-                {w?.chatId && (
-                  <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
-                    Open
-                  </Link>
-                )}
-              </span>
-            )}
-          </div>
+          {/* what it's doing now, or what it found: shut only, as open shows every step and the whole report */}
+          {!open && (
+            <div className="col-start-2 min-w-0 text-xs">
+              {working ? (
+                // the same shimmer as Emplio's own "thinking" line
+                <Shimmer as="span" className="block truncate">{now ?? ""}</Shimmer>
+              ) : (
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-foreground/80">{found ?? w?.name}</span>
+                  {w?.chatId && !open && (
+                    <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
+                      Open
+                    </Link>
+                  )}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <Collapsible open={open}>
           <CollapsibleContent>
-          <div className="flex flex-col gap-1 border-t px-3 py-2 text-xs text-muted-foreground">
-            {w?.name && <span className="pb-1 text-foreground/80">{w.name}</span>}
+          <div className="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 gap-y-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
+            {w?.name && <p className="col-start-2 line-clamp-2 text-foreground/80">{w.name}</p>}
             {actions.map((a) => (
-              <div key={a.id} className="flex min-w-0 items-center gap-2">
-                {!a.done ? (
-                  working ? <Spinner className="size-3" /> : <XIcon className="size-3 shrink-0" />
-                ) : a.error || (a.exitCode ?? 0) !== 0 ? (
-                  <XIcon className="size-3 shrink-0 text-destructive" />
-                ) : (
-                  <CheckIcon className="size-3 shrink-0" />
-                )}
-                <span className="min-w-0 [overflow-wrap:anywhere]">{a.description}</span>
-              </div>
+              <Fragment key={a.id}>
+                <span className="grid h-4 place-items-center">
+                  {!a.done ? (
+                    working ? <Spinner className="size-3" /> : <XIcon className="size-3" />
+                  ) : a.error || (a.exitCode ?? 0) !== 0 ? (
+                    <XIcon className="size-3 text-destructive" />
+                  ) : (
+                    <CheckIcon className="size-3" />
+                  )}
+                </span>
+                <span className={`min-w-0 leading-4 [overflow-wrap:anywhere] ${!a.done && working ? "text-foreground/80" : ""}`}>{a.description}</span>
+              </Fragment>
             ))}
             {w?.report && (
-              <pre className="mt-1 max-h-72 overflow-auto border-t pt-2 font-sans whitespace-pre-wrap">{w.report}</pre>
+              // its report as it reads (headings, lists, links), without the "Status: done" line the top already says
+              <div className="col-start-2 max-h-72 overflow-auto rounded-lg bg-muted/50 p-2.5 text-xs text-foreground/80 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1">
+                <MessageResponse>{w.report.replace(/^\W*status\W*:?[^\n]*\n+/i, "").trim()}</MessageResponse>
+              </div>
             )}
             {w?.chatId && (
-              <Link href={`/chat/${w.chatId}`} className="mt-1 self-start font-medium text-foreground underline-offset-4 hover:underline">
-                Open the task →
+              <Link
+                href={`/chat/${w.chatId}`}
+                className="col-start-2 inline-flex items-center gap-1 justify-self-start font-medium text-foreground underline-offset-4 hover:underline"
+              >
+                Open the task
+                <ArrowRightIcon className="size-3" />
               </Link>
             )}
           </div>
