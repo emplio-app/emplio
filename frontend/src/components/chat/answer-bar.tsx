@@ -3,7 +3,7 @@
 import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
 import { AppLogo } from "@/components/chat/connect-card";
@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { wordDiff } from "@/lib/word-diff";
 
 // What's waiting on the person in this chat, one thing at a time, in one place just above the chat box: an app action
 // waiting for their OK (approvals.ts), Emplio's question (emplio ask) and the next step after a reply (next-step.ts).
@@ -50,10 +51,18 @@ const field = (input: unknown, keys: string[]) => {
   }
 };
 const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim();
-export const draftOf = (input: unknown) => {
-  const body = field(input, BODY);
-  return body && body.length > 15 ? { to: field(input, TO), subject: field(input, SUBJECT), body: plain(body) } : undefined;
+// key: which field holds the words (where an edit goes back); chat: a chat message (WhatsApp, Slack…), shown as a bubble
+export const draftOf = (input: unknown, app = "") => {
+  const key = BODY.find((k) => typeof (input as Record<string, unknown> | null)?.[k] === "string" && ((input as Record<string, string>)[k] ?? "").trim());
+  const raw = key ? (input as Record<string, string>)[key]! : "";
+  if (raw.trim().length <= 15) return undefined;
+  return { to: field(input, TO), subject: field(input, SUBJECT), body: plain(raw), key: key!, html: /html/.test(key!) || /<[a-z][^>]*>/i.test(raw), chat: CHAT.test(app) };
 };
+const CHAT = /whatsapp|telegram|slack|sms|teams|discord|messenger|instagram/i;
+
+// The last version of a draft that was sent back for changes, by what it is and who it's for, so the new version
+// can show what changed. ponytail: kept for this page only; a reload starts fresh
+const before = new Map<string, string>();
 
 // one line for a waiting item, in the list under the one showing
 const lineOf = (i: BarItem) =>
@@ -96,7 +105,10 @@ export function AnswerBar({
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [picks, setPicks] = useState<Record<string, string[]>>({});
+  // the draft's words as they've fixed them, by hand
+  const [edit, setEdit] = useState<string>();
   useEffect(() => {
+    setEdit(undefined);
     setMode("answer");
     setStep(0);
     setAnswers({});
@@ -143,11 +155,17 @@ export function AnswerBar({
 
   if (current?.kind === "approval") {
     const a = current.approval;
-    const d = draftOf(a.input);
+    const d = draftOf(a.input, `${a.app} ${a.appName} ${a.action}`);
     const verb = verbOf(a);
+    const was = d && before.get(`${a.action}|${d.to}`);
+    const edited = d && edit !== undefined && edit.trim() !== d.body.trim() ? edit : undefined;
     const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
     title = `${titleOf(a)} · ${a.appName}`;
-    primary = () => act(titleOf(a), () => decide(a, "once"));
+    // their own fix goes out as written, in place of Emplio's words
+    primary = () =>
+      act(titleOf(a), () =>
+        edited && d ? decide(a, "once", { ...(a.input as Record<string, Json>), [d.key]: d.html ? edited.replace(/\n/g, "<br>") : edited }) : decide(a, "once"),
+      );
     body =
       mode === "change" ? (
         <Change
@@ -157,6 +175,7 @@ export function AnswerBar({
           onBack={() => setMode("answer")}
           onSend={(note) =>
             act(`Change: ${note}`, () => {
+              if (d) before.set(`${a.action}|${d.to}`, edited ?? d.body);
               // the note goes first, so Emplio has it when it hears the answer
               send(`Change "${titleOf(a)}" before it goes: ${note}`);
               decide(a, "deny");
@@ -172,10 +191,11 @@ export function AnswerBar({
         />
       ) : (
         <>
-          <Scroll>{d ? <Draft {...d} /> : <Fields approval={a} />}</Scroll>
+          <Scroll>{d ? <Draft {...d} was={was} edit={a.editable ? edit : undefined} onEdit={a.editable ? setEdit : undefined} /> : <Fields approval={a} />}</Scroll>
           <Row>
             <Big onClick={primary} keys>
               {verb}
+              {edited && <span className="font-normal opacity-80">· your edit</span>}
             </Big>
             <Big variant="outline" onClick={() => setMode("change")}>
               <PencilIcon /> Change
@@ -214,7 +234,11 @@ export function AnswerBar({
     const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
     // "Change it" on a draft opens the change box, so what to change goes with it
     const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
-    const answer = (text: string) => {
+    const editedText = c.text && edit !== undefined && edit.trim() !== c.text.trim() ? edit : undefined;
+    const answer = (picked: string) => {
+      // a yes to a draft they fixed themselves: the fixed one goes with it
+      const text = editedText && !changes(picked) && !/^(no|not|don'?t|skip|cancel)\b/i.test(picked) ? `${picked}, with my edits:\n\n${editedText}` : picked;
+      if (c.text && picked.startsWith("Change it:")) before.set("ask", editedText ?? c.text);
       const all = { ...answers, [c.id]: text };
       if (qi < cards.length - 1) {
         haptic("tap");
@@ -270,7 +294,7 @@ export function AnswerBar({
           )}
           {c.text && (
             <Scroll>
-              <Draft body={c.text} />
+              <Draft body={c.text} was={before.get("ask")} edit={edit} onEdit={setEdit} />
             </Scroll>
           )}
           {c.multi && !several && <p className="-mt-1 text-xs text-muted-foreground">Pick any</p>}
@@ -545,20 +569,113 @@ function Big({ children, onClick, variant = "default", keys }: { children: React
   );
 }
 
-// A message to read before it goes, as the person it's for will see it: who it's to, the subject, the words
-export function Draft({ to, subject, body }: { to?: string; subject?: string; body: string }) {
+// A message to read before it goes, as the person it's for will see it: an email with To and Subject, a chat
+// message as a bubble. Tap the words to fix them yourself; after a change, the words added are marked and the cut ones struck.
+export function Draft({
+  to,
+  subject,
+  body,
+  chat,
+  was,
+  edit,
+  onEdit,
+}: {
+  to?: string;
+  subject?: string;
+  body: string;
+  chat?: boolean;
+  was?: string;
+  edit?: string;
+  onEdit?: (text: string | undefined) => void;
+}) {
   const [all, setAll] = useState(false);
+  const [diff, setDiff] = useState(true);
+  const pieces = useMemo(() => (was && was.trim() !== body.trim() ? wordDiff(was, body) : undefined), [was, body]);
+  // marked only when it's plainly a new version of the same message (most words kept), not some other draft
+  const kept = pieces ? pieces.filter((p) => p.kind === "same").reduce((n, p) => n + p.text.length, 0) / body.length : 0;
+  const changed = !!pieces && kept > 0.3 && edit === undefined;
   const long = body.length > 320 || body.split("\n").length > 6;
-  return (
-    <div className="flex flex-col gap-1 rounded-xl border bg-background px-3 py-2.5 text-sm">
-      {to && <span className="truncate text-xs text-muted-foreground">To {to}</span>}
-      {subject && <span className="font-medium">{subject}</span>}
-      <p className={`leading-relaxed whitespace-pre-wrap break-words ${long && !all ? "line-clamp-6" : ""}`}>{body}</p>
-      {long && (
-        <Button variant="link" size="xs" className="self-start px-0 text-muted-foreground" onClick={() => setAll((x) => !x)}>
+  const words =
+    edit !== undefined ? (
+      <textarea
+        autoFocus
+        value={edit}
+        onChange={(e) => onEdit?.(e.currentTarget.value)}
+        onKeyDown={(e) => e.key === "Escape" && onEdit?.(undefined)}
+        aria-label="Edit the message"
+        className="field-sizing-content w-full resize-none bg-transparent leading-relaxed outline-none"
+      />
+    ) : (
+      <p
+        role={onEdit ? "button" : undefined}
+        tabIndex={onEdit ? 0 : undefined}
+        title={onEdit ? "Tap to edit" : undefined}
+        onClick={() => onEdit?.(body)}
+        onKeyDown={(e) => e.key === "Enter" && onEdit?.(body)}
+        className={`leading-relaxed whitespace-pre-wrap break-words ${onEdit ? "cursor-text" : ""} ${long && !all && !(changed && diff) ? "line-clamp-6" : ""}`}
+      >
+        {changed && diff
+          ? pieces!.map((p, i) =>
+              p.kind === "same" ? (
+                p.text
+              ) : p.kind === "added" ? (
+                <mark key={i} className="rounded-sm bg-primary/15 text-foreground">
+                  {p.text}
+                </mark>
+              ) : (
+                <del key={i} className="mr-1 text-muted-foreground/70">
+                  {p.text}
+                </del>
+              ),
+            )
+          : body}
+      </p>
+    );
+  const foot = (
+    <div className="flex items-center gap-3 text-xs text-muted-foreground empty:hidden">
+      {long && edit === undefined && !(changed && diff) && (
+        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => setAll((x) => !x)}>
           {all ? "Show less" : "Show all"}
         </Button>
       )}
+      {changed && (
+        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => setDiff((x) => !x)}>
+          {diff ? "Hide changes" : "Show changes"}
+        </Button>
+      )}
+      {edit !== undefined && (
+        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => onEdit?.(undefined)}>
+          Undo my edits
+        </Button>
+      )}
+      {onEdit && edit === undefined && <span className="ml-auto inline-flex items-center gap-1"><PencilIcon className="size-3" /> Tap to edit</span>}
+    </div>
+  );
+  if (chat)
+    return (
+      <div className="flex flex-col gap-1 text-sm">
+        {to && <span className="truncate text-xs text-muted-foreground">To {to}</span>}
+        <div className="max-w-[90%] self-end rounded-2xl rounded-tr-sm bg-emerald-50 px-3 py-2 shadow-xs dark:bg-emerald-950/50">{words}</div>
+        {foot}
+      </div>
+    );
+  return (
+    <div className="flex flex-col rounded-xl border bg-background text-sm">
+      {(to || subject) && (
+        <div className="flex flex-col border-b px-3 py-2 text-xs">
+          {to && (
+            <span className="truncate">
+              <span className="text-muted-foreground">To </span>
+              {to}
+            </span>
+          )}
+          {subject && <span className="truncate pt-0.5 text-sm font-medium">{subject}</span>}
+        </div>
+      )}
+      <div className="flex flex-col gap-1 px-3 py-2.5">
+        {words}
+        {foot}
+      </div>
     </div>
   );
 }
