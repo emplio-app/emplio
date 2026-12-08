@@ -606,6 +606,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const [cardRoom, setCardRoom] = useState(0);
   const nextStepAfter = useRef(status);
   const lastRef = useRef<string | undefined>(undefined);
+  const closedFor = useRef<string | undefined>(undefined);
   lastRef.current = messages.at(-1)?.id;
   useEffect(() => {
     const wasBusy = nextStepAfter.current === "submitted" || nextStepAfter.current === "streaming";
@@ -632,7 +633,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     enabled: !isNew && status === "ready",
   });
   useEffect(() => {
-    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.for === lastRef.current ? keptStep.card : null);
+    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.for === lastRef.current && closedFor.current !== lastRef.current ? keptStep.card : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when a kept card is read, not as the reply goes
   }, [keptAt]);
   // This chat's Allow cards as the server has them (approvals.ts): the ones still waiting sit above the chat box,
@@ -681,9 +682,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     handlers.current.sendText(`${CLICK_PREFIX}${button}\nForm values: ${JSON.stringify({ question })}`);
     setNextStep(null);
   };
+  // closed for now only: a reload (or coming back to the chat) shows it again
   const closeNextStep = () => {
+    closedFor.current = lastRef.current;
     setNextStep(null);
-    void api(`/conversations/${id}/next-step`, undefined, "DELETE").catch(() => {});
   };
 
   // Stopping means "hold on": queued messages come back into the composer instead of firing.
