@@ -62,6 +62,7 @@ import { ReportButton } from "@/components/chat/report-reply";
 import { ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
 import { QuoteButton, QuotedText, addQuote } from "@/components/chat/quote";
+import { DraftQuoteContext } from "@/components/chat/quote-draft";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
@@ -683,6 +684,18 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     setNextStep(null);
   };
   // closed for now only: a reload (or coming back to the chat) shows it again
+  // a draft shown as a quote in a reply (quote-draft.tsx): sent as it is, or quoted into the box to say what to change
+  const draftActions = useMemo(
+    () => ({
+      send: (label: string, draft: string) => handlers.current.sendText(`${CLICK_PREFIX}${label}\nForm values: ${JSON.stringify({ draft })}`),
+      change: (draft: string) => {
+        setQuotes((q) => addQuote(q, draft));
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[name=message]")?.focus());
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers is a ref
+    [setQuotes],
+  );
   const closeNextStep = () => {
     closedFor.current = lastRef.current;
     setNextStep(null);
@@ -1414,7 +1427,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     }}
                   />
                   <div ref={contentRef} className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8" style={cardRoom ? { paddingBottom: cardRoom + 32 } : undefined}>
-                    <InBarContext value={inBar}>{list}</InBarContext>
+                    <DraftQuoteContext value={draftActions}>
+<InBarContext value={inBar}>{list}</InBarContext>
+</DraftQuoteContext>
                   </div>
                 </div>
                 {!atBottom && (
