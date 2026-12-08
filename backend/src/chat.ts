@@ -4,6 +4,7 @@ import {
   generateId,
   generateText,
   readUIMessageStream,
+  smoothStream,
   safeValidateWebSocketChatTransportRequest,
   stepCountIs,
   streamText,
@@ -52,7 +53,7 @@ import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
-import { writeNextStep } from "./next-step";
+import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
 import { cardAnswered, TASK } from "./tasks";
 import { pushTo } from "./push";
@@ -721,12 +722,15 @@ async function lastTurns(conversationId: string) {
 // written when the reply ends (makeNextStep), from the reply's own request.
 export async function nextStep(bill: Bill & { conversationId: string }) {
   const last = (await lastTurns(bill.conversationId)).at(-1);
-  if (last?.role !== "assistant") return null;
-  return making.get(last.id) ?? (await keptStep(last.id))?.card ?? null;
+  if (last?.role !== "assistant") return { card: null };
+  // with the reply it's for: a page asking just as a reply ends may find the reply before it still last (not saved
+  // yet), and must not show that one's card again
+  return { card: (await (making.get(last.id) ?? keptStep(last.id).then((k) => k?.card))) ?? null, for: last.id };
 }
 
 // The card for a reply that just ended, written on its own request (next-step.ts) and kept on its row.
-async function makeNextStep(bill: Bill & { conversationId: string; userId: string }, reply: UIMessage, fork: Fork, instructions: SystemModelMessage[], sent: ModelMessage[]) {
+// own: the card the reply wrote itself (its ask line, BUTTONS_NOTE); the separate writer only when it didn't
+async function makeNextStep(bill: Bill & { conversationId: string; userId: string }, reply: UIMessage, fork: Fork, instructions: SystemModelMessage[], sent: ModelMessage[], own: NextStep | null) {
   // agents still at it: the writer sees them in the request, and cards only separate work they asked for (next-step.ts)
   // on a call the next step is offered out loud (callNote): a card would just sit there unseen
   if (onCall(bill.conversationId)) return;
@@ -734,8 +738,13 @@ async function makeNextStep(bill: Bill & { conversationId: string; userId: strin
   if ((reply.parts as unknown as ScreenPart[]).some((p) => p.output?.asks || p.output?.connect || p.output?.logins)) return;
   // so would an Allow card still waiting for their tap
   if (await waitingIn(bill.conversationId)) return;
-  const made = writeNextStep(fork, instructions, sent)
-    .then(async ({ card }) => {
+  console.log(`next-step card in chat ${bill.conversationId}: ${own ? "written by the reply" : "asking the card writer"}`);
+  const made = (own ? Promise.resolve({ card: own }) : writeNextStep(fork, instructions, sent))
+    .then(async ({ card: written }) => {
+      // never a question they just answered again, even reworded (an agent is now on it): the last two cards, asked anew
+      const before = (await lastTurns(bill.conversationId)).filter((m) => m.role === "assistant" && m.id !== reply.id).slice(-2);
+      const asked = (await Promise.all(before.map(async (m) => (await keptStep(m.id))?.card?.question))).filter((q): q is string => !!q);
+      const card = written && asked.some((q) => sameAsk(written.question, q)) ? null : written;
       await keepStep(reply.id, card);
       // an open page that didn't ask (the reply came while it wasn't following one) shows it now
       if (card) notify(bill.userId, ["nextStep"]);
@@ -902,7 +911,20 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     ].join("\n");
     return saveChanges(session, summary).catch((error) => log.error(error, "saving files failed"));
   };
-  const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(ui));
+  // where replies write their own buttons, each earlier reply carries the card it showed, as the line it wrote
+  // (askLine took it out of the saved text): so it keeps the habit, and sees what it already asked
+  const withCards = async (ui: UIMessage[]) => {
+    const ids = ui.filter((m) => m.role === "assistant").map((m) => m.id);
+    // (the message's own turn, read before `buttons` exists, has no replies in it)
+    if (!ids.length || !buttons.length) return ui;
+    const rows = await db.query.messages.findMany({ where: inArray(messages.id, ids), columns: { id: true, nextStep: true } });
+    const cards = new Map(rows.flatMap((r) => (r.nextStep?.card ? [[r.id, r.nextStep.card] as const] : [])));
+    return ui.map((m) => {
+      const c = cards.get(m.id);
+      return c ? { ...m, parts: [...m.parts, { type: "text" as const, text: `[ask: ${[c.question, ...c.buttons].join(" | ")}]` }] } : m;
+    });
+  };
+  const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(await withCards(ui)));
   // human chats keep the provider's cache an hour, runs nobody types into 5 minutes (cacheFor). A job someone
   // is following counts as human: it carries on with each new ask (jobs.ts carryOn), often after a pause past 5
   // minutes (Nov 28: one bookkeeping job re-wrote its ~80k-token chat on most of its 89 asks)
@@ -1015,6 +1037,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
   // starting or ending a call doesn't re-bill it
   const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName, visual) }] : [];
+  // where a reply gets buttons under it (makeNextStep below), it writes them itself, as its last line
+  const buttons = !job && !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
@@ -1024,7 +1048,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
   const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...asJob].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(python);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
@@ -1273,6 +1297,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     onAbort: () => void save(),
     abortSignal: AbortSignal.any([stopper.signal, AbortSignal.timeout(until - Date.now())]),
+    // the main chat's words come out one by one for whoever is watching; not in agents' threads or automations,
+    // where nobody reads along and tool calls and the next step would wait for the text to drain (#427), nor on a call
+    // ponytail: the main chat's own tool calls wait for the drain too (40 words a second); move this to the page if that bites
+    experimental_transform: (chat.kind === "main" || chat.kind === "chat") && !job && !automation && !voice.length ? smoothStream({ delayInMs: 25 }) : undefined,
   });
   // keep generating (and saving) even if the browser disconnects
   result.consumeStream();
@@ -1285,8 +1313,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       await addMessage(id, { id: msg.id, role: "assistant", parts: msg.parts });
     }).catch((error) => log.error(error, "saving reply failed")));
 
+  // the buttons the reply wrote itself (its ask line), taken out of its text
+  let ownCard: NextStep | null = null;
   const stream = toUIMessageStream({
-    stream: result.stream.pipeThrough(timeThinking()),
+    stream: result.stream.pipeThrough(timeThinking()).pipeThrough(askLine((card) => (ownCard = card))),
     originalMessages: history,
     // server-side ids so the saved message matches what the client sees
     generateMessageId: generateId,
@@ -1363,7 +1393,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           // and not after a reply that said nothing ([SILENT], after a job's report) or failed
           if (!automation && !job && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" && !stopper.signal.aborted && !answer.includes(SILENT) && outcome.status !== "failed" && outcome.status !== "aborted")
             void Promise.resolve(result.response)
-              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, withNotes(notes), [...asSent, ...r.messages]))
+              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, withNotes(notes), [...asSent, ...r.messages], ownCard))
               .catch((error) => log.error(error, "next-step card failed"));
         });
     },
@@ -1511,7 +1541,7 @@ export async function chatRoutes(app: FastifyInstance) {
     if (!conversation) return reply.code(404).send({ error: "Not found" });
     // channel chats are answered on the phone, where there's no room for a card
     if (conversation.channel !== "web" || (conversation.kind !== "main" && conversation.kind !== "chat") || running.has(req.params.id)) return { card: null };
-    return { card: await nextStep({ workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: req.params.id }) };
+    return await nextStep({ workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: req.params.id });
   });
 
   app.delete<{ Params: { id: string } }>("/conversations/:id/next-step", async (req, reply) => {

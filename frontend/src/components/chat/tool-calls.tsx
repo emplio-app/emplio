@@ -16,7 +16,6 @@ import { PlanCard } from "@/components/chat/plan-card";
 
 // a file the command made (backend made.ts); older messages have no id
 type Saved = { id?: string; url: string; filename: string; mediaType?: string };
-import { MessageResponse } from "@/components/ai-elements/message";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
@@ -165,36 +164,11 @@ const tookFor = (ms?: number) => {
 // and folding is one short height-and-fade (grid rows 1fr → 0fr) instead of a JS animation. Reduced motion: instant.
 // The text stays mounted when folded so it can slide shut; while it streams it sticks to its newest line
 // (column-reverse keeps the scroll at the bottom with no script).
-function Thought({ text, thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
-  const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? thinking;
+// only that it thought and for how long: what it thought is for Emplio, not the business owner
+function Thought({ thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
   return (
-    <div className="flex w-full min-w-0 flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen(!shown)}
-        aria-expanded={shown}
-        className="flex w-full min-w-0 items-center gap-1.5 py-1 text-left text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRightIcon className={`size-3.5 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none ${shown ? "rotate-90" : ""}`} />
-        <span className={thinking ? "animate-pulse motion-reduce:animate-none" : undefined}>{thinking ? "Thinking…" : tookFor(ms)}</span>
-      </button>
-      <div
-        inert={!shown}
-        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div className="mt-1.5 flex max-h-72 flex-col-reverse overflow-y-auto border-l pl-3 [contain:content]">
-            {/* its markdown drawn like a reply's, kept small and quiet: headings no bigger than the text */}
-            <MessageResponse
-              isAnimating={thinking}
-              className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere] [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:my-2 [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:text-sm [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:font-semibold"
-            >
-              {text.trim()}
-            </MessageResponse>
-          </div>
-        </div>
-      </div>
+    <div className="py-1 text-sm text-muted-foreground">
+      <span className={thinking ? "animate-pulse motion-reduce:animate-none" : undefined}>{thinking ? "Thinking…" : tookFor(ms)}</span>
     </div>
   );
 }
@@ -324,57 +298,76 @@ function Job({ id, run }: { id: string; run?: string }) {
     return () => clearInterval(t);
   }, [working]);
   const took = w?.ms === undefined ? undefined : working ? w.ms + Date.now() - dataUpdatedAt : w.ms;
+  const oks = actions.flatMap((a) => a.approvals ?? []);
+  const allowed = oks.filter((a) => a.decision && a.decision !== "deny").length;
+  // what it found, in a line: its report's first line that says something (not its "Status: done")
+  const found = w?.report
+    ?.split("\n")
+    .map((l) => l.replace(/[*_#`>]/g, "").replace(/^\W*(status|summary|result|report)\W*:?\s*(done|partly|blocked)?\W*/i, "").trim())
+    .find((l) => l.length > 3);
   return (
     <div className="flex w-full flex-col gap-1.5">
       <div className="w-full rounded-xl border bg-card text-sm">
-        {/* a hand-off has its own thread: "<agent> is on <work>", what it's doing or how it ended */}
-        {/* the whole line opens and closes what it did; only the task's name goes to its thread (the chevron is the
-            keyboard's way in) */}
+        {/* a hand-off has its own thread: who's on it and since when on top; under it what it's doing now, or once it's
+            done, what it found. The whole card opens what it did; the task's name opens its thread */}
         <div
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-muted-foreground hover:text-foreground/80"
+          className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-xl px-3 py-2 text-muted-foreground hover:text-foreground/80"
           data-tip="job"
           data-tip-side="bottom"
+          title={w?.name}
         >
-          {working ? (
-            <Spinner className="size-3.5" />
-          ) : said === "Ready for review" ? (
-            <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          ) : said === "Needs input" ? (
-            <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
-          ) : (
-            <CircleIcon className="size-3.5 shrink-0" />
-          )}
-          <span className="min-w-0 flex-1 truncate text-xs">
-            {w?.agent ?? "Emplio"} is on{" "}
-            {w?.chatId ? (
-              <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="font-medium text-foreground underline-offset-4 hover:underline">
-                {w.name}
-              </Link>
+          <div className="flex min-w-0 items-center gap-2">
+            {working ? (
+              <Spinner className="size-3.5" />
+            ) : said === "Ready for review" ? (
+              <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            ) : said === "Needs input" ? (
+              <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
             ) : (
-              <span className="font-medium text-foreground">{w?.name ?? "it"}</span>
+              <CircleIcon className="size-3.5 shrink-0" />
             )}
-          </span>
-          {working ? (
-            // the same shimmer as Emplio's own "thinking" line
-            <Shimmer as="span" className="max-w-[40%] shrink truncate text-xs">{now ?? ""}</Shimmer>
-          ) : (
-            <span className={`shrink-0 text-xs ${said === "Needs input" ? "text-warning" : ""}`}>{isError && !w ? "couldn't load this work" : said}</span>
-          )}
-          {took !== undefined && <span className="shrink-0 text-xs tabular-nums">{duration(took, working)}</span>}
-          <button
-            type="button"
-            onClick={(e) => (e.stopPropagation(), setOpen((o) => !o))}
-            aria-expanded={open}
-            aria-label={open ? "Hide what it did" : `Show what it did (${n} ${n === 1 ? "action" : "actions"})`}
-            className="shrink-0 rounded hover:text-foreground"
-          >
-            <ChevronRightIcon className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
-          </button>
+            <span className="min-w-0 flex-1 truncate text-xs">
+              <span className="font-medium text-foreground">{w?.agent ?? "Emplio"}</span>
+              {!working && <span className={said === "Needs input" ? "text-warning" : ""}> · {isError && !w ? "couldn't load this work" : said}</span>}
+            </span>
+            {/* the OKs it got, as one line: each still waiting is its own card below (and in the bar) */}
+            {!!allowed && (
+              <span className="shrink-0 text-xs">
+                {allowed} {allowed === 1 ? "OK" : "OKs"} given
+              </span>
+            )}
+            {took !== undefined && <span className="shrink-0 text-xs tabular-nums">{duration(took, working)}</span>}
+            <button
+              type="button"
+              onClick={(e) => (e.stopPropagation(), setOpen((o) => !o))}
+              aria-expanded={open}
+              aria-label={open ? "Hide what it did" : `Show what it did (${n} ${n === 1 ? "action" : "actions"})`}
+              className="shrink-0 rounded hover:text-foreground"
+            >
+              <ChevronRightIcon className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+            </button>
+          </div>
+          <div className="min-w-0 pl-5.5 text-xs">
+            {working ? (
+              // the same shimmer as Emplio's own "thinking" line
+              <Shimmer as="span" className="block truncate">{now ?? ""}</Shimmer>
+            ) : (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-foreground/80">{found ?? w?.name}</span>
+                {w?.chatId && (
+                  <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
+                    Open
+                  </Link>
+                )}
+              </span>
+            )}
+          </div>
         </div>
         <Collapsible open={open}>
           <CollapsibleContent>
           <div className="flex flex-col gap-1 border-t px-3 py-2 text-xs text-muted-foreground">
+            {w?.name && <span className="pb-1 text-foreground/80">{w.name}</span>}
             {actions.map((a) => (
               <div key={a.id} className="flex min-w-0 items-center gap-2">
                 {!a.done ? (
@@ -412,7 +405,7 @@ function Job({ id, run }: { id: string; run?: string }) {
         saved={actions.flatMap((a) => a.saved ?? [])}
         cards={actions.flatMap((a) => a.connect ?? [])}
         logins={actions.flatMap((a) => a.logins ?? [])}
-        approvals={actions.flatMap((a) => a.approvals ?? [])}
+        approvals={oks.filter((a) => !a.decision)}
       />
     </div>
   );
