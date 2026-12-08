@@ -2,6 +2,24 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.56 (2026-12-08)
+
+### What's new
+
+- Fewer, shorter messages. Morning briefs, check-ins, end-of-day reports and task updates now use a line or two of simple words. Automations only message you when you need to do or decide something, at most 3 times a day each, and the rest goes in your end-of-day report.
+- Messages Emplio sends on its own now have buttons to answer with a tap. Long ones fold to their first lines, with "Show more" for the rest. On WhatsApp, Telegram, phone notifications and email you get a short version with a link.
+- "Stop telling me about this" under an automation's message keeps its updates in the end-of-day report only.
+- Task reminders are short: "3 tasks due:" and one line each.
+- A "Needs you" card at the top of Tasks shows one thing at a time: a question with answers to tap, work to check with "Looks good", or an action waiting for your OK. Reply, Change or Skip to the next one.
+- Every task Emplio takes on gets its own chat as soon as it's made. Opening a task no longer lands in the check-in or the chat it came from.
+
+### For developers
+
+- `automations.quiet` (migration `automation_quiet`), `POST /automations/:name/quiet`; `data-automation` part on posted notes. Posts capped at 3 per automation per day and one "not done" a day (in memory). Runs record what came of them in activity, and `heartbeat.ts taskResults` reads automation rows too.
+- `channels post`: `shortNote` cuts phone, push and email copies to about 40 words plus a link; posted notes get a card from `chat.ts noteCard`.
+- `tasks.ts`: `ownChat` at `makeTask`; `GET /tasks/:id/ask`, `POST /tasks/:id/answer` (not for tasks waiting on an OK), `POST /tasks/:id/chat`. A repeat task result like the last one isn't posted again. `needs-you.tsx` replaces the Needs you and Ready for review groups on Today.
+- Prompts: briefs, check-ins, reports, automation and task endings ask for lines of under 12 simple words; `--notes` help asks for everything needed to do the task without the chat.
+
 ## 1.4.55 (2026-12-08)
 
 ### What's new
