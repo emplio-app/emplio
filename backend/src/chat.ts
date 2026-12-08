@@ -905,7 +905,20 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     ].join("\n");
     return saveChanges(session, summary).catch((error) => log.error(error, "saving files failed"));
   };
-  const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(ui));
+  // where replies write their own buttons, each earlier reply carries the card it showed, as the line it wrote
+  // (askLine took it out of the saved text): so it keeps the habit, and sees what it already asked
+  const withCards = async (ui: UIMessage[]) => {
+    const ids = ui.filter((m) => m.role === "assistant").map((m) => m.id);
+    // (the message's own turn, read before `buttons` exists, has no replies in it)
+    if (!ids.length || !buttons.length) return ui;
+    const rows = await db.query.messages.findMany({ where: inArray(messages.id, ids), columns: { id: true, nextStep: true } });
+    const cards = new Map(rows.flatMap((r) => (r.nextStep?.card ? [[r.id, r.nextStep.card] as const] : [])));
+    return ui.map((m) => {
+      const c = cards.get(m.id);
+      return c ? { ...m, parts: [...m.parts, { type: "text" as const, text: `[ask: ${[c.question, ...c.buttons].join(" | ")}]` }] } : m;
+    });
+  };
+  const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(await withCards(ui)));
   // human chats keep the provider's cache an hour, runs nobody types into 5 minutes (cacheFor). A job someone
   // is following counts as human: it carries on with each new ask (jobs.ts carryOn), often after a pause past 5
   // minutes (Nov 28: one bookkeeping job re-wrote its ~80k-token chat on most of its 89 asks)
