@@ -39,9 +39,9 @@ test("a reply's card is kept on its row: opening the chat later shows it, and cl
     ]);
     await db.update(conversations).set({ headId: `a-${tag}` }).where(eq(conversations.id, chat));
     const bill = { workspaceId: ws!.id, userId: user!.id, conversationId: chat };
-    expect(await nextStep(bill)).toEqual(card);
+    expect((await nextStep(bill)).card).toEqual(card);
     await closeNextStep(chat);
-    expect(await nextStep(bill)).toBeNull();
+    expect((await nextStep(bill)).card).toBeNull();
   } finally {
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
     await db.delete(users).where(eq(users.id, user!.id));

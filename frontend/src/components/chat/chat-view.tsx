@@ -605,6 +605,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // How much of the chat the card floats over. Kept until the next send, so closing it or typing moves nothing.
   const [cardRoom, setCardRoom] = useState(0);
   const nextStepAfter = useRef(status);
+  const lastRef = useRef<string | undefined>(undefined);
+  lastRef.current = messages.at(-1)?.id;
   useEffect(() => {
     const wasBusy = nextStepAfter.current === "submitted" || nextStepAfter.current === "streaming";
     nextStepAfter.current = status;
@@ -614,8 +616,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     }
     if (!wasBusy || status !== "ready" || queue.length) return;
     let current = true;
-    api<{ card: NextStep | null }>(`/conversations/${id}/next-step`)
-      .then((r) => current && setNextStep(r.card))
+    api<{ card: NextStep | null; for?: string }>(`/conversations/${id}/next-step`)
+      // only the card for the reply now last here: the server may not have saved this one yet
+      .then((r) => current && setNextStep(r.for === lastRef.current ? r.card : null))
       .catch(() => {});
     return () => void (current = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a reply finishing, not as the queue changes
@@ -625,11 +628,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const lastId = messages.at(-1)?.id;
   const { data: keptStep, dataUpdatedAt: keptAt } = useQuery({
     queryKey: ["next-step", id, lastId],
-    queryFn: () => api<{ card: NextStep | null }>(`/conversations/${id}/next-step?peek=1`),
+    queryFn: () => api<{ card: NextStep | null; for?: string }>(`/conversations/${id}/next-step?peek=1`),
     enabled: !isNew && status === "ready",
   });
   useEffect(() => {
-    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.card);
+    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.for === lastRef.current ? keptStep.card : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when a kept card is read, not as the reply goes
   }, [keptAt]);
   // This chat's Allow cards as the server has them (approvals.ts): the ones still waiting sit above the chat box,
