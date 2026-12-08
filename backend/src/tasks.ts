@@ -214,6 +214,18 @@ const one = async (row: Row) => (await toTask([row], row.workspaceId))[0]!;
 // same however it came. One of Emplio's own starts at once (when due). null: one with that repeatKey is there already.
 export async function makeTask(values: typeof tasks.$inferInsert) {
   const [row] = await db.insert(tasks).values(values).onConflictDoNothing().returning();
+  // one of Emplio's own gets its own chat now, not on its first run: opening it never lands in the chat it came
+  // from (a check-in, say). As whoever asked, else the owner, like its run (run, below), which carries on in it
+  if (row && !row.assigneeId && !row.workConversationId) {
+    const userId =
+      row.requesterId ??
+      (await db.query.workspaceMembers.findFirst({ where: and(eq(workspaceMembers.workspaceId, row.workspaceId), eq(workspaceMembers.role, "owner")) }))?.userId;
+    if (userId) {
+      const [chat] = await db.insert(conversations).values({ id: crypto.randomUUID(), workspaceId: row.workspaceId, userId, title: `Task: ${row.title}`.slice(0, 80), kind: "background" }).returning({ id: conversations.id });
+      await db.update(tasks).set({ workConversationId: chat!.id }).where(eq(tasks.id, row.id));
+      row.workConversationId = chat!.id;
+    }
+  }
   if (row && !row.assigneeId) void startDueTasks().catch((error) => console.error("starting tasks failed", error));
   return row ?? null;
 }
@@ -667,7 +679,7 @@ export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or em
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
 options: --to <email, name, me or ai>  who does it (default: ai)
          --due <YYYY-MM-DD[ HH:MM]>    when it's due, on this chat's person's clock (a date alone: 6 pm); "none" clears it
-         --notes <text>                how to do it: steps, the skill to follow, links
+         --notes <text>                all it takes to do it without this chat: who, contacts, the draft, steps, the skill, links
          --status todo|doing|waiting|done|cancelled
          --waiting <text>              who or what it's waiting on (a client: their name)
          --private yes|no              only the owner, admins, who does it and who asked see it (and a private client's handlers)
