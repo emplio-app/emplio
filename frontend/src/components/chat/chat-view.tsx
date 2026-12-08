@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 
 // Every chat talks over one shared connection (the server's /chat/ws): replies stream in on it, and opening a
@@ -51,12 +51,12 @@ import { JobCards, Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
-import { JobAskCard, ReplyContext } from "@/components/chat/ask-card";
+import { InBarContext, JobAskCard, ReplyContext } from "@/components/chat/ask-card";
 import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
-import { ApprovalAsk, ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
-import { NextStepCard } from "@/components/chat/next-step-card";
+import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
+import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
 import { ReportButton } from "@/components/chat/report-reply";
 import { ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
@@ -638,13 +638,28 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const asks = (cards ?? []).filter(stillWaiting);
   // the room the cards took goes back when the last one is answered, so the reply isn't left with a gap under it
   const hadAsks = useRef(false);
+  // Emplio's questions in its last reply (emplio ask), still unanswered: answered in the bar, not in the reply
+  const last = messages.at(-1);
+  const openAsks =
+    last?.role === "assistant" && status === "ready"
+      ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : []))
+      : [];
+  // what's waiting on the person, one at a time above the chat box: OKs always; a question or next step while they
+  // aren't typing or waiting on a reply (typing is answering; a running reply may change it)
+  const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
+  const barItems: BarItem[] = [
+    ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
+    ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
+    ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
+  ];
+  const inBar = useMemo(() => new Set(quiet ? openAsks.map((c) => c.id) : []), [quiet, openAsks.map((c) => c.id).join()]);
   useEffect(() => {
-    if (hadAsks.current && !asks.length) setCardRoom(0);
-    hadAsks.current = !!asks.length;
-  }, [asks.length]);
+    if (hadAsks.current && !barItems.length) setCardRoom(0);
+    hadAsks.current = !!barItems.length;
+  }, [barItems.length]);
   // the bubble shows the button's words; Emplio also gets the question, since it didn't write the card itself
-  const answerNextStep = (button: string) => {
-    sendText(`${CLICK_PREFIX}${button}\nForm values: ${JSON.stringify({ question: nextStep?.question })}`);
+  const answerNextStep = (button: string, question: string) => {
+    handlers.current.sendText(`${CLICK_PREFIX}${button}\nForm values: ${JSON.stringify({ question })}`);
     setNextStep(null);
   };
   const closeNextStep = () => {
@@ -964,6 +979,26 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     if (divider) return line(stamp ? `${divider} · ${stamp}` : divider, message.id, `m-${message.id}`);
     // in a job's chat: what Emplio told it, labelled, beside what the person wrote to it themselves
     const fromEmplio = message.role === "user" && text.startsWith(FROM_EMPLIO);
+    // a tapped answer (a button, or one of Emplio's answers to a question) is a small note on their side, not a message
+    const before = messages[i - 1];
+    const tapped =
+      message.role === "user" &&
+      editing !== message.id &&
+      (text.startsWith(CLICK_PREFIX) ||
+        (before?.role === "assistant" &&
+          before.parts.some((p) => isStep(p.type) && (p as { output?: { asks?: AskCardData[] } }).output?.asks?.some((c) => c.options.some((o) => o.trim() === text.trim())))));
+    if (tapped)
+      return (
+        <Fragment key={message.id}>
+          {stamp && line(stamp)}
+          <div id={`m-${message.id}`} data-pin={i === lastUserIdx || undefined} className="flex justify-end">
+            <span className="inline-flex max-w-[80%] items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs">
+              <CheckIcon className="size-3.5 shrink-0 text-primary" />
+              <span className="truncate">{userFacingText(text)}</span>
+            </span>
+          </div>
+        </Fragment>
+      );
     return (
       <Fragment key={message.id}>
       {stamp && line(stamp)}
@@ -1382,7 +1417,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     }}
                   />
                   <div ref={contentRef} className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8" style={cardRoom ? { paddingBottom: cardRoom + 32 } : undefined}>
-                    {list}
+                    <InBarContext value={inBar}>{list}</InBarContext>
                   </div>
                 </div>
                 {!atBottom && (
@@ -1413,20 +1448,15 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     onSendNow={busy ? sendNow : undefined}
                   />
                 )}
-                {asks.length ? (
-                  // waiting for their tap: here whatever they're typing or Emplio is doing, until answered
-                  <div ref={(card) => void (card && setCardRoom(card.offsetHeight))} className="absolute inset-x-4 bottom-full z-20 flex max-h-[min(28rem,50dvh)] flex-col gap-2 pb-2">
-                    {/* one at a time: stacked, each shrank to a clipped title (ten from one job) */}
-                    <ApprovalAsk key={asks[0].id} approval={asks[0]} />
-                    {asks.length > 1 && <p className="text-center text-xs text-muted-foreground">{asks.length - 1} more waiting after this</p>}
-                  </div>
-                ) : (
-                  nextStep && !input && !attachments.items.length && !quotes.length && !busy && !queue.length && !onTelegram && (
-                    <div ref={(card) => void (card && setCardRoom(card.offsetHeight))} className="absolute inset-x-4 bottom-full z-20 pb-2">
-                      <NextStepCard card={nextStep} onAnswer={answerNextStep} onClose={closeNextStep} />
-                    </div>
-                  )
-                )}
+                {/* what's waiting on them, one at a time, at the thumb: the buttons never move as the chat scrolls */}
+                <AnswerBar
+                  items={onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
+                  send={sendLatest}
+                  onNext={answerNextStep}
+                  onCloseNext={closeNextStep}
+                  onRoom={(px) => px && setCardRoom(px)}
+                  className="absolute inset-x-4 bottom-full z-20 pb-2"
+                />
                 {onTelegram ? (
                   <TelegramOnly />
                 ) : (

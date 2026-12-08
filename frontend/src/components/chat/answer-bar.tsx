@@ -1,0 +1,507 @@
+"use client";
+
+import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, Undo2Icon, XIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { AskCard, InBarContext } from "@/components/chat/ask-card";
+import { Fields, titleOf } from "@/components/chat/approval-card";
+import { AppLogo } from "@/components/chat/connect-card";
+import { InputEditor, type Json } from "@/components/chat/input-editor";
+import { VoiceInput } from "@/components/chat/voice-input";
+import { useConfirm } from "@/components/confirm";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { api, approvalsQueryKey } from "@/lib/api";
+import { haptic } from "@/lib/haptics";
+
+// What's waiting on the person in this chat, one thing at a time, in one place just above the chat box: an app action
+// waiting for their OK (approvals.ts), Emplio's question (emplio ask) and the next step after a reply (next-step.ts).
+// The buttons always sit here, at the thumb, so they never move as the chat scrolls.
+export type BarItem =
+  | { kind: "approval"; key: string; approval: Approval }
+  | { kind: "ask"; key: string; cards: Ask[] }
+  | { kind: "next"; key: string; card: NextStep };
+
+// a tap waits this long before it happens, so Undo can take it back
+export const UNDO_MS = 4000;
+
+type Held = { key: string; label: string; run: () => void; at: number };
+
+// Places with their own Enter or typing (a dialog, a field other than the chat box): Cmd/Ctrl+Enter there isn't for the bar
+const NOT_FOR_THE_BAR = '[role="dialog"], [role="alertdialog"], input, textarea:not([name="message"]), [contenteditable="true"]';
+
+// the verb on the main button: "Send email" sends, "Create invoice" creates; anything else is allowed
+const VERBS = /^(send|post|reply|create|delete|update|pay|publish|share|book|cancel|remove|add|invite|merge|archive|schedule|submit|refund|upload|move|close|forward)$/i;
+const verbOf = (a: Approval) => {
+  const first = titleOf(a).split(" ")[0] ?? "";
+  return VERBS.test(first) ? first[0]!.toUpperCase() + first.slice(1).toLowerCase() : "Allow";
+};
+
+// the parts of an action's input that make it a message to read: who it's to, its subject and its words
+const BODY = ["body", "text", "message", "content", "body_text", "html_body", "html", "comment", "caption", "description", "note"];
+const TO = ["to", "recipient", "recipients", "to_email", "email", "phone", "number", "chat", "channel", "contact", "customer"];
+const SUBJECT = ["subject", "title", "name"];
+const field = (input: unknown, keys: string[]) => {
+  if (!input || typeof input !== "object") return undefined;
+  for (const k of keys) {
+    const v = (input as Record<string, unknown>)[k];
+    const s = Array.isArray(v) && v.every((x) => typeof x === "string") ? v.join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
+    if (s.trim()) return s.trim();
+  }
+};
+const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim();
+export const draftOf = (input: unknown) => {
+  const body = field(input, BODY);
+  return body && body.length > 15 ? { to: field(input, TO), subject: field(input, SUBJECT), body: plain(body) } : undefined;
+};
+
+// quick changes for words someone will read; anything else is changed by saying what
+const WORDING = ["Shorter", "Warmer", "More formal"];
+
+export function AnswerBar({
+  items,
+  send,
+  onNext,
+  onCloseNext,
+  onRoom,
+  className,
+}: {
+  items: BarItem[];
+  // a message from the person, as if typed (queued while a reply runs)
+  send: (text: string) => void;
+  onNext: (button: string, question: string) => void;
+  onCloseNext: () => void;
+  // the height it takes over the chat, so the end of the reply isn't hidden under it
+  onRoom: (px: number) => void;
+  className?: string;
+}) {
+  const queryClient = useQueryClient();
+  const [held, setHeld] = useState<Held | null>(null);
+  // answered here: kept out until the chat catches up, so an answered one doesn't flash back before its list reloads
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const forget = (key: string, back: boolean) => setGone((g) => { const n = new Set(g); if (back) n.delete(key); else n.add(key); return n; });
+  const [at, setAt] = useState<string | null>(null);
+  const [mode, setMode] = useState<"answer" | "change" | "type">("answer");
+  // an Allow card's input as it's being edited by hand, sent with Allow
+  const [draft, setDraft] = useState<{ approval: Approval; value: Json } | null>(null);
+  const [confirmDialog, confirm] = useConfirm();
+
+  // a tap happens once its Undo time is up; leaving the chat before then does it at once
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  useEffect(() => () => heldRef.current?.run(), []);
+  useEffect(() => {
+    if (!held) return;
+    const t = setTimeout(() => (held.run(), setHeld(null)), UNDO_MS);
+    return () => clearTimeout(t);
+  }, [held]);
+
+  const open = items.filter((i) => i.key !== held?.key && !gone.has(i.key));
+  const current = open.find((i) => i.key === at) ?? open[0];
+  const index = current ? open.indexOf(current) : -1;
+  useEffect(() => setMode("answer"), [current?.key]);
+
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return onRoom(0);
+    onRoom(el.offsetHeight);
+    const watch = new ResizeObserver(() => onRoom(el.offsetHeight));
+    watch.observe(el);
+    return () => watch.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onRoom is a state setter
+  }, [!!current || !!held]);
+
+  // the tap, shown done with Undo; it really happens a few seconds later
+  const act = (label: string, run: () => void) => {
+    if (!current) return;
+    haptic("success");
+    heldRef.current?.run();
+    const key = current.key;
+    setHeld({ key, label, run: () => (forget(key, false), run()), at: Date.now() });
+    setAt(null);
+    setMode("answer");
+  };
+  const decide = (a: Approval, decision: "once" | "always" | "deny", input?: Json) =>
+    void api(`/approvals/${a.id}`, { decision, ...(input !== undefined && decision !== "deny" && { input }) })
+      .catch((e: Error) => {
+        // still waiting: back in the bar to answer again
+        forget(a.id, true);
+        toast.error(e.message || "Couldn't send your answer. Try again.");
+      })
+      .finally(() => void queryClient.invalidateQueries({ queryKey: approvalsQueryKey }));
+  const skip = () => setAt(open[(index + 1) % open.length]!.key);
+
+  // the main answer of what's showing: Cmd/Ctrl+Enter, and the big button
+  let primary: (() => void) | undefined;
+  let body: ReactNode = null;
+  let title = "";
+
+  if (current?.kind === "approval") {
+    const a = current.approval;
+    const d = draftOf(a.input);
+    const verb = verbOf(a);
+    const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
+    title = `${titleOf(a)} · ${a.appName}`;
+    primary = () => act(titleOf(a), () => decide(a, "once"));
+    body =
+      mode === "change" ? (
+        <Change
+          about={titleOf(a)}
+          chips={d ? WORDING : []}
+          placeholder="Say what to change…"
+          onBack={() => setMode("answer")}
+          onSend={(note) =>
+            act(`Change: ${note}`, () => {
+              // the note goes first, so Emplio has it when it hears the answer
+              send(`Change "${titleOf(a)}" before it goes: ${note}`);
+              decide(a, "deny");
+            })
+          }
+          extra={
+            canEdit && (
+              <Button variant="ghost" size="sm" onClick={() => setDraft({ approval: a, value: structuredClone(a.input) as Json })}>
+                Edit it myself
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <>
+          <Scroll>{d ? <Draft {...d} /> : <Fields approval={a} />}</Scroll>
+          <Row>
+            <Big onClick={primary} keys>
+              {verb}
+            </Big>
+            <Big variant="outline" onClick={() => setMode("change")}>
+              <PencilIcon /> Change
+            </Big>
+            <Big variant="ghost" onClick={() => act(`Not done: ${titleOf(a)}`, () => decide(a, "deny"))}>
+              Don't
+            </Big>
+          </Row>
+          {!a.oneOff && (
+            <Button
+              variant="link"
+              size="xs"
+              className="-mt-1 self-start px-0 text-muted-foreground"
+              onClick={() =>
+                confirm({
+                  title: "Always allow this?",
+                  description: `${titleOf(a)} in ${a.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
+                  action: "Confirm",
+                  safe: true,
+                  onConfirm: () => act(`Always allowed: ${titleOf(a)}`, () => decide(a, "always")),
+                })
+              }
+            >
+              Always allow this
+            </Button>
+          )}
+        </>
+      );
+  } else if (current?.kind === "ask") {
+    const cards = current.cards;
+    const c = cards[0]!;
+    // a lone one-pick question is answered right here; several, or pick-many, keep their own card
+    if (cards.length > 1 || c.multi) {
+      title = cards.length > 1 ? `${cards.length} questions` : c.question;
+      body = (
+        <Scroll>
+          <InBarContext value={new Set()}>
+            <AskCard cards={cards} />
+          </InBarContext>
+        </Scroll>
+      );
+    } else {
+      const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
+      // "Change it" on a draft opens the change box, so what to change goes with it
+      const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
+      const [first, ...rest] = options;
+      title = c.question;
+      if (first && !changes(first)) primary = () => act(first, () => send(first));
+      body =
+        mode !== "answer" ? (
+          <Change
+            about={mode === "change" ? "the draft" : undefined}
+            chips={mode === "change" ? WORDING : []}
+            placeholder={mode === "change" ? "Say what to change…" : "Type your answer"}
+            onBack={() => setMode("answer")}
+            onSend={(t) => act(mode === "change" ? `Change: ${t}` : t, () => send(mode === "change" ? `Change it: ${t}` : t))}
+          />
+        ) : (
+          <>
+            {c.text && (
+              <Scroll>
+                <Draft body={c.text} />
+              </Scroll>
+            )}
+            <div className="flex flex-col gap-2 *:flex-none sm:flex-row sm:flex-wrap">
+              {first && (
+                <Big onClick={changes(first) ? () => setMode("change") : primary} keys={!changes(first)}>
+                  {first}
+                </Big>
+              )}
+              {rest.map((o) => (
+                <Big key={o} variant="outline" onClick={() => (changes(o) ? setMode("change") : act(o, () => send(o)))}>
+                  {changes(o) && <PencilIcon />}
+                  {o}
+                </Big>
+              ))}
+              <Big variant="ghost" onClick={() => setMode("type")}>
+                <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
+              </Big>
+            </div>
+          </>
+        );
+    }
+  } else if (current?.kind === "next") {
+    const card = current.card;
+    const [first, ...rest] = card.buttons;
+    title = card.question;
+    if (first) primary = () => act(first, () => onNext(first, card.question));
+    body = (
+      <Row>
+        {first && (
+          <Big onClick={primary} keys>
+            {first}
+          </Big>
+        )}
+        {rest.map((b) => (
+          <Big key={b} variant="outline" onClick={() => act(b, () => onNext(b, card.question))}>
+            {b}
+          </Big>
+        ))}
+      </Row>
+    );
+  }
+
+  // Cmd/Ctrl+Enter takes the main answer, before the chat box sees it (it would send what's typed)
+  const primaryRef = useRef(primary);
+  primaryRef.current = mode === "answer" ? primary : undefined;
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || !primaryRef.current) return;
+      if ((e.target as Element).closest?.(NOT_FOR_THE_BAR)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      primaryRef.current();
+    };
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, []);
+
+  if (!current && !held) return null;
+  return (
+    <div ref={box} className={className}>
+      <Card size="sm" className="max-h-[min(34rem,62dvh)] gap-3 px-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200">
+        {held && (
+          <Receipt
+            key={held.at}
+            label={held.label}
+            onUndo={() => {
+              haptic("tap");
+              setAt(held.key);
+              setHeld(null);
+            }}
+          />
+        )}
+        {current && (
+          <>
+            <div className="flex shrink-0 items-center gap-2">
+              {open.length > 1 && (
+                <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums">
+                  {index + 1} of {open.length}
+                </span>
+              )}
+              {current.kind === "approval" && <AppLogo src={current.approval.logo} className="size-5" />}
+              <p className="min-w-0 flex-1 text-[0.9rem] leading-snug font-medium">{title}</p>
+              {open.length > 1 && (
+                <Button variant="ghost" size="xs" onClick={skip} className="shrink-0 text-muted-foreground">
+                  Skip <ChevronRightIcon />
+                </Button>
+              )}
+              {current.kind === "next" && (
+                <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onCloseNext} className="shrink-0 text-muted-foreground">
+                  <XIcon />
+                </Button>
+              )}
+            </div>
+            {body}
+          </>
+        )}
+        {confirmDialog}
+        <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
+          <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Edit before allowing</DialogTitle>
+              <DialogDescription>{draft && `${titleOf(draft.approval)} in ${draft.approval.appName} runs with what you leave here.`}</DialogDescription>
+            </DialogHeader>
+            <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
+              {draft && <InputEditor value={draft.value} onChange={(value) => setDraft({ ...draft, value })} />}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDraft(null)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  const { approval, value } = draft!;
+                  setDraft(null);
+                  act(titleOf(approval), () => decide(approval, "once", value));
+                }}
+              >
+                Allow with changes
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </Card>
+    </div>
+  );
+}
+
+// What it'll do, scrolling inside the bar, so the buttons stay in view however long it is
+function Scroll({ children }: { children: ReactNode }) {
+  return <div className="-mx-3 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3">{children}</div>;
+}
+
+function Row({ children }: { children: ReactNode }) {
+  return <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>;
+}
+
+// thumb-sized on phones, the usual size with a mouse; the main one shows its keys
+function Big({ children, onClick, variant = "default", keys }: { children: ReactNode; onClick?: () => void; variant?: "default" | "outline" | "ghost"; keys?: boolean }) {
+  return (
+    <Button
+      variant={variant}
+      onClick={onClick}
+      aria-keyshortcuts={keys ? "Meta+Enter Control+Enter" : undefined}
+      className={`h-11 rounded-xl px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:px-3 pointer-fine:text-sm ${variant === "default" ? "w-full sm:w-auto" : "flex-1 sm:flex-none"}`}
+    >
+      {children}
+      {keys && (
+        <KbdGroup className="hidden pointer-fine:inline-flex">
+          <Kbd className="size-5 rounded border border-primary-foreground/20 bg-transparent text-primary-foreground">
+            {typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? <CommandIcon className="size-3" /> : "Ctrl"}
+          </Kbd>
+          <Kbd className="size-5 rounded border border-primary-foreground/20 bg-transparent text-primary-foreground">
+            <CornerDownLeftIcon className="size-3" />
+          </Kbd>
+        </KbdGroup>
+      )}
+    </Button>
+  );
+}
+
+// A message to read before it goes, as the person it's for will see it: who it's to, the subject, the words
+export function Draft({ to, subject, body }: { to?: string; subject?: string; body: string }) {
+  const [all, setAll] = useState(false);
+  const long = body.length > 320 || body.split("\n").length > 6;
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border bg-background px-3 py-2.5 text-sm">
+      {to && <span className="truncate text-xs text-muted-foreground">To {to}</span>}
+      {subject && <span className="font-medium">{subject}</span>}
+      <p className={`leading-relaxed whitespace-pre-wrap break-words ${long && !all ? "line-clamp-6" : ""}`}>{body}</p>
+      {long && (
+        <Button variant="link" size="xs" className="self-start px-0 text-muted-foreground" onClick={() => setAll((x) => !x)}>
+          {all ? "Show less" : "Show all"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Saying what to change (or typing an answer): quick picks, a box, the mic; Back returns to the buttons
+function Change({
+  about,
+  chips,
+  placeholder,
+  onSend,
+  onBack,
+  extra,
+}: {
+  about?: string;
+  chips: string[];
+  placeholder: string;
+  onSend: (text: string) => void;
+  onBack: () => void;
+  extra?: ReactNode;
+}) {
+  const [text, setText] = useState("");
+  const go = (t: string) => t.trim() && (haptic("tap"), onSend(t.trim()));
+  return (
+    <div className="flex shrink-0 flex-col gap-2">
+      {about && (
+        <div className="flex items-center justify-between gap-2 border-l-2 border-primary bg-primary/5 py-1 pr-1 pl-2.5 text-xs">
+          <span className="min-w-0 truncate font-medium text-primary">Changing {about}</span>
+          <Button variant="ghost" size="icon-xs" aria-label="Back to the buttons" onClick={onBack}>
+            <XIcon />
+          </Button>
+        </div>
+      )}
+      {!!chips.length && (
+        <div className="flex flex-wrap gap-1.5">
+          {chips.map((c) => (
+            <Button key={c} variant="outline" size="sm" className="rounded-full" onClick={() => go(c)}>
+              {c}
+            </Button>
+          ))}
+        </div>
+      )}
+      <form
+        className="flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          go(text);
+        }}
+      >
+        <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label={placeholder} className="h-10 rounded-full px-4" />
+        <VoiceInput onText={(t) => setText((s) => [s.trim(), t].filter(Boolean).join(" "))} />
+        <Button type="submit" size="icon" disabled={!text.trim()} aria-label="Send" className="size-10 shrink-0 rounded-full">
+          <ArrowUpIcon />
+        </Button>
+      </form>
+      {(extra || !about) && (
+        <div className="flex items-center justify-between">
+          {!about ? (
+            <Button variant="ghost" size="sm" onClick={onBack} className="text-muted-foreground">
+              Back
+            </Button>
+          ) : (
+            <span />
+          )}
+          {extra}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// What was just tapped, with a few seconds to take it back
+function Receipt({ label, onUndo }: { label: string; onUndo: () => void }) {
+  const [going, setGoing] = useState(false);
+  useEffect(() => {
+    const f = requestAnimationFrame(() => setGoing(true));
+    return () => cancelAnimationFrame(f);
+  }, []);
+  return (
+    <div role="status" className="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-lg bg-secondary py-1.5 pr-1.5 pl-3 text-sm">
+      <CheckIcon className="size-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <Button size="xs" variant="outline" onClick={onUndo}>
+        <Undo2Icon /> Undo
+      </Button>
+      <span
+        aria-hidden
+        className="absolute bottom-0 left-0 h-0.5 bg-primary/50 transition-[width] ease-linear"
+        style={{ width: going ? "0%" : "100%", transitionDuration: `${UNDO_MS}ms` }}
+      />
+    </div>
+  );
+}
