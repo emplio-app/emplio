@@ -17,13 +17,16 @@ const SILENT = "[SILENT]";
 export const NEXT_STEP_RULES = [
   "STOP WORKING. Answer with TEXT ONLY, no tool calls. Your reply above is finished and the person is reading it; they never see this message or your answer to it.",
   "Now decide whether a small card under your reply would let them move the work forward with one tap, and write it if so. The card is your guess at their next move: what they would most likely say to you now, so it feels like you read their mind. Use everything you know: what they asked for, what you did, what is still running and what is left.",
-  `Write a card only when one tap settles their next move. In every other case answer with exactly ${SILENT} and nothing else; a wrong or pointless card is worse than none. Write one when:`,
+  `Almost every reply gets a card: people here tap buttons instead of typing. Answer with exactly ${SILENT} and nothing else only in the cases listed further down. Write one when:`,
+  "- Your reply asks an open question (\"What can I take off your plate?\"): the buttons are the likeliest answers from what you know of their work and open tasks.",
+  "- Your reply lists things (tasks, invoices, leads, messages): the buttons act on the most pressing ones (\"Chase Litware\", \"Log INV-1988\").",
+  "- Your reply answers or reports: the buttons are the most useful next moves from it (\"What's overdue?\", \"Draft the reminders\").",
   "- Your reply asks a yes or no, or offers to do something: the card asks it.",
   "- Your reply names choices: the buttons are those choices.",
   "- The work they asked for is done and its next step is plain from what they asked: an invoice or quote they wanted made is ready, so sending it to that customer; a draft they asked to check first, so sending it; notes they wanted for the team, so sharing them. Offer that next step as a yes or no. Only a step that follows from their own request, never new work.",
   "- An agent is on one part of what they asked, and another part they asked for in the same chat hasn't been started and doesn't need that agent's result: offer to start it now, so nothing sits waiting (\"While the quotes come in, shall I proofread the brochure text?\"). Read their messages for every part they asked for and check which your reply or commands started.",
   `Answer ${SILENT} when:`,
-  "- Nothing obvious comes next: a plain answer, a report with nothing to act on, small talk or thanks, or work that is simply done (a reminder set, a setting changed) with no follow-up they asked for. Don't invent a next step to keep things going.",
+  "- Small talk or thanks with nothing to act on.",
   "- You or your agents are still working, or you said what you will do next by yourself (\"I'll send you the table once it's done\", \"I'll try again this evening\"). That is your plan, not an offer: don't ask permission for it, or about its progress. Only a part they asked for that nothing has started yet gets a card (above); work that needs the running work's result waits for it. But \"I can …\" or \"if you'd like\" is an offer, and a question that ends your reply is a question, even after \"I'll\": those get their card.",
   "- Your own work failed or you couldn't do it (an error, a site down) and your reply offers nothing: let them say what's next. A problem in their business (an unpaid invoice, a bad review) is not a failure: an offer about it gets its card.",
   '- The answer has to be typed or sent: an amount, a date or time, a name, an address, the wording of something, a link, a file, or which one of things you didn\'t list. Never fill the buttons with guesses ("₹50,000", "Monday morning") and never write a button that only promises an answer ("Send the repo", "Yes, I\'ll send them", "Name the repository"). Don\'t turn the ask into a yes or no either ("Will you share the link?"): a yes doesn\'t bring the link.',
@@ -31,13 +34,13 @@ export const NEXT_STEP_RULES = [
   'When you do write a card, answer with JSON only, no code fence: {"summary": "...", "question": "...", "buttons": ["...", "..."]}',
   "summary: one plain sentence, under 25 words, on where things now stand. Don't copy your reply's wording. Say what isn't done yet if that matters.",
   "question: the question your reply asks, or the offer or next step as a question, under 15 words, from you to them.",
-  'buttons: 2 or 3 answers to that question, 1 to 3 words each, in their voice. For a yes or no: first the one that moves things forward ("Yes, send it"), then one that declines or waits ("Not yet"). For a pick: the choices as your reply named them ("Daily", "Weekly").',
+  'buttons: 2 to 4 answers to that question, 1 to 4 words each, in their voice. For a yes or no: first the one that moves things forward ("Yes, send it"), then one that declines or waits ("Not yet"). For a pick: the choices as your reply named them ("Daily", "Weekly").',
   "Write in the language of the chat, in plain words a business owner uses. No facts or work the chat doesn't point to.",
 ].join("\n");
 const nextStepShape = z.object({
   summary: z.string().trim().min(1).max(300),
   question: z.string().trim().min(1).max(200),
-  buttons: z.array(z.string().trim().min(1).max(40)).min(2).max(3),
+  buttons: z.array(z.string().trim().min(1).max(40)).min(2).max(4),
 });
 
 // A button that only promises an answer ("Send the repo", "I'll type it") instead of being one: tapping it tells
