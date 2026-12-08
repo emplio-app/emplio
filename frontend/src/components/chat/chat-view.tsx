@@ -832,8 +832,13 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
         stuck.current = true;
+        const from = el.scrollTop;
         el.scrollTop = el.scrollHeight;
-        return;
+        // a message they just sent (typed, a button, a suggestion) rises up from the box, like WhatsApp
+        const moved = Math.min(el.scrollTop - from, el.clientHeight);
+        if (!sends.current || moved <= 0 || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const rise = contentRef.current.animate({ transform: [`translateY(${moved}px)`, "none"] }, { duration: 300, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
+        return () => rise.cancel();
       }
       el.scrollTop += hit.getBoundingClientRect().top - el.getBoundingClientRect().top - PIN_GAP;
       hit.classList.add("rounded-xl", "ring-2", "ring-primary/40", "ring-offset-4", "ring-offset-background");
@@ -1082,7 +1087,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <AssistantParts
                     message={message}
                     streaming={isLast && status === "streaming"}
-                    renderText={(t, streaming) => <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />}
+                    renderText={(t, streaming) => (
+                      // a draft in an earlier reply was already answered: only Copy stays (quote-draft.tsx)
+                      <DraftQuoteContext value={isLast ? draftActions : { ...draftActions, done: true }}>
+                        <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />
+                      </DraftQuoteContext>
+                    )}
                   />
                 </ReplyContext>
                 {isLast && busy && thinking(message)}
