@@ -52,7 +52,7 @@ import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
-import { writeNextStep } from "./next-step";
+import { askLine, BUTTONS_NOTE, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
 import { cardAnswered, TASK } from "./tasks";
 import { pushTo } from "./push";
@@ -720,7 +720,8 @@ export async function nextStep(bill: Bill & { conversationId: string }) {
 }
 
 // The card for a reply that just ended, written on its own request (next-step.ts) and kept on its row.
-async function makeNextStep(bill: Bill & { conversationId: string; userId: string }, reply: UIMessage, fork: Fork, instructions: SystemModelMessage[], sent: ModelMessage[]) {
+// own: the card the reply wrote itself (its ask line, BUTTONS_NOTE); the separate writer only when it didn't
+async function makeNextStep(bill: Bill & { conversationId: string; userId: string }, reply: UIMessage, fork: Fork, instructions: SystemModelMessage[], sent: ModelMessage[], own: NextStep | null) {
   // agents still at it: the writer sees them in the request, and cards only separate work they asked for (next-step.ts)
   // on a call the next step is offered out loud (callNote): a card would just sit there unseen
   if (onCall(bill.conversationId)) return;
@@ -728,7 +729,7 @@ async function makeNextStep(bill: Bill & { conversationId: string; userId: strin
   if ((reply.parts as unknown as ScreenPart[]).some((p) => p.output?.asks || p.output?.connect || p.output?.logins)) return;
   // so would an Allow card still waiting for their tap
   if (await waitingIn(bill.conversationId)) return;
-  const made = writeNextStep(fork, instructions, sent)
+  const made = (own ? Promise.resolve({ card: own }) : writeNextStep(fork, instructions, sent))
     .then(async ({ card }) => {
       await keepStep(reply.id, card);
       // an open page that didn't ask (the reply came while it wasn't following one) shows it now
@@ -1009,6 +1010,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
   // starting or ending a call doesn't re-bill it
   const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName, visual) }] : [];
+  // where a reply gets buttons under it (makeNextStep below), it writes them itself, as its last line
+  const buttons = !job && !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
@@ -1018,7 +1021,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
   const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...asJob].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(python);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
@@ -1278,8 +1281,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       await addMessage(id, { id: msg.id, role: "assistant", parts: msg.parts });
     }).catch((error) => log.error(error, "saving reply failed")));
 
+  // the buttons the reply wrote itself (its ask line), taken out of its text
+  let ownCard: NextStep | null = null;
   const stream = toUIMessageStream({
-    stream: result.stream.pipeThrough(timeThinking()),
+    stream: result.stream.pipeThrough(timeThinking()).pipeThrough(askLine((card) => (ownCard = card))),
     originalMessages: history,
     // server-side ids so the saved message matches what the client sees
     generateMessageId: generateId,
@@ -1356,7 +1361,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           // and not after a reply that said nothing ([SILENT], after a job's report) or failed
           if (!automation && !job && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" && !stopper.signal.aborted && !answer.includes(SILENT) && outcome.status !== "failed" && outcome.status !== "aborted")
             void Promise.resolve(result.response)
-              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, withNotes(notes), [...asSent, ...r.messages]))
+              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, withNotes(notes), [...asSent, ...r.messages], ownCard))
               .catch((error) => log.error(error, "next-step card failed"));
         });
     },
