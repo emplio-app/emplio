@@ -108,8 +108,14 @@ export const savedTool = (msgs: { role: string; parts: unknown }[]) => {
 };
 // its last run answered Emplio, not the person writing in its chat: a report, whose shape is checked
 const toEmplio = async (w: Row) => !!w.chatId && textOf([...(await loadMessages(w.chatId))].reverse().find((m) => m.role === "user") ?? { parts: [] }).startsWith(FROM_EMPLIO);
-// the report's shape is asked for once: a job that still doesn't write it is let through, its report as it is
-const askedShape = async (w: Row) => (await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + SHAPE_NOTE.slice(0, 30)));
+// this piece of work's messages: from the last thing handed to the job on (a job's chat holds every piece it was given)
+export const thisWork = <M extends { role: string; parts: unknown }>(msgs: M[]) => {
+  const back = [...msgs].reverse().findIndex(brief);
+  return back < 0 ? msgs : msgs.slice(msgs.length - 1 - back);
+};
+// the report's shape is asked for once per piece of work: a job that still doesn't write it is let through, its report
+// as it is. Not once per job: a job's chat lives on, and one ask on its first piece let every later report through
+const askedShape = async (w: Row) => thisWork(await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + SHAPE_NOTE.slice(0, 30)));
 // a Done its last command says isn't (checks.ts doneProblem)
 async function doneCheck(w: Row, report: string) {
   const msgs = await loadMessages(w.chatId!);
@@ -120,7 +126,7 @@ async function doneCheck(w: Row, report: string) {
   const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
   return (
     doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
-    partlyProblem(report, { waitingOk, lastFailed, askedBefore: (await loadMessages(w.chatId!)).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
+    partlyProblem(report, { waitingOk, lastFailed, askedBefore: thisWork(msgs).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
   );
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
