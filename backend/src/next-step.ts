@@ -28,6 +28,7 @@ export const NEXT_STEP_RULES = [
   `Answer ${SILENT} when:`,
   "- Small talk or thanks with nothing to act on.",
   "- Never ask for an OK that an Allow card will ask for: they give it on that card.",
+  "- Never ask again what they just answered with a tap, even in other words.",
   "- You or your agents are still working, or you said what you will do next by yourself (\"I'll send you the table once it's done\", \"I'll try again this evening\"). That is your plan, not an offer: don't ask permission for it, or about its progress. Only a part they asked for that nothing has started yet gets a card (above); work that needs the running work's result waits for it. But \"I can …\" or \"if you'd like\" is an offer, and a question that ends your reply is a question, even after \"I'll\": those get their card.",
   "- Your own work failed or you couldn't do it (an error, a site down) and your reply offers nothing: let them say what's next. A problem in their business (an unpaid invoice, a bad review) is not a failure: an offer about it gets its card.",
   '- The answer has to be typed or sent: an amount, a date or time, a name, an address, the wording of something, a link, a file, or which one of things you didn\'t list. Never fill the buttons with guesses ("₹50,000", "Monday morning") and never write a button that only promises an answer ("Send the repo", "Yes, I\'ll send them", "Name the repository"). Don\'t turn the ask into a yes or no either ("Will you share the link?"): a yes doesn\'t bring the link.',
