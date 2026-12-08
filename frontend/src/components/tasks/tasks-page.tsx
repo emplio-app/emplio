@@ -456,7 +456,8 @@ export function TasksPage() {
 
   const row = (t: Task): ReactNode => {
     const mine = !!t.assigneeId;
-    const chat = mine ? null : (t.workConversationId ?? t.conversationId);
+    // its own chat, never the one it came from (a check-in, say)
+    const chat = mine ? null : t.workConversationId;
     return (
       <li key={t.id} className="grid">
         <div className="group relative flex items-start gap-3 rounded-lg px-2 py-2.5 hover:bg-muted">
