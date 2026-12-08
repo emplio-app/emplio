@@ -52,7 +52,7 @@ import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
-import { askLine, BUTTONS_NOTE, writeNextStep } from "./next-step";
+import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
 import { cardAnswered, TASK } from "./tasks";
 import { pushTo } from "./push";
@@ -734,11 +734,10 @@ async function makeNextStep(bill: Bill & { conversationId: string; userId: strin
   console.log(`next-step card in chat ${bill.conversationId}: ${own ? "written by the reply" : "asking the card writer"}`);
   const made = (own ? Promise.resolve({ card: own }) : writeNextStep(fork, instructions, sent))
     .then(async ({ card: written }) => {
-      // never the question they just answered again (an agent is now on it): the card before this one, asked anew
-      const before = (await lastTurns(bill.conversationId)).filter((m) => m.role === "assistant" && m.id !== reply.id).at(-1);
-      const asked = before && (await keptStep(before.id))?.card?.question;
-      const same = (a?: string) => a?.toLowerCase().replace(/\W+/g, " ").trim();
-      const card = written && asked && same(written.question) === same(asked) ? null : written;
+      // never a question they just answered again, even reworded (an agent is now on it): the last two cards, asked anew
+      const before = (await lastTurns(bill.conversationId)).filter((m) => m.role === "assistant" && m.id !== reply.id).slice(-2);
+      const asked = (await Promise.all(before.map(async (m) => (await keptStep(m.id))?.card?.question))).filter((q): q is string => !!q);
+      const card = written && asked.some((q) => sameAsk(written.question, q)) ? null : written;
       await keepStep(reply.id, card);
       // an open page that didn't ask (the reply came while it wasn't following one) shows it now
       if (card) notify(bill.userId, ["nextStep"]);

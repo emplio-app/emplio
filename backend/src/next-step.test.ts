@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askLine, parseNextStep, promises } from "./next-step";
+import { askLine, parseNextStep, promises , sameAsk } from "./next-step";
 
 const card = { summary: "Invoice sent to Acme, payment pending.", question: "Should I remind them on Friday?", buttons: ["Yes, remind them", "Not yet"] };
 
@@ -68,4 +68,11 @@ test("the reply's own ask line becomes the card and never shows", async () => {
     .pipeTo(new WritableStream({ write: (x) => void out.push(x) }));
   expect(out.filter((x) => x.type === "text-delta").map((x) => x.text).join("")).toBe("Your draft is ready.\n");
   expect(card).toEqual({ summary: "Send it to Sarah now?", question: "Send it to Sarah now?", buttons: ["Yes, send it", "Not yet"] });
+});
+
+test("sameAsk: a question reworded is the same; a new one isn't", () => {
+  expect(sameAsk("Send you the bank check result when it's in?", "Want me to send the bank check result as soon as it's in?")).toBe(true);
+  expect(sameAsk("Keep the Fabrikam reminder on hold", "Keep the Fabrikam reminder on hold")).toBe(true);
+  expect(sameAsk("Want me to check on the Fabrikam invoice next?", "Want me to remind you about the AWS bill tomorrow morning?")).toBe(false);
+  expect(sameAsk("Want me to check your bank for the Fabrikam ₹18,400 credit?", "Want me to chase Fabrikam once you've checked your bank statement?")).toBe(false);
 });
