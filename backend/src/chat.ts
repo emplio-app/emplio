@@ -715,8 +715,10 @@ async function lastTurns(conversationId: string) {
 // written when the reply ends (makeNextStep), from the reply's own request.
 export async function nextStep(bill: Bill & { conversationId: string }) {
   const last = (await lastTurns(bill.conversationId)).at(-1);
-  if (last?.role !== "assistant") return null;
-  return making.get(last.id) ?? (await keptStep(last.id))?.card ?? null;
+  if (last?.role !== "assistant") return { card: null };
+  // with the reply it's for: a page asking just as a reply ends may find the reply before it still last (not saved
+  // yet), and must not show that one's card again
+  return { card: (await (making.get(last.id) ?? keptStep(last.id).then((k) => k?.card))) ?? null, for: last.id };
 }
 
 // The card for a reply that just ended, written on its own request (next-step.ts) and kept on its row.
@@ -729,8 +731,14 @@ async function makeNextStep(bill: Bill & { conversationId: string; userId: strin
   if ((reply.parts as unknown as ScreenPart[]).some((p) => p.output?.asks || p.output?.connect || p.output?.logins)) return;
   // so would an Allow card still waiting for their tap
   if (await waitingIn(bill.conversationId)) return;
+  console.log(`next-step card in chat ${bill.conversationId}: ${own ? "written by the reply" : "asking the card writer"}`);
   const made = (own ? Promise.resolve({ card: own }) : writeNextStep(fork, instructions, sent))
-    .then(async ({ card }) => {
+    .then(async ({ card: written }) => {
+      // never the question they just answered again (an agent is now on it): the card before this one, asked anew
+      const before = (await lastTurns(bill.conversationId)).filter((m) => m.role === "assistant" && m.id !== reply.id).at(-1);
+      const asked = before && (await keptStep(before.id))?.card?.question;
+      const same = (a?: string) => a?.toLowerCase().replace(/\W+/g, " ").trim();
+      const card = written && asked && same(written.question) === same(asked) ? null : written;
       await keepStep(reply.id, card);
       // an open page that didn't ask (the reply came while it wasn't following one) shows it now
       if (card) notify(bill.userId, ["nextStep"]);
@@ -1509,7 +1517,7 @@ export async function chatRoutes(app: FastifyInstance) {
     if (!conversation) return reply.code(404).send({ error: "Not found" });
     // channel chats are answered on the phone, where there's no room for a card
     if (conversation.channel !== "web" || (conversation.kind !== "main" && conversation.kind !== "chat") || running.has(req.params.id)) return { card: null };
-    return { card: await nextStep({ workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: req.params.id }) };
+    return await nextStep({ workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: req.params.id });
   });
 
   app.delete<{ Params: { id: string } }>("/conversations/:id/next-step", async (req, reply) => {
