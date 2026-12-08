@@ -6,12 +6,13 @@ import {
   MODEL_SETS,
   SETTING_FIELDS,
   SETTING_SECTIONS,
+  type AllowedAction,
   type ModelOption,
   type Settings,
   type SettingsResponse,
   type SetupStatus,
 } from "@emplio/shared";
-import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, ChevronRightIcon, MessagesSquareIcon, MonitorIcon, SunMoonIcon, UserIcon } from "lucide-react";
+import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, ChevronRightIcon, MessagesSquareIcon, MonitorIcon, SearchIcon, SunMoonIcon, UserIcon, XIcon } from "lucide-react";
 import { BusinessTab, YouTab } from "@/components/chat/settings-people";
 import { useRouter } from "next/navigation";
 import { SeePlans } from "@cloud/client";
@@ -40,6 +41,7 @@ import {
 import {
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group";
@@ -752,30 +754,62 @@ function ModelPicker({
 // App actions this person said "Always allow" to in a chat (their own list, whoever can edit the rest)
 function AlwaysAllowed() {
   const queryClient = useQueryClient();
-  const { data = [] } = useQuery({ queryKey: ["always-allowed"], queryFn: () => api<string[]>("/approvals/always") });
+  const { data = [] } = useQuery({ queryKey: ["always-allowed"], queryFn: () => api<AllowedAction[]>("/approvals/always") });
   const remove = useMutation({
-    mutationFn: (action: string) => api<string[]>(`/approvals/always/${encodeURIComponent(action)}`, undefined, "DELETE"),
+    mutationFn: (action: string) => api<AllowedAction[]>(`/approvals/always/${encodeURIComponent(action)}`, undefined, "DELETE"),
     onSuccess: (list) => queryClient.setQueryData(["always-allowed"], list),
   });
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const shown = q ? data.filter((a) => `${a.title} ${a.appName} ${a.action}`.toLowerCase().includes(q)) : data;
   return (
     <>
       <h3 className="mt-6 font-medium">Always allowed</h3>
       <p className="mb-4 text-sm text-muted-foreground">
         Actions it no longer asks you about. Remove one and it asks again.
       </p>
+      {data.length > 0 && (
+        <InputGroup className="mb-3">
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="Search allowed actions"
+            placeholder="Search allowed actions"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {q && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupText aria-live="polite">
+                {shown.length} of {data.length}
+              </InputGroupText>
+              <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => setFilter("")}>
+                <XIcon />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+      )}
       <Card>
         <CardContent className="grid gap-2">
-          {data.length ? (
-            data.map((action) => (
+          {!data.length ? (
+            <p className="text-sm text-muted-foreground">None yet.</p>
+          ) : !shown.length ? (
+            <p className="text-sm text-muted-foreground">No allowed action matches.</p>
+          ) : (
+            shown.map(({ action, title, appName }) => (
               <div key={action} className="flex items-center justify-between gap-3 text-sm">
-                <span className="truncate font-mono text-xs">{action}</span>
+                <div className="min-w-0" title={action}>
+                  <div className="truncate">{title}</div>
+                  <div className="truncate text-xs text-muted-foreground">{appName}</div>
+                </div>
                 <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(action)}>
                   Remove
                 </Button>
               </div>
             ))
-          ) : (
-            <p className="text-sm text-muted-foreground">None yet.</p>
           )}
         </CardContent>
       </Card>
