@@ -2,6 +2,26 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.53 (2026-12-08)
+
+### What's new
+
+- Mac app: a new "Full access to this Mac" switch in Settings → Sandbox, off by default. Turn it on when you need Emplio to control other apps on your Mac, like Logic Pro. With it on, Emplio's commands can also read and change anything you can, so the Mac asks you to confirm first. Needs Mac app 0.2.6.
+
+### For developers
+
+- desktop 0.2.6: `Boxes` takes `fullAccess()`; when true, Mac commands run under plain `/bin/bash` instead of `sandbox-exec` (macOS refuses Apple events from a sandboxed process, -10004). Stored as `config.fullAccess` on the Mac; `emplio:set-full-access` turns it on only after a native confirm dialog, so the page alone can't. Settings → Sandbox shows `MacFullAccess` only when `window.emplioDesktop.fullAccess` exists on darwin.
+
+## 1.4.52 (2026-12-08)
+
+### What's new
+
+- When Emplio tries to control another app on your Mac (Logic Pro, say) and the Mac blocks it, Emplio no longer sends you to System Settings to switch on a permission that wouldn't help. It uses the app's own connection if you've added one, or tells you it can't control that app.
+
+### For developers
+
+- `chat.ts`: a command whose output has `(-10004)` gets `MAC_SCRIPTING_NOTE` (chats and jobs): Apple events from the sandboxed Mac shell (`desktop/src/box.js`) are refused by macOS whatever TCC allows. The sandbox stays as it is.
+
 ## 1.4.51 (2026-12-07)
 
 ### What's new

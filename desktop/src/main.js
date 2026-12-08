@@ -53,7 +53,7 @@ let win;
 let tray;
 let state = "off";
 // the app's own data (its key to the server) is out of the commands' sight
-const boxes = new Boxes(join(homedir(), "Emplio"), { hide: [app.getPath("userData")] });
+const boxes = new Boxes(join(homedir(), "Emplio"), { hide: [app.getPath("userData")], fullAccess: () => process.platform === "darwin" && config?.fullAccess === true });
 const browsers = new Browsers();
 // the backup: a Chrome of its own, for what the embedded browser can't do (and for signing in to Google)
 // a window nobody sees: the agent's browser lives in it while Emplio's own window is closed or looks at something else
@@ -342,6 +342,27 @@ ipcMain.handle("emplio:update-restart", (event) => {
   if (!fromEmplio(event) || !updater?.ready) return false;
   restart(false);
   return true;
+});
+// Settings → Sandbox, Mac only: let commands run without the fence (box.js). Turning it on takes a yes in a dialog the
+// app draws itself, so the page alone (or someone at another computer) can't turn it on.
+ipcMain.handle("emplio:full-access", (event) => (fromEmplio(event) && process.platform === "darwin" ? config.fullAccess === true : null));
+ipcMain.handle("emplio:set-full-access", async (event, on) => {
+  if (!fromEmplio(event) || process.platform !== "darwin") return null;
+  if (on === true && config.fullAccess !== true) {
+    const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? undefined, {
+      type: "warning",
+      buttons: ["Cancel", "Turn on full access"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Give Emplio full access to this Mac?",
+      detail:
+        "Emplio's commands will run as you, without limits: they can read and change any of your files, use your saved logins, and control other apps (like Logic Pro or Mail). An email or web page Emplio reads could try to trick it into doing harm. Turn this on only if you need Emplio to control other apps.",
+    });
+    if (response !== 1) return false;
+  }
+  config.fullAccess = on === true;
+  config.save();
+  return config.fullAccess;
 });
 // the pane is the page's to ask about: is this the desktop app with a browser of its own
 ipcMain.handle("emplio:pane-ready", (event) => fromEmplio(event));

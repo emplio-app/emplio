@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld("emplioDesktop", {
     },
     restart: () => ipcRenderer.invoke("emplio:update-restart"),
   },
+  // Mac only: commands run without the sandbox; set(true) asks the person in a dialog of the app's own. get() is null elsewhere
+  fullAccess: {
+    get: () => ipcRenderer.invoke("emplio:full-access"),
+    set: (on) => ipcRenderer.invoke("emplio:set-full-access", on),
+  },
   // a tapped notification: open this path (a chat) in the page
   onOpen: (listener) => {
     const on = (_event, path) => listener(path);
