@@ -445,7 +445,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     becameReal();
     sends.current++;
     clearError();
-    setPinLatest(true);
+    // like WhatsApp: a sent message stays at the bottom with the reply growing under it, not lifted to the top
+    // ponytail: pinning (pinLatest) left in place, off; delete it if nobody misses it
     // @mentions ride along as a data part, saved with the message (backend/src/mentions.ts); so does the page it was
     // sent from (backend chat.ts sentFromNote)
     if (mentions?.length || command || from)
@@ -830,6 +831,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       // opened from a search result (#m-<id>): show that message, briefly marked; otherwise the latest
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
+        stuck.current = true;
         el.scrollTop = el.scrollHeight;
         return;
       }
