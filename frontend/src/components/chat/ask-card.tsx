@@ -10,6 +10,8 @@ import { VoiceInput } from "@/components/chat/voice-input";
 
 // What the person said right after this reply (their answer to a question in it), or undefined while unanswered.
 export const ReplyContext = createContext<string | undefined>(undefined);
+// Questions the answer bar is showing (answer-bar.tsx): here in the reply they shrink to a line pointing to it
+export const InBarContext = createContext<Set<string>>(new Set());
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -36,6 +38,15 @@ export function AskCard({ cards }: { cards: Card[] }) {
   }, [step, moved]);
   const text = (reply ?? sent)?.trim();
   const one = cards.length === 1;
+  const inBar = useContext(InBarContext);
+  if (text === undefined && cards.every((c) => inBar.has(c.id)))
+    return (
+      <div className="flex w-full max-w-md items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-sm">
+        <span className="size-2 shrink-0 rounded-full bg-warning" />
+        <span className="min-w-0 flex-1 truncate">{cards[0]!.question}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">Answer below</span>
+      </div>
+    );
   // once sent, each question's answer as the message has it
   const given = (c: Card) =>
     text === undefined
