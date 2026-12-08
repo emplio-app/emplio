@@ -824,7 +824,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     );
   }, [empty]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (!pinLatest) {
@@ -832,8 +832,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
         stuck.current = true;
+        const from = el.scrollTop;
         el.scrollTop = el.scrollHeight;
-        return;
+        // one they just sent (typed, a button, a suggestion): the whole chat glides up to make room, like WhatsApp.
+        // Measured before the chat's own resize handling jumps to the end (this is a layout effect)
+        const moved = Math.min(el.scrollTop - from, el.clientHeight);
+        if (!sends.current || moved <= 0 || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const rise = contentRef.current.animate({ transform: [`translateY(${moved}px)`, "none"] }, { duration: 300, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
+        return () => rise.cancel();
       }
       el.scrollTop += hit.getBoundingClientRect().top - el.getBoundingClientRect().top - PIN_GAP;
       hit.classList.add("rounded-xl", "ring-2", "ring-primary/40", "ring-offset-4", "ring-offset-background");
@@ -1023,8 +1029,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         id={`m-${message.id}`}
         from={message.role}
         // its buttons hang below it (UserMessageActions) without pushing the reply down
-        // one they just sent (typed, a button, a suggestion) rises up from the box, like WhatsApp; a new element, so once
-        className={message.role === "user" ? `relative${i === lastUserIdx && sends.current ? " animate-in fade-in slide-in-from-bottom-8 duration-300 ease-out" : ""}` : undefined}
+        className={message.role === "user" ? "relative" : undefined}
         data-pin={i === lastUserIdx || undefined}
       >
         {fromEmplio && <span className="self-end text-xs text-muted-foreground">Emplio</span>}
