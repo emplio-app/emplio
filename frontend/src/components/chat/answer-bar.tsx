@@ -170,19 +170,22 @@ export function AnswerBar({
       d && edit && (edit.body.trim() !== d.body.trim() || (edit.to ?? "") !== (d.to ?? "") || (edit.subject ?? "") !== (d.subject ?? "")) ? edit : undefined;
     const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
     title = `${titleOf(a)} · ${a.appName}`;
+    // the action's input with their own fixes in place of Emplio's words
+    const withEdits = (): Record<string, Json> =>
+      edited && d
+        ? {
+            ...(a.input as Record<string, Json>),
+            [d.key]: d.html ? edited.body.replace(/\n/g, "<br>") : edited.body,
+            ...(d.toField && edited.to !== undefined && { [d.toField.key]: d.toField.list ? edited.to.split(",").map((x) => x.trim()).filter(Boolean) : edited.to }),
+            ...(d.subjectField && edited.subject !== undefined && { [d.subjectField.key]: edited.subject }),
+          }
+        : (structuredClone(a.input) as Record<string, Json>);
     // their own fix goes out as written, in place of Emplio's words
     primary = () =>
       act(titleOf(a), () =>
-        edited && d
-          ? decide(a, "once", {
-              ...(a.input as Record<string, Json>),
-              [d.key]: d.html ? edited.body.replace(/\n/g, "<br>") : edited.body,
-              ...(d.toField && edited.to !== undefined && { [d.toField.key]: d.toField.list ? edited.to.split(",").map((x) => x.trim()).filter(Boolean) : edited.to }),
-              ...(d.subjectField && edited.subject !== undefined && { [d.subjectField.key]: edited.subject }),
-            })
-          : decide(a, "once"),
+        edited ? decide(a, "once", withEdits()) : decide(a, "once"),
       );
-    const editAll = canEdit ? () => setDraft({ approval: a, value: structuredClone(a.input) as Json }) : undefined;
+    const editAll = canEdit ? () => setDraft({ approval: a, value: withEdits() }) : undefined;
     body =
       mode === "change" ? (
         <>
