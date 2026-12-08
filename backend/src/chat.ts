@@ -81,6 +81,12 @@ export const skillNote = (nth: number, command: string): string | null =>
       : nth === 1
         ? "[A listed skill that fits this even partly: read it now (emplio skills use <name>), before looking up anything else. Before this reply ends: if they corrected how you do this job, gave you its steps, or you've now done it a second time, save it as a skill. If none of those, ignore this.]"
         : null;
+// A command on the person's Mac runs in a sandbox (desktop/src/box.js), and macOS refuses Apple events from a sandboxed
+// process (-10004) whatever Privacy & Security allows. Without this the agent read it as a missing Automation grant
+// and sent the owner to System Settings (Logic Pro, Dec 8). Kept fenced: unfenced AppleScript could drive any app.
+export const MAC_SCRIPTING_NOTE =
+  "[Error -10004 is the Mac blocking your commands from controlling other apps (osascript, AppleScript, System Events), whatever Privacy & Security allows: no setting fixes it, so don't ask the person to change any. Use the app's own connection if the business has one, otherwise say that app can't be controlled from here.]";
+export const macScriptingNote = (output: unknown) => (/\(-10004\)/.test(String(output ?? "")) ? MAC_SCRIPTING_NOTE : null);
 // The words shown for a command. The model is told it must write them; if it still doesn't, a stand-in beats failing the reply.
 export const commandLabel = z.preprocess((label) => label || "Running a command", z.string());
 // Handing off, the checklist and bug reports around it, asking the person, and setting up tasks, automations,
@@ -1134,6 +1140,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const judged = <T extends Record<string, unknown>>(result: T) => {
         const said = [
           guard.check(command, result),
+          macScriptingNote(result.output),
           ...(caller.jobId ? [] : [managing && skillNote(nth, command), managing && failedOnce(nth, result, code !== undefined), longRun(nth, result), nudge()]),
         ]
           .filter(Boolean)

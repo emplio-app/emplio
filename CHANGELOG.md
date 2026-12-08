@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.52 (2026-12-08)
+
+### What's new
+
+- When Emplio tries to control another app on your Mac (Logic Pro, say) and the Mac blocks it, Emplio no longer sends you to System Settings to switch on a permission that wouldn't help. It uses the app's own connection if you've added one, or tells you it can't control that app.
+
+### For developers
+
+- `chat.ts`: a command whose output has `(-10004)` gets `MAC_SCRIPTING_NOTE` (chats and jobs): Apple events from the sandboxed Mac shell (`desktop/src/box.js`) are refused by macOS whatever TCC allows. The sandbox stays as it is.
+
 ## 1.4.51 (2026-12-07)
 
 ### What's new
