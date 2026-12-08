@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, Undo2Icon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AskCard, InBarContext } from "@/components/chat/ask-card";
@@ -26,11 +26,6 @@ export type BarItem =
   | { kind: "approval"; key: string; approval: Approval }
   | { kind: "ask"; key: string; cards: Ask[] }
   | { kind: "next"; key: string; card: NextStep };
-
-// a tap waits this long before it happens, so Undo can take it back
-export const UNDO_MS = 4000;
-
-type Held = { key: string; label: string; run: () => void; at: number };
 
 // Places with their own Enter or typing (a dialog, a field other than the chat box): Cmd/Ctrl+Enter there isn't for the bar
 const NOT_FOR_THE_BAR = '[role="dialog"], [role="alertdialog"], input, textarea:not([name="message"]), [contenteditable="true"]';
@@ -81,7 +76,6 @@ export function AnswerBar({
   className?: string;
 }) {
   const queryClient = useQueryClient();
-  const [held, setHeld] = useState<Held | null>(null);
   // answered here: kept out until the chat catches up, so an answered one doesn't flash back before its list reloads
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const forget = (key: string, back: boolean) => setGone((g) => { const n = new Set(g); if (back) n.delete(key); else n.add(key); return n; });
@@ -91,17 +85,7 @@ export function AnswerBar({
   const [draft, setDraft] = useState<{ approval: Approval; value: Json } | null>(null);
   const [confirmDialog, confirm] = useConfirm();
 
-  // a tap happens once its Undo time is up; leaving the chat before then does it at once
-  const heldRef = useRef(held);
-  heldRef.current = held;
-  useEffect(() => () => heldRef.current?.run(), []);
-  useEffect(() => {
-    if (!held) return;
-    const t = setTimeout(() => (held.run(), setHeld(null)), UNDO_MS);
-    return () => clearTimeout(t);
-  }, [held]);
-
-  const open = items.filter((i) => i.key !== held?.key && !gone.has(i.key));
+  const open = items.filter((i) => !gone.has(i.key));
   const current = open.find((i) => i.key === at) ?? open[0];
   const index = current ? open.indexOf(current) : -1;
   useEffect(() => setMode("answer"), [current?.key]);
@@ -118,15 +102,14 @@ export function AnswerBar({
     watch.observe(el);
     return () => watch.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onRoom is a state setter
-  }, [!!current || !!held]);
+  }, [!!current]);
 
-  // the tap, shown done with Undo; it really happens a few seconds later
-  const act = (label: string, run: () => void) => {
+  // a tap answers at once; the answered one leaves the bar
+  const act = (_label: string, run: () => void) => {
     if (!current) return;
     haptic("success");
-    heldRef.current?.run();
-    const key = current.key;
-    setHeld({ key, label, run: () => (forget(key, false), run()), at: Date.now() });
+    forget(current.key, false);
+    run();
     setAt(null);
     setMode("answer");
   };
@@ -299,21 +282,10 @@ export function AnswerBar({
     return () => window.removeEventListener("keydown", press, true);
   }, []);
 
-  if (!current && !held) return null;
+  if (!current) return null;
   return (
     <div ref={box} className={className}>
       <Card size="sm" className="max-h-[min(34rem,62dvh)] gap-3 px-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200">
-        {held && (
-          <Receipt
-            key={held.at}
-            label={held.label}
-            onUndo={() => {
-              haptic("tap");
-              setAt(held.key);
-              setHeld(null);
-            }}
-          />
-        )}
         {current && (
           <>
             <div className="flex shrink-0 items-center gap-2">
@@ -482,29 +454,6 @@ function Change({
           {extra}
         </div>
       )}
-    </div>
-  );
-}
-
-// What was just tapped, with a few seconds to take it back
-function Receipt({ label, onUndo }: { label: string; onUndo: () => void }) {
-  const [going, setGoing] = useState(false);
-  useEffect(() => {
-    const f = requestAnimationFrame(() => setGoing(true));
-    return () => cancelAnimationFrame(f);
-  }, []);
-  return (
-    <div role="status" className="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-lg bg-secondary py-1.5 pr-1.5 pl-3 text-sm">
-      <CheckIcon className="size-4 shrink-0 text-primary" />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <Button size="xs" variant="outline" onClick={onUndo}>
-        <Undo2Icon /> Undo
-      </Button>
-      <span
-        aria-hidden
-        className="absolute bottom-0 left-0 h-0.5 bg-primary/50 transition-[width] ease-linear"
-        style={{ width: going ? "0%" : "100%", transitionDuration: `${UNDO_MS}ms` }}
-      />
     </div>
   );
 }

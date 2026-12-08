@@ -979,26 +979,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     if (divider) return line(stamp ? `${divider} · ${stamp}` : divider, message.id, `m-${message.id}`);
     // in a job's chat: what Emplio told it, labelled, beside what the person wrote to it themselves
     const fromEmplio = message.role === "user" && text.startsWith(FROM_EMPLIO);
-    // a tapped answer (a button, or one of Emplio's answers to a question) is a small note on their side, not a message
-    const before = messages[i - 1];
-    const tapped =
-      message.role === "user" &&
-      editing !== message.id &&
-      (text.startsWith(CLICK_PREFIX) ||
-        (before?.role === "assistant" &&
-          before.parts.some((p) => isStep(p.type) && (p as { output?: { asks?: AskCardData[] } }).output?.asks?.some((c) => c.options.some((o) => o.trim() === text.trim())))));
-    if (tapped)
-      return (
-        <Fragment key={message.id}>
-          {stamp && line(stamp)}
-          <div id={`m-${message.id}`} data-pin={i === lastUserIdx || undefined} className="flex justify-end">
-            <span className="inline-flex max-w-[80%] items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs">
-              <CheckIcon className="size-3.5 shrink-0 text-primary" />
-              <span className="truncate">{userFacingText(text)}</span>
-            </span>
-          </div>
-        </Fragment>
-      );
     return (
       <Fragment key={message.id}>
       {stamp && line(stamp)}
