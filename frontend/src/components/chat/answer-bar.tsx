@@ -60,9 +60,10 @@ const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, 
 export const draftOf = (input: unknown, app = "") => {
   const key = BODY.find((k) => typeof (input as Record<string, unknown> | null)?.[k] === "string" && ((input as Record<string, string>)[k] ?? "").trim());
   const raw = key ? (input as Record<string, string>)[key]! : "";
-  if (raw.trim().length <= 15) return undefined;
   const to = fieldOf(input, TO);
   const subject = fieldOf(input, SUBJECT);
+  // a short body is still a message when it has someone to go to or a subject ("test" to yourself)
+  if (!raw.trim() || (raw.trim().length <= 15 && !to && !subject)) return undefined;
   return { to: to?.value, subject: subject?.value, body: plain(raw), key: key!, toField: to, subjectField: subject, html: /html/.test(key!) || /<[a-z][^>]*>/i.test(raw), chat: CHAT.test(app) };
 };
 const CHAT = /whatsapp|telegram|slack|sms|teams|discord|messenger|instagram/i;
