@@ -673,7 +673,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
     ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
-  const inBar = useMemo(() => new Set(quiet ? openAsks.map((c) => c.id) : []), [quiet, openAsks.map((c) => c.id).join()]);
+  // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
+  // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
+  const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
+  const inBar = useMemo(
+    () => Object.assign(new Set(lastAsks.map((c) => c.id)), { showing: quiet && !!openAsks.length }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [quiet, openAsks.length, lastAsks.map((c) => c.id).join()],
+  );
   useEffect(() => {
     if (hadAsks.current && !barItems.length) setCardRoom(0);
     hadAsks.current = !!barItems.length;
