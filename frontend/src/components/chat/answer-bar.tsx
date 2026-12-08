@@ -38,16 +38,21 @@ const verbOf = (a: Approval) => {
   return VERBS.test(first) ? first[0]!.toUpperCase() + first.slice(1).toLowerCase() : "Allow";
 };
 
+// A draft as they're fixing it by hand: the words, and for an email who it's to and its subject
+export type Edit = { body: string; to?: string; subject?: string };
+
 // the parts of an action's input that make it a message to read: who it's to, its subject and its words
 const BODY = ["body", "text", "message", "content", "body_text", "html_body", "html", "comment", "caption", "description", "note"];
-const TO = ["to", "recipient", "recipients", "to_email", "email", "phone", "number", "chat", "channel", "contact", "customer"];
+const TO = ["to", "recipient", "recipients", "to_email", "recipient_email", "recipient_emails", "to_emails", "email", "phone", "number", "chat", "channel", "contact", "customer"];
 const SUBJECT = ["subject", "title", "name"];
-const field = (input: unknown, keys: string[]) => {
+// the first of these fields with something in it: its name, its value as text, and whether it was a list
+const fieldOf = (input: unknown, keys: string[]) => {
   if (!input || typeof input !== "object") return undefined;
   for (const k of keys) {
     const v = (input as Record<string, unknown>)[k];
-    const s = Array.isArray(v) && v.every((x) => typeof x === "string") ? v.join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
-    if (s.trim()) return s.trim();
+    const list = Array.isArray(v) && v.every((x) => typeof x === "string");
+    const s = list ? v.join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
+    if (s.trim()) return { key: k, value: s.trim(), list };
   }
 };
 const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim();
@@ -56,7 +61,9 @@ export const draftOf = (input: unknown, app = "") => {
   const key = BODY.find((k) => typeof (input as Record<string, unknown> | null)?.[k] === "string" && ((input as Record<string, string>)[k] ?? "").trim());
   const raw = key ? (input as Record<string, string>)[key]! : "";
   if (raw.trim().length <= 15) return undefined;
-  return { to: field(input, TO), subject: field(input, SUBJECT), body: plain(raw), key: key!, html: /html/.test(key!) || /<[a-z][^>]*>/i.test(raw), chat: CHAT.test(app) };
+  const to = fieldOf(input, TO);
+  const subject = fieldOf(input, SUBJECT);
+  return { to: to?.value, subject: subject?.value, body: plain(raw), key: key!, toField: to, subjectField: subject, html: /html/.test(key!) || /<[a-z][^>]*>/i.test(raw), chat: CHAT.test(app) };
 };
 const CHAT = /whatsapp|telegram|slack|sms|teams|discord|messenger|instagram/i;
 
@@ -106,7 +113,7 @@ export function AnswerBar({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   // the draft's words as they've fixed them, by hand
-  const [edit, setEdit] = useState<string>();
+  const [edit, setEdit] = useState<Edit>();
   useEffect(() => {
     setEdit(undefined);
     setMode("answer");
@@ -158,16 +165,28 @@ export function AnswerBar({
     const d = draftOf(a.input, `${a.app} ${a.appName} ${a.action}`);
     const verb = verbOf(a);
     const was = d && before.get(`${a.action}|${d.to}`);
-    const edited = d && edit !== undefined && edit.trim() !== d.body.trim() ? edit : undefined;
+    const edited =
+      d && edit && (edit.body.trim() !== d.body.trim() || (edit.to ?? "") !== (d.to ?? "") || (edit.subject ?? "") !== (d.subject ?? "")) ? edit : undefined;
     const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
     title = `${titleOf(a)} · ${a.appName}`;
     // their own fix goes out as written, in place of Emplio's words
     primary = () =>
       act(titleOf(a), () =>
-        edited && d ? decide(a, "once", { ...(a.input as Record<string, Json>), [d.key]: d.html ? edited.replace(/\n/g, "<br>") : edited }) : decide(a, "once"),
+        edited && d
+          ? decide(a, "once", {
+              ...(a.input as Record<string, Json>),
+              [d.key]: d.html ? edited.body.replace(/\n/g, "<br>") : edited.body,
+              ...(d.toField && edited.to !== undefined && { [d.toField.key]: d.toField.list ? edited.to.split(",").map((x) => x.trim()).filter(Boolean) : edited.to }),
+              ...(d.subjectField && edited.subject !== undefined && { [d.subjectField.key]: edited.subject }),
+            })
+          : decide(a, "once"),
       );
+    const editAll = canEdit ? () => setDraft({ approval: a, value: structuredClone(a.input) as Json }) : undefined;
     body =
       mode === "change" ? (
+        <>
+        {/* what's being changed stays in view while they say how */}
+        <Scroll>{d ? <Draft {...d} /> : <Fields approval={a} />}</Scroll>
         <Change
           about={titleOf(a)}
           chips={d ? WORDING : []}
@@ -175,23 +194,24 @@ export function AnswerBar({
           onBack={() => setMode("answer")}
           onSend={(note) =>
             act(`Change: ${note}`, () => {
-              if (d) before.set(`${a.action}|${d.to}`, edited ?? d.body);
+              if (d) before.set(`${a.action}|${d.to}`, edited?.body ?? d.body);
               // the note goes first, so Emplio has it when it hears the answer
               send(`Change "${titleOf(a)}" before it goes: ${note}`);
               decide(a, "deny");
             })
           }
           extra={
-            canEdit && (
-              <Button variant="ghost" size="sm" onClick={() => setDraft({ approval: a, value: structuredClone(a.input) as Json })}>
+            editAll && (
+              <Button variant="ghost" size="sm" onClick={editAll}>
                 Edit it myself
               </Button>
             )
           }
         />
+        </>
       ) : (
         <>
-          <Scroll>{d ? <Draft {...d} was={was} edit={a.editable ? edit : undefined} onEdit={a.editable ? setEdit : undefined} /> : <Fields approval={a} />}</Scroll>
+          <Scroll>{d ? <Draft {...d} was={was} edit={a.editable ? edit : undefined} onEdit={a.editable ? setEdit : undefined} onAll={editAll} /> : <Fields approval={a} />}</Scroll>
           <Row>
             <Big onClick={primary} keys>
               {verb}
@@ -201,7 +221,7 @@ export function AnswerBar({
               <PencilIcon /> Change
             </Big>
             <Big variant="ghost" onClick={() => act(`Not done: ${titleOf(a)}`, () => decide(a, "deny"))}>
-              Don't
+              Deny
             </Big>
           </Row>
           {!a.oneOff && (
@@ -234,7 +254,7 @@ export function AnswerBar({
     const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
     // "Change it" on a draft opens the change box, so what to change goes with it
     const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
-    const editedText = c.text && edit !== undefined && edit.trim() !== c.text.trim() ? edit : undefined;
+    const editedText = c.text && edit && edit.body.trim() !== c.text.trim() ? edit.body : undefined;
     const answer = (picked: string) => {
       // a yes to a draft they fixed themselves: the fixed one goes with it
       const text = editedText && !changes(picked) && !/^(no|not|don'?t|skip|cancel)\b/i.test(picked) ? `${picked}, with my edits:\n\n${editedText}` : picked;
@@ -579,15 +599,27 @@ export function Draft({
   was,
   edit,
   onEdit,
+  onAll,
 }: {
   to?: string;
   subject?: string;
   body: string;
   chat?: boolean;
   was?: string;
-  edit?: string;
-  onEdit?: (text: string | undefined) => void;
+  edit?: Edit;
+  onEdit?: (edit: Edit | undefined) => void;
+  // every field of the action, in the full editor (the ones this card doesn't show too)
+  onAll?: () => void;
 }) {
+  const start = () => onEdit?.({ body, to, subject });
+  const line = (k: "to" | "subject", label: string) => (
+    <input
+      value={edit?.[k] ?? ""}
+      onChange={(e) => onEdit?.({ ...edit!, [k]: e.currentTarget.value })}
+      aria-label={label}
+      className={`w-full bg-transparent outline-none ${k === "subject" ? "pt-0.5 text-sm font-medium" : ""}`}
+    />
+  );
   const [all, setAll] = useState(false);
   const [diff, setDiff] = useState(true);
   const pieces = useMemo(() => (was && was.trim() !== body.trim() ? wordDiff(was, body) : undefined), [was, body]);
@@ -598,9 +630,9 @@ export function Draft({
   const words =
     edit !== undefined ? (
       <textarea
-        autoFocus
-        value={edit}
-        onChange={(e) => onEdit?.(e.currentTarget.value)}
+        autoFocus={!to && !subject}
+        value={edit.body}
+        onChange={(e) => onEdit?.({ ...edit, body: e.currentTarget.value })}
         onKeyDown={(e) => e.key === "Escape" && onEdit?.(undefined)}
         aria-label="Edit the message"
         className="field-sizing-content w-full resize-none bg-transparent leading-relaxed outline-none"
@@ -610,8 +642,8 @@ export function Draft({
         role={onEdit ? "button" : undefined}
         tabIndex={onEdit ? 0 : undefined}
         title={onEdit ? "Tap to edit" : undefined}
-        onClick={() => onEdit?.(body)}
-        onKeyDown={(e) => e.key === "Enter" && onEdit?.(body)}
+        onClick={start}
+        onKeyDown={(e) => e.key === "Enter" && start()}
         className={`leading-relaxed whitespace-pre-wrap break-words ${onEdit ? "cursor-text" : ""} ${long && !all && !(changed && diff) ? "line-clamp-6" : ""}`}
       >
         {changed && diff
@@ -648,6 +680,11 @@ export function Draft({
           Undo my edits
         </Button>
       )}
+      {onAll && (
+        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={onAll}>
+          Edit all fields
+        </Button>
+      )}
       {onEdit && edit === undefined && <span className="ml-auto inline-flex items-center gap-1"><PencilIcon className="size-3" /> Tap to edit</span>}
     </div>
   );
@@ -662,14 +699,14 @@ export function Draft({
   return (
     <div className="flex flex-col rounded-xl border bg-background text-sm">
       {(to || subject) && (
-        <div className="flex flex-col border-b px-3 py-2 text-xs">
+        <div className={`flex flex-col border-b px-3 py-2 text-xs ${onEdit && edit === undefined ? "cursor-text" : ""}`} onClick={edit === undefined ? start : undefined}>
           {to && (
-            <span className="truncate">
-              <span className="text-muted-foreground">To </span>
-              {to}
+            <span className="flex gap-1 truncate">
+              <span className="text-muted-foreground">To</span>
+              {edit ? line("to", "To") : to}
             </span>
           )}
-          {subject && <span className="truncate pt-0.5 text-sm font-medium">{subject}</span>}
+          {subject && (edit ? line("subject", "Subject") : <span className="truncate pt-0.5 text-sm font-medium">{subject}</span>)}
         </div>
       )}
       <div className="flex flex-col gap-1 px-3 py-2.5">
