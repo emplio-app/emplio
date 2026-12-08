@@ -223,6 +223,11 @@ export function AnswerBar({
     };
     const toggle = (o: string) => setPicks((p) => ({ ...p, [c.id]: picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o] }));
     const next = qi < cards.length - 1 ? "Next" : several ? "Send answers" : "Send";
+    const other = (
+      <Button variant="ghost" onClick={() => setMode("type")} className="h-11 rounded-full px-3 text-[0.95rem] text-muted-foreground pointer-fine:h-9 pointer-fine:text-sm">
+        <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
+      </Button>
+    );
     title = c.question.replace(/\s*(pick|choose|select) (all|any) that apply\.?$/i, "");
     // one yes-or-no-like question: its first answer is the main one (Cmd/Ctrl+Enter)
     if (!several && !c.multi && options[0] && !changes(options[0])) primary = () => answer(options[0]!);
@@ -280,16 +285,16 @@ export function AnswerBar({
                 </Button>
               );
             })}
-            <Button variant="ghost" onClick={() => setMode("type")} className="h-11 rounded-full px-3 text-[0.95rem] text-muted-foreground pointer-fine:h-9 pointer-fine:text-sm">
-              <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
-            </Button>
+            {!c.multi && other}
           </div>
           {c.multi && (
-            <Row>
+            // pick-many: write your own on the left, move on on the right
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              {other}
               <Big onClick={primary} keys={!!picked.length}>
                 {next}
               </Big>
-            </Row>
+            </div>
           )}
         </>
       );
