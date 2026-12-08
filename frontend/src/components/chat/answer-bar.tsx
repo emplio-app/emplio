@@ -2,10 +2,9 @@
 
 import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { AskCard, InBarContext } from "@/components/chat/ask-card";
 import { Fields, titleOf } from "@/components/chat/approval-card";
 import { AppLogo } from "@/components/chat/connect-card";
 import { InputEditor, type Json } from "@/components/chat/input-editor";
@@ -88,7 +87,16 @@ export function AnswerBar({
   const open = items.filter((i) => !gone.has(i.key));
   const current = open.find((i) => i.key === at) ?? open[0];
   const index = current ? open.indexOf(current) : -1;
-  useEffect(() => setMode("answer"), [current?.key]);
+  // a question set's place: which question, the answers so far, the picks on pick-many ones
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [picks, setPicks] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    setMode("answer");
+    setStep(0);
+    setAnswers({});
+    setPicks({});
+  }, [current?.key]);
 
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -192,60 +200,99 @@ export function AnswerBar({
         </>
       );
   } else if (current?.kind === "ask") {
+    // Emplio's questions, one at a time right here; several go as one message, "question answer" a line (ask-card.tsx)
     const cards = current.cards;
-    const c = cards[0]!;
-    // a lone one-pick question is answered right here; several, or pick-many, keep their own card
-    if (cards.length > 1 || c.multi) {
-      title = cards.length > 1 ? `${cards.length} questions` : c.question;
-      body = (
-        <Scroll>
-          <InBarContext value={new Set()}>
-            <AskCard cards={cards} />
-          </InBarContext>
-        </Scroll>
-      );
-    } else {
-      const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
-      // "Change it" on a draft opens the change box, so what to change goes with it
-      const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
-      const [first, ...rest] = options;
-      title = c.question;
-      if (first && !changes(first)) primary = () => act(first, () => send(first));
-      body =
-        mode !== "answer" ? (
-          <Change
-            about={mode === "change" ? "the draft" : undefined}
-            chips={mode === "change" ? WORDING : []}
-            placeholder={mode === "change" ? "Say what to change…" : "Type your answer"}
-            onBack={() => setMode("answer")}
-            onSend={(t) => act(mode === "change" ? `Change: ${t}` : t, () => send(mode === "change" ? `Change it: ${t}` : t))}
-          />
-        ) : (
-          <>
-            {c.text && (
-              <Scroll>
-                <Draft body={c.text} />
-              </Scroll>
-            )}
-            <div className="flex flex-col gap-2 *:flex-none sm:flex-row sm:flex-wrap">
-              {first && (
-                <Big onClick={changes(first) ? () => setMode("change") : primary} keys={!changes(first)}>
-                  {first}
-                </Big>
+    const qi = Math.min(step, cards.length - 1);
+    const c = cards[qi]!;
+    const several = cards.length > 1;
+    const picked = picks[c.id] ?? [];
+    const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
+    // "Change it" on a draft opens the change box, so what to change goes with it
+    const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
+    const answer = (text: string) => {
+      const all = { ...answers, [c.id]: text };
+      if (qi < cards.length - 1) {
+        haptic("tap");
+        setAnswers(all);
+        setStep(qi + 1);
+        setMode("answer");
+        return;
+      }
+      const message = several ? cards.map((q) => `${q.question} ${all[q.id]!.trim()}`).join("\n") : text;
+      act(text, () => send(message));
+    };
+    const toggle = (o: string) => setPicks((p) => ({ ...p, [c.id]: picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o] }));
+    const next = qi < cards.length - 1 ? "Next" : several ? "Send answers" : "Send";
+    title = c.question.replace(/\s*(pick|choose|select) (all|any) that apply\.?$/i, "");
+    // one yes-or-no-like question: its first answer is the main one (Cmd/Ctrl+Enter)
+    if (!several && !c.multi && options[0] && !changes(options[0])) primary = () => answer(options[0]!);
+    if (c.multi && picked.length) primary = () => answer(picked.join(", "));
+    body =
+      mode !== "answer" ? (
+        <Change
+          about={mode === "change" ? "the draft" : undefined}
+          chips={mode === "change" ? WORDING : []}
+          placeholder={mode === "change" ? "Say what to change…" : "Type your answer"}
+          onBack={() => setMode("answer")}
+          onSend={(t) => answer(mode === "change" ? `Change it: ${t}` : t)}
+        />
+      ) : (
+        <>
+          {several && (
+            <div className="-mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+              {qi > 0 && (
+                <Button variant="ghost" size="icon-xs" aria-label="Previous question" className="-ml-1" onClick={() => setStep(qi - 1)}>
+                  <ChevronLeftIcon />
+                </Button>
               )}
-              {rest.map((o) => (
-                <Big key={o} variant="outline" onClick={() => (changes(o) ? setMode("change") : act(o, () => send(o)))}>
+              <span className="tabular-nums">
+                Question {qi + 1} of {cards.length}
+                {c.multi && " · Pick any"}
+              </span>
+              <span className="ml-auto flex gap-1" aria-hidden>
+                {cards.map((q, i) => (
+                  <span key={q.id} className={`h-1.5 rounded-full transition-all ${i === qi ? "w-4 bg-primary" : i < qi ? "w-1.5 bg-primary/50" : "w-1.5 bg-border"}`} />
+                ))}
+              </span>
+            </div>
+          )}
+          {c.text && (
+            <Scroll>
+              <Draft body={c.text} />
+            </Scroll>
+          )}
+          {c.multi && !several && <p className="-mt-1 text-xs text-muted-foreground">Pick any</p>}
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {options.map((o, i) => {
+              const on = picked.includes(o);
+              const main = !c.multi && !several && i === 0 && !changes(o);
+              return (
+                <Button
+                  key={o}
+                  variant={main || on ? "default" : "outline"}
+                  aria-pressed={c.multi ? on : undefined}
+                  onClick={() => (c.multi ? toggle(o) : changes(o) ? setMode("change") : answer(o))}
+                  className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm"
+                >
+                  {c.multi && on && <CheckIcon />}
                   {changes(o) && <PencilIcon />}
                   {o}
-                </Big>
-              ))}
-              <Big variant="ghost" onClick={() => setMode("type")}>
-                <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
+                </Button>
+              );
+            })}
+            <Button variant="ghost" onClick={() => setMode("type")} className="h-11 rounded-full px-3 text-[0.95rem] text-muted-foreground pointer-fine:h-9 pointer-fine:text-sm">
+              <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
+            </Button>
+          </div>
+          {c.multi && (
+            <Row>
+              <Big onClick={primary} keys={!!picked.length}>
+                {next}
               </Big>
-            </div>
-          </>
-        );
-    }
+            </Row>
+          )}
+        </>
+      );
   } else if (current?.kind === "next") {
     const card = current.card;
     const [first, ...rest] = card.buttons;
@@ -355,6 +402,7 @@ function Big({ children, onClick, variant = "default", keys }: { children: React
   return (
     <Button
       variant={variant}
+      disabled={!onClick}
       onClick={onClick}
       aria-keyshortcuts={keys ? "Meta+Enter Control+Enter" : undefined}
       className={`h-11 rounded-xl px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:px-3 pointer-fine:text-sm ${variant === "default" ? "w-full sm:w-auto" : "flex-1 sm:flex-none"}`}
