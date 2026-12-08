@@ -2,6 +2,28 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.54 (2026-12-08)
+
+### What's new
+
+- Everything waiting on you now sits in one bar above the message box: Emplio's questions, its agents' questions and OKs, one at a time, answered with a tap. Questions where you can pick several show as chips.
+- Almost every reply ends with a small question and buttons for the likely next step. Emplio writes them with the reply itself, sees what it already asked, and no longer asks again what you just answered or asks for an OK an Allow card will ask for. Closing one hides it until you reload.
+- Emails waiting for your OK look like real emails. Tap to edit the text, the To or the Subject in place; your changes are marked, and "Edit all fields" keeps them. "Don't" is now "Deny".
+- A draft Emplio shows in a reply is a card with Send this, Change and Copy. Once you've answered, older drafts keep only Copy.
+- Each agent at work is one card: its name and time on top, what it's doing now underneath, and once done, what it found with Open for the full report. OKs you gave it fold into one line.
+- Replies in your main chat flow in word by word again. Thinking shows only as "Thinking…" and "Thought for 2s".
+- A reply keeps scrolling into view while it's written, even with a card above the message box.
+- Fixed chats freezing while a browser started for another chat.
+
+### For developers
+
+- `answer-bar.tsx`: one queue of asks, approvals and agents' questions; drafts (`draftOf`) edit body, To and Subject inline with a word diff (`lib/word-diff.ts`).
+- `next-step.ts`: `BUTTONS_NOTE` makes web main/chat replies end with a hidden `[ask: question | a | b]` line, stripped from the stream by `askLine`; the separate card writer stays as the fallback. Earlier replies carry their kept card as that line (`withCards`). `sameAsk` drops a card that rewords either of the last two. `/next-step` returns `for` (the reply id) so a late card for an older reply is ignored. New rules: no OK an Allow card will ask for; never re-ask what was just answered.
+- `quote-draft.tsx`: blockquotes in replies render as draft cards inside a chat (`DraftQuoteContext`).
+- `tool-calls.tsx`: hand-off card rework; decided approvals fold into "N OKs given"; `Thought` shows only its label.
+- `chat.ts`: `smoothStream({ delayInMs: 25 })` back for web main/chat replies only (not jobs, automations or calls; #427 removed it everywhere).
+- `sandbox.ts`: `attachBrowser` runs before `withRoom`, so a slow browser start no longer holds the person's command line.
+
 ## 1.4.53 (2026-12-08)
 
 ### What's new

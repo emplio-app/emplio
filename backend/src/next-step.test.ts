@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseNextStep, promises } from "./next-step";
+import { askLine, parseNextStep, promises , sameAsk } from "./next-step";
 
 const card = { summary: "Invoice sent to Acme, payment pending.", question: "Should I remind them on Friday?", buttons: ["Yes, remind them", "Not yet"] };
 
@@ -39,9 +39,9 @@ test("a reply's card is kept on its row: opening the chat later shows it, and cl
     ]);
     await db.update(conversations).set({ headId: `a-${tag}` }).where(eq(conversations.id, chat));
     const bill = { workspaceId: ws!.id, userId: user!.id, conversationId: chat };
-    expect(await nextStep(bill)).toEqual(card);
+    expect((await nextStep(bill)).card).toEqual(card);
     await closeNextStep(chat);
-    expect(await nextStep(bill)).toBeNull();
+    expect((await nextStep(bill)).card).toBeNull();
   } finally {
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
     await db.delete(users).where(eq(users.id, user!.id));
@@ -56,4 +56,23 @@ test("a cache mark on an assistant message goes inside its text, where OpenRoute
   // nothing marked: the body goes as it was
   const plain = JSON.stringify({ messages: [{ role: "assistant", content: "Hello" }], cache_control: cc });
   expect(markInText(plain)).toBe(plain);
+});
+
+test("the reply's own ask line becomes the card and never shows", async () => {
+  let card: unknown = null;
+  const parts = ["Your draft is ready.\n", "[as", "k: Send it to Sarah now? | Yes, send it", " | Not yet]"].map((text) => ({ type: "text-delta", id: "1", text }));
+  const chunks = [{ type: "text-start", id: "1" }, ...parts, { type: "text-end", id: "1" }];
+  const out: { type: string; text?: string }[] = [];
+  await new ReadableStream({ start: (c) => (chunks.forEach((x) => c.enqueue(x)), c.close()) })
+    .pipeThrough(askLine<{ type: string; id?: string; text?: string }>((c) => (card = c)))
+    .pipeTo(new WritableStream({ write: (x) => void out.push(x) }));
+  expect(out.filter((x) => x.type === "text-delta").map((x) => x.text).join("")).toBe("Your draft is ready.\n");
+  expect(card).toEqual({ summary: "Send it to Sarah now?", question: "Send it to Sarah now?", buttons: ["Yes, send it", "Not yet"] });
+});
+
+test("sameAsk: a question reworded is the same; a new one isn't", () => {
+  expect(sameAsk("Send you the bank check result when it's in?", "Want me to send the bank check result as soon as it's in?")).toBe(true);
+  expect(sameAsk("Keep the Fabrikam reminder on hold", "Keep the Fabrikam reminder on hold")).toBe(true);
+  expect(sameAsk("Want me to check on the Fabrikam invoice next?", "Want me to remind you about the AWS bill tomorrow morning?")).toBe(false);
+  expect(sameAsk("Want me to check your bank for the Fabrikam ₹18,400 credit?", "Want me to chase Fabrikam once you've checked your bank statement?")).toBe(false);
 });
