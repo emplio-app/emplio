@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.55 (2026-12-08)
+
+### What's new
+
+- When your Mac blocks Emplio from controlling another app, Emplio now tells you the one fix: turn on "Full access to this Mac" in Settings → Sandbox, in the Mac app.
+
+### For developers
+
+- `MAC_SCRIPTING_NOTE` points to the desktop 0.2.6 Full access switch instead of saying no setting helps.
+
 ## 1.4.54 (2026-12-08)
 
 ### What's new
