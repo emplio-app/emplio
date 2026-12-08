@@ -5,6 +5,7 @@ import { useChat } from "@ai-sdk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
+import { toast } from "sonner";
 
 // Every chat talks over one shared connection (the server's /chat/ws): replies stream in on it, and opening a
 // chat whose reply is still being written replays it and follows it live. Made here, not in lib/api.ts, so pages
@@ -51,7 +52,7 @@ import { JobCards, Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
-import { InBarContext, JobAskCard, ReplyContext } from "@/components/chat/ask-card";
+import { InBarContext, ReplyContext } from "@/components/chat/ask-card";
 import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
@@ -649,6 +650,21 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
   const barItems: BarItem[] = [
     ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
+    // an agent's questions: the answer goes into the agent's own chat and it carries on
+    ...busyJobs.flatMap((w) =>
+      w.status === "asking" && w.asks?.length
+        ? [{
+            kind: "ask" as const,
+            key: `job-${w.id}-${w.asks[0]!.id}`,
+            cards: w.asks,
+            from: w.agent,
+            reply: (text: string) =>
+              void api(`/jobs/${w.id}/answer`, { text })
+                .catch(() => toast.error(`Couldn't send your answer to ${w.agent}. Try again.`))
+                .finally(() => void queryClient.invalidateQueries({ queryKey: ["working", id] })),
+          }]
+        : [],
+    ),
     ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
     ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
@@ -1211,10 +1227,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                       </Button>
                     )}
                   </div>
-                  {/* its question, to answer right here: the answer goes to the agent, not to Emplio */}
-                  {w.status === "asking" && !!w.asks?.length && (
-                    <JobAskCard job={w.id} cards={w.asks} onAnswered={() => void queryClient.invalidateQueries({ queryKey: ["working", id] })} />
-                  )}
                 </Fragment>
               ))}
             </div>
