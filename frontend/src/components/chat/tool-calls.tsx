@@ -16,7 +16,6 @@ import { PlanCard } from "@/components/chat/plan-card";
 
 // a file the command made (backend made.ts); older messages have no id
 type Saved = { id?: string; url: string; filename: string; mediaType?: string };
-import { MessageResponse } from "@/components/ai-elements/message";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
@@ -165,36 +164,11 @@ const tookFor = (ms?: number) => {
 // and folding is one short height-and-fade (grid rows 1fr → 0fr) instead of a JS animation. Reduced motion: instant.
 // The text stays mounted when folded so it can slide shut; while it streams it sticks to its newest line
 // (column-reverse keeps the scroll at the bottom with no script).
-function Thought({ text, thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
-  const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? thinking;
+// only that it thought and for how long: what it thought is for Emplio, not the business owner
+function Thought({ thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
   return (
-    <div className="flex w-full min-w-0 flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen(!shown)}
-        aria-expanded={shown}
-        className="flex w-full min-w-0 items-center gap-1.5 py-1 text-left text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRightIcon className={`size-3.5 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none ${shown ? "rotate-90" : ""}`} />
-        <span className={thinking ? "animate-pulse motion-reduce:animate-none" : undefined}>{thinking ? "Thinking…" : tookFor(ms)}</span>
-      </button>
-      <div
-        inert={!shown}
-        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div className="mt-1.5 flex max-h-72 flex-col-reverse overflow-y-auto border-l pl-3 [contain:content]">
-            {/* its markdown drawn like a reply's, kept small and quiet: headings no bigger than the text */}
-            <MessageResponse
-              isAnimating={thinking}
-              className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere] [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:my-2 [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:text-sm [&_h1,&_h2,&_h3,&_h4,&_h5,&_h6]:font-semibold"
-            >
-              {text.trim()}
-            </MessageResponse>
-          </div>
-        </div>
-      </div>
+    <div className="py-1 text-sm text-muted-foreground">
+      <span className={thinking ? "animate-pulse motion-reduce:animate-none" : undefined}>{thinking ? "Thinking…" : tookFor(ms)}</span>
     </div>
   );
 }
