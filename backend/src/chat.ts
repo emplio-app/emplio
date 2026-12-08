@@ -4,6 +4,7 @@ import {
   generateId,
   generateText,
   readUIMessageStream,
+  smoothStream,
   safeValidateWebSocketChatTransportRequest,
   stepCountIs,
   streamText,
@@ -1289,6 +1290,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     onAbort: () => void save(),
     abortSignal: AbortSignal.any([stopper.signal, AbortSignal.timeout(until - Date.now())]),
+    // the main chat's words come out one by one for whoever is watching; not in agents' threads or automations,
+    // where nobody reads along and tool calls and the next step would wait for the text to drain (#427), nor on a call
+    // ponytail: the main chat's own tool calls wait for the drain too (40 words a second); move this to the page if that bites
+    experimental_transform: (chat.kind === "main" || chat.kind === "chat") && !job && !automation && !voice.length ? smoothStream({ delayInMs: 25 }) : undefined,
   });
   // keep generating (and saving) even if the browser disconnects
   result.consumeStream();
