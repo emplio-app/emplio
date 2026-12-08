@@ -841,6 +841,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     const pin = el.querySelector<HTMLElement>("[data-pin]");
     if (!pin) return;
     pinnedAt.current = Date.now();
+    // its place is the end (the turn fills the screen): the reply is followed once it outgrows it
+    stuck.current = true;
     // Go there at once and slide the content the rest of the way. Moving it (a transform) runs on the graphics
     // chip, so it stays smooth while the page is busy drawing the new message; setting scrollTop every frame, or
     // behavior: "smooth" on a phone, waits its turn behind that work and moves in jumps.
@@ -1163,7 +1165,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             // not content-visibility: heights guessed until scrolled near move the text on iPhones, which don't
             // keep the place when something above changes size (TURNS_SHOWN keeps what's drawn small)
             className="flex flex-col gap-6"
-            style={latest && pinLatest ? { minHeight: `calc(var(--chat-h, 0px) - ${PIN_GAP + LIST_PADDING}px)` } : undefined}
+            // less the room kept for the bar's card, so the sent message's place is the very end and the reply is followed as it grows
+            style={latest && pinLatest ? { minHeight: `calc(var(--chat-h, 0px) - ${PIN_GAP + LIST_PADDING + cardRoom}px)` } : undefined}
           >
             {turn.items.map((m, n) => row(m, turn.start + n))}
             {latest && (
