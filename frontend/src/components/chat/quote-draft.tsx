@@ -8,7 +8,7 @@ import { CheckIcon, CopyIcon, PencilIcon, SendIcon } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 
-export const DraftQuoteContext = createContext<{ send: (label: string, draft: string) => void; change: (draft: string) => void } | null>(null);
+export const DraftQuoteContext = createContext<{ send: (label: string, draft: string) => void; change: (draft: string) => void; done?: boolean } | null>(null);
 
 export function DraftQuote({ children, className: _c, ...props }: ComponentProps<"blockquote">) {
   const act = useContext(DraftQuoteContext);
@@ -22,12 +22,16 @@ export function DraftQuote({ children, className: _c, ...props }: ComponentProps
         {children}
       </div>
       <div className="-mx-2 -mb-1 flex flex-wrap items-center gap-1 pt-1">
-        <Button variant="ghost" size="xs" onClick={() => act.send("Send this", text())}>
-          <SendIcon /> Send this
-        </Button>
-        <Button variant="ghost" size="xs" onClick={() => act.change(text())}>
-          <PencilIcon /> Change
-        </Button>
+        {!act.done && (
+          <>
+            <Button variant="ghost" size="xs" onClick={() => act.send("Send this", text())}>
+              <SendIcon /> Send this
+            </Button>
+            <Button variant="ghost" size="xs" onClick={() => act.change(text())}>
+              <PencilIcon /> Change
+            </Button>
+          </>
+        )}
         <Button
           variant="ghost"
           size="xs"
