@@ -269,7 +269,8 @@ export function AnswerBar({
           {c.multi && !several && <p className="-mt-1 text-xs text-muted-foreground">Pick any</p>}
           <div className="flex shrink-0 flex-wrap gap-2">
             {options.map((o, i) => {
-              const on = picked.includes(o);
+              // pick-many: ticked; pick-one: the answer already given, when they come back to it
+              const on = c.multi ? picked.includes(o) : answers[c.id] === o;
               const main = !c.multi && !several && i === 0 && !changes(o);
               return (
                 <Button
@@ -279,14 +280,26 @@ export function AnswerBar({
                   onClick={() => (c.multi ? toggle(o) : changes(o) ? setMode("change") : answer(o))}
                   className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm"
                 >
-                  {c.multi && on && <CheckIcon />}
+                  {on && <CheckIcon />}
                   {changes(o) && <PencilIcon />}
                   {o}
                 </Button>
               );
             })}
+            {/* a typed answer, shown when they come back to it */}
+            {!c.multi && answers[c.id] && !options.includes(answers[c.id]!) && (
+              <Button onClick={() => answer(answers[c.id]!)} className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm">
+                <CheckIcon />
+                {answers[c.id]}
+              </Button>
+            )}
             {!c.multi && other}
           </div>
+          {!c.multi && several && answers[c.id] && (
+            <div className="flex shrink-0 justify-end">
+              <Big onClick={() => answer(answers[c.id]!)}>{next}</Big>
+            </div>
+          )}
           {c.multi && (
             // pick-many: write your own on the left, move on on the right
             <div className="flex shrink-0 items-center justify-between gap-2">
