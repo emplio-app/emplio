@@ -724,6 +724,7 @@ export async function noteCard(workspaceId: string, userId: string, conversation
   ]);
   await keepStep(messageId, card);
   if (card) notify(userId, ["nextStep"]);
+  return card;
 }
 
 async function lastTurns(conversationId: string) {
