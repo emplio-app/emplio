@@ -129,3 +129,14 @@ export function askLine<C extends { type: string; id?: string; text?: string }>(
     },
   });
 }
+
+// the same question in other words ("Send you the bank check result when it's in?" after "Want me to send the bank
+// check result as soon as it's in?"): most of the shorter one's own words are in the other
+// ponytail: word overlap, not meaning; a model check if paraphrases with new words slip through
+const FILLER = new Set("want shall should would could like me you your the a an to it its it's is in on of for and or as so now when once soon yet".split(" "));
+const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9₹']+/).filter((w) => w.length > 1 && !FILLER.has(w)));
+export const sameAsk = (a: string, b: string) => {
+  const [x, y] = [words(a), words(b)];
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared >= 2 && shared / Math.min(x.size, y.size) >= 0.6;
+};
