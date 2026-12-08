@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
-import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART } from "./jobs";
+import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART, thisWork } from "./jobs";
 import { announces } from "./checks";import { SILENT } from "./reader";
 
 const card = (id: string, decision?: Approval["decision"]) => ({ id, ...(decision && { decision }) }) as Approval;
@@ -424,4 +424,10 @@ test("work handed over while a job saves its tools still ends with its report", 
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
     await db.delete(users).where(eq(users.id, user!.id));
   }
+});
+
+test("a job's checks look at this piece of work only, not its whole chat", () => {
+  const m = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
+  const msgs = [m("user", "[From Emplio] Write the kiosk proposal"), m("assistant", "done"), m("user", "[From Emplio] Your report isn't in the shape asked for."), m("assistant", "Status: Done"), m("user", "[From Emplio] MicroLax: list the questions"), m("assistant", "Notes saved. Carrying on.")];
+  expect(thisWork(msgs).map((x) => x.parts[0]!.text)).toEqual(["[From Emplio] MicroLax: list the questions", "Notes saved. Carrying on."]);
 });
