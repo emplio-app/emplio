@@ -738,7 +738,8 @@ async function makeNextStep(bill: Bill & { conversationId: string; userId: strin
       const before = (await lastTurns(bill.conversationId)).filter((m) => m.role === "assistant" && m.id !== reply.id).at(-1);
       const asked = before && (await keptStep(before.id))?.card?.question;
       const same = (a?: string) => a?.toLowerCase().replace(/\W+/g, " ").trim();
-      const card = written && asked && same(written.question) === same(asked) ? null : written;
+      // an OK is given on its Allow card, never by a button here: a tap would only say yes to nothing
+      const card = written && ((asked && same(written.question) === same(asked)) || /\b(approve|allow)\b/i.test(written.question)) ? null : written;
       await keepStep(reply.id, card);
       // an open page that didn't ask (the reply came while it wasn't following one) shows it now
       if (card) notify(bill.userId, ["nextStep"]);
