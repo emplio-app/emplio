@@ -84,9 +84,9 @@ export const skillNote = (nth: number, command: string): string | null =>
         : null;
 // A command on the person's Mac runs in a sandbox (desktop/src/box.js), and macOS refuses Apple events from a sandboxed
 // process (-10004) whatever Privacy & Security allows. Without this the agent read it as a missing Automation grant
-// and sent the owner to System Settings (Logic Pro, Dec 8). Kept fenced: unfenced AppleScript could drive any app.
+// and sent the owner to System Settings (Logic Pro, Dec 8). The fence comes off only with the person's own switch (desktop 0.2.6).
 export const MAC_SCRIPTING_NOTE =
-  "[Error -10004 is the Mac blocking your commands from controlling other apps (osascript, AppleScript, System Events), whatever Privacy & Security allows: no setting fixes it, so don't ask the person to change any. Use the app's own connection if the business has one, otherwise say that app can't be controlled from here.]";
+  '[Error -10004 is the Mac blocking your commands from controlling other apps (osascript, AppleScript, System Events). Only one thing fixes it: the person turns on "Full access to this Mac" in Emplio\'s Settings → Sandbox, in the Mac app; nothing in System Settings does. If the business has the app\'s own connection, use that instead.]';
 export const macScriptingNote = (output: unknown) => (/\(-10004\)/.test(String(output ?? "")) ? MAC_SCRIPTING_NOTE : null);
 // The words shown for a command. The model is told it must write them; if it still doesn't, a stand-in beats failing the reply.
 export const commandLabel = z.preprocess((label) => label || "Running a command", z.string());
