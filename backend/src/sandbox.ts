@@ -1328,9 +1328,9 @@ type Computer = "mac" | "windows" | "cloud";
 const computerKind = (platform: string | undefined): Computer => (platform === "win32" ? "windows" : platform === "darwin" ? "mac" : "cloud");
 const COMPUTER: Record<Computer, (name: string) => string> = {
   mac: (name) =>
-    `Your commands run on ${name}'s own Mac right now: macOS, not Linux (bash 3.2, the Mac's own sed, date, stat and find; no apt-get or sudo; \`brew\` only if it's installed). Saved scripts in Python.`,
+    `Your commands run on ${name}'s own Mac right now: macOS, not Linux (bash 3.2, the Mac's own sed, date, stat and find; no apt-get or sudo; \`brew\` only if it's installed). Saved scripts in Python. Never search the whole disk or other drives; look in the likely folders, and try \`mdfind\` first.`,
   windows: (name) =>
-    `Your commands run on ${name}'s own Windows PC right now, in Git Bash: bash with git and the usual Unix tools, and Windows programs too (\`powershell -c\`, \`cmd //c\`, any .exe). No apt-get or sudo; paths are /work as always (C: is /c). Saved scripts in Python.`,
+    `Your commands run on ${name}'s own Windows PC right now, in Git Bash: bash with git and the usual Unix tools, and Windows programs too (\`powershell -c\`, \`cmd //c\`, any .exe). No apt-get or sudo; paths are /work as always (C: is /c). Saved scripts in Python. Never search the whole disk or other drives; look in the likely folders.`,
   cloud: () => "Your commands run on the cloud's Linux computer right now (Ubuntu: sudo and apt-get work).",
 };
 // by chat: each command gets its own copy of the reply's Session
