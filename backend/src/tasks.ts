@@ -19,7 +19,7 @@ import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
 import { generateReply, lastWords, noteCard, quiet } from "./chat";
 import { isReplying, notify } from "./live";
-import { chatLink, heldBack, mainChat, post, sendTo, type Notice } from "./channels";
+import { heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
 import { clients, conversations, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
@@ -371,18 +371,20 @@ export async function startDueTasks() {
 // ponytail: held in memory; a restart in the wait drops them (each is still in its task's chat and in Tasks)
 const QUIET_MS = 2 * 60_000;
 const MAX_HOLD_MS = 10 * 60_000;
-const held = new Map<string, { lines: string[]; first: number; notice: Notice; timer?: ReturnType<typeof setTimeout> }>();
-function report(workspaceId: string, userId: string, line: string, notice: Notice) {
+const held = new Map<string, { lines: string[]; from: string[]; first: number; notice: Notice; timer?: ReturnType<typeof setTimeout> }>();
+function report(workspaceId: string, userId: string, line: string, from: string, notice: Notice) {
   const key = `${workspaceId}/${userId}`;
-  const h = held.get(key) ?? { lines: [], first: Date.now(), notice };
+  const h = held.get(key) ?? { lines: [], from: [], first: Date.now(), notice };
   clearTimeout(h.timer);
   h.lines.push(line);
+  h.from.push(from);
   held.set(key, h);
   const send = () => {
     held.delete(key);
-    const text = h.lines.length === 1 ? h.lines[0]! : [`${h.lines.length} tasks need a look:`, ...h.lines].join("\n\n");
+    // in the AI's own words, like a ping from a colleague: no task titles or links (the app shows an Open under it)
+    const text = h.lines.join("\n\n");
     const notice: Notice = h.lines.length === 1 ? h.notice : { kind: "attention", about: `${h.lines.length} tasks` };
-    void post(workspaceId, userId, text, { notice }).catch((e) => console.error("task report failed", e));
+    void post(workspaceId, userId, text, { from: h.from, notice }).catch((e) => console.error("task report failed", e));
   };
   h.timer = setTimeout(send, Math.max(0, Math.min(QUIET_MS, h.first + MAX_HOLD_MS - Date.now())));
 }
@@ -584,7 +586,7 @@ async function run(t: Row, asked: boolean, told?: string) {
   const inMain = chatId === (await mainChat(t.workspaceId, person.userId));
   const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
   if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
-  report(t.workspaceId, person.userId, `${note} [Open](${chatLink(chatId)})`, notice);
+  report(t.workspaceId, person.userId, error ? note : last!, chatId, notice);
 }
 
 // What the AI is told when one of its tasks starts (work, above); the evals send the same words.

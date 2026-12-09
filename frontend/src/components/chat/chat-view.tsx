@@ -445,7 +445,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     becameReal();
     sends.current++;
     clearError();
-    setPinLatest(true);
+    // like WhatsApp: a sent message stays at the bottom with the reply growing under it, not lifted to the top
+    // ponytail: pinning (pinLatest) left in place, off; delete it if nobody misses it
     // @mentions ride along as a data part, saved with the message (backend/src/mentions.ts); so does the page it was
     // sent from (backend chat.ts sentFromNote)
     if (mentions?.length || command || from)
@@ -673,7 +674,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
     ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
-  const inBar = useMemo(() => new Set(quiet ? openAsks.map((c) => c.id) : []), [quiet, openAsks.map((c) => c.id).join()]);
+  // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
+  // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
+  const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
+  const inBar = useMemo(
+    () => Object.assign(new Set(lastAsks.map((c) => c.id)), { showing: quiet && !!openAsks.length }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [quiet, openAsks.length, lastAsks.map((c) => c.id).join()],
+  );
   useEffect(() => {
     if (hadAsks.current && !barItems.length) setCardRoom(0);
     hadAsks.current = !!barItems.length;
@@ -830,6 +838,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       // opened from a search result (#m-<id>): show that message, briefly marked; otherwise the latest
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
+        stuck.current = true;
         el.scrollTop = el.scrollHeight;
         return;
       }
@@ -1093,7 +1102,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     />
                   </ReplyContext>
                 </Folded>
-                {automationOf(message) && <StopTelling name={automationOf(message)!} />}
+                {/* a note Emplio posted on its own: where it worked it out, and (automations) a way to quieten it */}
+                {(fromOf(message) || automationOf(message)) && (
+                  <div className="flex items-center gap-3 text-xs">
+                    {fromOf(message) && (
+                      <Link href={`/chat/${fromOf(message)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                        See how I got there
+                      </Link>
+                    )}
+                    {automationOf(message) && <StopTelling name={automationOf(message)!} />}
+                  </div>
+                )}
                 {isLast && busy && thinking(message)}
               </>
             )}
@@ -1610,6 +1629,12 @@ const Folded = ({ when, children }: { when: boolean; children: React.ReactNode }
     children
   );
 
+// older notes carry the link in their text already
+const fromOf = (m: UIMessage) =>
+  m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there"))
+    ? undefined
+    : // several tasks' notes sent as one: no single place to point at
+      (m.parts.filter((p) => p.type === "data-from") as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
 // the automation a note came from (backend channels post), for its "Stop telling me"
 const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
 

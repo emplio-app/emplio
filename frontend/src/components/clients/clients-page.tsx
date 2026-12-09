@@ -1323,7 +1323,7 @@ function ClientProcesses({ slug, onOpenTask }: { slug: string; onOpenTask: (id: 
                 variant="ghost"
                 disabled={!r.current}
                 onClick={() => r.current && onOpenTask(r.current.taskId)}
-                className={cn(ROW, RAW, "grid w-full gap-2 py-2.5 disabled:opacity-100 disabled:hover:bg-transparent")}
+                className={cn(ROW, RAW, "grid w-full justify-stretch gap-2 py-2.5 text-left disabled:opacity-100 disabled:hover:bg-transparent")}
               >
                 <span className="flex min-w-0 items-center justify-between gap-3 text-sm">
                   <span className="truncate font-medium">
@@ -1345,7 +1345,7 @@ function ClientProcesses({ slug, onOpenTask }: { slug: string; onOpenTask: (id: 
                       key={i}
                       className={cn(
                         "h-1 flex-1 rounded-full",
-                        i < r.step ? "bg-primary" : i === r.step ? (r.current?.status === "waiting" ? "bg-warning" : "bg-primary/40") : "bg-muted",
+                        i < r.step ? "bg-primary" : i === r.step ? (r.current?.status === "waiting" ? "bg-warning" : "bg-primary/40") : "bg-foreground/10",
                       )}
                     />
                   ))}
