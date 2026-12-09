@@ -20,6 +20,7 @@ import { db } from "../db";
 import { channelLinks, conversations, users, workspaceMembers, workspaces } from "../db/schema";
 import { readStored } from "../files";
 import { phoneAppUrl } from "../logins";
+import type { Saved } from "../made";
 import { notify } from "../live";
 import { pushTo } from "../push";
 import { sendEmail } from "../mail";
@@ -53,6 +54,8 @@ export type Notice = { kind: "done" | "question" | "ready" | "attention"; about:
 export type Channel = {
   // the agent writing first (emplio channels send); throws if it can't reach them
   send(address: string, markdown: string, notice?: Notice): Promise<void>;
+  // a file shown in a reply nobody was waiting on (post); on failure it says the file is in the web app
+  file(address: string, name: string, mediaType: string, bytes: Uint8Array): Promise<void>;
   // an action's OK asked outside a reply on this channel (a job's); closeApproval: answered elsewhere, buttons off
   approval(address: string, card: Approval): Promise<void>;
   closeApproval(address: string, cardId: string, decision: NonNullable<Approval["decision"]>): void;
@@ -147,12 +150,19 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string } = {}) {
+// `files`: what the reply showed (lastShown), sent after its words, as a reply the person was waiting on would be
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; files?: Saved[] } = {}) {
   const links = await linksHere(workspaceId, userId);
   const id = await mainChat(workspaceId, userId);
   // a phone or an inbox gets the first lines only; the rest waits in the chat
   const brief = shortNote(markdown, chatLink(id));
-  for (const l of links) await CHANNELS()[l.channel].send(l.address, brief, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
+  for (const l of links) {
+    const ch = CHANNELS()[l.channel];
+    await ch
+      .send(l.address, brief, o.notice)
+      .then(() => sendSaved(o.files ?? [], { text: (md) => ch.send(l.address, md), file: (...f) => ch.file(l.address, ...f) }))
+      .catch((error) => console.error(`posting to ${l.channel} failed`, error));
+  }
   if (!o.inChat) {
     const messageId = generateId();
     await postMessage(id, {
@@ -298,13 +308,17 @@ export async function converse(l: Link, parts: UIMessage["parts"], out: Out, log
           asks.map((a, i) => `${i + 1}. ${askText(a)}${a.options.length ? `\n${a.options.join(" / ")}` : ""}`).join("\n") +
             "\n\nReply with your answers in one message, like: 1 " + (asks[0]!.options[0] ?? "...") + ", 2 ...",
         );
-      // a web page doesn't open in a phone chat app, and over 50 MB Telegram won't take it: a link to it in the app
-      for (const f of o.saved ?? []) {
-        const bytes = await readStored(f.url);
-        if (f.id && (f.mediaType === "text/html" || bytes.length > 50 * 1024 * 1024)) await out.text(`**${f.filename}**: open it here: ${phoneAppUrl()}/files?open=${f.id}`);
-        else await out.file(f.filename, f.mediaType, bytes);
-      }
+      await sendSaved(o.saved ?? [], out);
     } else if (chunk.type === "error") await out.text("Something went wrong while replying. Try again in a moment.");
+  }
+}
+
+// Files a reply showed, on a phone. A web page doesn't open in a phone chat app, and over 50 MB Telegram won't take it: a link to it in the app
+async function sendSaved(files: Saved[], out: Pick<Out, "text" | "file">) {
+  for (const f of files) {
+    const bytes = await readStored(f.url);
+    if (f.id && (f.mediaType === "text/html" || bytes.length > 50 * 1024 * 1024)) await out.text(`**${f.filename}**: open it here: ${phoneAppUrl()}/files?open=${f.id}`);
+    else await out.file(f.filename, f.mediaType, bytes);
   }
 }
 
