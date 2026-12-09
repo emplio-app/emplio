@@ -2,6 +2,23 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.57 (2026-12-09)
+
+### What's new
+
+- Agent cards are tidier: icons and words line up, the status, time and arrow sit centred, and opening one shows each step once and the report as formatted text.
+- When an agent hands in half a report ("notes saved, carrying on"), Emplio sends it back to finish instead of showing it as ready.
+- Questions show as one line in the reply while it's still being written, instead of a full card that jumps away.
+- The chat scrolls like WhatsApp again: your sent message stays at the bottom and the reply grows under it.
+- Morning briefs, check-ins and task updates read like a quick message from a colleague: no "Morning brief" heading, no task title, no links. In the app a small "See how I got there" link sits under them.
+- On a client's page, ongoing processes fill the card's full width.
+- Starting a task shows an "Open chat" button in the "Emplio started on it" message.
+
+### For developers
+
+- `jobs.ts thisWork`: the shape and partly-done checks look at messages since the last brief, not the whole job chat.
+- `channels post` takes `from` as one chat or several (`data-from` parts); `tasks.ts report` posts the AI's own last line with no title or link; check-in notes drop their heading and link.
+
 ## 1.4.56 (2026-12-08)
 
 ### What's new

@@ -43,7 +43,7 @@ export function AskCard({ cards }: { cards: Card[] }) {
       <div className="flex w-full max-w-md items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-sm">
         <span className="size-2 shrink-0 rounded-full bg-warning" />
         <span className="min-w-0 flex-1 truncate">{cards[0]!.question}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">Answer below</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{(inBar as { showing?: boolean }).showing ? "Answer below" : "Waiting for your answer"}</span>
       </div>
     );
   // once sent, each question's answer as the message has it
