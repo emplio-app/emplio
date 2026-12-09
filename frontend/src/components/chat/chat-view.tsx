@@ -91,6 +91,8 @@ import {
 // px: space above a pinned prompt, and the message list's bottom padding (py-8)
 const PIN_GAP = 16;
 const LIST_PADDING = 32;
+// ms: a sent message rising into place
+const RISE_MS = 500;
 // a long chat opens with its latest turns drawn; reaching the top draws this many more
 const TURNS_SHOWN = 12;
 
@@ -769,6 +771,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const [atBottom, setAtBottom] = useState(true);
   // when a just-sent prompt was scrolled to the top: for a moment after, size changes keep it there
   const pinnedAt = useRef(0);
+  // the content's slide now running: following a reply, or a just-sent message rising
+  const glide = useRef<Animation>(undefined);
   const lastUserIdx = messages.findLastIndex((m) => m.role === "user" && !isHidden(m));
   const contentRef = useRef<HTMLDivElement>(null);
   // reading at the very end of an opened chat (not a just-sent prompt): the end stays in view as what's
@@ -792,7 +796,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // place, the same way a sent prompt glides (a transform, on the graphics chip, smooth while the page is busy
     // drawing the reply; scrolling there bit by bit moved in jumps). A slide still running carries on from where
     // it is, plus what was just added.
-    let glide: Animation | undefined;
     // ponytail: a tap or key in the last second means the change is theirs (a block opening, its content loading)
     let touched = 0;
     const touch = () => void (touched = Date.now());
@@ -802,9 +805,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       el.scrollTop = el.scrollHeight;
       const added = el.scrollTop - from;
       if (!content || added <= 0 || added > height || !following.current || Date.now() - touched < 1000 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const left = glide?.playState === "running" ? new DOMMatrix(getComputedStyle(content).transform).m42 : 0;
-      glide?.cancel();
-      glide = content.animate({ transform: [`translateY(${left + added}px)`, "none"] }, { duration: 220, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
+      // a slide still running (a send's rise included) carries on from where it is, at the send's slower pace
+      const running = glide.current?.playState === "running";
+      const left = running ? new DOMMatrix(getComputedStyle(content).transform).m42 : 0;
+      glide.current?.cancel();
+      glide.current = content.animate({ transform: [`translateY(${left + added}px)`, "none"] }, { duration: running ? RISE_MS : 220, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
     };
     const keep = () => void (el.clientHeight === height && (below = el.scrollHeight - el.scrollTop - height));
     const observer = new ResizeObserver(() => {
@@ -836,11 +841,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       el.removeEventListener("scroll", keep),
       el.removeEventListener("pointerdown", touch),
       el.removeEventListener("keydown", touch),
-      glide?.cancel()
+      glide.current?.cancel()
     );
   }, [empty]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (!pinLatest) {
@@ -848,7 +853,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
         stuck.current = true;
+        const from = el.scrollTop;
         el.scrollTop = el.scrollHeight;
+        // one they just sent (typed, a button, a suggestion): the whole chat glides up to make room, like WhatsApp.
+        // Measured before the chat's own resize handling jumps to the end (this is a layout effect)
+        const moved = Math.min(el.scrollTop - from, el.clientHeight);
+        if (!sends.current || moved <= 0 || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        glide.current?.cancel();
+        glide.current = contentRef.current.animate({ transform: [`translateY(${moved}px)`, "none"] }, { duration: RISE_MS, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
         return;
       }
       el.scrollTop += hit.getBoundingClientRect().top - el.getBoundingClientRect().top - PIN_GAP;
@@ -870,11 +882,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     if (!moved || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // from a long way up it starts a screen and a half away: a very tall slide is only a blur
     const most = el.clientHeight * 1.5;
-    const glide = contentRef.current.animate(
+    const slide = contentRef.current.animate(
       { transform: [`translateY(${Math.max(-most, Math.min(most, moved))}px)`, "none"] },
       { duration: 450, easing: "cubic-bezier(0.33, 1, 0.68, 1)" },
     );
-    return () => glide.cancel();
+    return () => slide.cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new prompt lands
   }, [lastUserIdx]);
 
