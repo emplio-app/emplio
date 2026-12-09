@@ -313,12 +313,12 @@ function Job({ id, run }: { id: string; run?: string }) {
             done, what it found. Icons sit in one column and words in the next, open or shut, so everything lines up */}
         <div
           onClick={() => setOpen((o) => !o)}
-          className="grid w-full min-w-0 cursor-pointer grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 px-3 py-2.5 text-muted-foreground transition-colors hover:bg-muted/40"
+          className="grid w-full min-w-0 cursor-pointer grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 px-3 py-2.5 text-muted-foreground transition-colors hover:bg-muted/40"
           data-tip="job"
           data-tip-side="bottom"
           title={w?.name}
         >
-          <span className="grid size-4 place-items-center">
+          <span className={`grid size-4 place-items-center ${open ? "" : "row-span-2"}`}>
             {working ? (
               <Spinner className="size-3.5" />
             ) : said === "Ready for review" ? (
@@ -334,6 +334,14 @@ function Job({ id, run }: { id: string; run?: string }) {
               <span className="font-medium text-foreground">{w?.agent ?? "Emplio"}</span>
               {!working && <span className={said === "Needs input" ? "text-warning" : ""}> · {isError && !w ? "couldn't load this work" : said}</span>}
             </span>
+          </div>
+          {/* time and the open arrow sit centred on the right, across both lines */}
+          <div className={`flex items-center gap-2 text-xs ${open ? "" : "row-span-2"}`}>
+            {!working && w?.chatId && !open && (
+              <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
+                Open
+              </Link>
+            )}
             {/* the OKs it got, as one line: each still waiting is its own card below (and in the bar) */}
             {!!allowed && (
               <span className="shrink-0">
@@ -360,11 +368,6 @@ function Job({ id, run }: { id: string; run?: string }) {
               ) : (
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-foreground/80">{found ?? w?.name}</span>
-                  {w?.chatId && !open && (
-                    <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
-                      Open
-                    </Link>
-                  )}
                 </span>
               )}
             </div>
