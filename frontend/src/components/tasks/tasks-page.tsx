@@ -213,6 +213,7 @@ function StatusIcon({ t }: { t: Task }) {
 // What changing a task needs, shared by the Work page and the task panel opened elsewhere (the Clients page).
 function useTaskActions(onRemoved?: () => void) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const team = useQuery({
     queryKey: ["team"],
     queryFn: () => api<TeamMember[]>("/team"),
@@ -270,7 +271,10 @@ function useTaskActions(onRemoved?: () => void) {
     // the started task, as it now is, so the panel says so at once; you hear here and in a message when it's done
     onSuccess: (t) => {
       queryClient.setQueryData<Task[]>(tasksQueryKey, (old) => old?.map((x) => (x.id === t.id ? t : x)));
-      toast.success("Emplio started on it", { description: "You'll get a message when it's done or needs you." });
+      toast.success("Emplio started on it", {
+        description: "You'll get a message when it's done or needs you.",
+        ...(t.workConversationId && { action: { label: "Open chat", onClick: () => router.push(`/chat/${t.workConversationId}`) } }),
+      });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
   });
