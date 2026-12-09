@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.61 (2026-12-09)
+
+### What's new
+
+- When an agent stops partway because the rest needs you (a decision, a check, a reply from someone), it no longer gets an automatic "carry on" message in its chat. Its report goes straight to Emplio, which sends back only what can really be done.
+
+### For developers
+
+- `checks.ts` `partlyProblem` / `PARTLY_BUT` removed, and with them the open-Allow-card lookup in `jobs.ts` `doneCheck`. On production it went out 282 times from Nov 29 to Dec 9; the reports' Left was nearly always a person's decision or a wait, and about half the pushed runs ended Partly done again. `CHECKS` still matches the old message so older job chats read the same.
+
 ## 1.4.60 (2026-12-09)
 
 ### What's new
