@@ -547,10 +547,11 @@ export function TasksPage() {
         data-tip-side="bottom"
       >
         <SidebarTrigger />
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal">
+        {/* on a phone the bottom tabs say Tasks: the filters get the room */}
+        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-sm:sr-only">
           Tasks
         </h1>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="icon-sm" aria-label="Search tasks" onClick={() => setSearching(true)}>
             <SearchIcon />
           </Button>
