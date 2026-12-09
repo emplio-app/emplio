@@ -813,6 +813,15 @@ export async function stopJobsIn(chatId: string) {
   for (const r of rows) await stopJob(r.id);
 }
 
+// A fresh job next to the agent's job in this chat, only when that one was started moments ago (one command splitting
+// work across sites or clients, side by side) or last worked a day or more ago. Otherwise new work carries on there:
+// Dec 2026, Emplio passed --new on every hand-off, and the same agent got 4 threads in one client's chat, each
+// re-reading what the last one knew.
+export const SPLIT_MS = 60_000;
+export const STALE_MS = 24 * 60 * 60_000;
+export const freshAllowed = (w: Pick<Row, "status" | "createdAt" | "finishedAt">, now = Date.now()) =>
+  now - w.createdAt.getTime() < SPLIT_MS || (w.status !== "working" && now - (w.finishedAt ?? w.createdAt).getTime() >= STALE_MS);
+
 // New work for a job that has one: running, it reads it after its current step; finished, it carries on with everything it knew.
 async function carryOn(who: Who, conversationId: string, w: Row, brief: string): Promise<JobsReply> {
   if (!w.chatId) return { text: `error: ${short(w.id)} is from before jobs had their own chat and can't carry on; hand it off with --new` };
@@ -921,8 +930,8 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         ? (await db.select().from(jobs).where(and(mine(who, conversationId, caller), eq(jobs.agent, agent.slug), isNotNull(jobs.chatId))).orderBy(desc(jobs.createdAt)).limit(1))[0]
         : undefined;
       // working or finished, it carries on with everything it knew: fresh jobs by default lost what the last one read
-      // (Nov 2026: 36% of hand-offs fresh, "reply to her" re-reading the email). Unrelated work: --new (MANAGER_PROMPT)
-      if (current && !fresh) return carryOn(who, conversationId, current, brief);
+      // (Nov 2026: 36% of hand-offs fresh, "reply to her" re-reading the email). --new only as freshAllowed says
+      if (current && !(fresh && freshAllowed(current))) return carryOn(who, conversationId, current, brief);
       const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(jobs).where(and(eq(jobs.conversationId, conversationId), eq(jobs.status, "working")));
       if (n! >= MAX_RUNNING) return { text: `error: ${MAX_RUNNING} threads are already running in this chat; wait for some first` };
       const name = brief.split("\n")[0]!.trim().slice(0, 80);
