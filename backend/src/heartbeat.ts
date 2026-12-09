@@ -391,7 +391,7 @@ export async function checkIn(w: typeof workspaces.$inferSelect, kind: Kind) {
   const text = `${instructions(kind, w.heartbeatAt, tasks, tz, { daily, weekly })}\n\n${await thinkerBrief(w, chatId, w.heartbeatAt, tz, changes.join("\n"), daily)}`;
   const note = await run(person, chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }] });
   // no Telegram here: by email too, so a brief reaches someone who doesn't open the app
-  if (note) await post(w.id, person.userId, `**${LABEL[kind]}**\n\n${note}\n\n[See how I got there](${chatLink(chatId)})`, { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
+  if (note) await post(w.id, person.userId, `${note}\n\n[See how I got there](${chatLink(chatId)})`, { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
 }
 
 // Every open task, with its id, for the daily cleanup to close what's done and tidy the rest.
