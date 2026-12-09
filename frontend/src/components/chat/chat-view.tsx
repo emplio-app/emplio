@@ -1631,7 +1631,10 @@ const Folded = ({ when, children }: { when: boolean; children: React.ReactNode }
 
 // older notes carry the link in their text already
 const fromOf = (m: UIMessage) =>
-  m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there")) ? undefined : (m.parts.find((p) => p.type === "data-from") as { data?: string } | undefined)?.data;
+  m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there"))
+    ? undefined
+    : // several tasks' notes sent as one: no single place to point at
+      (m.parts.filter((p) => p.type === "data-from") as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
 // the automation a note came from (backend channels post), for its "Stop telling me"
 const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
 
