@@ -2,6 +2,24 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.58 (2026-12-09)
+
+### What's new
+
+- Opening a chat you started earlier shows its messages again, instead of sometimes a blank new chat.
+- A message you send rises smoothly into place again.
+- A task Emplio hasn't started yet shows what it is, when it starts and a Start now button, instead of an empty chat.
+- Tasks for people get their own chat when someone asks Emplio about them. The task panel shows fewer fields up front, with the rest under More and Open chat at the bottom.
+- The task panel's message box sends to the main chat again.
+- Questions written at the end of a reply's last line become buttons too, and older replies hide their question line.
+- Answer buttons keep their words whole and sit side by side on phones, wrapping to a new row when they don't fit. Agent cards are roomier and the Tasks filters fit on small screens.
+- "Thinking" and running lines sweep instead of pulsing.
+
+### For developers
+
+- `chat-page.tsx`: a chat is shown as the unsent draft only on the screen that started it; any later visit loads it from the server (the global draft id stayed the same after the first send, so going back showed an empty chat).
+- `chat-view.tsx`: the sent-message rise (`RISE_MS`, layout effect on the latest prompt), dropped in 86ebdd5 and not brought back with the WhatsApp-style scroll, is back.
+
 ## 1.4.57 (2026-12-09)
 
 ### What's new
