@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.60 (2026-12-09)
+
+### What's new
+
+- On your own Mac or Windows PC, Emplio no longer searches the whole computer for a file, which could take minutes on a big or external drive. It looks in the likely folders first, and on a Mac uses its built-in search.
+
+### For developers
+
+- `sandbox.ts` `COMPUTER` notes for mac and windows: "Never search the whole disk or other drives; look in the likely folders" (+ "try `mdfind` first" on mac). In one chat, two `find / -iname` runs hit the 180 s and 200 s command limits (about 6½ minutes lost) because `/` includes a 285 GB external drive.
+
 ## 1.4.59 (2026-12-09)
 
 ### What's new
