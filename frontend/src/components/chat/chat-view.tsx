@@ -85,6 +85,7 @@ import {
   useConversations,
   useMe,
   useRenameConversation,
+  useTasks,
 } from "@/lib/api";
 
 // px: space above a pinned prompt, and the message list's bottom padding (py-8)
@@ -376,6 +377,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 10s after the last thing that came in
   }, [busy && messages]);
   const empty = messages.length === 0;
+  // a task's own chat before Emplio starts on it: the task, not a fresh chat's greeting
+  const { data: allTasks } = useTasks();
+  const task = empty ? allTasks?.find((t) => t.workConversationId === id) : undefined;
+  const startTask = useMutation({
+    mutationFn: (taskId: string) => api(`/tasks/${taskId}/start`, {}),
+    onSuccess: () => toast.success("Emplio started on it"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't start it"),
+  });
   const call = useCall();
   const callChat = call.chatId;
   const calling = call.status === "connecting" || call.status === "live";
@@ -1323,7 +1332,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 </div>
               </>
             ) : empty || !liveTitle ? (
-              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">New chat</h1>
+              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">{task ? "Task" : "New chat"}</h1>
             ) : (
               <>
                 {params.get("from") === "tasks" && <BackToTasks />}
@@ -1384,13 +1393,30 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
               {/* my-auto, not justify-center: centred when it fits, scrolls from the top when it doesn't */}
               <div className="my-auto w-full max-w-2xl">
                 <h2 className="mb-1.5 text-center text-2xl font-semibold sm:mb-2 sm:text-4xl">
-                  {greeting(firstName)}
+                  {task ? task.title : greeting(firstName)}
                 </h2>
-                <p className="mb-5 text-center text-sm text-muted-foreground sm:mb-8 sm:text-base">What can I take off your plate today?</p>
+                {task ? (
+                  <div className="mb-5 flex flex-col items-center gap-3 sm:mb-8">
+                    <p className="text-center text-sm text-muted-foreground sm:text-base">
+                      {task.assigneeId
+                        ? `For ${task.assigneeName}. Ask Emplio anything about it here.`
+                        : task.dueAt
+                          ? `Emplio starts on this when it's due, ${new Date(task.dueAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.`
+                          : "Emplio starts on this soon."}
+                    </p>
+                    {!task.assigneeId && task.status === "todo" && (
+                      <Button size="sm" disabled={startTask.isPending || startTask.isSuccess} onClick={() => startTask.mutate(task.id)}>
+                        {startTask.isSuccess ? "Starting…" : "Start now"}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mb-5 text-center text-sm text-muted-foreground sm:mb-8 sm:text-base">What can I take off your plate today?</p>
+                )}
                 {messageBox}
                 {/* folds away once typing starts (kept mounted so the picked category survives); grid rows 1fr→0fr
                     animates the height without measuring it, and the heading and box above glide with it */}
-                <div
+                {!task && <div
                   inert={!!job || !!input.trim()}
                   className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${job || input.trim() ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
                 >
@@ -1409,7 +1435,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                       paused={!!job || !!input.trim()}
                     />
                   </div>
-                </div>
+                </div>}
               </div>
             </div>
           ) : (
