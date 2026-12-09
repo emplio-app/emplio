@@ -124,7 +124,8 @@ export function Fields({ approval }: { approval: Approval }) {
 
 // An app action Emplio wants to run that sends or changes something, waiting for the person's tap. It sits just
 // above the chat box (chat-view.tsx), not in the scroll, so it's in view whatever was written after it.
-// inCall: on the call screen, which covers the page's dialogs, so only Allow and Deny (no Always allow or Edit)
+// inCall: on the call screen, which sits over the page's dialogs (z-[60], voice-call.tsx), so its own dialogs go above it
+const ABOVE_CALL = "z-[70]";
 export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?: boolean }) {
   const queryClient = useQueryClient();
   // null: not editing; otherwise the whole input as it's being changed, in a dialog, sent with Allow
@@ -138,7 +139,7 @@ export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?:
     onSettled: () => queryClient.invalidateQueries({ queryKey: approvalsQueryKey }),
   });
   // "Always allow" turns this card off for good, so a misclick could let an email or payment go out unchecked (#209)
-  const [confirmDialog, confirm] = useConfirm();
+  const [confirmDialog, confirm] = useConfirm(inCall ? ABOVE_CALL : undefined);
   return (
     <Card size="sm" className="gap-3 px-3 shadow-lg animate-in fade-in duration-200">
       <div className="flex shrink-0 items-center gap-3">
@@ -161,7 +162,7 @@ export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?:
           <Button size="sm" onClick={() => answer.mutate({ decision: "once" })}>
             Allow
           </Button>
-          {!approval.oneOff && !inCall && (
+          {!approval.oneOff && (
             <Button
               size="sm"
               variant="outline"
@@ -178,7 +179,7 @@ export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?:
               Always allow
             </Button>
           )}
-          {canEdit && !inCall && (
+          {canEdit && (
             <Button size="sm" variant="ghost" onClick={() => setDraft(structuredClone(input) as Json)}>
               Edit
             </Button>
@@ -191,7 +192,7 @@ export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?:
       )}
       {confirmDialog}
       <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
-        <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
+        <DialogContent className={`flex max-h-[85dvh] flex-col sm:max-w-lg ${inCall ? ABOVE_CALL : ""}`}>
           <DialogHeader>
             <DialogTitle>Edit before allowing</DialogTitle>
             <DialogDescription>
