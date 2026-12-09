@@ -576,7 +576,7 @@ function Big({ children, onClick, variant = "default", keys }: { children: React
       disabled={!onClick}
       onClick={onClick}
       aria-keyshortcuts={keys ? "Meta+Enter Control+Enter" : undefined}
-      className={`h-11 rounded-xl px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:px-3 pointer-fine:text-sm ${variant === "default" ? "w-full sm:w-auto" : "flex-1 sm:flex-none"}`}
+      className="h-10 flex-auto rounded-xl px-3 text-[0.95rem] sm:flex-none pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:text-sm"
     >
       {children}
       {keys && (

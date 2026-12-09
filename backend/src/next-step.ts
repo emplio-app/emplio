@@ -89,7 +89,8 @@ export async function writeNextStep(fork: Fork, instructions: string | SystemMod
 // The reply's own buttons: a last line `[ask: Send it to Sarah now? | Yes, send it | Not yet]` it writes for a web chat
 // (BUTTONS_NOTE), taken out of the text before anyone sees it. The question, then 2 to 4 answers; anything else is no card.
 export const BUTTONS_NOTE = "People here tap instead of typing, so end almost every reply with a hidden last line `[ask: <question> | <answer> | <answer>]`. They see only its question and buttons, so your reply still says it in words.\n- Write it when your reply asks a question, offers something, names choices, lists things to act on, or reports something with a next move. Also when the work they asked for is done and its next step is plain (made invoice → send it), or when a part they asked for hasn't started and doesn't need a running agent's result. Never offer new work.\n- Leave it out for small talk, while you or your agents are still working on it (\"I'll send it once done\"), after your own failure with nothing to offer, after `emplio ask` or an OK card (Never ask for an OK that an Allow card will ask for; they give it on that card.), and whenever the answer must be typed: an amount, a date or time, a name, an address, wording, a link, a file, or a pick you didn't list. Never guess those as buttons (\"₹50,000\", \"8 pm\", \"Raj\"), never write a promise button (\"Send the repo\"), and never turn it into a yes or no (\"Will you share the link?\").\n- Format: a question under 15 words; 2 to 4 answers of 1 to 4 words, in their voice and language. For a yes or no, put the forward one first, then a decline or wait (\"Yes, send it | Not yet\").";
-const ASK_LINE = /^[ \t]*\[ask:([^\n]*)\][ \t]*$/gm;
+// on its own line, or at the end of the reply's last line ("…for your OK? [ask: …]")
+const ASK_LINE = /[ \t]*\[ask:([^\n]*)\][ \t]*$/gm;
 export function parseAskLine(inside: string): NextStep | null {
   const [question, ...buttons] = inside.split("|").map((x) => x.trim());
   if (!question || question.length > 200 || buttons.length < 2 || buttons.length > 4) return null;
@@ -111,11 +112,14 @@ export function askLine<C extends { type: string; id?: string; text?: string }>(
     transform(chunk, out) {
       if (chunk.type === "text-delta" && chunk.id !== undefined) {
         const all = (held.get(chunk.id) ?? "") + (chunk.text ?? "");
+        // held back from where an ask starts on the line being written, or from a start that could become one ("[as")
         const cut = all.lastIndexOf("\n") + 1;
-        const tail = all.slice(cut).trimStart();
-        const waiting = tail && ("[ask:".startsWith(tail) || tail.startsWith("[ask:"));
-        const now = waiting ? all.slice(0, cut) : all;
-        held.set(chunk.id, waiting ? all.slice(cut) : "");
+        const line = all.slice(cut);
+        const at = line.indexOf("[ask:");
+        let keep = at >= 0 ? cut + at : -1;
+        for (let k = Math.min(4, line.length); keep < 0 && k > 0; k--) if ("[ask:".startsWith(line.slice(-k))) keep = all.length - k;
+        const now = keep >= 0 ? all.slice(0, keep) : all;
+        held.set(chunk.id, keep >= 0 ? all.slice(keep) : "");
         // a finished line may still be one (more came after it on the next line)
         const shown = now.includes("[ask:") ? take(now) : now;
         if (shown) out.enqueue({ ...chunk, text: shown });

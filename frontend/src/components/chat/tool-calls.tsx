@@ -169,7 +169,7 @@ const tookFor = (ms?: number) => {
 function Thought({ thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
   return (
     <div className="py-1 text-sm text-muted-foreground">
-      <span className={thinking ? "animate-pulse motion-reduce:animate-none" : undefined}>{thinking ? "Thinking…" : tookFor(ms)}</span>
+      {thinking ? <Shimmer as="span">Thinking…</Shimmer> : <span>{tookFor(ms)}</span>}
     </div>
   );
 }
@@ -208,10 +208,11 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
         {/* while the reply is written, each new wording writes itself in (globals.css .type-in) */}
         <span
           key={`${live}${n}`}
-          className={`shrink-0 ${live ? "animate-pulse" : ""} ${streaming ? "type-in" : ""}`}
+          className={`shrink-0 ${streaming ? "type-in" : ""}`}
           style={{ "--type-len": wording.length } as React.CSSProperties}
         >
-          {wording}
+          {/* the same light sweep as Emplio's own "thinking" line, not a pulse */}
+          {live ? <Shimmer as="span">{wording}</Shimmer> : wording}
         </span>
       </button>
       <Collapsible open={open}>
@@ -338,7 +339,7 @@ function Job({ id, run }: { id: string; run?: string }) {
           {/* time and the open arrow sit centred on the right, across both lines */}
           <div className={`flex items-center gap-2 text-xs ${open ? "" : "row-span-2"}`}>
             {!working && w?.chatId && !open && (
-              <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-foreground underline-offset-4 hover:underline">
+              <Link href={`/chat/${w.chatId}`} onClick={(e) => e.stopPropagation()} className="hidden shrink-0 font-medium text-foreground underline-offset-4 hover:underline sm:inline">
                 Open
               </Link>
             )}
@@ -393,7 +394,7 @@ function Job({ id, run }: { id: string; run?: string }) {
             ))}
             {w?.report && (
               // its report as it reads (headings, lists, links), without the "Status: done" line the top already says
-              <div className="col-start-2 max-h-72 overflow-auto rounded-lg bg-muted/50 p-2.5 text-xs text-foreground/80 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1">
+              <div className="col-span-2 max-h-72 overflow-auto rounded-lg bg-muted/50 sm:col-span-1 sm:col-start-2 p-2.5 text-xs text-foreground/80 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1">
                 <MessageResponse>{w.report.replace(/^\W*status\W*:?[^\n]*\n+/i, "").trim()}</MessageResponse>
               </div>
             )}
