@@ -147,7 +147,7 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string; email?: string; notice?: Notice; automation?: string } = {}) {
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string } = {}) {
   const links = await linksHere(workspaceId, userId);
   const id = await mainChat(workspaceId, userId);
   // a phone or an inbox gets the first lines only; the rest waits in the chat
@@ -160,7 +160,7 @@ export async function post(workspaceId: string, userId: string, markdown: string
       role: "assistant",
       parts: [
         { type: "text", text: markdown },
-        ...(o.from ? [{ type: "data-from" as const, data: o.from }] : []),
+        ...[o.from ?? []].flat().map((data) => ({ type: "data-from" as const, data })),
         // an automation's: "Stop telling me" under it (automations.ts quiet)
         ...(o.automation ? [{ type: "data-automation" as const, data: o.automation }] : []),
       ],
