@@ -504,9 +504,12 @@ export function CallOverlay() {
     enabled: open && !!c.chatId,
   });
   const ask = (cards ?? []).find(stillWaiting);
+  const asking = !!ask && c.status === "live";
   useEffect(() => {
     if (!open) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && minimizeCall();
+    // an Escape in the card's own dialogs (Always allow, Edit) closes that dialog, not the call
+    const key = (e: KeyboardEvent) =>
+      e.key === "Escape" && !(e.target instanceof Element && e.target.closest('[data-slot$="dialog-content"]')) && minimizeCall();
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   }, [open]);
@@ -553,8 +556,9 @@ export function CallOverlay() {
         </button>
       </header>
 
-      <main className="relative flex flex-1 flex-col items-center justify-center gap-8 px-6">
-        <div ref={orb} className="relative grid size-56 place-items-center sm:size-64">
+      {/* min-h-0 and a smaller orb while a card waits: this part gives up room so the card's buttons and the call's stay on screen */}
+      <main className={cn("relative flex min-h-0 flex-1 flex-col items-center justify-center gap-8 overflow-hidden px-6", asking && "gap-4")}>
+        <div ref={orb} className={cn("relative grid size-56 shrink-0 place-items-center sm:size-64", asking && "size-32 sm:size-36")}>
           <span
             aria-hidden
             className="absolute inset-0 rounded-full border border-white/10"
@@ -595,8 +599,8 @@ export function CallOverlay() {
         <Caption line={caption} />
       </main>
 
-      {ask && c.status === "live" && (
-        <div className="relative mx-auto flex max-h-[45dvh] w-full max-w-md flex-col px-4 pb-2 text-foreground">
+      {asking && (
+        <div className="relative mx-auto flex max-h-[45dvh] w-full max-w-md shrink-0 flex-col px-4 pb-2 text-foreground">
           <ApprovalAsk key={ask.id} approval={ask} inCall />
         </div>
       )}
