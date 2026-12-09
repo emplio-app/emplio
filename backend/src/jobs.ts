@@ -26,7 +26,7 @@ import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
 import { cloud } from "./cloud";
 import { planText } from "./plan";
-import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, PARTLY_BUT, partlyProblem, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
+import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
 
 type Action = JobInfo["actions"][number];
 
@@ -122,12 +122,9 @@ async function doneCheck(w: Row, report: string) {
   const last = actionsIn(msgs).at(-1);
   const lastSent = textOf([...msgs].reverse().find((m) => m.role === "user") ?? { parts: [] });
   const lastFailed = last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null;
-  // an OK card from this job still waiting for the person: a fair reason to stop
-  const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
-  return (
-    doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
-    partlyProblem(report, { waitingOk, lastFailed, askedBefore: thisWork(msgs).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
-  );
+  // A Partly done goes as it is: Emplio reads it and sends back what can be done. Dec 9: an automatic push on every
+  // Partly done went out 282 times in 11 days, nearly always on work only a person could finish, half ending Partly done again
+  return doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) });
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
 const pushed = new Map<string, number>();
