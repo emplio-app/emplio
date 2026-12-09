@@ -1102,7 +1102,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     />
                   </ReplyContext>
                 </Folded>
-                {automationOf(message) && <StopTelling name={automationOf(message)!} />}
+                {/* a note Emplio posted on its own: where it worked it out, and (automations) a way to quieten it */}
+                {(fromOf(message) || automationOf(message)) && (
+                  <div className="flex items-center gap-3 text-xs">
+                    {fromOf(message) && (
+                      <Link href={`/chat/${fromOf(message)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                        See how I got there
+                      </Link>
+                    )}
+                    {automationOf(message) && <StopTelling name={automationOf(message)!} />}
+                  </div>
+                )}
                 {isLast && busy && thinking(message)}
               </>
             )}
@@ -1619,6 +1629,9 @@ const Folded = ({ when, children }: { when: boolean; children: React.ReactNode }
     children
   );
 
+// older notes carry the link in their text already
+const fromOf = (m: UIMessage) =>
+  m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there")) ? undefined : (m.parts.find((p) => p.type === "data-from") as { data?: string } | undefined)?.data;
 // the automation a note came from (backend channels post), for its "Stop telling me"
 const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
 
