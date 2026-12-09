@@ -158,14 +158,16 @@ function out(chat: string, l: Link): Out {
       await api("editMessageText", { chat_id: chat, message_id: shown, text: toHtml(md), parse_mode: "HTML" }).catch(() => {});
       return shown;
     },
-    async file(name, mediaType, bytes) {
-      const form = new FormData();
-      form.set("chat_id", chat);
-      form.set("document", new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
-      const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendDocument`, { method: "POST", body: form });
-      if (!res.ok) await say(chat, `I made ${name} but couldn't send it here; it's in the web app.`);
-    },
+    file: (name, mediaType, bytes) => sendFile(chat, name, mediaType, bytes),
   };
+}
+
+async function sendFile(chat: string, name: string, mediaType: string, bytes: Uint8Array) {
+  const form = new FormData();
+  form.set("chat_id", chat);
+  form.set("document", new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
+  const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendDocument`, { method: "POST", body: form });
+  if (!res.ok) await say(chat, `I made ${name} but couldn't send it here; it's in the web app.`);
 }
 
 // What they sent, as message parts: text (voice notes as their words), and photos and files stored like web uploads.
@@ -288,6 +290,7 @@ export const telegram: Channel & { username(): Promise<string | null>; start(): 
     await say(address, md);
   },
   approval: askOk,
+  file: sendFile,
   closeApproval: (address, id, decision) => closeCard(address, id, decision === "skipped" ? SKIPPED : DECISIONS[decision as keyof typeof DECISIONS] ?? EXPIRED),
   // the bot's @name, for "Connect Telegram" links; null when there's no bot
   username: () => (bot ??= TOKEN ? api("getMe").then((me: Json) => me.username as string, () => ((bot = null), null)) : Promise.resolve(null)),

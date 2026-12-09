@@ -1,12 +1,12 @@
 "use client";
 
 import { splitRef, type Approval, type AskCard as Ask, type ConnectCard as Card, type PlanStep, type SaveLoginCard, type JobInfo } from "@emplio/shared";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, CircleCheckIcon, CircleIcon, TerminalIcon, XIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import Link from "next/link";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { BrowserChip } from "@/components/chat/browser-panel";
 import { ApprovalCard } from "@/components/chat/approval-card";
 import { AskCard } from "@/components/chat/ask-card";
@@ -188,7 +188,8 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
   const tools = steps.filter((t): t is BashPart => !isThought(t));
   const n = tools.length;
   const noun = n === 1 ? "action" : "actions";
-  const saved = tools.flatMap((p) => p.output?.saved ?? []);
+  const onJobs = useJobFileIds();
+  const saved = tools.flatMap((p) => p.output?.saved ?? []).filter((f) => !f.id || !onJobs.has(f.id));
   const cards = [...new Map(tools.flatMap((p) => p.output?.connect ?? []).map((c) => [c.app, c])).values()];
   const usedBrowser = tools.some((p) => p.output?.browser);
   // once done, the run's time: its commands and the thinking between them
@@ -236,6 +237,22 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
       <Results waiting={live} saved={saved} cards={cards} logins={tools.flatMap((p) => p.output?.logins ?? [])} approvals={tools.flatMap((p) => p.output?.approvals ?? [])} asks={tools.flatMap((p) => p.output?.asks ?? [])} />
     </div>
   );
+}
+
+// Files a job's card already shows (from its loaded data). On a phone chat Emplio shows them again so they reach the
+// phone (backend jobs.ts madeNote); here the card's copy is enough. Ids joined in a string: a snapshot that compares equal.
+function useJobFileIds() {
+  const qc = useQueryClient();
+  const ids = useSyncExternalStore(
+    (onChange) => qc.getQueryCache().subscribe(onChange),
+    () =>
+      qc
+        .getQueriesData<JobInfo>({ queryKey: ["job"] })
+        .flatMap(([, w]) => (w?.actions ?? []).flatMap((a) => (a.saved ?? []).flatMap((f) => (f.id ? [f.id] : []))))
+        .join(" "),
+    () => "",
+  );
+  return new Set(ids.split(" ").filter(Boolean));
 }
 
 // Downloads and connect cards stay outside the fold: they're what the user came for.

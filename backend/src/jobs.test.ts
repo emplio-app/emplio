@@ -4,11 +4,19 @@ import { eq } from "drizzle-orm";
 import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
-import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART, thisWork } from "./jobs";
+import { agentNudge, cardsIn, expireAsking, madeNote, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART, thisWork } from "./jobs";
 import { announces } from "./checks";import { SILENT } from "./reader";
 
 const card = (id: string, decision?: Approval["decision"]) => ({ id, ...(decision && { decision }) }) as Approval;
 const output = (...approvals: Approval[]) => ({ type: "tool-output-available", output: { approvals } });
+
+test("a job's shown files: on a phone Emplio is told they didn't arrive and to show them itself", () => {
+  const actions = [{ id: "a", description: "x", done: true, saved: [{ url: "u", filename: "invoices.xlsx", mediaType: "application/vnd.ms-excel", id: "0123456789abcdef" }] }];
+  expect(madeNote(actions, false)).toBe("\n[Files it already showed the person on its line: invoices.xlsx (01234567).]");
+  expect(madeNote(actions, true)).toContain("did NOT reach their phone: invoices.xlsx (01234567)");
+  expect(madeNote(actions, true)).toContain("emplio files show");
+  expect(madeNote([], true)).toBe("");
+});
 
 const said = (role: string, text: string, ...extra: { type: string; data: unknown }[]) => ({ role, parts: [{ type: "text", text }, ...extra] });
 const update = { type: UPDATE_PART, data: true };

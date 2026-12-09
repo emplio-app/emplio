@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { RESUMED_PREFIX } from "@emplio/shared";
 import { personFor } from "./automations";
 import { post, wroteFromPhone } from "./channels";
-import { generateReply, lastWords } from "./chat";
+import { generateReply, lastShown, lastWords } from "./chat";
 import { db } from "./db";
 
 // older than this, they've moved on: picking it up would only surprise them
@@ -53,5 +53,5 @@ async function resume(c: { conversationId: string; workspaceId: string; userId: 
   if (failed) return;
   if (!(await wroteFromPhone(c.conversationId))) return;
   const text = await lastWords(c.conversationId);
-  if (text) await post(c.workspaceId, c.userId, text, { inChat: true });
+  if (text) await post(c.workspaceId, c.userId, text, { inChat: true, files: await lastShown(c.conversationId) });
 }
