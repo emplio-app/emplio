@@ -28,6 +28,7 @@ import {
   Trash2Icon,
   UserIcon,
   XIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   Undo2Icon,
   WorkflowIcon,
@@ -90,7 +91,7 @@ import { Repeating } from "@/components/tasks/repeating";
 import { NeedsYou } from "@/components/tasks/needs-you";
 import { RecordSheet } from "@/components/things/things";
 import { daysAway, dayText } from "@/lib/when";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 const STATUS: { value: TaskStatus; label: string }[] = [
   { value: "todo", label: "To do" },
@@ -1099,6 +1100,9 @@ function TaskDetails({
   const [title, setTitle] = useState(t.title);
   const [notes, setNotes] = useState(t.notes ?? "");
   const [waiting, setWaiting] = useState(t.waitingOn ?? "");
+  const [more, setMore] = useState(false);
+  // its chat, whenever it has one and isn't just waiting to start: what was done and where to reply
+  const chat = t.workConversationId && !(!t.assigneeId && t.status === "todo") ? t.workConversationId : null;
   const created = new Date(t.createdAt).toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
@@ -1129,13 +1133,6 @@ function TaskDetails({
       </SheetHeader>
 
       <div className="grid flex-1 content-start gap-4 overflow-y-auto p-4">
-        {/* its chat, first thing, whenever it has one: what was done and where to reply */}
-        {t.workConversationId && !(t.running || t.status === "doing") && !(!t.assigneeId && t.status === "todo") && (
-          <Button className="w-full" nativeButton={false} render={<Link href={`/chat/${t.workConversationId}`} />} data-tip="t-work">
-            <MessageSquareIcon />
-            Open chat
-          </Button>
-        )}
         {t.summary && !t.assigneeId && <p className="text-sm text-muted-foreground">{t.summary}</p>}
         {/* from the moment Start is pressed: what it's doing and where to watch (its own chat, once it has one) */}
         {!t.assigneeId && (t.running || t.status === "doing") && (
@@ -1176,56 +1173,28 @@ function TaskDetails({
             {t.process.backTo && onSendBack && <SendBack to={t.process.backTo} onSend={onSendBack} />}
           </div>
         )}
-        <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-3">
-          <Label className="text-muted-foreground">Status</Label>
-          <Select
-            items={STATUS}
-            value={t.status}
-            onValueChange={(v) => v && onChange({ status: v as TaskStatus })}
-          >
-            <SelectTrigger aria-label="Status" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS.map((s) => (
-                <SelectItem key={s.value} value={s.value}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {/* the few things that matter, plainly; the rest folds under More */}
+        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">
           <Label className="text-muted-foreground">Who</Label>
           <WhoSelect
             // an agent since archived or out of view still shows as its name
-            people={
-              people.some((p) => p.value === whoOf(t))
-                ? people
-                : [
-                    ...people,
-                    { value: whoOf(t), label: t.agentName ?? t.assigneeName },
-                  ]
-            }
+            people={people.some((p) => p.value === whoOf(t)) ? people : [...people, { value: whoOf(t), label: t.agentName ?? t.assigneeName }]}
             value={whoOf(t)}
             onChange={(v) => onChange(pick(v))}
-            className="w-full"
+            className="w-full border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent"
           />
+          <Label htmlFor="task-due" className="text-muted-foreground">
+            Due
+          </Label>
+          <Input id="task-due" type="date" value={dateOf(t.dueAt)} onChange={(e) => onChange({ dueAt: e.target.value || null })} className="w-full border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent" />
           <Label className="text-muted-foreground">Client</Label>
           <ClientPicker
             items={[{ value: "none", label: "No client" }, ...clients]}
             value={t.client ?? "none"}
             onChange={(v) => onChange({ client: v === "none" ? null : v })}
-            className="w-full"
+            className="w-full border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent"
           />
           {t.client && <ProjectSelect t={t} onChange={onChange} />}
-          <Label htmlFor="task-due" className="text-muted-foreground">
-            Due
-          </Label>
-          <Input
-            id="task-due"
-            type="date"
-            value={dateOf(t.dueAt)}
-            onChange={(e) => onChange({ dueAt: e.target.value || null })}
-          />
           {(t.status === "waiting" || t.waitingOn) && (
             <>
               <Label htmlFor="task-waiting" className="text-muted-foreground">
@@ -1236,69 +1205,74 @@ function TaskDetails({
                 placeholder="e.g. Acme's purchase order"
                 value={waiting}
                 onChange={(e) => setWaiting(e.target.value)}
-                onBlur={() =>
-                  waiting !== (t.waitingOn ?? "") &&
-                  onChange({ waitingOn: waiting || null })
-                }
+                onBlur={() => waiting !== (t.waitingOn ?? "") && onChange({ waitingOn: waiting || null })}
+                className="w-full border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent"
               />
             </>
           )}
-          <PrivateSwitch
-            on={t.private}
-            what="Only owners, admins, who does it and who asked see this task (and, for a private client, the people who handle it)."
-            onChange={(on) => onChange({ private: on })}
-          />
         </div>
 
-        <div className="grid gap-1.5">
-          <Label htmlFor="task-notes" className="text-muted-foreground">
-            How to do it
-          </Label>
-          <Textarea
-            id="task-notes"
-            placeholder="Steps, links, or which way it's usually done"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            onBlur={() =>
-              notes !== (t.notes ?? "") && onChange({ notes: notes || null })
-            }
-            className="min-h-32"
-          />
-        </div>
+        <Textarea
+          id="task-notes"
+          aria-label="Notes"
+          placeholder="Notes: steps, links, or how it's usually done"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          onBlur={() => notes !== (t.notes ?? "") && onChange({ notes: notes || null })}
+          className="min-h-28 border-transparent bg-muted/50 shadow-none dark:bg-muted/30"
+        />
 
-        {t.conversationId && t.conversationId !== t.workConversationId && (
-          <div className="flex flex-wrap gap-2">
-            {/* picked up in the chat it came from: one link does for both */}
+        <Collapsible open={more} onOpenChange={setMore}>
+          <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
+            More
+            <ChevronDownIcon className={cn("transition-transform", more && "rotate-180")} />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-3 pt-2">
+            <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-2">
+              <Label className="text-muted-foreground">Status</Label>
+              <Select items={STATUS} value={t.status} onValueChange={(v) => v && onChange({ status: v as TaskStatus })}>
+                <SelectTrigger aria-label="Status" className="w-full border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS.map((s) => (
+                    <SelectItem key={s.value} value={s.value}>
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <PrivateSwitch
+              on={t.private}
+              what="Only owners, admins, who does it and who asked see this task (and, for a private client, the people who handle it)."
+              onChange={(on) => onChange({ private: on })}
+            />
             {t.conversationId && t.conversationId !== t.workConversationId && (
-              <Button
-                variant="outline"
-                size="sm"
-                nativeButton={false}
-                render={<Link href={`/chat/${t.conversationId}`} />}
-              >
+              <Button variant="ghost" size="sm" className="-ml-2 justify-self-start text-muted-foreground" nativeButton={false} render={<Link href={`/chat/${t.conversationId}`} />}>
                 <MessageSquareIcon />
                 The chat it came from
               </Button>
             )}
-          </div>
-        )}
+          </CollapsibleContent>
+        </Collapsible>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
 
       <SheetFooter className="flex-row items-center border-t">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive hover:text-destructive"
-          onClick={onRemove}
-        >
+        <Button variant="ghost" size="icon-sm" aria-label="Delete" title="Delete" className="text-muted-foreground hover:text-destructive" onClick={onRemove}>
           <Trash2Icon />
-          Delete
         </Button>
+        {chat && !(t.running || t.status === "doing") && (
+          <Button variant="outline" size="sm" className="ml-auto" nativeButton={false} render={<Link href={`/chat/${chat}`} />} data-tip="t-work">
+            <MessageSquareIcon />
+            Open chat
+          </Button>
+        )}
         {!t.assigneeId && (t.status === "todo" || t.status === "waiting") && (
           <Button
             size="sm"
-            className="ml-auto"
+            className={cn(!(chat && !t.running) && "ml-auto")}
             onClick={onStart}
             disabled={starting}
             data-tip="t-start"
@@ -1309,12 +1283,7 @@ function TaskDetails({
         )}
         <Button
           size="sm"
-          className={cn(
-            !(
-              !t.assigneeId &&
-              (t.status === "todo" || t.status === "waiting")
-            ) && "ml-auto",
-          )}
+          className={cn(!(!t.assigneeId && (t.status === "todo" || t.status === "waiting")) && !(chat && !(t.running || t.status === "doing")) && "ml-auto")}
           variant={isOpen(t) && t.assigneeId ? "default" : "outline"}
           onClick={() => {
             onChange({ status: isOpen(t) ? "done" : "todo" });
