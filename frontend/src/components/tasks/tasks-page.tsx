@@ -468,8 +468,10 @@ export function TasksPage() {
 
   const row = (t: Task): ReactNode => {
     const mine = !!t.assigneeId;
+    // Emplio's, not started yet: its details (when it starts, Start now), as its chat has nothing in it yet
+    const details = mine || (t.status === "todo" && !t.running);
     // its own chat, never the one it came from (a check-in, say)
-    const chat = mine ? null : t.workConversationId;
+    const chat = details ? null : t.workConversationId;
     return (
       <li key={t.id} className="grid">
         <div className="group relative flex items-start gap-3 rounded-lg px-2 py-2.5 hover:bg-muted">
@@ -482,7 +484,7 @@ export function TasksPage() {
             <StatusIcon t={t} />
           </button>
           {/* Emplio's work opens straight into its chat, where it happens; the rest (and the ⋯) open its details */}
-          <Open chat={chat} onClick={() => (mine ? setOpenId(t.id) : void openOwnChat(t))} className="grid min-w-0 flex-1 gap-0.5 text-left">
+          <Open chat={chat} onClick={() => (details ? setOpenId(t.id) : void openOwnChat(t))} className="grid min-w-0 flex-1 gap-0.5 text-left">
             <span className="flex items-start gap-3">
               <span className={cn("min-w-0 flex-1 text-[0.95rem] font-medium leading-snug", !isOpen(t) && "text-muted-foreground")}>
                 {t.title}
@@ -1128,7 +1130,7 @@ function TaskDetails({
 
       <div className="grid flex-1 content-start gap-4 overflow-y-auto p-4">
         {/* its chat, first thing, whenever it has one: what was done and where to reply */}
-        {t.workConversationId && !(t.running || t.status === "doing") && (
+        {t.workConversationId && !(t.running || t.status === "doing") && !(!t.assigneeId && t.status === "todo") && (
           <Button className="w-full" nativeButton={false} render={<Link href={`/chat/${t.workConversationId}`} />} data-tip="t-work">
             <MessageSquareIcon />
             Open chat
