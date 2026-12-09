@@ -25,8 +25,7 @@ import { QuoteChips, withQuotes, type Quote } from "@/components/chat/quote";
 import { useSkillMenu } from "@/components/chat/skill-menu";
 import { VoiceInput } from "@/components/chat/voice-input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useQueryClient } from "@tanstack/react-query";
-import { api, conversationsQueryKey, fetchChatEarly, tasksQueryKey, useConversations } from "@/lib/api";
+import { fetchChatEarly, useConversations } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { readDropped, zipFolder } from "@/lib/zip-folder";
 
@@ -400,7 +399,6 @@ const ABOUT: Record<string, string> = { today: "today", tasks: "your work", clie
 
 function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boolean }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const call = useCall();
   const calling = call.status === "connecting" || call.status === "live";
   const { data: conversations } = useConversations();
@@ -445,11 +443,6 @@ function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boo
       sessionStorage.setItem(SAY_FILES, JSON.stringify(m.files));
       sessionStorage.setItem(SAY_META, JSON.stringify({ mentions: m.mentions, command: m.command, from }));
     } catch {}
-    // about a task: into the task's own chat (made now if it has none), so the talk stays with the task
-    if (open?.kind === "task")
-      return void api<{ chatId: string | null }>(`/tasks/${open.ref}/chat`, {})
-        .then(({ chatId }) => (void queryClient.invalidateQueries({ queryKey: tasksQueryKey }), void queryClient.invalidateQueries({ queryKey: conversationsQueryKey }), router.push(`/chat/${chatId ?? main?.id ?? ""}`)))
-        .catch(() => router.push(main ? `/chat/${main.id}` : "/chat"));
     if (main) fetchChatEarly(main.id);
     router.push(main ? `/chat/${main.id}` : "/chat");
   };
