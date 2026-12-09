@@ -12,6 +12,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - The chat scrolls like WhatsApp again: your sent message stays at the bottom and the reply grows under it.
 - Morning briefs, check-ins and task updates read like a quick message from a colleague: no "Morning brief" heading, no task title, no links. In the app a small "See how I got there" link sits under them.
 - On a client's page, ongoing processes fill the card's full width.
+- Starting a task shows an "Open chat" button in the "Emplio started on it" message.
 
 ### For developers
 
