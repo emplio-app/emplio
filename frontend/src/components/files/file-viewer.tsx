@@ -25,6 +25,8 @@ import {
   FileVideoIcon,
   FilterIcon,
   LinkIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -802,9 +804,17 @@ export function FilePanel({ file: given, onClose }: { file: Shown | null; onClos
     staleTime: Infinity,
   });
   const file = given && !given.id && adopted.data ? { ...given, id: adopted.data.id } : given;
+  const [expanded, setExpanded] = useState(false);
+  // Escape steps back from full screen first, the panel stays open
+  useEffect(() => {
+    if (!expanded) return;
+    const back = (e: KeyboardEvent) => e.key === "Escape" && setExpanded(false);
+    window.addEventListener("keydown", back);
+    return () => window.removeEventListener("keydown", back);
+  }, [expanded]);
   if (!file) return null;
   return (
-    <SidePanel label="File" widthKey="file-panel-width">
+    <SidePanel label="File" widthKey="file-panel-width" expanded={expanded}>
       {(dragging) => (
         <>
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 max-lg:gap-1 max-lg:pl-1.5">
@@ -825,6 +835,10 @@ export function FilePanel({ file: given, onClose }: { file: Shown | null; onClos
                   <ExternalLinkIcon />
                 </Button>
               )}
+              {/* a phone's panel already fills the screen */}
+              <Button size="icon-sm" variant="ghost" title={expanded ? "Exit full screen" : "Full screen"} aria-label={expanded ? "Exit full screen" : "Full screen"} onClick={() => setExpanded(!expanded)} className="max-lg:hidden">
+                {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+              </Button>
               <Button size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close" className="max-lg:hidden">
                 <XIcon />
               </Button>
