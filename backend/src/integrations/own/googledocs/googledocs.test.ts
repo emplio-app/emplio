@@ -127,3 +127,22 @@ test("polled: new documents are only ones Google lets Emplio see", async () => {
   expect((out.fresh[0] as any).file.id).toBe("f1");
   expect(calls[0]!.url.href).toStartWith("https://www.googleapis.com/drive/v3/files?");
 });
+
+
+test("an Office file uploaded with convert becomes a Google file, and the uploaded copy goes", async () => {
+  const calls: { url: URL; method: string; body: unknown }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+    const u = new URL(String(url));
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url: u, method: init.method ?? "GET", body });
+    if (u.pathname.startsWith("/upload/")) return json({ id: "raw1" });
+    if (u.pathname.endsWith("/copy")) return json({ id: "g1", name: (body as any).name, mimeType: (body as any).mimeType, webViewLink: "https://docs.google.com/presentation/d/g1" });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const pptx = new AppFile("pitch.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", new Uint8Array([1, 2, 3]));
+  const made = (await run("googledocs.upload_drive_file", { file: pptx, convert: true })) as any;
+  expect(made.mimeType).toBe("application/vnd.google-apps.presentation");
+  expect(made.name).toBe("pitch");
+  expect(calls.map((c) => c.method + " " + c.url.pathname)).toEqual(["POST /upload/drive/v3/files", "POST /drive/v3/files/raw1/copy", "DELETE /drive/v3/files/raw1"]);
+  await expect(run("googledocs.upload_drive_file", { file: new AppFile("x.zip", "application/zip", new Uint8Array([1])), convert: true })).rejects.toThrow(/only .docx/);
+});
