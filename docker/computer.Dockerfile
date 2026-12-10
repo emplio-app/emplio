@@ -1,9 +1,9 @@
 # The computer each person's Emplio works on. Word and PowerPoint previews need LibreOffice; the fonts stand in for
-# Office's own so pages keep their layout.
+# Office's own so pages keep their layout. Chromium turns HTML decks into PDFs (the slides skill); matplotlib draws charts.
 FROM node:22-bookworm-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       bash ca-certificates coreutils curl git iptables jq procps python3 python3-pip python3-venv ripgrep sudo tar unzip util-linux wget zip \
-      poppler-utils libreoffice-writer-nogui libreoffice-impress-nogui \
+      poppler-utils chromium libreoffice-writer-nogui libreoffice-impress-nogui python3-matplotlib \
       fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -s /bin/bash user && echo 'user ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/user && chmod 440 /etc/sudoers.d/user
