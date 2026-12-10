@@ -31,6 +31,7 @@ import {
 import { defaultComponents, Streamdown } from "streamdown";
 import Link from "next/link";
 import { ownPath, ShortLink } from "@/components/chat/highlight";
+import { DraftQuote } from "@/components/chat/quote-draft";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -398,6 +399,8 @@ function usePlugins(text: string) {
 const bare = (text: unknown, href?: string) =>
   typeof text === "string" && !!href && text.replace(/^https?:\/\//, "").replace(/\/$/, "") === href.replace(/^https?:\/\//, "").replace(/\/$/, "");
 const components = {
+  // a draft Emplio shows: a card with Send this / Change / Copy in a chat (quote-draft.tsx)
+  blockquote: DraftQuote,
   a: ({ children, ...props }: ComponentProps<NonNullable<typeof defaultComponents.a>>) => {
     const A = defaultComponents.a!;
     const href = props.href ?? "";

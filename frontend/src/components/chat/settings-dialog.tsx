@@ -18,7 +18,7 @@ import { SeePlans } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
 import { SAY_TEXT } from "@/components/chat/attachments";
 import { useDraft } from "@/components/chat/draft";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -262,6 +262,7 @@ export function SettingsDialog({
                     {data.canEdit && <SeePlans size="sm" label="See plans" />}
                   </div>
                 )}
+                {s.key === "computer" && <MacFullAccess />}
                 {s.key === "work" && (
                   <>
                     <SetupCard canEdit={data.canEdit} onStarted={() => onOpenChange(false)} />
@@ -439,6 +440,34 @@ function Appearance() {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+// Only in the Mac app, just for that Mac: commands there run without the sandbox, so they can control other apps
+// (Logic Pro, Mail) but also reach everything the person can. The app asks for a yes in its own dialog (desktop/src/main.js).
+type FullAccess = { get(): Promise<boolean | null>; set(on: boolean): Promise<boolean | null> };
+function MacFullAccess() {
+  const desktop = typeof window === "undefined" ? undefined : (window as { emplioDesktop?: { platform?: string; fullAccess?: FullAccess } }).emplioDesktop;
+  const access = desktop?.platform === "darwin" ? desktop.fullAccess : undefined;
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void access?.get().then(setOn);
+  }, [access]);
+  if (!access || on === null) return null;
+  return (
+    <Card className="mb-4">
+      <CardContent className="grid gap-3 sm:grid-cols-[1fr_18rem] sm:gap-6">
+        <div className="grid content-start gap-1">
+          <Label htmlFor="setting-full-access">Full access to this Mac</Label>
+          <p className="text-xs text-muted-foreground">
+            Off: Emplio works only in its own folder and can&apos;t control other apps. On: it can control apps like Logic Pro, and it can also read and change anything you can. Only on this Mac.
+          </p>
+        </div>
+        <div className="flex items-start sm:justify-end">
+          <Switch id="setting-full-access" checked={on} onCheckedChange={(next) => void access.set(next).then((v) => v !== null && setOn(v))} />
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

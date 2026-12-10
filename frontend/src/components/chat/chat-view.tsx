@@ -2,9 +2,20 @@
 
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
-import type { FileUIPart, UIMessage } from "ai";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
+import { toast } from "sonner";
+
+// Every chat talks over one shared connection (the server's /chat/ws): replies stream in on it, and opening a
+// chat whose reply is still being written replays it and follows it live. Made here, not in lib/api.ts, so pages
+// that only fetch (the website) don't load the chat's streaming code.
+const chatTransport = new WebSocketChatTransport({
+  url: `${API_URL}/chat/ws`,
+  // the server loads history itself; only send what's new
+  prepareSendMessagesRequest: ({ messages }) => ({ messages: messages.slice(-1) }),
+});
+onSignInChange.add(() => chatTransport.close());
 import { onCall, startCall, typedOnCall, useCall } from "@/components/chat/voice-call";
 import {
   ArrowDownIcon,
@@ -41,16 +52,17 @@ import { JobCards, Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
-import { JobAskCard, ReplyContext } from "@/components/chat/ask-card";
+import { InBarContext, ReplyContext } from "@/components/chat/ask-card";
 import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
-import { ApprovalAsk, ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
-import { NextStepCard } from "@/components/chat/next-step-card";
+import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
+import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
 import { ReportButton } from "@/components/chat/report-reply";
 import { ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
 import { QuoteButton, QuotedText, addQuote } from "@/components/chat/quote";
+import { DraftQuoteContext } from "@/components/chat/quote-draft";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
@@ -65,18 +77,22 @@ const replyFailed = (message: string) =>
 import {
   approvalsQueryKey,
   api,
-  chatTransport,
+  API_URL,
   conversationsQueryKey,
+  onSignInChange,
   TASKS_URL,
   useArchiveConversation,
   useConversations,
   useMe,
   useRenameConversation,
+  useTasks,
 } from "@/lib/api";
 
 // px: space above a pinned prompt, and the message list's bottom padding (py-8)
 const PIN_GAP = 16;
 const LIST_PADDING = 32;
+// ms: a sent message rising into place
+const RISE_MS = 500;
 // a long chat opens with its latest turns drawn; reaching the top draws this many more
 const TURNS_SHOWN = 12;
 
@@ -363,6 +379,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 10s after the last thing that came in
   }, [busy && messages]);
   const empty = messages.length === 0;
+  // a task's own chat before Emplio starts on it: the task, not a fresh chat's greeting
+  const { data: allTasks } = useTasks();
+  const task = empty ? allTasks?.find((t) => t.workConversationId === id) : undefined;
+  const startTask = useMutation({
+    mutationFn: (taskId: string) => api(`/tasks/${taskId}/start`, {}),
+    onSuccess: () => toast.success("Emplio started on it"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't start it"),
+  });
   const call = useCall();
   const callChat = call.chatId;
   const calling = call.status === "connecting" || call.status === "live";
@@ -432,7 +456,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     becameReal();
     sends.current++;
     clearError();
-    setPinLatest(true);
+    // like WhatsApp: a sent message stays at the bottom with the reply growing under it, not lifted to the top
+    // ponytail: pinning (pinLatest) left in place, off; delete it if nobody misses it
     // @mentions ride along as a data part, saved with the message (backend/src/mentions.ts); so does the page it was
     // sent from (backend chat.ts sentFromNote)
     if (mentions?.length || command || from)
@@ -593,6 +618,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // How much of the chat the card floats over. Kept until the next send, so closing it or typing moves nothing.
   const [cardRoom, setCardRoom] = useState(0);
   const nextStepAfter = useRef(status);
+  const lastRef = useRef<string | undefined>(undefined);
+  const closedFor = useRef<string | undefined>(undefined);
+  lastRef.current = messages.at(-1)?.id;
   useEffect(() => {
     const wasBusy = nextStepAfter.current === "submitted" || nextStepAfter.current === "streaming";
     nextStepAfter.current = status;
@@ -602,8 +630,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     }
     if (!wasBusy || status !== "ready" || queue.length) return;
     let current = true;
-    api<{ card: NextStep | null }>(`/conversations/${id}/next-step`)
-      .then((r) => current && setNextStep(r.card))
+    api<{ card: NextStep | null; for?: string }>(`/conversations/${id}/next-step`)
+      // only the card for the reply now last here: the server may not have saved this one yet
+      .then((r) => current && setNextStep(r.for === lastRef.current ? r.card : null))
       .catch(() => {});
     return () => void (current = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a reply finishing, not as the queue changes
@@ -613,11 +642,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const lastId = messages.at(-1)?.id;
   const { data: keptStep, dataUpdatedAt: keptAt } = useQuery({
     queryKey: ["next-step", id, lastId],
-    queryFn: () => api<{ card: NextStep | null }>(`/conversations/${id}/next-step?peek=1`),
+    queryFn: () => api<{ card: NextStep | null; for?: string }>(`/conversations/${id}/next-step?peek=1`),
     enabled: !isNew && status === "ready",
   });
   useEffect(() => {
-    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.card);
+    if (keptStep && status === "ready" && !queue.length) setNextStep(keptStep.for === lastRef.current && closedFor.current !== lastRef.current ? keptStep.card : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when a kept card is read, not as the reply goes
   }, [keptAt]);
   // This chat's Allow cards as the server has them (approvals.ts): the ones still waiting sit above the chat box,
@@ -627,18 +656,68 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const asks = (cards ?? []).filter(stillWaiting);
   // the room the cards took goes back when the last one is answered, so the reply isn't left with a gap under it
   const hadAsks = useRef(false);
+  // Emplio's questions in its last reply (emplio ask), still unanswered: answered in the bar, not in the reply
+  const last = messages.at(-1);
+  const openAsks =
+    last?.role === "assistant" && status === "ready"
+      ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : []))
+      : [];
+  // what's waiting on the person, one at a time above the chat box: OKs always; a question or next step while they
+  // aren't typing or waiting on a reply (typing is answering; a running reply may change it)
+  const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
+  const barItems: BarItem[] = [
+    ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
+    // an agent's questions: the answer goes into the agent's own chat and it carries on
+    ...busyJobs.flatMap((w) =>
+      w.status === "asking" && w.asks?.length
+        ? [{
+            kind: "ask" as const,
+            key: `job-${w.id}-${w.asks[0]!.id}`,
+            cards: w.asks,
+            from: w.agent,
+            reply: (text: string) =>
+              void api(`/jobs/${w.id}/answer`, { text })
+                .catch(() => toast.error(`Couldn't send your answer to ${w.agent}. Try again.`))
+                .finally(() => void queryClient.invalidateQueries({ queryKey: ["working", id] })),
+          }]
+        : [],
+    ),
+    ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
+    ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
+  ];
+  // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
+  // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
+  const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
+  const inBar = useMemo(
+    () => Object.assign(new Set(lastAsks.map((c) => c.id)), { showing: quiet && !!openAsks.length }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [quiet, openAsks.length, lastAsks.map((c) => c.id).join()],
+  );
   useEffect(() => {
-    if (hadAsks.current && !asks.length) setCardRoom(0);
-    hadAsks.current = !!asks.length;
-  }, [asks.length]);
+    if (hadAsks.current && !barItems.length) setCardRoom(0);
+    hadAsks.current = !!barItems.length;
+  }, [barItems.length]);
   // the bubble shows the button's words; Emplio also gets the question, since it didn't write the card itself
-  const answerNextStep = (button: string) => {
-    sendText(`${CLICK_PREFIX}${button}\nForm values: ${JSON.stringify({ question: nextStep?.question })}`);
+  const answerNextStep = (button: string, question: string) => {
+    handlers.current.sendText(`${CLICK_PREFIX}${button}\nForm values: ${JSON.stringify({ question })}`);
     setNextStep(null);
   };
+  // closed for now only: a reload (or coming back to the chat) shows it again
+  // a draft shown as a quote in a reply (quote-draft.tsx): sent as it is, or quoted into the box to say what to change
+  const draftActions = useMemo(
+    () => ({
+      send: (label: string, draft: string) => handlers.current.sendText(`${CLICK_PREFIX}${label}\nForm values: ${JSON.stringify({ draft })}`),
+      change: (draft: string) => {
+        setQuotes((q) => addQuote(q, draft));
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[name=message]")?.focus());
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers is a ref
+    [setQuotes],
+  );
   const closeNextStep = () => {
+    closedFor.current = lastRef.current;
     setNextStep(null);
-    void api(`/conversations/${id}/next-step`, undefined, "DELETE").catch(() => {});
   };
 
   // Stopping means "hold on": queued messages come back into the composer instead of firing.
@@ -692,6 +771,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const [atBottom, setAtBottom] = useState(true);
   // when a just-sent prompt was scrolled to the top: for a moment after, size changes keep it there
   const pinnedAt = useRef(0);
+  // the content's slide now running: following a reply, or a just-sent message rising
+  const glide = useRef<Animation>(undefined);
   const lastUserIdx = messages.findLastIndex((m) => m.role === "user" && !isHidden(m));
   const contentRef = useRef<HTMLDivElement>(null);
   // reading at the very end of an opened chat (not a just-sent prompt): the end stays in view as what's
@@ -715,7 +796,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // place, the same way a sent prompt glides (a transform, on the graphics chip, smooth while the page is busy
     // drawing the reply; scrolling there bit by bit moved in jumps). A slide still running carries on from where
     // it is, plus what was just added.
-    let glide: Animation | undefined;
     // ponytail: a tap or key in the last second means the change is theirs (a block opening, its content loading)
     let touched = 0;
     const touch = () => void (touched = Date.now());
@@ -725,9 +805,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       el.scrollTop = el.scrollHeight;
       const added = el.scrollTop - from;
       if (!content || added <= 0 || added > height || !following.current || Date.now() - touched < 1000 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const left = glide?.playState === "running" ? new DOMMatrix(getComputedStyle(content).transform).m42 : 0;
-      glide?.cancel();
-      glide = content.animate({ transform: [`translateY(${left + added}px)`, "none"] }, { duration: 220, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
+      // a slide still running (a send's rise included) carries on from where it is, at the send's slower pace
+      const running = glide.current?.playState === "running";
+      const left = running ? new DOMMatrix(getComputedStyle(content).transform).m42 : 0;
+      glide.current?.cancel();
+      glide.current = content.animate({ transform: [`translateY(${left + added}px)`, "none"] }, { duration: running ? RISE_MS : 220, easing: "cubic-bezier(0.33, 1, 0.68, 1)" });
     };
     const keep = () => void (el.clientHeight === height && (below = el.scrollHeight - el.scrollTop - height));
     const observer = new ResizeObserver(() => {
@@ -759,18 +841,26 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       el.removeEventListener("scroll", keep),
       el.removeEventListener("pointerdown", touch),
       el.removeEventListener("keydown", touch),
-      glide?.cancel()
+      glide.current?.cancel()
     );
   }, [empty]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (!pinLatest) {
       // opened from a search result (#m-<id>): show that message, briefly marked; otherwise the latest
       const hit = location.hash.startsWith("#m-") ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
       if (!hit) {
+        stuck.current = true;
+        const from = el.scrollTop;
         el.scrollTop = el.scrollHeight;
+        // one they just sent (typed, a button, a suggestion): the whole chat glides up to make room, like WhatsApp.
+        // Measured before the chat's own resize handling jumps to the end (this is a layout effect)
+        const moved = Math.min(el.scrollTop - from, el.clientHeight);
+        if (!sends.current || moved <= 0 || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        glide.current?.cancel();
+        glide.current = contentRef.current.animate({ transform: [`translateY(${moved}px)`, "none"] }, { duration: RISE_MS, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
         return;
       }
       el.scrollTop += hit.getBoundingClientRect().top - el.getBoundingClientRect().top - PIN_GAP;
@@ -781,6 +871,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     const pin = el.querySelector<HTMLElement>("[data-pin]");
     if (!pin) return;
     pinnedAt.current = Date.now();
+    // its place is the end (the turn fills the screen): the reply is followed once it outgrows it
+    stuck.current = true;
     // Go there at once and slide the content the rest of the way. Moving it (a transform) runs on the graphics
     // chip, so it stays smooth while the page is busy drawing the new message; setting scrollTop every frame, or
     // behavior: "smooth" on a phone, waits its turn behind that work and moves in jumps.
@@ -790,11 +882,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     if (!moved || !contentRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // from a long way up it starts a screen and a half away: a very tall slide is only a blur
     const most = el.clientHeight * 1.5;
-    const glide = contentRef.current.animate(
+    const slide = contentRef.current.animate(
       { transform: [`translateY(${Math.max(-most, Math.min(most, moved))}px)`, "none"] },
       { duration: 450, easing: "cubic-bezier(0.33, 1, 0.68, 1)" },
     );
-    return () => glide.cancel();
+    return () => slide.cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new prompt lands
   }, [lastUserIdx]);
 
@@ -1016,13 +1108,32 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
               thinking(message)
             ) : (
               <>
-                <ReplyContext value={messages[i + 1]?.role === "user" && !isHidden(messages[i + 1]!) ? userFacingText(textOf(messages[i + 1]!)) : undefined}>
-                  <AssistantParts
-                    message={message}
-                    streaming={isLast && status === "streaming"}
-                    renderText={(t, streaming) => <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />}
-                  />
-                </ReplyContext>
+                {/* a note nobody asked for (a brief, a check-in, an automation's result): its first lines, Show more for the rest */}
+                <Folded when={message.parts.some((p) => p.type === "data-from" || p.type === "data-automation")}>
+                  <ReplyContext value={messages[i + 1]?.role === "user" && !isHidden(messages[i + 1]!) ? userFacingText(textOf(messages[i + 1]!)) : undefined}>
+                    <AssistantParts
+                      message={message}
+                      streaming={isLast && status === "streaming"}
+                      renderText={(t, streaming) => (
+                        // a draft in an earlier reply was already answered: only Copy stays (quote-draft.tsx)
+                        <DraftQuoteContext value={isLast ? draftActions : { ...draftActions, done: true }}>
+                          <AssistantReply text={t.replace("[SILENT]", "").trim()} streaming={streaming} onSend={(t) => handlers.current.send(t)} />
+                        </DraftQuoteContext>
+                      )}
+                    />
+                  </ReplyContext>
+                </Folded>
+                {/* a note Emplio posted on its own: where it worked it out, and (automations) a way to quieten it */}
+                {(fromOf(message) || automationOf(message)) && (
+                  <div className="flex items-center gap-3 text-xs">
+                    {fromOf(message) && (
+                      <Link href={`/chat/${fromOf(message)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                        See how I got there
+                      </Link>
+                    )}
+                    {automationOf(message) && <StopTelling name={automationOf(message)!} />}
+                  </div>
+                )}
                 {isLast && busy && thinking(message)}
               </>
             )}
@@ -1098,7 +1209,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             // not content-visibility: heights guessed until scrolled near move the text on iPhones, which don't
             // keep the place when something above changes size (TURNS_SHOWN keeps what's drawn small)
             className="flex flex-col gap-6"
-            style={latest && pinLatest ? { minHeight: `calc(var(--chat-h, 0px) - ${PIN_GAP + LIST_PADDING}px)` } : undefined}
+            // less the room kept for the bar's card, so the sent message's place is the very end and the reply is followed as it grows
+            style={latest && pinLatest ? { minHeight: `calc(var(--chat-h, 0px) - ${PIN_GAP + LIST_PADDING + cardRoom}px)` } : undefined}
           >
             {turn.items.map((m, n) => row(m, turn.start + n))}
             {latest && (
@@ -1185,10 +1297,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                       </Button>
                     )}
                   </div>
-                  {/* its question, to answer right here: the answer goes to the agent, not to Emplio */}
-                  {w.status === "asking" && !!w.asks?.length && (
-                    <JobAskCard job={w.id} cards={w.asks} onAnswered={() => void queryClient.invalidateQueries({ queryKey: ["working", id] })} />
-                  )}
                 </Fragment>
               ))}
             </div>
@@ -1236,7 +1344,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 </div>
               </>
             ) : empty || !liveTitle ? (
-              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">New chat</h1>
+              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">{task ? "Task" : "New chat"}</h1>
             ) : (
               <>
                 {params.get("from") === "tasks" && <BackToTasks />}
@@ -1297,13 +1405,30 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
               {/* my-auto, not justify-center: centred when it fits, scrolls from the top when it doesn't */}
               <div className="my-auto w-full max-w-2xl">
                 <h2 className="mb-1.5 text-center text-2xl font-semibold sm:mb-2 sm:text-4xl">
-                  {greeting(firstName)}
+                  {task ? task.title : greeting(firstName)}
                 </h2>
-                <p className="mb-5 text-center text-sm text-muted-foreground sm:mb-8 sm:text-base">What can I take off your plate today?</p>
+                {task ? (
+                  <div className="mb-5 flex flex-col items-center gap-3 sm:mb-8">
+                    <p className="text-center text-sm text-muted-foreground sm:text-base">
+                      {task.assigneeId
+                        ? `For ${task.assigneeName}. Ask Emplio anything about it here.`
+                        : task.dueAt
+                          ? `Emplio starts on this when it's due, ${new Date(task.dueAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.`
+                          : "Emplio starts on this soon."}
+                    </p>
+                    {!task.assigneeId && task.status === "todo" && (
+                      <Button size="sm" disabled={startTask.isPending || startTask.isSuccess} onClick={() => startTask.mutate(task.id)}>
+                        {startTask.isSuccess ? "Starting…" : "Start now"}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mb-5 text-center text-sm text-muted-foreground sm:mb-8 sm:text-base">What can I take off your plate today?</p>
+                )}
                 {messageBox}
                 {/* folds away once typing starts (kept mounted so the picked category survives); grid rows 1fr→0fr
                     animates the height without measuring it, and the heading and box above glide with it */}
-                <div
+                {!task && <div
                   inert={!!job || !!input.trim()}
                   className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${job || input.trim() ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
                 >
@@ -1322,7 +1447,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                       paused={!!job || !!input.trim()}
                     />
                   </div>
-                </div>
+                </div>}
               </div>
             </div>
           ) : (
@@ -1371,7 +1496,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     }}
                   />
                   <div ref={contentRef} className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8" style={cardRoom ? { paddingBottom: cardRoom + 32 } : undefined}>
-                    {list}
+                    <DraftQuoteContext value={draftActions}>
+<InBarContext value={inBar}>{list}</InBarContext>
+</DraftQuoteContext>
                   </div>
                 </div>
                 {!atBottom && (
@@ -1402,20 +1529,15 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     onSendNow={busy ? sendNow : undefined}
                   />
                 )}
-                {asks.length ? (
-                  // waiting for their tap: here whatever they're typing or Emplio is doing, until answered
-                  <div ref={(card) => void (card && setCardRoom(card.offsetHeight))} className="absolute inset-x-4 bottom-full z-20 flex max-h-[min(28rem,50dvh)] flex-col gap-2 pb-2">
-                    {/* one at a time: stacked, each shrank to a clipped title (ten from one job) */}
-                    <ApprovalAsk key={asks[0].id} approval={asks[0]} />
-                    {asks.length > 1 && <p className="text-center text-xs text-muted-foreground">{asks.length - 1} more waiting after this</p>}
-                  </div>
-                ) : (
-                  nextStep && !input && !attachments.items.length && !quotes.length && !busy && !queue.length && !onTelegram && (
-                    <div ref={(card) => void (card && setCardRoom(card.offsetHeight))} className="absolute inset-x-4 bottom-full z-20 pb-2">
-                      <NextStepCard card={nextStep} onAnswer={answerNextStep} onClose={closeNextStep} />
-                    </div>
-                  )
-                )}
+                {/* what's waiting on them, one at a time, at the thumb: the buttons never move as the chat scrolls */}
+                <AnswerBar
+                  items={onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
+                  send={sendLatest}
+                  onNext={answerNextStep}
+                  onCloseNext={closeNextStep}
+                  onRoom={(px) => px && setCardRoom(px)}
+                  className="absolute inset-x-4 bottom-full z-20 pb-2"
+                />
                 {onTelegram ? (
                   <TelegramOnly />
                 ) : (
@@ -1535,7 +1657,40 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
 // enough markdown in a sent message to be worth formatting: **bold**, `code`, a list, a heading or a fenced block
 const MARKDOWN = /\*\*\S|`[^`\n]+`|^\s*(?:[-*+]|\d+\.)\s+\S|^#{1,6}\s|^```/m;
 
-function LongText({ children, markdown }: { children: React.ReactNode; markdown?: boolean }) {
+// a note Emplio sent on its own folds to 4 lines; anything else is shown as it is
+const Folded = ({ when, children }: { when: boolean; children: React.ReactNode }) =>
+  when ? (
+    <LongText markdown clamp="line-clamp-4">
+      {children}
+    </LongText>
+  ) : (
+    children
+  );
+
+// older notes carry the link in their text already
+const fromOf = (m: UIMessage) =>
+  m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there"))
+    ? undefined
+    : // several tasks' notes sent as one: no single place to point at
+      (m.parts.filter((p) => p.type === "data-from") as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
+// the automation a note came from (backend channels post), for its "Stop telling me"
+const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
+
+// Under an automation's note: its later runs go only in the evening report (automations.ts quiet); Undo turns them back on
+function StopTelling({ name }: { name: string }) {
+  const [quiet, setQuiet] = useState(false);
+  const set = useMutation({
+    mutationFn: (q: boolean) => api(`/automations/${encodeURIComponent(name)}/quiet`, { quiet: q }),
+    onSuccess: (_, q) => setQuiet(q),
+  });
+  return (
+    <Button variant="link" size="sm" disabled={set.isPending} onClick={() => set.mutate(!quiet)} className="h-auto self-start p-0 text-xs text-muted-foreground hover:text-foreground">
+      {quiet ? "Off: only in the evening report. Undo" : "Stop telling me about this"}
+    </Button>
+  );
+}
+
+function LongText({ children, markdown, clamp = "line-clamp-8" }: { children: React.ReactNode; markdown?: boolean; clamp?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -1545,7 +1700,7 @@ function LongText({ children, markdown }: { children: React.ReactNode; markdown?
   }, [children, open]);
   return (
     <>
-      <div ref={ref} className={cn("[overflow-wrap:anywhere]", !markdown && "whitespace-pre-wrap", !open && "line-clamp-8")}>
+      <div ref={ref} className={cn("[overflow-wrap:anywhere]", !markdown && "whitespace-pre-wrap", !open && clamp)}>
         {children}
       </div>
       {long && (
