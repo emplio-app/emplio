@@ -79,12 +79,17 @@ const lineOf = (i: BarItem) =>
 // quick changes for words someone will read; anything else is changed by saying what
 const WORDING = ["Shorter", "Warmer", "More formal"];
 
+// The card Change was tapped on in the call: the chat's bar opens it ready to type in (the call is minimized to show it)
+export const changeFirst = { key: "" };
+
 export function AnswerBar({
   items,
   send,
   onNext,
   onCloseNext,
   onRoom,
+  onChange,
+  above,
   className,
 }: {
   items: BarItem[];
@@ -94,6 +99,10 @@ export function AnswerBar({
   onCloseNext: () => void;
   // the height it takes over the chat, so the end of the reply isn't hidden under it
   onRoom: (px: number) => void;
+  // Change on an Allow card goes here instead of opening the box in the bar (the call: to the chat, to type)
+  onChange?: (approval: Approval) => void;
+  // classes for its dialogs, to sit above something over the page (the call, z-[60])
+  above?: string;
   className?: string;
 }) {
   const queryClient = useQueryClient();
@@ -104,7 +113,7 @@ export function AnswerBar({
   const [mode, setMode] = useState<"answer" | "change" | "type">("answer");
   // an Allow card's input as it's being edited by hand, sent with Allow
   const [draft, setDraft] = useState<{ approval: Approval; value: Json } | null>(null);
-  const [confirmDialog, confirm] = useConfirm();
+  const [confirmDialog, confirm] = useConfirm(above);
 
   const open = items.filter((i) => !gone.has(i.key));
   const current = open.find((i) => i.key === at) ?? open[0];
@@ -117,7 +126,9 @@ export function AnswerBar({
   const [edit, setEdit] = useState<Edit>();
   useEffect(() => {
     setEdit(undefined);
-    setMode("answer");
+    const first = !!current && changeFirst.key === current.key;
+    if (first) changeFirst.key = "";
+    setMode(first ? "change" : "answer");
     setStep(0);
     setAnswers({});
     setPicks({});
@@ -158,6 +169,8 @@ export function AnswerBar({
 
   // the main answer of what's showing: Cmd/Ctrl+Enter, and the big button
   let primary: (() => void) | undefined;
+  // Change on what's showing (the E key too)
+  let change = () => setMode("change");
   let body: ReactNode = null;
   let title = "";
 
@@ -170,6 +183,7 @@ export function AnswerBar({
       d && edit && (edit.body.trim() !== d.body.trim() || (edit.to ?? "") !== (d.to ?? "") || (edit.subject ?? "") !== (d.subject ?? "")) ? edit : undefined;
     const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
     title = `${titleOf(a)} · ${a.appName}`;
+    change = () => (onChange ? onChange(a) : setMode("change"));
     // the action's input with their own fixes in place of Emplio's words
     const withEdits = (): Record<string, Json> =>
       edited && d
@@ -221,7 +235,7 @@ export function AnswerBar({
               {verb}
               {edited && <span className="font-normal opacity-80">· your edit</span>}
             </Big>
-            <Big variant="outline" onClick={() => setMode("change")}>
+            <Big variant="outline" onClick={change}>
               <PencilIcon /> Change
             </Big>
             <Big variant="ghost" onClick={() => act(`Not done: ${titleOf(a)}`, () => decide(a, "deny"))}>
@@ -398,7 +412,7 @@ export function AnswerBar({
   keysRef.current =
     mode === "answer" && current
       ? {
-          ...(canChange && { e: () => setMode("change") }),
+          ...(canChange && { e: change }),
           l: later,
           j: () => open.length > 1 && skip(),
           k: () => open.length > 1 && setAt(open[(index - 1 + open.length) % open.length]!.key),
@@ -475,7 +489,7 @@ export function AnswerBar({
         )}
         {confirmDialog}
         <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
-          <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
+          <DialogContent className={`flex max-h-[85dvh] flex-col sm:max-w-lg ${above ?? ""}`}>
             <DialogHeader>
               <DialogTitle>Edit before allowing</DialogTitle>
               <DialogDescription>{draft && `${titleOf(draft.approval)} in ${draft.approval.appName} runs with what you leave here.`}</DialogDescription>
