@@ -2,6 +2,19 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.63 (2026-12-10)
+
+### What's new
+
+- Emplio's steps run faster. Each step no longer re-sends Emplio's own files to its computer, one chat's step no longer waits while another chat sets up, checks or saves its files, and what a step asks Emplio while it runs (looking up tasks, clients and the like) takes about a third of the time it did.
+
+### For developers
+
+- `sandbox.ts` `installEmplio`: the emplio command, pointer and Python files go to a computer only when it lacks this version (a hash, kept in `/work/tmp/.emplio/version` once the libraries are in too); the server remembers it per computer, and a command that finds them gone (`missingEmplio`) puts them back before the next one.
+- The per-computer line now holds only finding the computer and a reply's catch-up; the rest of a step's setup, the checks after it (their own line) and pushing a save (`pushRepos`) run outside it, counted as running so no catch-up or save starts under them. Committing a save still waits for a quiet moment.
+- `answerLive`: one answer for `/live` and for relayed requests. `relayLink` keeps one websocket open to the computer runner's `/relay` (when `COMPUTER_RUNNER_URL` is set; `RUNNER_RELAY=0` turns it off); a runner that has the relay sets `EMPLIO_RELAY` in each command, and `emplio` sends requests there first (measured 0.14 s instead of 0.45–0.52 s per request), straight to `/live` when the relay can't take one, and never again after one cut off mid-way. A key only works from its own computer.
+- Desktop (next app release): `local-live.js` carries a command's requests over the app's own link; the server marks local runs `EMPLIO_APP_RELAY` so a new app only does this with a server that answers.
+
 ## 1.4.62 (2026-12-10)
 
 ### What's new
