@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.66 (2026-12-10)
+
+### What's new
+
+- Behind the scenes: when someone signs up from one of our ads, the ad network can now tell which ad brought them, so our ads reach more people like them. Nothing changes in the app.
+
+### For developers
+
+- `cloud.onBusinessCreated(workspaceId, userId, visit?)`: `auth.ts` passes the request's `Visit` (the site's `_fbp`/`_fbc` cookies, IP, user agent) from all three places a business is made.
+
 ## 1.4.65 (2026-12-10)
 
 ### What's new
