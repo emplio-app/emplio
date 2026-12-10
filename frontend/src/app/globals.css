@@ -610,6 +610,15 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
     transform: scaleX(0);
   }
 }
+/* the voice bar opening leftward from beside send (voice-input.tsx): a clip, so the waveform isn't squeezed */
+@keyframes reveal-left {
+  from {
+    clip-path: inset(0 0 0 100% round 9999px);
+  }
+  to {
+    clip-path: inset(0 round 9999px);
+  }
+}
 @keyframes marquee {
   to {
     transform: translateX(calc(-50% - 1.25rem));
