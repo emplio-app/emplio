@@ -215,9 +215,11 @@ def serve(key):
     srv.settimeout(IDLE_S)
     token = os.urandom(16).hex()
     info = os.path.join(SESSIONS, key + ".json")
-    with open(info + ".tmp", "w") as f:
+    # a temp file of its own: a session started twice at once (start's lock taken over) can't move the other's away
+    tmp = f"{info}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
         json.dump({"port": srv.getsockname()[1], "token": token, "pid": os.getpid(), "version": VERSION}, f)
-    os.replace(info + ".tmp", info)
+    os.replace(tmp, info)
     ns = fresh_namespace()
     ns["emplio"]._toolset.start(key)
     # everything the code prints, Python's or a program's it starts, goes through one pipe to the waiting client
@@ -354,23 +356,55 @@ def stop(info):
         pass
 
 
-def start(key):
-    path = os.path.join(SESSIONS, key + ".json")
+def live(path):
     try:
-        os.remove(path)
-    except OSError:
-        pass
-    flags = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", key], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **flags)
-    for _ in range(200):
+        info = json.load(open(path))
+        return info if alive(info) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def start(key):
+    # one start at a time per session: a reply's first steps often run side by side, and each starting its own
+    # session left one of them (and its variables) behind, or, with a shared temp file, neither started (Dec 2-10)
+    os.makedirs(SESSIONS, exist_ok=True)
+    path = os.path.join(SESSIONS, key + ".json")
+    lock = path + ".starting"
+    for _ in range(300):
         try:
-            info = json.load(open(path))
-            if alive(info):
-                return info
-        except (OSError, ValueError):
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except (FileExistsError, PermissionError):  # Windows: PermissionError while the last one is being deleted
+            try:
+                if time.time() - os.path.getmtime(lock) > 15:  # left by a start that was killed (a start takes 10 s at most)
+                    os.remove(lock)
+            except OSError:
+                pass
+            time.sleep(0.05)
+    else:
+        raise SystemExit("emplio: the Python session didn't start")
+    try:
+        # the step that held the lock started it: use that one
+        info = live(path)
+        if info:
+            return info
+        try:
+            os.remove(path)
+        except OSError:
             pass
-        time.sleep(0.05)
-    raise SystemExit("emplio: the Python session didn't start")
+        flags = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", key], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **flags)
+        for _ in range(200):
+            info = live(path)
+            if info:
+                return info
+            time.sleep(0.05)
+        raise SystemExit("emplio: the Python session didn't start")
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
 
 
 def client(key, restart):
