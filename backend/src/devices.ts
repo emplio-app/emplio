@@ -89,6 +89,12 @@ function drop(conn: Conn) {
 let onReply: (userId: string, path: string, text: string) => void = () => {};
 export const whenReplied = (fn: typeof onReply) => void (onReply = fn);
 
+// An Emplio request from a command on this computer, over this link (desktop/src/local-live.js); sandbox.ts answers it
+// with a "live.answer" note.
+export type LiveAsk = { rid: number; token: string; tag: string; query?: { data?: string; quiet?: string }; body?: string };
+let onLive: (conn: Conn, m: LiveAsk) => void = () => {};
+export const whenLive = (fn: typeof onLive) => void (onLive = fn);
+
 // A device that has connected. A second connection from the same device replaces the first.
 export function attach(device: { id: string; userId: string; name: string; platform?: string }, socket: Socket, now = Date.now()): Conn {
   const old = online.get(device.id);
@@ -129,6 +135,7 @@ export function attach(device: { id: string; userId: string; name: string; platf
       conn.cdp.delete(m.conn);
     } else if (m.ev === "mcp.data") conn.mcp.get(m.key)?.data(String(m.data));
     else if (m.ev === "notify.reply" && typeof m.path === "string" && typeof m.text === "string") onReply(conn.userId, m.path, m.text);
+    else if (m.ev === "live" && typeof m.rid === "number" && typeof m.token === "string" && typeof m.tag === "string") onLive(conn, m);
     else if (m.ev === "mcp.closed") {
       conn.mcp.get(m.key)?.closed(m.e ? String(m.e) : undefined);
       conn.mcp.delete(m.key);
@@ -222,7 +229,8 @@ export function localBox(conn: Conn, workspaceId: string, name = ""): Box {
     platform: conn.platform,
     async run(command, { cwd, env, timeoutMs, signal }) {
       try {
-        return await ask<{ exitCode: number; result: string }>("run", { command, cwd, env, timeoutMs }, { signal, timeoutMs: timeoutMs + 30_000 });
+        // EMPLIO_APP_RELAY: its Emplio requests may come back over this link (whenLive)
+        return await ask<{ exitCode: number; result: string }>("run", { command, cwd, env: { ...env, EMPLIO_APP_RELAY: "1" }, timeoutMs }, { signal, timeoutMs: timeoutMs + 30_000 });
       } catch (error) {
         if (error instanceof DeviceGone) return { exitCode: 125, result: GONE_NOTE };
         throw error;
