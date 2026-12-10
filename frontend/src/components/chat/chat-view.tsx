@@ -379,6 +379,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const call = useCall();
   const callChat = call.chatId;
   const calling = call.status === "connecting" || call.status === "live";
+  // the call screen is over this chat and shows its Allow card itself: the bar sits out, so one card answers, not two
+  const callUp = call.expanded && callChat === id;
   // a job's chat: its line in the sidebar spins while it replies
   useEffect(() => {
     if (job) void queryClient.invalidateQueries({ queryKey: ["jobs"] });
@@ -1493,7 +1495,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 )}
                 {/* what's waiting on them, one at a time, at the thumb: the buttons never move as the chat scrolls */}
                 <AnswerBar
-                  items={onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
+                  items={callUp ? [] : onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
                   send={sendLatest}
                   onNext={answerNextStep}
                   onCloseNext={closeNextStep}

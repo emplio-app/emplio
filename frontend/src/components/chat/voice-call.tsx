@@ -8,7 +8,8 @@ import { usePathname, useRouter } from "next/navigation";
 import type { Approval } from "@emplio/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { ApprovalAsk, stillWaiting } from "@/components/chat/approval-card";
+import { AnswerBar, changeFirst } from "@/components/chat/answer-bar";
+import { stillWaiting } from "@/components/chat/approval-card";
 import { API_URL, api, approvalsQueryKey } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -600,8 +601,21 @@ export function CallOverlay() {
       </main>
 
       {asking && (
-        <div className="relative mx-auto flex max-h-[45dvh] w-full max-w-md shrink-0 flex-col px-4 pb-2 text-foreground">
-          <ApprovalAsk key={ask.id} approval={ask} inCall />
+        // the chat's own card (answer-bar.tsx), its Change going to the chat to type; the chat's bar sits out while the call is up
+        <div className="relative mx-auto flex max-h-[45dvh] w-full max-w-md shrink-0 flex-col px-4 pb-2 text-foreground [&_[data-slot=card]]:max-h-[45dvh]">
+          <AnswerBar
+            items={[{ kind: "approval", key: ask.id, approval: ask }]}
+            send={() => {}}
+            onNext={() => {}}
+            onCloseNext={() => {}}
+            onRoom={() => {}}
+            onChange={(a) => {
+              changeFirst.key = a.id;
+              minimizeCall();
+            }}
+            above="z-[70]"
+            className="w-full"
+          />
         </div>
       )}
 

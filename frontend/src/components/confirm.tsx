@@ -16,7 +16,7 @@ import {
 type Ask = { title: string; description?: React.ReactNode; action?: string; safe?: boolean; onConfirm: () => void };
 
 // The app's only way to confirm something: render `dialog` once, call `confirm({...})` from any click
-// (menu items included). Never the browser's confirm(). className: on the dialog box (ABOVE_CALL)
+// (menu items included). Never the browser's confirm(). className: on the dialog box (to sit above the call screen)
 export function useConfirm(className?: string) {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [open, setOpen] = useState(false);
