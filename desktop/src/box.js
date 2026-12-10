@@ -2,7 +2,7 @@
 // commands Emplio runs in it. The commands run as the person but fenced in: they can write only inside that folder
 // (and the system's scratch space), and can't read the person's keys, browser data or personal folders. Their home is
 // the folder's own `home`, so tools' settings (git's, say) never touch the person's real ones.
-// On a Mac the fence is sandbox-exec; on Windows, Low integrity (fence-win.js), with Git for Windows' bash.
+// On a Mac the fence is sandbox-exec, unless the person turned on full access in Settings (fullAccess); on Windows, Low integrity (fence-win.js), with Git for Windows' bash.
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -55,7 +55,9 @@ const WIN_KEEP = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "
 
 export class Boxes {
   // hide: more folders commands may not read (the app's own data); Windows only, the Mac's list is above
-  constructor(base, { hide = [] } = {}) {
+  // fullAccess() -> true: Mac commands run without the fence, as the person (main.js; off unless they turn it on)
+  constructor(base, { hide = [], fullAccess = () => false } = {}) {
+    this.fullAccess = fullAccess;
     this.base = base;
     this.roots = new Map();
     this.running = new Map();
@@ -180,7 +182,11 @@ export class Boxes {
       file = join(root, "tmp", `.command-${process.pid}-${Math.random().toString(36).slice(2)}.sh`);
       await writeFile(file, command);
       child = spawn(this.tools.bash(), ["--noprofile", "--norc", file], { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    } else child = spawn("/usr/bin/sandbox-exec", ["-p", sandboxProfile(root), "/bin/bash", "-c", command], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    } else {
+      // macOS refuses Apple events (osascript, -10004) from anything inside sandbox-exec, so controlling other apps needs this off
+      const fenced = this.fullAccess() ? ["/bin/bash", "-c", command] : ["/usr/bin/sandbox-exec", "-p", sandboxProfile(root), "/bin/bash", "-c", command];
+      child = spawn(fenced[0], fenced.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    }
     let out = Buffer.alloc(0);
     const take = (chunk) => {
       if (out.length < MAX_OUTPUT) out = Buffer.concat([out, chunk]);

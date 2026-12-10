@@ -309,6 +309,10 @@ export async function personFor(workspaceId: string, userId: string): Promise<Ct
 
 // A run's last line starts with this when the work didn't get done: the run shows as failed, with that line as why.
 export const NOT_DONE = "[NOT DONE]";
+// messages one automation may send its person a day (automation runs, below); the rest goes in the evening report
+// ponytail: counted in memory, so a restart starts the day's count again
+const TOLD_A_DAY = 3;
+const told = new Map<string, { day: string; n: number; notDone: boolean }>();
 
 // What a run came to: failed on an error, on its own word (NOT_DONE) or when it ended without a word on what came
 // of it; otherwise done. said: what goes to the person's main chat (null: routine, nothing to say). A step that
@@ -361,7 +365,7 @@ export const runMessage = (row: Pick<Row, "name" | "agent" | "prompt">, userName
     "",
     test
       ? TEST_END
-      : `End with a line or two for ${userName} on what came of it; they get it in their main chat. If it was routine and nothing needs them, end with exactly ${SILENT} instead. If the work didn't get done (something blocked it so little or none of it went through, a hand-off came back empty or failed and you couldn't finish it), start that line with ${NOT_DONE} and say why, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done (say what's left), and so is nothing to do this time.`,
+      : `End with exactly ${SILENT} unless ${userName} must do or decide something now; then one line of under 12 simple words saying only that. What you did goes in the day's report, not to them. If the work didn't get done (something blocked it so little or none of it went through, a hand-off came back empty or failed and you couldn't finish it), start that line with ${NOT_DONE} and say why in under 12 simple words, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done, and so is nothing to do this time.`,
   ].join("\n");
 
 // Start a run in a new chat; returns once the chat exists, while the reply carries on in the background.
@@ -422,10 +426,20 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
       await wake({ id: run!.id, workspaceId: row.workspaceId, userId: person.userId, conversationId: testFrom }, testReport(row.name, status, error, words, conversationId));
       return;
     }
-    record({ workspaceId: row.workspaceId, userId: person.userId, conversationId, kind: "automation", summary: `Automation "${row.name}" ${error ? `failed: ${error}` : "finished"}` });
+    // what came of it too, even when they weren't told: the end-of-day report reads it (heartbeat.ts taskResults)
+    const came = words?.replace(SILENT, "").replace(NOT_DONE, "").replace(/\s+/g, " ").trim().slice(0, 300);
+    record({ workspaceId: row.workspaceId, userId: person.userId, conversationId, kind: "automation", summary: `Automation "${row.name}" ${error ? `failed: ${error}` : `finished${came ? `: ${came}` : ""}`}` });
     await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
-    // what came of it, in their main chat (and on their phone): always a failure, a success unless it was routine
-    if (said) await post(row.workspaceId, person.userId, `**Automation "${row.name}"** ${said}\n\n[Open the run](${chatLink(conversationId)})`, { from: conversationId, notice: { kind: error ? "attention" : "ready", about: `${row.name} update` } });
+    // what came of it, in their main chat (and on their phone): a failure, or what needs them. Not when they turned
+    // this one's messages off (only a crash then), past a few a day, or the same "not done" again today: the rest
+    // waits for the end-of-day report
+    const today = new Date().toISOString().slice(0, 10);
+    const sent = told.get(row.id)?.day === today ? told.get(row.id)! : { day: today, n: 0, notDone: false };
+    const notDone = status === "failed" && !failure;
+    if (said && (!row.quiet || failure) && sent.n < TOLD_A_DAY && !(notDone && sent.notDone)) {
+      told.set(row.id, { day: today, n: sent.n + 1, notDone: sent.notDone || notDone });
+      await post(row.workspaceId, person.userId, `**Automation "${row.name}"** ${said}\n\n[Open the run](${chatLink(conversationId)})`, { from: conversationId, automation: row.name, notice: { kind: error ? "attention" : "ready", about: `${row.name} update` } });
+    }
   };
   void (async () => {
     const log = { error: (obj: unknown, msg: string) => console.error(`automation ${row.name}: ${msg}`, obj) };
@@ -863,6 +877,22 @@ export async function automationRoutes(app: FastifyInstance) {
       const ctx = await context(req, reply);
       if (!ctx) return;
       return handle(reply, () => setEnabled(ctx, req.params.name, req.body.enabled));
+    },
+  );
+
+  // "Stop telling me" under one of its messages: its runs go only in the evening report (automation runs, above)
+  app.post<{ Params: { name: string }; Body: { quiet: boolean } }>(
+    "/automations/:name/quiet",
+    { schema: { body: { type: "object", required: ["quiet"], properties: { quiet: { type: "boolean" } } } } },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      const [row] = await db
+        .update(automations)
+        .set({ quiet: req.body.quiet })
+        .where(and(eq(automations.workspaceId, ctx.workspaceId), eq(automations.name, req.params.name)))
+        .returning({ quiet: automations.quiet });
+      return row ?? reply.code(404).send({ error: "No such automation" });
     },
   );
 

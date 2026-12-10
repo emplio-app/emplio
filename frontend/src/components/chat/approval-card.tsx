@@ -30,7 +30,7 @@ const fileName = (v: unknown) =>
     ? (v as { file: string }).file.split("/").pop()!
     : undefined;
 // cards asked before actions had readable names carry the code name ("github.create_a_pull_request") as their title
-const titleOf = (a: Approval) => (a.title === a.action ? actionTitle(a.action) : a.title);
+export const titleOf = (a: Approval) => (a.title === a.action ? actionTitle(a.action) : a.title);
 const simple = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 
 // "to: priya@acme.com", the simple fields of the input, files as their names and lists of those joined; the rest
@@ -52,7 +52,7 @@ export const stillWaiting = (a: Approval) => !a.decision && (!a.expiresAt || Dat
 // a value past 4 lines (an email or PR body) shows its first 4, open on a tap
 const long = (v: string) => v.length > 240 || v.split("\n").length > 4;
 
-function Fields({ approval }: { approval: Approval }) {
+export function Fields({ approval }: { approval: Approval }) {
   // which of Details (what it was asked with) and Output (what it gave back, once run) is open
   const [shownPart, setShownPart] = useState<"details" | "output" | null>(null);
   // the part last opened, still shown while it slides shut

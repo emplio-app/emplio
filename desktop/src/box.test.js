@@ -60,3 +60,16 @@ test("a background command keeps running after the command that started it", asy
   await Bun.sleep(1800);
   expect((await boxes.read(p("", { path: "/work/tmp/bg.txt" })).then((x) => Buffer.from(x.b64, "base64").toString()))).toBe("done\n");
 });
+
+test("with full access on (the Mac's Settings), a command runs unfenced", async () => {
+  if (process.platform !== "darwin") return;
+  const open = new Boxes(base, { fullAccess: () => true });
+  const out = join(process.env.HOME, `emplio-full-access-${process.pid}`);
+  try {
+    const r = await open.run(99, p(`echo x > "${out}" && echo ok`));
+    expect(r.result).toBe("ok\n");
+    expect(existsSync(out)).toBe(true);
+  } finally {
+    rmSync(out, { force: true });
+  }
+});
