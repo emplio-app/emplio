@@ -159,6 +159,9 @@ const download = (box: Box, path: string) => box.read(path);
 // the live browser's pretend pointer, run in every page (browser-pointer.js)
 export const POINTER = readFileSync(new URL("./browser-pointer.js", import.meta.url), "utf8");
 const POINTER_PATH = `${WORK}/tmp/.browser/pointer.js`;
+// in the browser tool's session name: the tool runs the pointer in new pages as it was when the session started, so a
+// changed pointer gets a session of its own
+const POINTER_TAG = new Bun.CryptoHasher("sha256").update(POINTER).digest("hex").slice(0, 4);
 const DOWNLOADS = `${WORK}/tmp/downloads`;
 // emplio skills show: a store skill's files, to read before it's installed
 const STORE_SKILLS = `${WORK}/tmp/store-skills`;
@@ -197,7 +200,7 @@ async function attachBrowser(s: Session, text: string) {
   // start dev_<computer>, so its name comes from the browser's own key: chats on one computer must not share a session.
   // the agent's tool drops the path of an http address, so a browser on someone's computer (its address has one) gets the socket's own
   const cdp = isDeviceBrowser(live.id) ? await socketUrl(live.cdpUrl) : live.cdpUrl;
-  const env: Record<string, string> = { BROWSER_CDP_URL: cdp, BROWSER_SESSION: `chat-${isDeviceBrowser(live.id) ? `dev-${live.id.split("_")[2]}` : live.id.slice(0, 8)}`, BROWSER_POINTER: POINTER_PATH, ...(live.paid && { BROWSER_PAID: "1" }) };
+  const env: Record<string, string> = { BROWSER_CDP_URL: cdp, BROWSER_SESSION: `chat-${isDeviceBrowser(live.id) ? `dev-${live.id.split("_")[2]}` : live.id.slice(0, 8)}-${POINTER_TAG}`, BROWSER_POINTER: POINTER_PATH, ...(live.paid && { BROWSER_PAID: "1" }) };
   return { id: live.id, env };
 }
 
@@ -1045,6 +1048,11 @@ BROWSERHELP
         || { echo "emplio browser: installing the browser tool failed" >&2; exit 1; }
     fi
     run() { AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" "$ab" --cdp "$BROWSER_CDP_URL" --session "$BROWSER_SESSION" "$@"; }
+    # a call to the live browser's pointer (browser-pointer.js); a page that was open before it was set up gets it first
+    pointer() {
+      [ "$(run eval "window.__ezPointerV3 ? (window.$1, 1) : 0" 2>/dev/null)" = 0 ] || return 0
+      run eval "$(cat "$BROWSER_POINTER")" >/dev/null 2>&1 && run eval "window.$1" >/dev/null 2>&1
+    }
     case "$1" in
       # ours (BROWSER_SKILL); agent-browser's own, 6 times as long, only for a part of it asked for by name
       skill)
@@ -1176,6 +1184,10 @@ JS
     case "$1" in click|dblclick|fill|type|select|check|uncheck|press|find|upload|dialog|keyboard)
       [ -n "$shot" ] || { acts=1; [ -s "$look" ] || { run snapshot -c > "$look" 2>/dev/null; run get url > "$look.url" 2>/dev/null; }; } ;;
     esac
+    # what a step that uses no spot on the page is doing, by the live browser's pointer (browser-pointer.js); alongside the
+    # step, so it waits for nothing. None on a screenshot: it would be in the picture.
+    sw=; case "$1" in snapshot|get|is|read) sw="Reading the page" ;; find) sw="Finding in page" ;; eval) sw="Running a script" ;; scroll|scrollintoview) sw="Scrolling" ;; press|keyboard) sw="Typing" ;; wait) sw="Waiting" ;; esac
+    [ -n "$sw" ] && [ -z "$shot" ] && { pointer "__ezPointerSay('$sw')" >/dev/null 2>&1 & }
     # a failure is also noted for the end of the result (requestsTrailer), since >/dev/null or | tail -1 can hide it
     # (141: | head stopped reading, not a failure)
     e="$(mktemp)"
@@ -1192,6 +1204,9 @@ PY
       AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" EMPLIO_AB="$ab" python3 -c "$py" "$@" 2>"$e"; rc=$?
     else run "$@" 2>"$e"; rc=$?; fi
     if [ "$rc" = 0 ] && [ -n "$acts" ]; then
+      # the live browser's pointer flies to what this step used (browser-pointer.js), alongside the wait for the page to settle
+      pw=; case "$1" in click|dblclick|check|uncheck) pw="'Clicking', true" ;; fill|type) pw="'Typing', false" ;; select) pw="'Choosing', true" ;; upload) pw="'Uploading', true" ;; esac
+      [ -n "$pw" ] && { b="$(run get box "$2" 2>/dev/null)" && at="$(echo "$b" | awk -v k="$1" '/^x:/{x=$2} /^y:/{y=$2} /^width:/{w=$2} /^height:/{h=$2} END{if (h == "") exit 1; dx = (k == "fill" || k == "type") && w > 48 ? 24 : w / 2; printf "%d, %d", x + dx, y + h / 2}')" && pointer "__ezPointerTo($at, $pw)"; } >/dev/null 2>&1 &
       sleep 0.3
       now="$(mktemp)"; run snapshot -c > "$now" 2>/dev/null
       url="$(run get url 2>/dev/null)"
@@ -1214,6 +1229,8 @@ PY
         *) rm -f "$size"; : > "/tmp/emplio-resize.$EZ_KEY"; req BROWSERSIZE "$3" "$4" "$(run get url 2>/dev/null)" ;;
       esac
     fi
+    # the pointer's calls, for at most a second more: they must never hold a step up
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(jobs -rp)" ] && break; sleep 0.1; done
     cat "$e" >&2
     [ "$rc" = 0 ] && [ -n "$shot" ] && [ -f "$shot" ] && printf 'VIEW:%s\t%s\n' "$EZ_KEY" "$(realpath "$shot")"
     step="$*"; [ "$rc" = 0 ] || [ "$rc" = 141 ] || printf '%s: %s\\n' "\${step:0:80}" "$(head -c 300 "$e")" >> "/tmp/emplio-failed.$EZ_KEY"

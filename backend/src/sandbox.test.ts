@@ -466,7 +466,8 @@ test("a browser size Emplio set is put back before each later command, for that 
     const p = Bun.spawn(["bash", "-c", command], { env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: "k", BROWSER_CDP_URL: "x", BROWSER_SESSION: session, BROWSER_POINTER: "p" }, cwd: home, stdout: "pipe", stderr: "pipe" });
     await p.exited;
   };
-  const calls = async () => (await Bun.file(join(home, "calls")).text()).trim().split("\n").map((l) => l.replace(/^--cdp x --session \S+ /, ""));
+  // the live browser's pointer calls run beside the steps: left out
+  const calls = async () => (await Bun.file(join(home, "calls")).text()).trim().split("\n").map((l) => l.replace(/^--cdp x --session \S+ /, "")).filter((l) => !l.includes("__ezPointer"));
   await run("./emplio browser open https://a.example");
   await run("./emplio browser set viewport 390 844");
   await run("./emplio browser snapshot -i");
