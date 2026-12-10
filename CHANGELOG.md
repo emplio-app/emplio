@@ -2,6 +2,74 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.62 (2026-12-10)
+
+### What's new
+
+- Emplio has its own ways of making decks, documents, spreadsheets, PDFs and charts, so they come out polished and on-brand every time, in your colours and fonts.
+- Ask for a Google Doc, Sheet or Slides and Emplio makes it and puts it in your Google Drive, ready to open.
+- Emplio is steadier at keeping clients, meetings and processes up to date, and at setting up its agents and pictures well.
+- A file or artifact can be opened full screen.
+- The call pill can be dragged anywhere and remembers where you put it.
+- Check-ins, reminders and approval cards come on the app you last used, not on both Telegram and WhatsApp.
+- Settings > Always allowed has a search box and shows each action by its everyday name.
+
+### For developers
+
+- `backend/skillset/`: Emplio's own skills (slides, documents, spreadsheets, pdfs, brand, charts, google-files, client-work, agent-roles, skill-writing, pictures) and a shared Python kit with fonts; `builtin-skills.ts` syncs them read-only to `/work/emplio/skillset/` on the first command of each reply.
+- Prompt: the step-by-step for records, processes and notes, agent sizing, SKILL.md shape and picture-making moved into skills; the prompt keeps when to act (about 900 tokens shorter for the main chat, 780 for jobs). Evals on Haiku held or rose (client-work 95 → 99%, client-records 90 → 92%, hand-off 93 → 96%).
+- `google-drive.ts`: `upload_drive_file` takes `convert: true` to turn .docx/.xlsx/.csv/.pptx into Google files; also on googlesheets.
+- `docker/computer.Dockerfile`: matplotlib for charts.
+- #443 file viewer full screen, #466 draggable call pill, #475 one channel per message (`reachHere`), #483 searchable Always allowed.
+
+## 1.4.61 (2026-12-09)
+
+### What's new
+
+- When an agent stops partway because the rest needs you (a decision, a check, a reply from someone), it no longer gets an automatic "carry on" message in its chat. Its report goes straight to Emplio, which sends back only what can really be done.
+
+### For developers
+
+- `checks.ts` `partlyProblem` / `PARTLY_BUT` removed, and with them the open-Allow-card lookup in `jobs.ts` `doneCheck`. On production it went out 282 times from Nov 29 to Dec 9; the reports' Left was nearly always a person's decision or a wait, and about half the pushed runs ended Partly done again. `CHECKS` still matches the old message so older job chats read the same.
+
+## 1.4.60 (2026-12-09)
+
+### What's new
+
+- On your own Mac or Windows PC, Emplio no longer searches the whole computer for a file, which could take minutes on a big or external drive. It looks in the likely folders first, and on a Mac uses its built-in search.
+
+### For developers
+
+- `sandbox.ts` `COMPUTER` notes for mac and windows: "Never search the whole disk or other drives; look in the likely folders" (+ "try `mdfind` first" on mac). In one chat, two `find / -iname` runs hit the 180 s and 200 s command limits (about 6½ minutes lost) because `/` includes a 285 GB external drive.
+
+## 1.4.59 (2026-12-09)
+
+### What's new
+
+- When you give an agent more work in the same chat, it carries on in the thread it already has, with everything it already knows, instead of starting a new one each time. It starts fresh only when one request splits work across several clients or sites, or after a day without work in that thread.
+
+### For developers
+
+- `jobs.ts` `freshAllowed`: `emplio hand <agent> --new` makes a new job only when the agent's job in this chat was started under a minute ago (one command splitting work) or last worked 24 hours or more ago; otherwise it carries on that job. Emplio was passing `new=True` on every hand-off (15 of 15 in one chat), so one agent ended up with 4 threads in the same client's chat.
+
+## 1.4.58 (2026-12-09)
+
+### What's new
+
+- Opening a chat you started earlier shows its messages again, instead of sometimes a blank new chat.
+- A message you send rises smoothly into place again.
+- A task Emplio hasn't started yet shows what it is, when it starts and a Start now button, instead of an empty chat.
+- Tasks for people get their own chat when someone asks Emplio about them. The task panel shows fewer fields up front, with the rest under More and Open chat at the bottom.
+- The task panel's message box sends to the main chat again.
+- Questions written at the end of a reply's last line become buttons too, and older replies hide their question line.
+- Answer buttons keep their words whole and sit side by side on phones, wrapping to a new row when they don't fit. Agent cards are roomier and the Tasks filters fit on small screens.
+- "Thinking" and running lines sweep instead of pulsing.
+
+### For developers
+
+- `chat-page.tsx`: a chat is shown as the unsent draft only on the screen that started it; any later visit loads it from the server (the global draft id stayed the same after the first send, so going back showed an empty chat).
+- `chat-view.tsx`: the sent-message rise (`RISE_MS`, layout effect on the latest prompt), dropped in 86ebdd5 and not brought back with the WhatsApp-style scroll, is back.
+
 ## 1.4.57 (2026-12-09)
 
 ### What's new

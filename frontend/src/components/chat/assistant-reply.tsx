@@ -31,7 +31,8 @@ export function AssistantReply({
       <div data-reply>
         {/* looser lines than the default so long replies read easier */}
         <MessageResponse isAnimating={streaming} className="leading-relaxed [&_li]:my-1">
-          {text}
+          {/* older replies kept an ask line the server missed (it's their buttons, next-step.ts) */}
+          {text.replace(/[ \t]*\[ask:[^\n]*\][ \t]*$/gm, "")}
         </MessageResponse>
       </div>
     );

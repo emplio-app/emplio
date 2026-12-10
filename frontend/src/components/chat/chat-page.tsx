@@ -5,7 +5,7 @@ import type { ChatJob } from "@emplio/shared";
 import type { UIMessage } from "ai";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useDraft } from "@/components/chat/draft";
 import { ChatView } from "@/components/chat/chat-view";
 import { Button } from "@/components/ui/button";
@@ -20,14 +20,18 @@ export function ChatPage() {
   const { draftId, newDraft } = useDraft();
   const conversationId = id?.[0];
 
-  // Opening another chat retires the draft: once sent it's a saved conversation, and coming back
-  // to it must load it from the server, not show the empty new-chat screen.
+  // The draft this page is showing. After the first send the draft moves itself to /chat/<id> without remounting,
+  // so that address stays the live draft here. Anywhere else, including coming back to that address later, the
+  // chat is a saved one and loads from the server; matching the global draftId alone showed it empty.
+  const shownDraft = useRef<string | null>(null);
+  const isDraft = !conversationId || (conversationId === shownDraft.current && conversationId === draftId);
+  shownDraft.current = isDraft ? draftId : null;
+  // Any saved chat opened retires the draft: its id is (or may become) a real conversation, so the next new chat
+  // needs a fresh one.
   useEffect(() => {
-    if (conversationId && conversationId !== draftId) newDraft();
+    if (conversationId && conversationId !== shownDraft.current) newDraft();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the open chat changes
   }, [conversationId]);
-  // The draft chat updates the URL itself after the first send; it's already live, don't refetch it.
-  const isDraft = !conversationId || conversationId === draftId;
 
   const { data, error } = useQuery({
     queryKey: ["conversation", conversationId],

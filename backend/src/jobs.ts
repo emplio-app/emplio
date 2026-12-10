@@ -26,7 +26,7 @@ import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
 import { cloud } from "./cloud";
 import { planText } from "./plan";
-import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, PARTLY_BUT, partlyProblem, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
+import { badEnding, DONE_BUT, doneProblem, MAX_PUSHES, openSteps, REPORT_SHAPE, SHAPE_NOTE, shapeProblem, statusOf, type Ending } from "./checks";
 
 type Action = JobInfo["actions"][number];
 
@@ -122,12 +122,9 @@ async function doneCheck(w: Row, report: string) {
   const last = actionsIn(msgs).at(-1);
   const lastSent = textOf([...msgs].reverse().find((m) => m.role === "user") ?? { parts: [] });
   const lastFailed = last && (last.error || (last.exitCode ?? 0) !== 0) ? last.description : null;
-  // an OK card from this job still waiting for the person: a fair reason to stop
-  const waitingOk = !!(await db.query.approvals.findFirst({ where: and(eq(approvals.conversationId, w.chatId!), isNull(approvals.decision)), columns: { id: true } }));
-  return (
-    doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) }) ??
-    partlyProblem(report, { waitingOk, lastFailed, askedBefore: thisWork(msgs).some((m) => m.role === "user" && textOf(m).startsWith(FROM_EMPLIO + PARTLY_BUT)) })
-  );
+  // A Partly done goes as it is: Emplio reads it and sends back what can be done. Dec 9: an automatic push on every
+  // Partly done went out 282 times in 11 days, nearly always on work only a person could finish, half ending Partly done again
+  return doneProblem(report, { lastFailed, askedBefore: lastSent.startsWith(FROM_EMPLIO + DONE_BUT) });
 }
 // how many times this piece of work was sent back by the checks on its last run (checks.ts)
 const pushed = new Map<string, number>();
@@ -194,9 +191,7 @@ Before writing code for a step, look for a tool that does it \
 (your tools are listed below; others: \`emplio.tools.search("<words>")\`). None does it: write the step as a small \
 function from your first try, what changes (a name, a date, an id) as its inputs, and call it; when it breaks, fix the \
 function and run it again, not loose lines, so what works is already a tool to keep. When the task succeeds, keep what the next \
-job of this kind would call as tools before you report: \`emplio.tools.save(<function>, area="<what it's about>", \
-risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run))\` for each, modular, reusable and generic: one step each, taking what changes \
-(a name, a date, an id) as inputs, nothing fixed to this one case, so the next job just calls them; what you worked \
+job of this kind would call as tools before you report: \`emplio.tools.save\` (Tools, above, says how and which risk) for each, one step each and nothing fixed to this one case, so the next job just calls them; what you worked \
 out about one site or app (its address, the field with the answer) goes in a small tool of that site's area that calls \
 the general one with those built in. A tool that failed: fix that same tool and save it again under its name, never a \
 second one next to it. Judgment the code can't hold (when to ask first, how to word things) goes in a \
@@ -813,6 +808,15 @@ export async function stopJobsIn(chatId: string) {
   for (const r of rows) await stopJob(r.id);
 }
 
+// A fresh job next to the agent's job in this chat, only when that one was started moments ago (one command splitting
+// work across sites or clients, side by side) or last worked a day or more ago. Otherwise new work carries on there:
+// Dec 2026, Emplio passed --new on every hand-off, and the same agent got 4 threads in one client's chat, each
+// re-reading what the last one knew.
+export const SPLIT_MS = 60_000;
+export const STALE_MS = 24 * 60 * 60_000;
+export const freshAllowed = (w: Pick<Row, "status" | "createdAt" | "finishedAt">, now = Date.now()) =>
+  now - w.createdAt.getTime() < SPLIT_MS || (w.status !== "working" && now - (w.finishedAt ?? w.createdAt).getTime() >= STALE_MS);
+
 // New work for a job that has one: running, it reads it after its current step; finished, it carries on with everything it knew.
 async function carryOn(who: Who, conversationId: string, w: Row, brief: string): Promise<JobsReply> {
   if (!w.chatId) return { text: `error: ${short(w.id)} is from before jobs had their own chat and can't carry on; hand it off with --new` };
@@ -921,8 +925,8 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
         ? (await db.select().from(jobs).where(and(mine(who, conversationId, caller), eq(jobs.agent, agent.slug), isNotNull(jobs.chatId))).orderBy(desc(jobs.createdAt)).limit(1))[0]
         : undefined;
       // working or finished, it carries on with everything it knew: fresh jobs by default lost what the last one read
-      // (Nov 2026: 36% of hand-offs fresh, "reply to her" re-reading the email). Unrelated work: --new (MANAGER_PROMPT)
-      if (current && !fresh) return carryOn(who, conversationId, current, brief);
+      // (Nov 2026: 36% of hand-offs fresh, "reply to her" re-reading the email). --new only as freshAllowed says
+      if (current && !(fresh && freshAllowed(current))) return carryOn(who, conversationId, current, brief);
       const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(jobs).where(and(eq(jobs.conversationId, conversationId), eq(jobs.status, "working")));
       if (n! >= MAX_RUNNING) return { text: `error: ${MAX_RUNNING} threads are already running in this chat; wait for some first` };
       const name = brief.split("\n")[0]!.trim().slice(0, 80);
@@ -1110,21 +1114,11 @@ changes your work.
 
 ## Agents
 Your saved specialists, each with its own instructions, skills, tools and lessons (saved automatically).
-- One per kind of work, named like a job title ("Supplier Finder"), not the task ("Weekly Task Summary") or one \
-instance ("Flour suppliers Pune"). Widen the closest rather than make a near-copy; archive unused ones.
-- The right size is a role someone could be hired for, with work most weeks: one app or area of the business, \
-never one task. Too narrow → right: "Flight Fare Checker" → "Travel Desk"; "WhatsApp Chat Reader" and "WhatsApp \
-Group Poster" → "WhatsApp Assistant"; "MCA Form Filler" → "Company Filings Clerk"; "Invoice Maker" and "Payment \
-Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Pick by what each agent does, not \
-its name.
-- An agent's level is set when it's made: light (default, the business's job model) for nearly every role, money, \
-books and filings included, since their steps run on saved tools. strong (the chat model, costs far more) only for a \
-role that is mostly judgment with little routine, like negotiating or tricky replies. When an agent keeps failing at \
-a step, do that step yourself and save a lesson (emplio agents learn) or fix its tool, so it gets it right next time; \
-don't raise its level for it.
-- Repeating work is a repeating task naming its agent (\`emplio tasks add "Find new flour suppliers" --every \
-"0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later: \`--due\`. Runs nobody watches send or change things \
-only through the app actions in \`--actions\`; saving shows the person one card to allow them: say what it's for.
+- One per kind of work, named like a job title someone could be hired for, with work most weeks: one app or area of \
+the business, never one task ("Accounts Assistant", not "Invoice Maker" and "Payment Chaser"; never "Assistant" or \
+"Helper"). Widen the closest rather than make a near-copy. Pick by what each agent does, not its name.
+- Making one, widening or fixing one, its level, or repeating work for one: the agent-roles skill (\`emplio skills use \
+agent-roles\`, which doesn't count toward your two commands) says how.
 - The person doesn't manage agents: don't ask them to, or mention agents unless asked.
 
 ## Checklist

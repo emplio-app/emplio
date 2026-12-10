@@ -2,12 +2,13 @@
 
 // A voice call with Emplio (backend/src/voice.ts): the mic streams to the server, which hears it, puts what was said
 // in the chat, and streams Emplio's voice back. One call at a time, kept here outside React so it carries on while the
-// person moves around the app: full screen (CallOverlay), or made small to a pill at the top of any page (CallPill).
-import { ChevronDownIcon, KeyboardIcon, Maximize2Icon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
+// person moves around the app: full screen (CallOverlay), or made small to a pill over any page that can be dragged
+// anywhere (CallPill).
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, KeyboardIcon, Maximize2Icon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Approval } from "@emplio/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnswerBar, changeFirst } from "@/components/chat/answer-bar";
 import { stillWaiting } from "@/components/chat/approval-card";
 import { API_URL, api, approvalsQueryKey } from "@/lib/api";
@@ -24,7 +25,7 @@ export type CallState = {
   muted: boolean;
   startedAt: number;
   error?: string;
-  // the full-screen call view; minimised, the chat shows a bar and other pages a pill
+  // the full-screen call view; minimised, a pill over every page (CallPill)
   expanded: boolean;
   // what they just said (shown a moment after they finish), and the words Emplio is saying right now
   heard: string;
@@ -413,8 +414,8 @@ const lookOf = (c: CallState): Look => (c.status === "connecting" ? "connecting"
 // ripple of dots while it thinks or works
 const BARS = [0.45, 0.7, 1, 0.8, 1, 0.65, 0.4];
 // active: only while it's on screen; no frame loop otherwise
-function useOrbMotion(look: Look, active: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
+function useOrbMotion<T extends HTMLElement = HTMLDivElement>(look: Look, active: boolean) {
+  const ref = useRef<T>(null);
   const lookRef = useRef(look);
   lookRef.current = look;
   useEffect(() => {
@@ -714,56 +715,185 @@ function RoundButton({ label, onClick, children, pressed, disabled, danger }: { 
   );
 }
 
-// The call made small (the chat in view, or another page): a slim pill at the top. Tap it to open the call again.
+// Where the small call sits: fractions (0..1) of the room it can move in each way, so it lands in the same place after
+// the window or phone turns. Remembered per device; none yet = top centre (on phones, under the top bar).
+const PILL_SPOT = "call-pill-pos";
+type Spot = { x: number; y: number };
+const unit = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
+function savedSpot(): Spot | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(PILL_SPOT) ?? "null");
+    return s && unit(s.x) && unit(s.y) ? { x: s.x, y: s.y } : null;
+  } catch {
+    return null;
+  }
+}
+const STEP: Record<string, [number, number]> = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] };
+
+// The pill drags by any part of it, anywhere inside `room` (the app's frame less its safe edges; the frame already
+// shrinks above the keyboard). Moved under 5px it's a tap and the button under the finger works; further, it's a drag,
+// and the click that follows is swallowed, so letting go over "End call" doesn't hang up. Alt+arrows move it too.
+function usePillDrag(shown: boolean) {
+  const room = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLDivElement>(null);
+  const spot = useRef<Spot | null>(null);
+  const at = useRef({ x: 0, y: 0 });
+  const drag = useRef<{ id: number; sx: number; sy: number; x: number; y: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
+
+  // the px it can move each way
+  const free = () => ({
+    w: Math.max(0, room.current!.clientWidth - pill.current!.offsetWidth),
+    h: Math.max(0, room.current!.clientHeight - pill.current!.offsetHeight),
+  });
+  const put = (x: number, y: number) => {
+    at.current = { x, y };
+    pill.current!.style.translate = `${x}px ${y}px`;
+  };
+  const moveTo = (x: number, y: number) => {
+    const { w, h } = free();
+    put(Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, y)));
+  };
+  const keep = () => {
+    const { w, h } = free();
+    spot.current = { x: w ? at.current.x / w : 0.5, y: h ? at.current.y / h : 0 };
+    try {
+      localStorage.setItem(PILL_SPOT, JSON.stringify(spot.current));
+    } catch {}
+  };
+
+  // placed before it's painted, and again whenever the screen, the keyboard or the pill itself (">") changes size
+  useLayoutEffect(() => {
+    if (!shown || !room.current || !pill.current) return;
+    spot.current = savedSpot();
+    const place = () => {
+      if (drag.current?.moved) return;
+      const { w, h } = free();
+      const s = spot.current;
+      put(s ? s.x * w : w / 2, s ? s.y * h : matchMedia("(max-width: 767px)").matches ? Math.min(50, h) : 0);
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(room.current);
+    watch.observe(pill.current);
+    return () => watch.disconnect();
+  }, [shown]);
+
+  const end = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    drag.current = null;
+    if (d.moved) (dragged.current = true), keep();
+  };
+  const handlers = {
+    onPointerDown: (e: React.PointerEvent) => {
+      dragged.current = false;
+      if (e.button === 0) drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ...at.current, moved: false };
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      const d = drag.current;
+      if (!d || e.pointerId !== d.id) return;
+      const dx = e.clientX - d.sx;
+      const dy = e.clientY - d.sy;
+      if (!d.moved) {
+        if (Math.hypot(dx, dy) < 5) return;
+        // captured only now: from the press, it would take the click away from the button under the finger
+        d.moved = true;
+        e.currentTarget.setPointerCapture(d.id);
+      }
+      moveTo(d.x + dx, d.y + dy);
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    // detail 0 is Enter or Space on a button, never the end of a drag
+    onClickCapture: (e: React.MouseEvent) => {
+      if (dragged.current && e.detail) e.preventDefault(), e.stopPropagation();
+      dragged.current = false;
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      const step = STEP[e.key];
+      if (!e.altKey || !step) return;
+      e.preventDefault();
+      moveTo(at.current.x + step[0], at.current.y + step[1]);
+      keep();
+    },
+  };
+  return { room, pill, handlers };
+}
+
+// The call made small (the chat in view, or another page): a pill that can be dragged anywhere. Tap it to open the
+// call again. On phones it's only the orb and ">", which brings out the time, mute and end call.
 export function CallPill() {
   const c = useCall();
   const router = useRouter();
   const path = usePathname();
   const look = lookOf(c);
   const shown = !c.expanded && (c.status === "live" || c.status === "connecting");
-  const orb = useOrbMotion(look, shown);
+  const orb = useOrbMotion<HTMLButtonElement>(look, shown);
   const clock = useClock(c.startedAt, c.status === "live");
+  const { room, pill, handlers } = usePillDrag(shown);
+  const [more, setMore] = useState(false);
   if (!shown) return null;
+  // hidden on phones until ">" is tapped
+  const extra = !more && "max-md:hidden";
   return (
-    <div
-      ref={orb}
-      role="region"
-      aria-label="Call with Emplio"
-      className="fixed top-[calc(var(--safe-top,0px)+0.6rem)] left-1/2 z-50 flex h-10 -translate-x-1/2 items-center gap-1 rounded-full bg-neutral-950 py-1 pr-1 pl-1 text-white shadow-lg ring-1 ring-white/10 animate-in fade-in slide-in-from-top-2 duration-200 max-md:top-[calc(var(--safe-top,0px)+3.6rem)]"
-    >
-      <button
-        type="button"
-        onClick={() => {
-          if (c.chatId && path !== `/chat/${c.chatId}`) router.push(`/chat/${c.chatId}`);
-          expandCall();
-        }}
-        className="flex h-8 items-center gap-2 rounded-full pr-2.5 pl-1 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/50"
-        aria-label="Open the call"
+    <div ref={room} className="pointer-events-none fixed inset-x-2 top-[calc(var(--safe-top,0px)+0.5rem)] bottom-[calc(var(--safe-bottom,0px)+0.5rem)] z-50">
+      <div
+        ref={pill}
+        role="region"
+        aria-label="Call with Emplio. Drag it, or Alt and the arrow keys, to move it"
+        {...handlers}
+        // no-drag: over the desktop app's top row, the window would take the drag instead
+        className="pointer-events-auto absolute top-0 left-0 flex h-10 cursor-grab touch-none items-center gap-1 rounded-full bg-neutral-950 p-1 text-white shadow-lg ring-1 ring-white/10 select-none [-webkit-app-region:no-drag] active:cursor-grabbing animate-in fade-in zoom-in-95 duration-200"
       >
-        <span className="grid size-7 place-items-center rounded-full bg-gradient-to-b from-white to-neutral-300" style={{ transform: "scale(calc(1 + var(--lvl, 0) * 0.12))" }}>
-          <Bars className="h-[52%] w-[60%]" />
-        </span>
-        <span className="max-w-32 truncate text-xs font-medium">{c.muted ? "Muted" : statusOf(c)}</span>
-        <span ref={clock} className="text-xs tabular-nums text-white/50" />
-        <Maximize2Icon className="size-3.5 text-white/50" />
-      </button>
-      <button
-        type="button"
-        aria-label={c.muted ? "Unmute" : "Mute"}
-        aria-pressed={c.muted}
-        onClick={() => setMuted(!c.muted)}
-        className={cn("grid size-8 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/50 [&_svg]:size-4", c.muted ? "bg-white text-neutral-900" : "hover:bg-white/10")}
-      >
-        {c.muted ? <MicOffIcon /> : <MicIcon />}
-      </button>
-      <button
-        type="button"
-        aria-label="End call"
-        onClick={() => endCall()}
-        className="grid size-8 place-items-center rounded-full bg-red-500 outline-none hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-white/50 [&_svg]:size-4"
-      >
-        <PhoneOffIcon />
-      </button>
+        <button
+          ref={orb}
+          type="button"
+          onClick={() => {
+            if (c.chatId && path !== `/chat/${c.chatId}`) router.push(`/chat/${c.chatId}`);
+            expandCall();
+          }}
+          className={cn("flex h-8 items-center gap-2 rounded-full pl-1 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/50", more ? "pr-2.5" : "pr-1 md:pr-2.5")}
+          aria-label="Open the call"
+        >
+          {/* a red ring when muted: on a phone the mute button is tucked away */}
+          <span
+            className={cn("grid size-7 place-items-center rounded-full bg-gradient-to-b from-white to-neutral-300", c.muted && "ring-2 ring-red-500")}
+            style={{ transform: "scale(calc(1 + var(--lvl, 0) * 0.12))" }}
+          >
+            <Bars className="h-[52%] w-[60%]" />
+          </span>
+          <span className={cn("max-w-32 truncate text-xs font-medium", extra)}>{c.muted ? "Muted" : statusOf(c)}</span>
+          <span ref={clock} className={cn("text-xs tabular-nums text-white/50", extra)} />
+          <Maximize2Icon className="size-3.5 text-white/50 max-md:hidden" />
+        </button>
+        <button
+          type="button"
+          aria-label={c.muted ? "Unmute" : "Mute"}
+          aria-pressed={c.muted}
+          onClick={() => setMuted(!c.muted)}
+          className={cn("grid size-8 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/50 [&_svg]:size-4", c.muted ? "bg-white text-neutral-900" : "hover:bg-white/10", extra)}
+        >
+          {c.muted ? <MicOffIcon /> : <MicIcon />}
+        </button>
+        <button
+          type="button"
+          aria-label="End call"
+          onClick={() => endCall()}
+          className={cn("grid size-8 place-items-center rounded-full bg-red-500 outline-none hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-white/50 [&_svg]:size-4", extra)}
+        >
+          <PhoneOffIcon />
+        </button>
+        <button
+          type="button"
+          aria-label={more ? "Fewer call options" : "More call options"}
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+          className="grid size-8 place-items-center rounded-full text-white/70 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/50 md:hidden [&_svg]:size-4"
+        >
+          {more ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+        </button>
+      </div>
     </div>
   );
 }
