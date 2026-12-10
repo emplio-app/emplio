@@ -2,6 +2,26 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.62 (2026-12-10)
+
+### What's new
+
+- Emplio has its own ways of making decks, documents, spreadsheets, PDFs and charts, so they come out polished and on-brand every time, in your colours and fonts.
+- Ask for a Google Doc, Sheet or Slides and Emplio makes it and puts it in your Google Drive, ready to open.
+- Emplio is steadier at keeping clients, meetings and processes up to date, and at setting up its agents and pictures well.
+- A file or artifact can be opened full screen.
+- The call pill can be dragged anywhere and remembers where you put it.
+- Check-ins, reminders and approval cards come on the app you last used, not on both Telegram and WhatsApp.
+- Settings > Always allowed has a search box and shows each action by its everyday name.
+
+### For developers
+
+- `backend/skillset/`: Emplio's own skills (slides, documents, spreadsheets, pdfs, brand, charts, google-files, client-work, agent-roles, skill-writing, pictures) and a shared Python kit with fonts; `builtin-skills.ts` syncs them read-only to `/work/emplio/skillset/` on the first command of each reply.
+- Prompt: the step-by-step for records, processes and notes, agent sizing, SKILL.md shape and picture-making moved into skills; the prompt keeps when to act (about 900 tokens shorter for the main chat, 780 for jobs). Evals on Haiku held or rose (client-work 95 → 99%, client-records 90 → 92%, hand-off 93 → 96%).
+- `google-drive.ts`: `upload_drive_file` takes `convert: true` to turn .docx/.xlsx/.csv/.pptx into Google files; also on googlesheets.
+- `docker/computer.Dockerfile`: matplotlib for charts.
+- #443 file viewer full screen, #466 draggable call pill, #475 one channel per message (`reachHere`), #483 searchable Always allowed.
+
 ## 1.4.61 (2026-12-09)
 
 ### What's new
