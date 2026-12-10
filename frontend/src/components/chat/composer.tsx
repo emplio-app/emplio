@@ -23,7 +23,7 @@ import { eraseMark, HighlightLayer } from "@/components/chat/highlight";
 import { useMentionMenu } from "@/components/chat/mention-menu";
 import { QuoteChips, withQuotes, type Quote } from "@/components/chat/quote";
 import { useSkillMenu } from "@/components/chat/skill-menu";
-import { VoiceInput } from "@/components/chat/voice-input";
+import { VoiceInput, type VoiceLine } from "@/components/chat/voice-input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { fetchChatEarly, useConversations } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -129,6 +129,8 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
   const { input, setInput, quotes, setQuotes, attachments, skillMenu, mentionMenu, marks, canSend, box, addFolder, typeIn } = c;
   // the box's text when the mic started: the words said go after it
   const voiceBase = useRef<string | null>(null);
+  // while recording, or showing a voice error, the voice part gets its own line under the text
+  const [voiceLine, setVoiceLine] = useState<VoiceLine>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   return (
@@ -146,8 +148,9 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
           {attachments.items.length > 0 && <AttachmentTray items={attachments.items} onRemove={attachments.remove} onRetry={attachments.retry} />}
         </PromptInputHeader>
       )}
-      {/* one line, send at its end; the tools sit under the box */}
-      <div className="flex w-full items-end">
+      {/* + | text | mic and send. A new chat, a recording or a voice error puts mic and send on a line of their own
+          under the text, so the text never changes width when voice starts or stops; the tools sit under the box */}
+      <div className="grid w-full grid-cols-[auto_minmax(6rem,1fr)_auto] items-end">
       {/* on a phone a row under the box is wasted height: attach, skill and mention fold into one + in it */}
       {/* by the first line, not floating under a new chat's taller box */}
       <div className={cn("hidden h-12 items-center pl-2 pointer-coarse:flex", roomy && "self-start")} onMouseDown={(e) => e.preventDefault()}>
@@ -173,7 +176,9 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div className="relative min-w-0 flex-1">
+      {/* nothing typed yet while recording: no empty line over the bar until the first words come (not a new
+          chat's, which keeps its shape) */}
+      <div className={cn("relative col-start-2", voiceLine === "recording" && !input && !roomy && "hidden")}>
         <HighlightLayer text={input} marks={marks} />
         <PromptInputTextarea
           ref={box}
@@ -193,16 +198,17 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
           }}
           placeholder={placeholder}
           autoFocus={autoFocus}
-          className={cn("px-5 py-3 text-[0.9rem] leading-6 placeholder:truncate pointer-coarse:px-1", roomy ? "min-h-24" : "min-h-0")}
+          className={cn("px-5 py-3 text-[0.9rem] leading-6 placeholder:truncate pointer-coarse:px-1", roomy ? "min-h-12" : "min-h-0")}
         />
       </div>
         {/* mic and send share one row, centred on each other and on the first line of text */}
         {/* a press keeps the focus in the box: losing it dropped the keyboard and moved send from under the finger
             before it lifted, so a tap closed the keyboard without sending; the keyboard goes once it's sent */}
-        <div className="flex h-12 items-center gap-1 pr-2" onMouseDown={(e) => e.preventDefault()}>
-        <div className="flex">
+        <div className={cn("flex h-12 items-center justify-end gap-1 pr-2", (roomy || voiceLine) && "col-span-full row-start-2 pl-2")} onMouseDown={(e) => e.preventDefault()}>
+        <div className={cn("flex", voiceLine && "min-w-0 pointer-coarse:flex-1")}>
           {/* what's said shows in the box as it's said, after whatever was typed before the mic started */}
           <VoiceInput
+            onVoiceLine={setVoiceLine}
             onLive={(text) => {
               if (!text) voiceBase.current = input.trim();
               setInput([voiceBase.current ?? "", text].filter(Boolean).join(" "));
