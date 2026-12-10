@@ -244,36 +244,56 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
   try {
     const { targetInfos } = await cdp.send("Target.getTargets");
     const pages = (targetInfos as { targetId: string; type: string; url: string }[]).filter((t) => t.type === "page");
-    const tab = pages.find((t) => onSite(siteOf(t.url), row.site));
-    if (!tab) return `error: ${nameOf(name)} is for ${row.site}, and no open tab is on it (${pages.map((t) => siteOf(t.url) || t.url).join(", ") || "none"})`;
-    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
-    const run = async (expression: string) => (await cdp.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result?.value;
-    // the page itself, not just the tab's address: it could have moved on
-    if (!onSite(String(await run("location.hostname")), row.site)) return `error: that tab has left ${row.site}`;
-    const frames = await framesOnSite(cdp, sessionId, row.site);
-    const inFrames = async (expression: string) => {
-      for (const f of frames) {
-        const got = await f.run(expression).catch(() => false);
-        if (got) return got;
-      }
-      return false;
-    };
+    const onIt = pages.filter((t) => onSite(siteOf(t.url), row.site));
+    if (!onIt.length) return `error: ${nameOf(name)} is for ${row.site}, and no open tab is on it (${pages.map((t) => siteOf(t.url) || t.url).join(", ") || "none"})`;
     const saved = await row.values().catch((error: Error) => error);
     if (saved instanceof Error) return `error: ${saved.message}`;
     const pick = field && Object.keys(saved).find((label) => label.toLowerCase() === field.toLowerCase());
     if (field && !pick) return `error: ${nameOf(name)} has no field "${field}"; it has ${Object.keys(saved).join(", ")}`;
-    const filled: string[] = [];
-    await inFrames(`document.querySelectorAll("[data-ez-filled]").forEach((e) => delete e.dataset.ezFilled), false`);
     const single = row.kind === "key" || !!pick || Object.keys(saved).length === 1;
-    for (const [label, text] of Object.entries(saved)) {
-      if (pick ? label !== pick : false) continue;
-      const want = row.kind === "key" || pick ? null : label;
-      // a focused or labelled box in any frame first; only then a frame's lone box
-      const box = (await inFrames(FOCUS(want, false))) || (single && (await inFrames(FOCUS(want, true))));
-      if (!box) continue;
-      // typed into whichever frame has focus, by the page's own keyboard
-      await cdp.send("Input.insertText", { text }, sessionId);
-      filled.push(`${label} (into the "${box}" box)`);
+    // Several tabs can be on the site (MCA leaves error-page tabs behind), so not just the first one: the tab in front
+    // first, then the rest, and the login goes into the first tab that has a box for it.
+    const tabs = await Promise.all(
+      onIt.map(async (t) => {
+        const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+        const run = async (expression: string) => (await cdp.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result?.value;
+        const [host, front] = ((await run(`[location.hostname, (document.visibilityState === "visible" ? 1 : 0) + (document.hasFocus() ? 2 : 0)]`).catch(() => null)) ?? ["", 0]) as [string, number];
+        return { t, sessionId, host, front };
+      }),
+    );
+    // the page itself, not just the tab's address: it could have moved on
+    const here = tabs.filter((x) => onSite(String(x.host), row.site)).sort((a, b) => b.front - a.front);
+    if (!here.length) return `error: that tab has left ${row.site}`;
+    let tab = here[0]!.t;
+    let sessionId = here[0]!.sessionId;
+    let filled: string[] = [];
+    for (const x of here) {
+      const frames = await framesOnSite(cdp, x.sessionId, row.site);
+      const inFrames = async (expression: string) => {
+        for (const f of frames) {
+          const got = await f.run(expression).catch(() => false);
+          if (got) return got;
+        }
+        return false;
+      };
+      const done: string[] = [];
+      await inFrames(`document.querySelectorAll("[data-ez-filled]").forEach((e) => delete e.dataset.ezFilled), false`);
+      for (const [label, text] of Object.entries(saved)) {
+        if (pick ? label !== pick : false) continue;
+        const want = row.kind === "key" || pick ? null : label;
+        // a focused or labelled box in any frame first; only then a frame's lone box
+        const box = (await inFrames(FOCUS(want, false))) || (single && (await inFrames(FOCUS(want, true))));
+        if (!box) continue;
+        // typed into whichever frame has focus, by the page's own keyboard
+        await cdp.send("Input.insertText", { text }, x.sessionId);
+        done.push(`${label} (into the "${box}" box)`);
+      }
+      if (done.length) {
+        filled = done;
+        tab = x.t;
+        sessionId = x.sessionId;
+        break;
+      }
     }
     const missed = Object.keys(saved).filter((label) => !filled.some((f) => f.startsWith(`${label} (`)));
     if (!filled.length)

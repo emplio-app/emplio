@@ -39,6 +39,8 @@ var (
 	LimitHour, LimitDay = 20, 150
 	// more for replies: chats where the other side wrote in the last day (answering people isn't what gets numbers flagged)
 	ReplyHour, ReplyDay = 60, 300
+	// new numbers (not saved, never wrote) messaged per day: one message each, the next only after they write back
+	ColdDay = 20
 )
 
 type Me struct {
@@ -904,11 +906,19 @@ func (a *Account) ChatFor(to string) (string, error) {
 	return "", refuse(400, "several chats match %q: %s; use the chat id", name, strings.Join(names, ", "))
 }
 
-// CheckSend: sends go only to people and groups this account already chats with, and not too many. Cold messages
-// and bulk sending get numbers banned.
+// CheckSend: sends go to people and groups this account already chats with, plus one first message to a few new
+// numbers a day, and not too many. Cold messages and bulk sending get numbers banned.
 func (a *Account) CheckSend(jid string) error {
+	if at := a.store.ColdAt(jid); at > 0 && !a.store.HeardFrom(jid, at) {
+		return refuse(400, "this new number already got its first message from this WhatsApp; nothing more goes to it until they write back")
+	}
 	if !a.Knows(jid) {
-		return refuse(400, "WhatsApp messages only go to people and groups this WhatsApp already chats with. For new numbers or bulk messages, use the WhatsApp Business API instead")
+		if strings.HasSuffix(jid, "@g.us") {
+			return refuse(400, "WhatsApp messages only go to groups this WhatsApp is in")
+		}
+		if a.store.ColdSent(24*time.Hour) >= ColdDay {
+			return refuse(429, "already messaged %d new numbers from this WhatsApp today; wait until tomorrow, so the number isn't flagged. For bulk messages to new numbers, use the WhatsApp Business API instead", ColdDay)
+		}
 	}
 	return a.limit(a.replying(jid))
 }
@@ -945,7 +955,7 @@ func (a *Account) limit(reply bool) error {
 
 // Send sends a message (text, a file, a reaction) to a chat this account has, and saves it.
 func (a *Account) Send(chat string, msg *waE2E.Message) (any, error) {
-	reply := a.replying(chat)
+	reply, cold := a.replying(chat), !a.Knows(chat)
 	if err := a.CheckSend(chat); err != nil {
 		return nil, err
 	}
@@ -966,6 +976,9 @@ func (a *Account) Send(chat string, msg *waE2E.Message) (any, error) {
 		return nil, refuse(502, "WhatsApp didn't take the message: %v", err)
 	}
 	a.store.NoteSend(reply)
+	if cold {
+		a.store.NoteCold(chat)
+	}
 	own := types.EmptyJID
 	if cli.Store.ID != nil {
 		own = cli.Store.ID.ToNonAD()

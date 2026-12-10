@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { badEnding, doneProblem, ENDINGS, openSteps, partlyProblem, shapeProblem, statusOf } from "./checks";
+import { badEnding, doneProblem, ENDINGS, openSteps, shapeProblem, statusOf } from "./checks";
 
 const report = (status: string, checked = "Checked: read back invoice INV-1 in Zoho; 52 of 52 imported") =>
   `Status: ${status}\nResult: imported 52 invoices\n${checked}\nFiles: none\nChanged outside: 52 invoices in Zoho\nLeft: nothing`;
@@ -29,15 +29,4 @@ test("a Done with steps not ticked or a failed last command is asked about once"
   expect(doneProblem(report("Done"), { ...clean, lastFailed: "Save invoices" })).toContain('"Save invoices"');
   // not Done: nothing to hold against it; asked once already: the job's word stands
   expect(doneProblem(report("Done"), { ...clean, lastFailed: "Save invoices", askedBefore: true })).toBeNull();
-});
-
-test("a Partly done with nothing in its way is sent back once to carry on", () => {
-  const free = { waitingOk: false, lastFailed: null, askedBefore: false };
-  expect(partlyProblem(report("Partly done"), free)).toContain("Carry on with what's Left");
-  // a fair stop: an OK card waiting, a failed command, or asked once already; and never for Done or Blocked
-  expect(partlyProblem(report("Partly done"), { ...free, waitingOk: true })).toBeNull();
-  expect(partlyProblem(report("Partly done"), { ...free, lastFailed: "Create expense" })).toBeNull();
-  expect(partlyProblem(report("Partly done"), { ...free, askedBefore: true })).toBeNull();
-  expect(partlyProblem(report("Done"), free)).toBeNull();
-  expect(partlyProblem(report("Blocked"), free)).toBeNull();
 });

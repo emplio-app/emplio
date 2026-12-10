@@ -5,11 +5,12 @@ import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon }
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ChatSendContext } from "@/components/chat/connect-card";
-import { api } from "@/lib/api";
 import { VoiceInput } from "@/components/chat/voice-input";
 
 // What the person said right after this reply (their answer to a question in it), or undefined while unanswered.
 export const ReplyContext = createContext<string | undefined>(undefined);
+// Questions the answer bar is showing (answer-bar.tsx): here in the reply they shrink to a line pointing to it
+export const InBarContext = createContext<Set<string>>(new Set());
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -36,6 +37,15 @@ export function AskCard({ cards }: { cards: Card[] }) {
   }, [step, moved]);
   const text = (reply ?? sent)?.trim();
   const one = cards.length === 1;
+  const inBar = useContext(InBarContext);
+  if (text === undefined && cards.every((c) => inBar.has(c.id)))
+    return (
+      <div className="flex w-full max-w-md items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-sm">
+        <span className="size-2 shrink-0 rounded-full bg-warning" />
+        <span className="min-w-0 flex-1 truncate">{cards[0]!.question}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{(inBar as { showing?: boolean }).showing ? "Answer below" : "Waiting for your answer"}</span>
+      </div>
+    );
   // once sent, each question's answer as the message has it
   const given = (c: Card) =>
     text === undefined
@@ -152,21 +162,6 @@ export function AskCard({ cards }: { cards: Card[] }) {
         </>
       )}
     </div>
-  );
-}
-
-// An agent's questions, over the chat box of the chat that started it: the answer goes into the agent's own chat, as
-// if typed there, and it carries on. If that fails, the card comes back to answer again.
-export function JobAskCard({ job, cards, onAnswered }: { job: string; cards: Card[]; onAnswered: () => void }) {
-  const [attempt, setAttempt] = useState(0);
-  const answer = (text: string) =>
-    void api(`/jobs/${job}/answer`, { text }).then(onAnswered, () => setAttempt((a) => a + 1));
-  return (
-    <ChatSendContext value={answer}>
-      <ReplyContext value={undefined}>
-        <AskCard key={attempt} cards={cards} />
-      </ReplyContext>
-    </ChatSendContext>
   );
 }
 

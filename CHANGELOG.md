@@ -2,6 +2,171 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.61 (2026-12-09)
+
+### What's new
+
+- When an agent stops partway because the rest needs you (a decision, a check, a reply from someone), it no longer gets an automatic "carry on" message in its chat. Its report goes straight to Emplio, which sends back only what can really be done.
+
+### For developers
+
+- `checks.ts` `partlyProblem` / `PARTLY_BUT` removed, and with them the open-Allow-card lookup in `jobs.ts` `doneCheck`. On production it went out 282 times from Nov 29 to Dec 9; the reports' Left was nearly always a person's decision or a wait, and about half the pushed runs ended Partly done again. `CHECKS` still matches the old message so older job chats read the same.
+
+## 1.4.60 (2026-12-09)
+
+### What's new
+
+- On your own Mac or Windows PC, Emplio no longer searches the whole computer for a file, which could take minutes on a big or external drive. It looks in the likely folders first, and on a Mac uses its built-in search.
+
+### For developers
+
+- `sandbox.ts` `COMPUTER` notes for mac and windows: "Never search the whole disk or other drives; look in the likely folders" (+ "try `mdfind` first" on mac). In one chat, two `find / -iname` runs hit the 180 s and 200 s command limits (about 6½ minutes lost) because `/` includes a 285 GB external drive.
+
+## 1.4.59 (2026-12-09)
+
+### What's new
+
+- When you give an agent more work in the same chat, it carries on in the thread it already has, with everything it already knows, instead of starting a new one each time. It starts fresh only when one request splits work across several clients or sites, or after a day without work in that thread.
+
+### For developers
+
+- `jobs.ts` `freshAllowed`: `emplio hand <agent> --new` makes a new job only when the agent's job in this chat was started under a minute ago (one command splitting work) or last worked 24 hours or more ago; otherwise it carries on that job. Emplio was passing `new=True` on every hand-off (15 of 15 in one chat), so one agent ended up with 4 threads in the same client's chat.
+
+## 1.4.58 (2026-12-09)
+
+### What's new
+
+- Opening a chat you started earlier shows its messages again, instead of sometimes a blank new chat.
+- A message you send rises smoothly into place again.
+- A task Emplio hasn't started yet shows what it is, when it starts and a Start now button, instead of an empty chat.
+- Tasks for people get their own chat when someone asks Emplio about them. The task panel shows fewer fields up front, with the rest under More and Open chat at the bottom.
+- The task panel's message box sends to the main chat again.
+- Questions written at the end of a reply's last line become buttons too, and older replies hide their question line.
+- Answer buttons keep their words whole and sit side by side on phones, wrapping to a new row when they don't fit. Agent cards are roomier and the Tasks filters fit on small screens.
+- "Thinking" and running lines sweep instead of pulsing.
+
+### For developers
+
+- `chat-page.tsx`: a chat is shown as the unsent draft only on the screen that started it; any later visit loads it from the server (the global draft id stayed the same after the first send, so going back showed an empty chat).
+- `chat-view.tsx`: the sent-message rise (`RISE_MS`, layout effect on the latest prompt), dropped in 86ebdd5 and not brought back with the WhatsApp-style scroll, is back.
+
+## 1.4.57 (2026-12-09)
+
+### What's new
+
+- Agent cards are tidier: icons and words line up, the status, time and arrow sit centred, and opening one shows each step once and the report as formatted text.
+- When an agent hands in half a report ("notes saved, carrying on"), Emplio sends it back to finish instead of showing it as ready.
+- Questions show as one line in the reply while it's still being written, instead of a full card that jumps away.
+- The chat scrolls like WhatsApp again: your sent message stays at the bottom and the reply grows under it.
+- Morning briefs, check-ins and task updates read like a quick message from a colleague: no "Morning brief" heading, no task title, no links. In the app a small "See how I got there" link sits under them.
+- On a client's page, ongoing processes fill the card's full width.
+- Starting a task shows an "Open chat" button in the "Emplio started on it" message.
+
+### For developers
+
+- `jobs.ts thisWork`: the shape and partly-done checks look at messages since the last brief, not the whole job chat.
+- `channels post` takes `from` as one chat or several (`data-from` parts); `tasks.ts report` posts the AI's own last line with no title or link; check-in notes drop their heading and link.
+
+## 1.4.56 (2026-12-08)
+
+### What's new
+
+- Fewer, shorter messages. Morning briefs, check-ins, end-of-day reports and task updates now use a line or two of simple words. Automations only message you when you need to do or decide something, at most 3 times a day each, and the rest goes in your end-of-day report.
+- Messages Emplio sends on its own now have buttons to answer with a tap. Long ones fold to their first lines, with "Show more" for the rest. On WhatsApp, Telegram, phone notifications and email you get a short version with a link.
+- "Stop telling me about this" under an automation's message keeps its updates in the end-of-day report only.
+- Task reminders are short: "3 tasks due:" and one line each.
+- A "Needs you" card at the top of Tasks shows one thing at a time: a question with answers to tap, work to check with "Looks good", or an action waiting for your OK. Reply, Change or Skip to the next one.
+- Every task Emplio takes on gets its own chat as soon as it's made. Opening a task no longer lands in the check-in or the chat it came from.
+
+### For developers
+
+- `automations.quiet` (migration `automation_quiet`), `POST /automations/:name/quiet`; `data-automation` part on posted notes. Posts capped at 3 per automation per day and one "not done" a day (in memory). Runs record what came of them in activity, and `heartbeat.ts taskResults` reads automation rows too.
+- `channels post`: `shortNote` cuts phone, push and email copies to about 40 words plus a link; posted notes get a card from `chat.ts noteCard`.
+- `tasks.ts`: `ownChat` at `makeTask`; `GET /tasks/:id/ask`, `POST /tasks/:id/answer` (not for tasks waiting on an OK), `POST /tasks/:id/chat`. A repeat task result like the last one isn't posted again. `needs-you.tsx` replaces the Needs you and Ready for review groups on Today.
+- Prompts: briefs, check-ins, reports, automation and task endings ask for lines of under 12 simple words; `--notes` help asks for everything needed to do the task without the chat.
+
+## 1.4.55 (2026-12-08)
+
+### What's new
+
+- When your Mac blocks Emplio from controlling another app, Emplio now tells you the one fix: turn on "Full access to this Mac" in Settings → Sandbox, in the Mac app.
+
+### For developers
+
+- `MAC_SCRIPTING_NOTE` points to the desktop 0.2.6 Full access switch instead of saying no setting helps.
+
+## 1.4.54 (2026-12-08)
+
+### What's new
+
+- Everything waiting on you now sits in one bar above the message box: Emplio's questions, its agents' questions and OKs, one at a time, answered with a tap. Questions where you can pick several show as chips.
+- Almost every reply ends with a small question and buttons for the likely next step. Emplio writes them with the reply itself, sees what it already asked, and no longer asks again what you just answered or asks for an OK an Allow card will ask for. Closing one hides it until you reload.
+- Emails waiting for your OK look like real emails. Tap to edit the text, the To or the Subject in place; your changes are marked, and "Edit all fields" keeps them. "Don't" is now "Deny".
+- A draft Emplio shows in a reply is a card with Send this, Change and Copy. Once you've answered, older drafts keep only Copy.
+- Each agent at work is one card: its name and time on top, what it's doing now underneath, and once done, what it found with Open for the full report. OKs you gave it fold into one line.
+- Replies in your main chat flow in word by word again. Thinking shows only as "Thinking…" and "Thought for 2s".
+- A reply keeps scrolling into view while it's written, even with a card above the message box.
+- Fixed chats freezing while a browser started for another chat.
+
+### For developers
+
+- `answer-bar.tsx`: one queue of asks, approvals and agents' questions; drafts (`draftOf`) edit body, To and Subject inline with a word diff (`lib/word-diff.ts`).
+- `next-step.ts`: `BUTTONS_NOTE` makes web main/chat replies end with a hidden `[ask: question | a | b]` line, stripped from the stream by `askLine`; the separate card writer stays as the fallback. Earlier replies carry their kept card as that line (`withCards`). `sameAsk` drops a card that rewords either of the last two. `/next-step` returns `for` (the reply id) so a late card for an older reply is ignored. New rules: no OK an Allow card will ask for; never re-ask what was just answered.
+- `quote-draft.tsx`: blockquotes in replies render as draft cards inside a chat (`DraftQuoteContext`).
+- `tool-calls.tsx`: hand-off card rework; decided approvals fold into "N OKs given"; `Thought` shows only its label.
+- `chat.ts`: `smoothStream({ delayInMs: 25 })` back for web main/chat replies only (not jobs, automations or calls; #427 removed it everywhere).
+- `sandbox.ts`: `attachBrowser` runs before `withRoom`, so a slow browser start no longer holds the person's command line.
+
+## 1.4.53 (2026-12-08)
+
+### What's new
+
+- Mac app: a new "Full access to this Mac" switch in Settings → Sandbox, off by default. Turn it on when you need Emplio to control other apps on your Mac, like Logic Pro. With it on, Emplio's commands can also read and change anything you can, so the Mac asks you to confirm first. Needs Mac app 0.2.6.
+
+### For developers
+
+- desktop 0.2.6: `Boxes` takes `fullAccess()`; when true, Mac commands run under plain `/bin/bash` instead of `sandbox-exec` (macOS refuses Apple events from a sandboxed process, -10004). Stored as `config.fullAccess` on the Mac; `emplio:set-full-access` turns it on only after a native confirm dialog, so the page alone can't. Settings → Sandbox shows `MacFullAccess` only when `window.emplioDesktop.fullAccess` exists on darwin.
+
+## 1.4.52 (2026-12-08)
+
+### What's new
+
+- When Emplio tries to control another app on your Mac (Logic Pro, say) and the Mac blocks it, Emplio no longer sends you to System Settings to switch on a permission that wouldn't help. It uses the app's own connection if you've added one, or tells you it can't control that app.
+
+### For developers
+
+- `chat.ts`: a command whose output has `(-10004)` gets `MAC_SCRIPTING_NOTE` (chats and jobs): Apple events from the sandboxed Mac shell (`desktop/src/box.js`) are refused by macOS whatever TCC allows. The sandbox stays as it is.
+
+## 1.4.51 (2026-12-07)
+
+### What's new
+
+- Linked WhatsApp can now send a first message to someone new, whose number isn't saved and who hasn't written before. Each new number gets one message, and nothing more until they write back, and at most 20 new numbers a day, so your number isn't flagged.
+
+### For developers
+
+- `whatsapp/`: `CheckSend` allows one message to an unknown person (`cold` table, `ColdDay = 20` per day); a second waits until they write back. Unknown groups are still refused. `whatsapp_linked` send rules reworded. Needs the WhatsApp worker redeployed.
+
+## 1.4.50 (2026-12-04)
+
+### What's new
+
+- Filling in a saved login now finds the sign-in page even when older tabs from the same site are still open (the MCA portal leaves error pages behind), instead of saying there's no box to type into.
+
+### For developers
+
+- `logins.fill` no longer takes the first tab on the login's site: it tries every tab on the site, the one in front first, and types into the first that has a box for the login.
+
+## 1.4.49 (2026-12-04)
+
+### What's new
+
+- When the AI model is busy, Emplio now keeps trying for about a minute (three quick tries, then after 10, 20 and 30 seconds) before showing "The AI model is busy right now".
+
+### For developers
+
+- `retryBusy` middleware in `models.ts` retries a 429 on every model call with waits of 1, 1, 10, 20 and 30 s, then marks the error not retryable so the SDK's own retries don't multiply the waits. Test in `models-busy.test.ts`.
+
 ## 1.4.48 (2026-12-04)
 
 ### What's new

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -116,8 +117,28 @@ func TestSendsOnlyToKnownChatsAndNotTooMany(t *testing.T) {
 	defer a.Close()
 	sarah := "15551234567@s.whatsapp.net"
 	a.store.Chat(sarah, "Sarah", 0, -1)
-	if err := a.CheckSend("15550000000@s.whatsapp.net"); err == nil {
-		t.Fatal("sent to a stranger")
+	// a new number: one first message, then nothing until they write back; only ColdDay new numbers a day
+	stranger := "15550000000@s.whatsapp.net"
+	if err := a.CheckSend(stranger); err != nil {
+		t.Fatalf("first message to a new number: %v", err)
+	}
+	a.store.NoteCold(stranger)
+	a.store.Chat(stranger, "", time.Now().UnixMilli(), -1)
+	if err := a.CheckSend(stranger); err == nil {
+		t.Fatal("second message to a new number before they wrote back")
+	}
+	a.store.SaveMessage(Message{Chat: stranger, ID: "s1", Sender: &stranger, TS: time.Now().UnixMilli() + 1, Type: "conversation", Text: "who's this?"})
+	if err := a.CheckSend(stranger); err != nil {
+		t.Fatalf("after they wrote back: %v", err)
+	}
+	for i := range ColdDay {
+		a.store.NoteCold(fmt.Sprintf("1555000%04d@s.whatsapp.net", i+1))
+	}
+	if err := a.CheckSend("15559999999@s.whatsapp.net"); err == nil || err.(*Refused).Status != 429 {
+		t.Fatalf("new numbers a day: %v", err)
+	}
+	if err := a.CheckSend("999@g.us"); err == nil {
+		t.Fatal("sent to a group it isn't in")
 	}
 	if err := a.CheckSend(sarah); err != nil {
 		t.Fatal(err)

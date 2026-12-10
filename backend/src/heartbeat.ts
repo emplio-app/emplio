@@ -1,5 +1,5 @@
 import { generateId, type UIMessage } from "ai";
-import { and, asc, desc, eq, gt, isNull, like, max, ne, notInArray, notLike } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, like, max, ne, notInArray, notLike, or } from "drizzle-orm";
 import { BRIEF_PREFIX, CHECK_IN_PREFIX, REPORT_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, WORKERS_DONE_PREFIX, type Settings, type Task } from "@emplio/shared";
 import { personFor } from "./automations";
 import { foldIdleChats, generateReply, quiet } from "./chat";
@@ -151,28 +151,28 @@ export const instructions = (kind: Kind, last: Date | null, tasks: string, tz: s
   const tail = `${JOURNAL}\n\nTasks:\n${tasks}`;
   if (kind === "brief")
     return `${BRIEF_PREFIX}Morning brief. Nobody asked for this; the owner reads it first thing.
-${steps(FILE, more.weekly ? WEEKLY : "", `Go through "Always check" in company/heartbeat.md once, with the apps (to read). Something to do later: a task.`, more.daily ? DAILY : "", `Write the brief: "Morning, <their first name>!" then at most 3 short lines, one thing each, only what needs them today: a meeting to prepare for or a clash, something due or late since yesterday, a decision only they can make (new staff proposals in company/inbox/ too), or something that came in overnight that matters. Most important first: money, customers, deadlines. No ids, no counts of late or open tasks, nothing an earlier message here already said, nothing you handled. Nothing needs them today: reply with exactly ${SILENT}.`)}
+${steps(FILE, more.weekly ? WEEKLY : "", `Go through "Always check" in company/heartbeat.md once, with the apps (to read). Something to do later: a task.`, more.daily ? DAILY : "", `Write the brief: "Morning, <their first name>!" then at most 3 lines of under 12 simple words each, one thing each, only what needs them today: a meeting to prepare for or a clash, something due or late since yesterday, a decision only they can make (new staff proposals in company/inbox/ too), or something that came in overnight that matters. Most important first: money, customers, deadlines. No ids, no counts of late or open tasks, nothing an earlier message here already said, nothing you handled. Nothing needs them today: reply with exactly ${SILENT}.`)}
 ${tail}`;
   if (kind === "report")
     return `${REPORT_PREFIX}End-of-day report. Nobody asked for this; the owner reads it this evening.
-${steps(FILE, more.daily ? DAILY : "", `Write the report from what was done today (below, and \`emplio activity --since ${day(new Date(), tz)}\` if you need more), in one or two short lines: "Done: <the few that matter>. Tomorrow: <the first thing>.", plus what you couldn't do and need from them, if anything. No ids, no counts of the rest, no intro or wrap-up. Don't do new work now; add a task for anything that needs doing. If nothing that matters happened today, reply with exactly ${SILENT} and nothing else.`)}
+${steps(FILE, more.daily ? DAILY : "", `Write the report from what was done today (below, and \`emplio activity --since ${day(new Date(), tz)}\` if you need more), in one or two lines of under 12 simple words each: "Done: <the few that matter>." and "Tomorrow: <the first thing>.", plus what you couldn't do and need from them, if anything. No ids, no counts of the rest, no intro or wrap-up. Don't do new work now; add a task for anything that needs doing. If nothing that matters happened today, reply with exactly ${SILENT} and nothing else.`)}
 ${tail}`;
   return `${CHECK_IN_PREFIX}Check-in: something changed since your last round. Nobody asked for this; the owner reads this chat later.
-${steps(FILE, `Reply with exactly ${SILENT} unless the owner must see or decide something now; then one to three short lines, only that. Nothing routine you handled.`)}
+${steps(FILE, `Reply with exactly ${SILENT} unless the owner must see or decide something now; then one line of under 12 simple words, only that. Nothing routine you handled.`)}
 ${tail}`;
 };
 
 const staffBrief = (name: string, last: Date | null, tasks: string, tz: string) => `${BRIEF_PREFIX}Morning brief for ${name}. Nobody asked for this; ${name} reads it first thing. It's about their day only, never the owner's matters or anyone else's.
 1. If their calendar is connected (\`emplio apps list\`), today's meetings. If their email is connected, what came in ${last ? `since ${time(last, tz)}` : "since yesterday"} that needs a reply from them.
 2. Their tasks, below: late, due today, waiting on someone.
-3. "Morning, <their first name>!" then at most 3 short lines, one thing each, most important first: a meeting, a task due today or late since yesterday, an email that needs them. No ids, no counts. Don't do the work now and don't message anyone. No sign-off. If there's nothing at all for them today, reply with exactly ${SILENT} and nothing else.
+3. "Morning, <their first name>!" then at most 3 lines of under 12 simple words each, one thing each, most important first: a meeting, a task due today or late since yesterday, an email that needs them. No ids, no counts. Don't do the work now and don't message anyone. No sign-off. If there's nothing at all for them today, reply with exactly ${SILENT} and nothing else.
 
 Their tasks:
 ${tasks}`;
 
 const staffReport = (name: string, tasks: string, tz: string) => `${REPORT_PREFIX}End-of-day report for ${name}. Nobody asked for this; ${name} reads it this evening. It's about their day only, never the owner's matters or anyone else's.
 1. What they did today: their tasks below, and \`emplio history search\` / \`emplio activity --since ${day(new Date(), tz)}\` for what they worked on with you.
-2. One or two short lines: "Done: <the few that matter>. Tomorrow: <the first thing>.", plus one thing they should do before they log off, if any. No ids, no counts, no greeting or sign-off. Don't do the work now and don't message anyone.
+2. One or two lines of under 12 simple words each: "Done: <the few that matter>." and "Tomorrow: <the first thing>.", plus one thing they should do before they log off, if any. No ids, no counts, no greeting or sign-off. Don't do the work now and don't message anyone.
 3. If nothing at all happened for them today and nothing is open, reply with exactly ${SILENT} and nothing else.
 
 Their tasks:
@@ -215,8 +215,8 @@ async function taskResults(workspaceId: string, since: Date, tz: string, userId?
     .where(
       and(
         eq(activity.workspaceId, workspaceId),
-        eq(activity.kind, "task"),
-        like(activity.summary, "Worked on task %"),
+        // and automations' runs: what came of each, told or not (automations.ts)
+        or(and(eq(activity.kind, "task"), like(activity.summary, "Worked on task %")), and(eq(activity.kind, "automation"), like(activity.summary, "Automation %"))),
         gt(activity.createdAt, since),
         userId ? eq(activity.userId, userId) : undefined,
       ),
@@ -391,7 +391,7 @@ export async function checkIn(w: typeof workspaces.$inferSelect, kind: Kind) {
   const text = `${instructions(kind, w.heartbeatAt, tasks, tz, { daily, weekly })}\n\n${await thinkerBrief(w, chatId, w.heartbeatAt, tz, changes.join("\n"), daily)}`;
   const note = await run(person, chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }] });
   // no Telegram here: by email too, so a brief reaches someone who doesn't open the app
-  if (note) await post(w.id, person.userId, `**${LABEL[kind]}**\n\n${note}\n\n[See how I got there](${chatLink(chatId)})`, { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
+  if (note) await post(w.id, person.userId, note, { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
 }
 
 // Every open task, with its id, for the daily cleanup to close what's done and tidy the rest.

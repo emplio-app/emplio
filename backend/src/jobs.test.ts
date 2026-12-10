@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
-import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART } from "./jobs";
+import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART, thisWork, freshAllowed } from "./jobs";
 import { announces } from "./checks";import { SILENT } from "./reader";
 
 const card = (id: string, decision?: Approval["decision"]) => ({ id, ...(decision && { decision }) }) as Approval;
@@ -424,4 +424,24 @@ test("work handed over while a job saves its tools still ends with its report", 
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
     await db.delete(users).where(eq(users.id, user!.id));
   }
+});
+
+test("a job's checks look at this piece of work only, not its whole chat", () => {
+  const m = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
+  const msgs = [m("user", "[From Emplio] Write the kiosk proposal"), m("assistant", "done"), m("user", "[From Emplio] Your report isn't in the shape asked for."), m("assistant", "Status: Done"), m("user", "[From Emplio] MicroLax: list the questions"), m("assistant", "Notes saved. Carrying on.")];
+  expect(thisWork(msgs).map((x) => x.parts[0]!.text)).toEqual(["[From Emplio] MicroLax: list the questions", "Notes saved. Carrying on."]);
+});
+
+test("a fresh job only beside one just started, or after a day since the agent's last work here", () => {
+  const now = Date.parse("2026-12-08T15:00:00Z");
+  const ago = (ms: number) => new Date(now - ms);
+  const min = 60_000, hour = 60 * min;
+  // one command splitting work: the job before was started seconds ago
+  expect(freshAllowed({ status: "working", createdAt: ago(5_000), finishedAt: null }, now)).toBe(true);
+  // same agent, same chat, an hour later: carries on, working or finished
+  expect(freshAllowed({ status: "done", createdAt: ago(3 * hour), finishedAt: ago(hour) }, now)).toBe(false);
+  expect(freshAllowed({ status: "working", createdAt: ago(3 * hour), finishedAt: null }, now)).toBe(false);
+  // a day after its last work: fresh is fine; still working a day on: not
+  expect(freshAllowed({ status: "done", createdAt: ago(30 * hour), finishedAt: ago(25 * hour) }, now)).toBe(true);
+  expect(freshAllowed({ status: "working", createdAt: ago(30 * hour), finishedAt: null }, now)).toBe(false);
 });
