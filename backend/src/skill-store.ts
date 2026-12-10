@@ -10,6 +10,7 @@ import { approve, Deferred } from "./approvals";
 import { listPaths, readFile, writeFile, writeFiles } from "./gitea";
 import type { Session } from "./sandbox";
 import { syncSkills } from "./skills";
+import { builtinSkill } from "./builtin-skills";
 import { dayIn, timezoneOf } from "./time";
 
 const STORE = "https://skills.sh";
@@ -199,7 +200,7 @@ export async function skillsCommand(s: Session, args: string[], catchUp: (repo: 
     }
     if (sub === "add" && words[0]) return await install(s, words[0], mine, catchUp);
     if ((sub === "update" || sub === "remove") && words[0]) {
-      const name = words[0].replace(/^(company|me)\/skill(?:set|s)\//, "").replace(/\/$/, "");
+      const name = words[0].replace(/^(company|me|emplio)\/skill(?:set|s)\//, "").replace(/\/$/, "");
       // their own first, as everywhere
       const repos = [`me-${s.user.id}`, ...(isAdmin(s) ? ["company"] : [])];
       for (const repo of repos) {
@@ -215,6 +216,8 @@ export async function skillsCommand(s: Session, args: string[], catchUp: (repo: 
         if (!from) return `error: ${dirOf(repo)}/skillset/${name} wasn't installed from the store, so there's nothing to fetch again; edit it instead`;
         return await install(s, from, repo !== "company", catchUp, true);
       }
+      if (builtinSkill(name))
+        return `error: emplio/skillset/${name} is one of Emplio's own skills, kept up to date by Emplio, so it can't be ${sub === "remove" ? "removed" : "fetched again"}. To change how it works here, copy it: cp -R /work/emplio/skillset/${name} /work/company/skillset/ && chmod -R u+w /work/company/skillset/${name}, then edit the copy (it wins over Emplio's)`;
       return isAdmin(s) ? `error: no skill ${name}` : `error: no skill ${name} of yours (the company's are changed by the owner or an admin)`;
     }
   } catch (error) {

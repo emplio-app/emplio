@@ -70,6 +70,18 @@ test("the reply's own ask line becomes the card and never shows", async () => {
   expect(card).toEqual({ summary: "Send it to Sarah now?", question: "Send it to Sarah now?", buttons: ["Yes, send it", "Not yet"] });
 });
 
+test("an ask line written on the end of the reply's last line is taken out too", async () => {
+  let card: unknown = null;
+  const parts = ["Want me to have that drafted for your OK? [a", "sk: Draft the Proseware welcome email? | Yes, draft it | Not yet]"].map((text) => ({ type: "text-delta", id: "1", text }));
+  const chunks = [{ type: "text-start", id: "1" }, ...parts, { type: "text-end", id: "1" }];
+  const out: { type: string; text?: string }[] = [];
+  await new ReadableStream({ start: (c) => (chunks.forEach((x) => c.enqueue(x)), c.close()) })
+    .pipeThrough(askLine<{ type: string; id?: string; text?: string }>((c) => (card = c)))
+    .pipeTo(new WritableStream({ write: (x) => void out.push(x) }));
+  expect(out.filter((x) => x.type === "text-delta").map((x) => x.text).join("").trim()).toBe("Want me to have that drafted for your OK?");
+  expect(card).toEqual({ summary: "Draft the Proseware welcome email?", question: "Draft the Proseware welcome email?", buttons: ["Yes, draft it", "Not yet"] });
+});
+
 test("sameAsk: a question reworded is the same; a new one isn't", () => {
   expect(sameAsk("Send you the bank check result when it's in?", "Want me to send the bank check result as soon as it's in?")).toBe(true);
   expect(sameAsk("Keep the Fabrikam reminder on hold", "Keep the Fabrikam reminder on hold")).toBe(true);

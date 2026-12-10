@@ -223,9 +223,12 @@ export async function makeTask(values: typeof tasks.$inferInsert) {
 
 // One of Emplio's tasks' own chat, made the first time it's wanted. As whoever asked, else the owner, like its run
 // (run, below), which carries on in it
-async function ownChat(row: Row) {
+// A person's task gets one too, the first time someone writes to Emplio about it: as them (`by`)
+// ponytail: one chat per task, so a second person writing about it lands in the first one's chat
+async function ownChat(row: Row, by?: string) {
   if (row.workConversationId) return row.workConversationId;
   const userId =
+    by ??
     row.requesterId ??
     (await db.query.workspaceMembers.findFirst({ where: and(eq(workspaceMembers.workspaceId, row.workspaceId), eq(workspaceMembers.role, "owner")) }))?.userId;
   if (!userId) return null;
@@ -980,13 +983,13 @@ export async function taskRoutes(app: FastifyInstance) {
     },
   );
 
-  // an older task of Emplio's that has no chat of its own yet: made now, so opening it goes there
+  // an older task of Emplio's that has no chat of its own yet, or a person's task someone writes about: made now
   app.post<{ Params: { id: string } }>("/tasks/:id/chat", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const t = await find(ctx, req.params.id);
-    if (!t || !mayChange(ctx, t) || t.assigneeId) return reply.code(404).send({ error: "Not found" });
-    return { chatId: await ownChat(t) };
+    if (!t || !mayChange(ctx, t)) return reply.code(404).send({ error: "Not found" });
+    return { chatId: await ownChat(t, t.assigneeId ? ctx.userId : undefined) };
   });
 
   app.post<{ Params: { id: string } }>("/tasks/:id/start", async (req, reply) => {

@@ -1,10 +1,10 @@
 import { type Approval, isRisky } from "@emplio/shared";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { approve, decide, moveOn, outcome, TEST_NOT_DONE, waitingIn } from "./approvals";
+import { alwaysAllowedNamed, approve, decide, moveOn, outcome, TEST_NOT_DONE, waitingIn } from "./approvals";
 import { withoutCards } from "./chat";
 import { db } from "./db";
-import { approvals, conversations, jobs, users, workspaces } from "./db/schema";
+import { approvals, conversations, jobs, users, workspaceMembers, workspaces } from "./db/schema";
 import type { Session } from "./sandbox";
 
 test("only risky app actions ask: sending, deleting for good, money, sharing, catch-alls; uploads and trash just run", () => {
@@ -123,6 +123,29 @@ test("Always allow on one card also allows the other open cards for the same act
     expect(ran).toBe(2); // both sends, not the delete
     expect(await db.query.approvals.findFirst({ where: eq(approvals.id, shown[1]!.id) })).toMatchObject({ decision: "once" });
     expect(await db.query.approvals.findFirst({ where: eq(approvals.id, shown[2]!.id) })).toMatchObject({ decision: null });
+  } finally {
+    await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+    await db.delete(users).where(eq(users.id, user!.id));
+  }
+});
+
+test("Settings names an always-allowed action as its card did, or from its code name once the card is gone", async () => {
+  const tag = crypto.randomUUID().slice(0, 8);
+  const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
+  const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com` }).returning();
+  const who = { workspaceId: ws!.id, userId: user!.id };
+  try {
+    await db.insert(workspaceMembers).values({ ...who, alwaysAllowed: ["mcp.zz-test-server.run_report"] });
+    const chat = crypto.randomUUID();
+    await db.insert(conversations).values({ id: chat, ...who, title: "main", kind: "main" });
+    const shown: Approval[] = [];
+    const s = { conversationId: chat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, live: true, notify: (a: Approval) => shown.push(a) } as unknown as Session;
+    await approve(s, "mail.send", {}, { own: { title: "Send the invoice", readOnly: false, appName: "Mail", run: async () => "sent" }, wait: false });
+    await decide(shown[0]!.id, ws!.id, user!.id, "always");
+    expect(await alwaysAllowedNamed(ws!.id, user!.id)).toEqual([
+      { action: "mcp.zz-test-server.run_report", title: "Run report", appName: "zz-test-server" },
+      { action: "mail.send", title: "Send the invoice", appName: "Mail" },
+    ]);
   } finally {
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
     await db.delete(users).where(eq(users.id, user!.id));
