@@ -2,6 +2,36 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.61 (2026-12-09)
+
+### What's new
+
+- When an agent stops partway because the rest needs you (a decision, a check, a reply from someone), it no longer gets an automatic "carry on" message in its chat. Its report goes straight to Emplio, which sends back only what can really be done.
+
+### For developers
+
+- `checks.ts` `partlyProblem` / `PARTLY_BUT` removed, and with them the open-Allow-card lookup in `jobs.ts` `doneCheck`. On production it went out 282 times from Nov 29 to Dec 9; the reports' Left was nearly always a person's decision or a wait, and about half the pushed runs ended Partly done again. `CHECKS` still matches the old message so older job chats read the same.
+
+## 1.4.60 (2026-12-09)
+
+### What's new
+
+- On your own Mac or Windows PC, Emplio no longer searches the whole computer for a file, which could take minutes on a big or external drive. It looks in the likely folders first, and on a Mac uses its built-in search.
+
+### For developers
+
+- `sandbox.ts` `COMPUTER` notes for mac and windows: "Never search the whole disk or other drives; look in the likely folders" (+ "try `mdfind` first" on mac). In one chat, two `find / -iname` runs hit the 180 s and 200 s command limits (about 6½ minutes lost) because `/` includes a 285 GB external drive.
+
+## 1.4.59 (2026-12-09)
+
+### What's new
+
+- When you give an agent more work in the same chat, it carries on in the thread it already has, with everything it already knows, instead of starting a new one each time. It starts fresh only when one request splits work across several clients or sites, or after a day without work in that thread.
+
+### For developers
+
+- `jobs.ts` `freshAllowed`: `emplio hand <agent> --new` makes a new job only when the agent's job in this chat was started under a minute ago (one command splitting work) or last worked 24 hours or more ago; otherwise it carries on that job. Emplio was passing `new=True` on every hand-off (15 of 15 in one chat), so one agent ended up with 4 threads in the same client's chat.
+
 ## 1.4.58 (2026-12-09)
 
 ### What's new
