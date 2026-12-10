@@ -15,7 +15,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { syncBuiltins } from "./builtin-skills";
-import { deviceFor, localBox, type Conn } from "./devices";
+import { deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
 import { BrowserGone, browserFor, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
@@ -252,6 +252,59 @@ const PYTHON_FILES = [
 // Python libraries installed on a person's own computer (the cloud one has them in its own Python)
 const PY_SITE = `${WORK}/tmp/.emplio/site`;
 
+// What every computer needs from us (the emplio command, the browser pointer, the Python session's files) goes there
+// only when it lacks this version. The computer keeps the version it has in VERSION_PATH, written once all of it is in
+// place (the Python libraries too), and this server remembers it per computer: a command usually makes no trip for it,
+// a new computer or a restarted server one look. Files wiped from under us show in a command's output (missingEmplio)
+// and go back before the next one.
+// ponytail: one entry per computer used since the server started; fine at our numbers
+const VERSION_PATH = `${WORK}/tmp/.emplio/version`;
+// box id -> the version it has; "" when it lost its files, so the version file isn't trusted
+const installed = new Map<string, string>();
+let emplioVersion: string | undefined;
+const versionNow = () =>
+  (emplioVersion ??= new Bun.CryptoHasher("sha256")
+    .update([EZ, POINTER, ...(codeMode() ? PYTHON_FILES.flat() : [])].join("\0"))
+    .digest("hex")
+    .slice(0, 16));
+export const missingEmplio = (output: string) => /\.emplio\/kernel\.py'?: \[Errno 2\]|emplio: command not found/.test(output);
+export const forgetInstalled = (boxId: string) => void installed.set(boxId, "");
+
+export async function installEmplio(box: Box) {
+  const version = versionNow();
+  const known = installed.get(box.id);
+  if (known === version) return;
+  if (known === undefined && (await exec(box, `cat ${VERSION_PATH} 2>/dev/null`, undefined, ANSWER_S)).result?.trim() === version) return void installed.set(box.id, version);
+  // Each goes in under a name of its own and is moved into place, so a Python session another chat starts meanwhile
+  // never reads half a file (a SyntaxError in kernel.py), and two installing at once don't install or remove each other's copy
+  const tag = `.${crypto.randomUUID().slice(0, 8)}`;
+  const python = codeMode() ? PYTHON_FILES.map(([path, text]) => [path.slice(WORK.length + 1), text] as const) : [];
+  await upload(box, `${WORK}/tmp/emplio${tag}`, EZ);
+  await upload(box, POINTER_PATH, POINTER);
+  for (const [path, text] of python) await upload(box, `${WORK}/${path}${tag}`, text);
+  const moveIn = python.map(([path]) => ` && mv -f ${path}${tag} ${path}`).join("");
+  const done = `printf %s ${version} > ${VERSION_PATH}`;
+  // the version goes in last, once the libraries are there too: in the background, as a first install takes minutes.
+  // Until then each command looks again, and one that finds it still missing installs again (a failed pip tries again).
+  const libs = (check: string, install: string) => `{ ( { ${check} 2>/dev/null || ${install}; } && ${done} ) >/dev/null 2>&1 & }`;
+  await mustExec(
+    box,
+    box.local
+      ? `mkdir -p ../bin tmp/.emplio && install -m 755 tmp/emplio${tag} ../bin/emplio && ln -sf emplio ../bin/ez && rm tmp/emplio${tag}${moveIn} && ${
+          // the app's own Python can't be changed: the libraries go in /work/tmp, which the Python session reads (kernel.py)
+          codeMode()
+            ? libs(`PYTHONPATH=${PY_SITE} python3 -c "import openpyxl, pandas, docx, pptx"`, `python3 -m pip install -q --target ${PY_SITE} openpyxl pandas python-docx python-pptx`)
+            : done
+        }`
+      : `mkdir -p tmp/.emplio && sudo install -m 755 tmp/emplio${tag} /usr/local/bin/emplio && sudo ln -sf emplio /usr/local/bin/ez && rm tmp/emplio${tag}${moveIn} && ${
+          // the computer image has them; an older one gets them on first use
+          codeMode()
+            ? libs(`python3 -c "import openpyxl, pandas, docx, pptx"`, `{ sudo pip install -q openpyxl pandas python-docx python-pptx || sudo pip install -q --break-system-packages openpyxl pandas python-docx python-pptx; }`)
+            : done
+        }`,
+  );
+}
+
 // The shell command that runs one step's Python: in this chat's session (a job's own, as each has its own chat), or,
 // in the background, in a process of its own. The code goes in a heredoc, so a person's own computer maps its /work
 // paths like any command's.
@@ -281,7 +334,7 @@ type Live = { s: Session; box: Box; key: string; job: boolean; bag: Bag; ran?: {
 const lives = new Map<string, Live>();
 // a background run's token lasts as long as the longest one may run, and a little more for its last calls
 const LIVE_MS = BACKGROUND_MAX_S * 1000 + 10 * 60_000;
-function liveFor(s: Session, box: Box, key: string, job: boolean, background: boolean) {
+export function liveFor(s: Session, box: Box, key: string, job: boolean, background: boolean) {
   const base = process.env.WEBHOOK_URL ?? process.env.PUBLIC_API_URL;
   if (!codeMode() || !base || /\/\/(localhost|127\.)/.test(base)) return null;
   const token = crypto.randomUUID();
@@ -324,55 +377,106 @@ async function tellEnded(s: Session, tail: string) {
   );
 }
 
+// One emplio request while a command runs, answered at once: the /live route's, and the computer server's relay's.
+async function answerLive(token: string, tag: string, query: { data?: string; quiet?: string }, body: string): Promise<{ status: number; text: string }> {
+  const l = lives.get(token);
+  if (!l) return { status: 404, text: "" };
+  if (!/^[A-Z]+$/.test(tag) || tag === "WORK") return { status: 202, text: "" };
+  // a background run ended (kernel.py once): the computer may sleep, and the chat that started it hears how it went
+  if (tag === "FINISHED" && l.ran) {
+    lives.delete(token);
+    release(l.box.id, token);
+    void keepFor(l.box, l.s);
+    if (wakes(l.s, l.job) && !l.ran.stopped && query.quiet !== "1") void tellEnded(l.s, body).catch((error) => console.error("background run's end not told:", error));
+    return { status: 202, text: "" };
+  }
+  // `emplio browser` in a command whose code never said so (a saved tool, a function from an earlier step):
+  // this chat's browser, started now, as KEY=value lines the command keeps for the rest of this run
+  if (tag === "BROWSER") {
+    const no = browserRefused(l.s);
+    if (no) return { status: 200, text: no.startsWith("error:") ? no : `error: ${no}` };
+    const [words = ""] = Buffer.from(body.trim(), "base64").toString().split("\0");
+    const got = await attachBrowser(l.s, words).catch((error) => (console.error("browser not started:", error), null));
+    if (!got) return { status: 200, text: "error: emplio browser: the browser didn't start. Try again in a moment." };
+    l.bag.browserId = got.id;
+    return { status: 200, text: Object.entries(got.env).map(([k, v]) => `${k}=${v}`).join("\n") };
+  }
+  try {
+    const r = await runEz(l.box, { ...l.s, live: true, data: query.data === "1" }, `${tag}:${l.key}\t${body.trim()}`, l.key, l.job);
+    l.bag.connect.push(...r.connect);
+    l.bag.logins.push(...r.logins);
+    l.bag.asks.push(...r.asks);
+    l.bag.shown.push(...r.shown);
+    l.bag.showOut.push(...r.showOut);
+    if (r.plan) l.bag.plan = r.plan;
+    if (r.viewed) l.bag.viewed.push(...(r.viewed as unknown[]));
+    const text = [r.output, r.skill].filter(Boolean).join("\n");
+    // code asking: help, errors and "did you mean" in the words it writes (data comes back as it is)
+    return { status: 200, text: /^\s*[[{]/.test(text) ? text : inPython(text) };
+  } catch (error) {
+    if (error instanceof Deferred) return { status: 202, text: "" };
+    console.error("live request failed", tag, error);
+    throw error;
+  }
+}
+
 export async function liveRoutes(app: FastifyInstance) {
   app.post<{ Params: { token: string; tag: string } }>("/live/:token/:tag", { bodyLimit: 64 * 1024 * 1024 }, async (req, reply) => {
-    const l = lives.get(req.params.token);
-    if (!l) return reply.code(404).send("");
-    const tag = req.params.tag;
-    if (!/^[A-Z]+$/.test(tag) || tag === "WORK") return reply.code(202).send("");
-    // a background run ended (kernel.py once): the computer may sleep, and the chat that started it hears how it went
-    if (tag === "FINISHED" && l.ran) {
-      lives.delete(req.params.token);
-      release(l.box.id, req.params.token);
-      void keepFor(l.box, l.s);
-      if (wakes(l.s, l.job) && !l.ran.stopped && (req.query as { quiet?: string }).quiet !== "1") void tellEnded(l.s, String(req.body ?? "")).catch((error) => console.error("background run's end not told:", error));
-      return reply.code(202).send("");
-    }
-    // `emplio browser` in a command whose code never said so (a saved tool, a function from an earlier step):
-    // this chat's browser, started now, as KEY=value lines the command keeps for the rest of this run
-    if (tag === "BROWSER") {
-      const no = browserRefused(l.s);
-      if (no) return reply.type("text/plain").send(no.startsWith("error:") ? no : `error: ${no}`);
-      const [words = ""] = Buffer.from(String(req.body ?? "").trim(), "base64").toString().split("\0");
-      const got = await attachBrowser(l.s, words).catch((error) => (console.error("browser not started:", error), null));
-      if (!got) return reply.type("text/plain").send("error: emplio browser: the browser didn't start. Try again in a moment.");
-      l.bag.browserId = got.id;
-      return reply.type("text/plain").send(Object.entries(got.env).map(([k, v]) => `${k}=${v}`).join("\n"));
-    }
-    try {
-      const r = await runEz(
-        l.box,
-        { ...l.s, live: true, data: (req.query as { data?: string }).data === "1" },
-        `${tag}:${l.key}\t${String(req.body ?? "").trim()}`,
-        l.key,
-        l.job,
-      );
-      l.bag.connect.push(...r.connect);
-      l.bag.logins.push(...r.logins);
-      l.bag.asks.push(...r.asks);
-      l.bag.shown.push(...r.shown);
-      l.bag.showOut.push(...r.showOut);
-      if (r.plan) l.bag.plan = r.plan;
-      if (r.viewed) l.bag.viewed.push(...(r.viewed as unknown[]));
-      const text = [r.output, r.skill].filter(Boolean).join("\n");
-      // code asking: help, errors and "did you mean" in the words it writes (data comes back as it is)
-      return reply.type("text/plain").send(/^\s*[[{]/.test(text) ? text : inPython(text));
-    } catch (error) {
-      if (error instanceof Deferred) return reply.code(202).send("");
-      console.error("live request failed", tag, error);
-      throw error;
-    }
+    const r = await answerLive(req.params.token, req.params.tag, req.query as { data?: string; quiet?: string }, String(req.body ?? ""));
+    return reply.code(r.status).type("text/plain").send(r.text);
   });
+  const runner = process.env.COMPUTER_RUNNER_URL;
+  if (runner && process.env.RUNNER_RELAY !== "0") relayLink(runner);
+}
+
+// Emplio requests from cloud computers come through one line their server keeps open to us, so each costs one trip
+// to Finland and back instead of a new secure connection from there. We open it (the server answers only us) and keep
+// it open; while it's down, computers send to /live directly as before. A request comes stamped with the computer it
+// came from, and a command's key works only from its own computer.
+// A server without the relay (Docker's open runner) refuses it: tried again every minute, quietly.
+export type Relayed = { id: number; computer: string; token: string; tag: string; query?: { data?: string; quiet?: string }; body?: string };
+// fromHere: whether the request came from the computer this box is
+export async function answerRelayed(m: Relayed, fromHere = (boxId: string) => boxId === m.computer) {
+  const l = lives.get(m.token);
+  if (l && !fromHere(l.box.id)) return { id: m.id, status: 403, text: "" };
+  const r = await answerLive(m.token, m.tag, m.query ?? {}, m.body ?? "").catch((error) => (console.error("relayed request failed", m.tag, error), { status: 500, text: "" }));
+  return { id: m.id, ...r };
+}
+// the same from a person's own Mac or PC, over the app's link (devices.ts): only for boxes on that computer
+whenLive((conn, m) =>
+  void answerRelayed({ id: m.rid, computer: conn.id, token: m.token, tag: m.tag, query: m.query, body: m.body }, (boxId) => boxId.startsWith(`local:${conn.id}:`)).then((a) =>
+    notify(conn, "live.answer", { rid: m.rid, status: a.status, text: a.text }),
+  ),
+);
+
+export function relayLink(base: string, token = process.env.RUNNER_TOKEN ?? "") {
+  let wait = 1000;
+  let closed = false;
+  let ws: WebSocket;
+  const open = () => {
+    ws = new WebSocket(`${base.replace(/^http/, "ws")}/relay`, { headers: { authorization: `Bearer ${token}` } } as never);
+    let ping: ReturnType<typeof setInterval> | undefined;
+    ws.onopen = () => {
+      wait = 1000;
+      // something on the way could drop a line that's quiet too long
+      ping = setInterval(() => ws.send("{}"), 30_000);
+    };
+    ws.onmessage = async (e) => {
+      const m = JSON.parse(String(e.data)) as Relayed;
+      if (typeof m.id !== "number") return;
+      const answer = await answerRelayed(m);
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(answer));
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      clearInterval(ping);
+      if (closed) return;
+      setTimeout(open, wait).unref?.();
+      wait = Math.min(wait * 2, 60_000);
+    };
+  };
+  open();
+  return () => ((closed = true), ws.close());
 }
 
 // no uncommitted changes and no commits Gitea hasn't got, in any of the box's repos
@@ -789,8 +893,19 @@ req() {
   # code mode: answered right away, so the code can use the answer (sandbox.ts liveRoutes); what the server leaves
   # for after the command (a hand-off, an action that needs the person's OK) is marked as always
   if [ -n "$EMPLIO_LIVE" ] && [ "$t" != WORK ]; then
-    local r
-    r="$(curl -sS -m 900 -H 'Content-Type: text/plain' --data-binary @"$f" -w '\\n%{http_code}' "$EMPLIO_LIVE/$t\${EMPLIO_DATA:+?data=1}" 2>/dev/null)"
+    local r=
+    # a cloud computer: through its server's open line to us (one trip, no new connection). Not taken (no line, or too
+    # big for it): straight to us as before. Taken and then cut off: it may have been done, so it isn't sent again.
+    if [ -n "$EMPLIO_RELAY" ] && [ "$(wc -c < "$f")" -lt 1000000 ]; then
+      r="$(curl -sS -m 900 -H 'Content-Type: text/plain' --data-binary @"$f" -w '\\n%{http_code}' "$EMPLIO_RELAY/live/\${EMPLIO_LIVE##*/live/}/$t\${EMPLIO_DATA:+?data=1}" 2>/dev/null)"
+      case "\${r##*$'\\n'}" in
+        504) rm -f "$f"; echo "error: the line to Emplio was cut mid-request, so this may or may not have gone through: check before repeating it." >&2; return 1 ;;
+        403) rm -f "$f"; echo "error: refused: this request didn't come from the computer its command runs on." >&2; return 1 ;;
+        200|202|404|500) ;;
+        *) r= ;;
+      esac
+    fi
+    [ -n "$r" ] || r="$(curl -sS -m 900 -H 'Content-Type: text/plain' --data-binary @"$f" -w '\\n%{http_code}' "$EMPLIO_LIVE/$t\${EMPLIO_DATA:+?data=1}" 2>/dev/null)"
     if [ "\${r##*$'\\n'}" = 200 ]; then
       rm -f "$f"
       r="\${r%$'\\n'*}"
@@ -2267,22 +2382,35 @@ async function saveRepos(box: Box, s: Session, summary: string) {
     await exec(box, `git -C ${quote(`${WORK}/${rel.split("/")[0]}`)} add -A`);
   }
 
-  const failed: string[] = [];
+  const made: { r: Repo; status: string }[] = [];
   for (const r of reposFor(s).filter((r) => changed.has(r.dir))) {
     const status = (await exec(box, `git -C ${r.dir} diff --cached --name-status --no-renames`)).result;
     await exec(box, `cd ${r.dir} && git commit -q --author="$AUTHOR" -m "$MSG"`, {
       AUTHOR: `${s.user.name} <${s.user.email}>`,
       MSG: `${changeTitle(status)}\n\n${summary}\n\nBy ${s.user.name} via chat`,
     });
-    let pushed = false;
-    // a second try after catching up, in case another chat pushed in between
-    for (let attempt = 0; attempt < 2 && !pushed; attempt++) {
-      if (attempt && !(await catchUp(box, s, r))) break;
+    made.push({ r, status });
+  }
+  return made;
+}
+
+// The commits saveRepos made, sent to our git server. Not in the line: commands may start meanwhile, but it's counted as
+// running (saveChanges), so no catch-up rebases under it.
+async function pushRepos(box: Box, s: Session, made: { r: Repo; status: string }[]) {
+  const failed: string[] = [];
+  for (const { r, status } of made) {
+    const send = async (again: boolean) => {
+      // a second try catches up first, in case another chat pushed in between; that changes files, so only in the line
+      // with no command running but this save
+      if (again && !(await catchUp(box, s, r))) return null;
       const file = `${BUNDLES}/${r.dir}-out.bundle`;
       await exec(box, `git -C ${r.dir} bundle create -q ${file} refs/remotes/origin/main..main`);
-      pushed = await pushBundle(s.workspaceId, r.repo, await download(box, file), { email: s.user.email, github: await githubAddress(s), only: r.dir === "company" && !isAdmin(s) ? await writableFor(s) : undefined });
-      if (pushed) await exec(box, `git -C ${r.dir} update-ref refs/remotes/origin/main main && rm ${file}`);
-    }
+      const ok = await pushBundle(s.workspaceId, r.repo, await download(box, file), { email: s.user.email, github: await githubAddress(s), only: r.dir === "company" && !isAdmin(s) ? await writableFor(s) : undefined });
+      if (ok) await exec(box, `git -C ${r.dir} update-ref refs/remotes/origin/main main && rm ${file}`);
+      return ok;
+    };
+    let pushed = await send(false);
+    if (!pushed) pushed = !!(await withRoom(boxKey(s), 2, () => send(true)));
     if (!pushed) failed.push(r.dir);
     record({
       workspaceId: s.workspaceId,
@@ -3001,7 +3129,10 @@ async function runInBox(s: Session, command: string, background: boolean, signal
           return b;
         })
       : undefined;
-  const ran = await withRoom(boxKey(s), MAX_COMMANDS, async () => {
+  // In the line, one at a time per computer: finding it, and a reply's catch-up, which must not run under a command.
+  // Counted as running from there, so no catch-up or save starts under the rest of its setup (files, attachments, the
+  // browser), which is out of the line: other chats' commands don't wait for it.
+  const got = await withRoom(boxKey(s), MAX_COMMANDS, async () => {
     inLine = last = Date.now();
     if (signal?.aborted) return null;
     const box = await sandboxFor(s);
@@ -3017,104 +3148,91 @@ async function runInBox(s: Session, command: string, background: boolean, signal
         await syncShared(box, s).catch((error) => console.error("bringing shared/ failed", s.conversationId, error));
         step("shared");
       }
-      // every reply, so boxes made before an emplio change get the current one. Each goes in under a name of this
-      // reply's own and is moved into place, so a Python session another chat starts meanwhile never reads half a file
-      // (a SyntaxError in kernel.py), and two replies starting at once don't install or remove each other's copy
-      const tag = `.${crypto.randomUUID().slice(0, 8)}`;
-      const python = codeMode() ? PYTHON_FILES.map(([path, text]) => [path.slice(WORK.length + 1), text] as const) : [];
-      await upload(box, `${WORK}/tmp/emplio${tag}`, EZ);
-      await upload(box, POINTER_PATH, POINTER);
-      for (const [path, text] of python) await upload(box, `${WORK}/${path}${tag}`, text);
-      const moveIn = python.map(([path]) => ` && mv -f ${path}${tag} ${path}`).join("");
       // Emplio's own skills (builtin-skills.ts): only what changed since this computer last got them
       await syncBuiltins(box, WORK).catch((error) => console.error("emplio skills sync failed", box.id, error));
-      step("emplio files");
-      await mustExec(
-        box,
-        box.local
-          ? `mkdir -p ../bin && install -m 755 tmp/emplio${tag} ../bin/emplio && ln -sf emplio ../bin/ez && rm tmp/emplio${tag}${moveIn}${
-              // the app's own Python can't be changed: the libraries go in /work/tmp, which the Python session reads (kernel.py)
-              codeMode()
-                ? ` && { PYTHONPATH=${PY_SITE} python3 -c "import openpyxl, pandas, docx, pptx" 2>/dev/null || (python3 -m pip install -q --target ${PY_SITE} openpyxl pandas python-docx python-pptx >/dev/null 2>&1 &); }`
-                : ""
-            }`
-          : `sudo install -m 755 tmp/emplio${tag} /usr/local/bin/emplio && sudo ln -sf emplio /usr/local/bin/ez && rm tmp/emplio${tag}${moveIn}${
-              // ponytail: on first use, in the background; into the computer image (cloud scripts/sandbox-template.ts) once code mode is settled
-              codeMode()
-                ? ` && { python3 -c "import openpyxl, pandas, docx, pptx" 2>/dev/null || ({ sudo pip install -q openpyxl pandas python-docx python-pptx || sudo pip install -q --break-system-packages openpyxl pandas python-docx python-pptx; } >/dev/null 2>&1 &); }`
-                : ""
-            }`,
-      );
-      step("install");
+      step("emplio skills");
       if (quiet) (caughtUp.get(replyOf(s)) ?? caughtUp.set(replyOf(s), new Set()).get(replyOf(s))!).add(box.id);
     }
-    await copyAttachments(box, s);
-    for (const f of takeShown(s.conversationId)) await upload(box, `${WORK}/tmp/${f.name}`, f.text);
-    step("attachments");
-
-    const refused = (usesBrowser(command) && browserRefused(s)) || (usesBrowser(command) && browserStuck);
-    if (refused) return { box, switched, browserId: undefined, result: { exitCode: 1, output: refused } as BoxResult };
-
-    // a command that drives the browser gets this chat's browser, started on first use
-    const looked = lookups(s);
-    let env: Record<string, string> = { TZ: await looked.tz, EMPLIO_WORK: WORK };
-    let browserId: string | undefined;
-    // code mode: a function an earlier step wrote that drives the browser doesn't say so when it's called, so while
-    // this chat's browser is up every step gets it
-    // a function that isn't up and doesn't say so gets it when it first uses it instead (BROWSER in liveRoutes)
-    if (browser) {
-      browserId = browser.id;
-      env = { ...env, ...browser.env };
-    }
-    used.add(boxKey(s));
-    // plain git reaches GitHub through this server, which holds the login (git-proxy.ts)
-    const git = gitForCommand(s);
-    if (git) env = { ...env, ...git.env };
-    // its commits name the person as GitHub knows them, not the computer's BOX_EMAIL, so a repo's deploys accept them
-    env = { ...env, ...gitAuthor(s, await looked.github) };
-
-    if (background) {
-      // code mode: its emplio calls are answered live while it may run (nothing collects them after)
-      const answering = liveFor(s, box, crypto.randomUUID(), job, true);
-      const log = `${LOG_DIR}/${Date.now()}.log`;
-      const seconds = s.limit ?? BACKGROUND_MAX_S;
-      // the Python run stops itself at its limit, writes how it ended as the log's last line, and tells the server (FINISHED)
-      env = { ...env, EMPLIO_LIMIT: String(seconds), EMPLIO_LOG: log };
-      if (answering) {
-        env = { ...env, ...answering.env, EZ_KEY: crypto.randomUUID() };
-        lives.get(answering.token)!.ran = { log, seconds };
-        hold(box.id, answering.token, Date.now() + (seconds + 10) * 1000);
-        // no link back (a server on localhost): held to its limit, since nothing says when it ends. Bash's (code mode off)
-        // has no limit of its own: it keeps the old wait
-      } else if (codeMode()) hold(box.id, log, Date.now() + (seconds + 10) * 1000);
-      await keepFor(box, s);
-      // detached in its own process group; the agent checks and stops it with plain bash
-      const done = await exec(
-        box,
-        `mkdir -p ${LOG_DIR}; setsid nohup bash -c ${quote(command)} > ${log} 2>&1 < /dev/null & echo $!`,
-        env,
-        30,
-      );
-      const pid = Number((done.result ?? "").trim());
-      stopWithReply(box, pid, s.stop, answering?.token ?? log, answering ? lives.get(answering.token)!.ran : undefined);
-      const result: BoxResult = {
-        pid,
-        log,
-        // bash's (code mode off) has no limit and no last line of its own
-        note: !codeMode()
-          ? `Started in the background. Check with \`tail -n 50 ${log}\` or \`kill -0 ${pid}\` (running if exit 0); stop with \`kill -- -${pid}\`.`
-          : `Started in the background, for up to ${minutes(seconds)}: don't run it again. ${
-              answering && wakes(s, job)
-                ? "When it ends, its output comes to this chat and you carry on then: don't wait for it."
-                : `Check with \`tail -n 50 ${log}\`; it has ended once its last line starts with "${ENDED}" (to wait for that: emplio.wait_until).`
-            } Stop it with \`kill -- -${pid}\`.`,
-      };
-      return { box, switched, browserId, result };
-    }
-    step("browser and git");
     commandStarted(boxKey(s));
-    return { box, switched, browserId, env, git };
+    return { box, switched };
   });
+  // still counted only when it goes on to run (ended after it); a refusal, a background start or a failure ends here
+  let runs = false;
+  const ran = !got ? null : await (async () => {
+    try {
+      const { box, switched } = got;
+      await installEmplio(box);
+      step("emplio files");
+      await copyAttachments(box, s);
+      for (const f of takeShown(s.conversationId)) await upload(box, `${WORK}/tmp/${f.name}`, f.text);
+      step("attachments");
+
+      const refused = (usesBrowser(command) && browserRefused(s)) || (usesBrowser(command) && browserStuck);
+      if (refused) return { box, switched, browserId: undefined, result: { exitCode: 1, output: refused } as BoxResult };
+
+      // a command that drives the browser gets this chat's browser, started on first use
+      const looked = lookups(s);
+      let env: Record<string, string> = { TZ: await looked.tz, EMPLIO_WORK: WORK };
+      let browserId: string | undefined;
+      // code mode: a function an earlier step wrote that drives the browser doesn't say so when it's called, so while
+      // this chat's browser is up every step gets it
+      // a function that isn't up and doesn't say so gets it when it first uses it instead (BROWSER in liveRoutes)
+      if (browser) {
+        browserId = browser.id;
+        env = { ...env, ...browser.env };
+      }
+      used.add(boxKey(s));
+      // plain git reaches GitHub through this server, which holds the login (git-proxy.ts)
+      const git = gitForCommand(s);
+      if (git) env = { ...env, ...git.env };
+      // its commits name the person as GitHub knows them, not the computer's BOX_EMAIL, so a repo's deploys accept them
+      env = { ...env, ...gitAuthor(s, await looked.github) };
+
+      if (background) {
+        // code mode: its emplio calls are answered live while it may run (nothing collects them after)
+        const answering = liveFor(s, box, crypto.randomUUID(), job, true);
+        const log = `${LOG_DIR}/${Date.now()}.log`;
+        const seconds = s.limit ?? BACKGROUND_MAX_S;
+        // the Python run stops itself at its limit, writes how it ended as the log's last line, and tells the server (FINISHED)
+        env = { ...env, EMPLIO_LIMIT: String(seconds), EMPLIO_LOG: log };
+        if (answering) {
+          env = { ...env, ...answering.env, EZ_KEY: crypto.randomUUID() };
+          lives.get(answering.token)!.ran = { log, seconds };
+          hold(box.id, answering.token, Date.now() + (seconds + 10) * 1000);
+          // no link back (a server on localhost): held to its limit, since nothing says when it ends. Bash's (code mode off)
+          // has no limit of its own: it keeps the old wait
+        } else if (codeMode()) hold(box.id, log, Date.now() + (seconds + 10) * 1000);
+        await keepFor(box, s);
+        // detached in its own process group; the agent checks and stops it with plain bash
+        const done = await exec(
+          box,
+          `mkdir -p ${LOG_DIR}; setsid nohup bash -c ${quote(command)} > ${log} 2>&1 < /dev/null & echo $!`,
+          env,
+          30,
+        );
+        const pid = Number((done.result ?? "").trim());
+        stopWithReply(box, pid, s.stop, answering?.token ?? log, answering ? lives.get(answering.token)!.ran : undefined);
+        const result: BoxResult = {
+          pid,
+          log,
+          // bash's (code mode off) has no limit and no last line of its own
+          note: !codeMode()
+            ? `Started in the background. Check with \`tail -n 50 ${log}\` or \`kill -0 ${pid}\` (running if exit 0); stop with \`kill -- -${pid}\`.`
+            : `Started in the background, for up to ${minutes(seconds)}: don't run it again. ${
+                answering && wakes(s, job)
+                  ? "When it ends, its output comes to this chat and you carry on then: don't wait for it."
+                  : `Check with \`tail -n 50 ${log}\`; it has ended once its last line starts with "${ENDED}" (to wait for that: emplio.wait_until).`
+              } Stop it with \`kill -- -${pid}\`.`,
+        };
+        return { box, switched, browserId, result };
+      }
+      step("browser and git");
+      runs = true;
+      return { box, switched, browserId, env, git };
+    } finally {
+      if (!runs) commandEnded(boxKey(s));
+    }
+  })();
   const ready = Date.now();
   // where a command's time goes, logged when it took a second or more (timing below)
   const marks: [string, number][] = [["waiting its turn", inLine - asked], ["getting the computer ready", ready - inLine]];
@@ -3140,6 +3258,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       if (long) release(box.id, key), void keepFor(box, s);
     });
     mark("running on the computer");
+    if (missingEmplio(done.result ?? "")) forgetInstalled(box.id);
     if (done.exitCode === 124 || done.exitCode === 125) console.warn(`command in chat ${s.conversationId} ended ${done.exitCode} on ${box.id} after ${Math.round((Date.now() - ready) / 1000)}s`);
     const bag = liveDone(answering?.token);
     browserId ??= bag?.browserId;
@@ -3186,65 +3305,72 @@ async function runInBox(s: Session, command: string, background: boolean, signal
   const out = result;
   if (ran.switched) out.computerChanged = ran.switched;
 
-  return serialize(boxKey(s), async () => {
-    const notDone: string[] = [];
-    const after = (what: string, step: () => Promise<void>) => step().catch((error) => void notDone.push(failedAfter(s, what, error)));
-    // the web app shows the live view beside the chat (it fetches the link itself: neither the agent nor the
-    // chat history ever holds the browser service's link); on a phone the person gets our own sign-in link instead
-    if (browserId) out.browser = s.channel === "web" ? { id: browserId } : { id: browserId, signInLink: signInLink(s.conversationId) };
-    // what the browser downloaded lands in the box too, so it can be read, changed or uploaded somewhere else
-    if (browserId) {
-      const got: string[] = [];
-      for (const f of await newDownloads(browserId).catch(() => [])) {
-        await after("copying a browser download", async () => {
-          const r = await fetch(f.url).catch(() => null);
-          if (!r?.ok) return;
-          await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
-          got.push(`${DOWNLOADS}/${f.name}`);
-        });
+  // The checks after it: counted as running again (no catch-up or save under them), one at a time per computer (two
+  // listing out/ at once would store a file twice), but out of the line where commands start.
+  await serialize(boxKey(s), async () => commandStarted(boxKey(s)));
+  try {
+    return await serialize(`after:${boxKey(s)}`, async () => {
+      const notDone: string[] = [];
+      const after = (what: string, step: () => Promise<void>) => step().catch((error) => void notDone.push(failedAfter(s, what, error)));
+      // the web app shows the live view beside the chat (it fetches the link itself: neither the agent nor the
+      // chat history ever holds the browser service's link); on a phone the person gets our own sign-in link instead
+      if (browserId) out.browser = s.channel === "web" ? { id: browserId } : { id: browserId, signInLink: signInLink(s.conversationId) };
+      // what the browser downloaded lands in the box too, so it can be read, changed or uploaded somewhere else
+      if (browserId) {
+        const got: string[] = [];
+        for (const f of await newDownloads(browserId).catch(() => [])) {
+          await after("copying a browser download", async () => {
+            const r = await fetch(f.url).catch(() => null);
+            if (!r?.ok) return;
+            await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
+            got.push(`${DOWNLOADS}/${f.name}`);
+          });
+        }
+        if (got.length) out.downloaded = got;
       }
-      if (got.length) out.downloaded = got;
-    }
-    const saved = (out.shown as Saved[] | undefined) ?? [];
-    await after("storing files from out/", async () => {
-      const made = await collectOut(box, s, commandsOn(boxKey(s)) > 0, (out.showOut as string[] | undefined) ?? [], ended?.listed);
-      saved.push(...made.shown);
-      if (made.stored.length) out.stored = made.stored.map((f) => `${f.filename}${f.id ? ` (${f.id.slice(0, 8)})` : ""}`);
-      if (made.failed.length) notDone.push(`not stored or shown yet (still in ${WORK}/out, tried again after your next command): ${made.failed.join(", ")}`);
-    });
-    delete out.shown;
-    delete out.showOut;
-    if (saved.length) out.saved = saved;
-    if (!isAdmin(s))
-      await after("checking what this person may change", async () => {
-        const rejected = ended?.rejected ?? tagged((await exec(box, scopeScript(await writableFor(s)))).result, "REJECTED");
-        if (rejected.length) out.rejected = { paths: rejected, reason: "only the owner or an admin can change these (yours: inbox/ and the notes of the clients and projects you handle); reverted: put it in inbox/ as a proposal" };
+      const saved = (out.shown as Saved[] | undefined) ?? [];
+      await after("storing files from out/", async () => {
+        const made = await collectOut(box, s, commandsOn(boxKey(s)) > 1, (out.showOut as string[] | undefined) ?? [], ended?.listed);
+        saved.push(...made.shown);
+        if (made.stored.length) out.stored = made.stored.map((f) => `${f.filename}${f.id ? ` (${f.id.slice(0, 8)})` : ""}`);
+        if (made.failed.length) notDone.push(`not stored or shown yet (still in ${WORK}/out, tried again after your next command): ${made.failed.join(", ")}`);
       });
-    // their changes to private notes (shared/) go back to the owners' copy now, so the next one to read them has them
-    if (!isAdmin(s) && (ended?.shared === undefined || ended.shared.trim()))
-      await after("saving shared/", async () => {
-        const done = await saveShared(box, s);
-        if (done.saved.length) out.savedToOwners = done.saved.map((p) => `shared/${p}`);
-        if (done.refused.length) out.notSaved = done.refused.map((r) => `shared/${r.path}: ${r.why} (put back as it was)`);
+      delete out.shown;
+      delete out.showOut;
+      if (saved.length) out.saved = saved;
+      if (!isAdmin(s))
+        await after("checking what this person may change", async () => {
+          const rejected = ended?.rejected ?? tagged((await exec(box, scopeScript(await writableFor(s)))).result, "REJECTED");
+          if (rejected.length) out.rejected = { paths: rejected, reason: "only the owner or an admin can change these (yours: inbox/ and the notes of the clients and projects you handle); reverted: put it in inbox/ as a proposal" };
+        });
+      // their changes to private notes (shared/) go back to the owners' copy now, so the next one to read them has them
+      if (!isAdmin(s) && (ended?.shared === undefined || ended.shared.trim()))
+        await after("saving shared/", async () => {
+          const done = await saveShared(box, s);
+          if (done.saved.length) out.savedToOwners = done.saved.map((p) => `shared/${p}`);
+          if (done.refused.length) out.notSaved = done.refused.map((r) => `shared/${r.path}: ${r.why} (put back as it was)`);
+        });
+      // the notes that link to a note this command opened or wrote, beside the output (never in it), each once a reply
+      await after("finding linked notes", async () => {
+        const linked = await linkedNotes(s, command);
+        if (Object.keys(linked).length) out.linkedFrom = linked;
       });
-    // the notes that link to a note this command opened or wrote, beside the output (never in it), each once a reply
-    await after("finding linked notes", async () => {
-      const linked = await linkedNotes(s, command);
-      if (Object.keys(linked).length) out.linkedFrom = linked;
+      const unlinked = ended?.unlinked?.filter((p) => !toldLinks.get(replyOf(s))?.has(`unlinked:${p}`)) ?? [];
+      if (unlinked.length) {
+        unlinked.forEach((p) => (toldLinks.get(replyOf(s)) ?? toldLinks.set(replyOf(s), new Set()).get(replyOf(s))!).add(`unlinked:${p}`));
+        out.notesWithoutLinks = { paths: unlinked, note: "these link to nothing yet: before you finish, link each with [[ ]] to the clients, services, projects, people or other notes it's about (a note beside it counts)" };
+      }
+      // Emplio hears it: the command ran, so it isn't one to repeat
+      if (notDone.length) out.notDoneAfterCommand = notDone;
+      used.add(boxKey(s));
+      mark("files from out/ and checks");
+      const total = Date.now() - asked;
+      if (total >= 1_000) console.log(`command timing in chat ${s.conversationId}: ${(total / 1000).toFixed(1)}s on the computer side (${marks.map(([n, ms]) => `${n} ${(ms / 1000).toFixed(1)}s`).join(", ")})`);
+      return out;
     });
-    const unlinked = ended?.unlinked?.filter((p) => !toldLinks.get(replyOf(s))?.has(`unlinked:${p}`)) ?? [];
-    if (unlinked.length) {
-      unlinked.forEach((p) => (toldLinks.get(replyOf(s)) ?? toldLinks.set(replyOf(s), new Set()).get(replyOf(s))!).add(`unlinked:${p}`));
-      out.notesWithoutLinks = { paths: unlinked, note: "these link to nothing yet: before you finish, link each with [[ ]] to the clients, services, projects, people or other notes it's about (a note beside it counts)" };
-    }
-    // Emplio hears it: the command ran, so it isn't one to repeat
-    if (notDone.length) out.notDoneAfterCommand = notDone;
-    used.add(boxKey(s));
-    mark("files from out/ and checks");
-    const total = Date.now() - asked;
-    if (total >= 1_000) console.log(`command timing in chat ${s.conversationId}: ${(total / 1000).toFixed(1)}s on the computer side (${marks.map(([n, ms]) => `${n} ${(ms / 1000).toFixed(1)}s`).join(", ")})`);
-    return out;
-  });
+  } finally {
+    commandEnded(boxKey(s));
+  }
 }
 
 // The notes (company/, restricted/, shared/, me/) a command names (opened or written; a search's hits aren't), each with the notes that link to it;
@@ -3281,10 +3407,22 @@ const replyOf = (s: Session): object => s.reply ?? s;
 
 // Save the reply's file changes to git once the reply is done, at a moment with no command running on the box.
 // No-op when the reply ran no commands.
-export function saveChanges(s: Session, summary: string) {
-  return withRoom(boxKey(s), 1, async () => {
-    if (!used.has(boxKey(s))) return;
-    used.delete(boxKey(s));
-    await saveRepos(await sandboxFor(s), s, summary);
+// Committing holds the line; sending the commits doesn't (pushRepos).
+export async function saveChanges(s: Session, summary: string) {
+  const key = boxKey(s);
+  const made = await withRoom(key, 1, async () => {
+    if (!used.has(key)) return null;
+    used.delete(key);
+    const box = await sandboxFor(s);
+    const pending = await saveRepos(box, s, summary);
+    if (!pending.length) return null;
+    commandStarted(key);
+    return { box, pending };
   });
+  if (!made) return;
+  try {
+    await pushRepos(made.box, s, made.pending);
+  } finally {
+    commandEnded(key);
+  }
 }

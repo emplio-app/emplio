@@ -8,6 +8,7 @@ import { BrowserWindow, Menu, Notification, Tray, app, autoUpdater, dialog, ipcM
 import { Boxes } from "./box.js";
 import { Browsers, fetchChrome, findChrome } from "./chrome.js";
 import { Panes } from "./pane.js";
+import { localLive } from "./local-live.js";
 import { overdue } from "./sweep.js";
 import { loadConfig } from "./config.js";
 import { Link } from "./link.js";
@@ -93,15 +94,18 @@ const localMcp = new LocalMcp({
 });
 
 // --- what the server may ask of this computer -------------------------------------------------------------
+// commands' Emplio requests, over the link rather than a new connection each (local-live.js)
+const live = localLive((m) => link.send(m));
 const link = new Link({
-  onState: (s) => (setState(s), s !== "online" && localMcp.closeAll()),
+  onState: (s) => (setState(s), live.online(s === "online"), s !== "online" && localMcp.closeAll()),
   // the server gives work only to a computer that says it's a Mac or Windows PC: a PC until its fence holds says otherwise
   platform: () => (boxes.ready ? process.platform : `${process.platform}-getting-ready`),
   handlers: {
     async request(method, p, id) {
       switch (method) {
         case "run":
-          return boxes.run(id, p);
+          // a server that takes them says so (EMPLIO_APP_RELAY): an older one would leave them unanswered
+          return boxes.run(id, p.env?.EMPLIO_APP_RELAY ? { ...p, env: { ...p.env, EMPLIO_RELAY: await live.base() } } : p);
         case "write":
           return boxes.write(p);
         case "read":
@@ -139,6 +143,7 @@ const link = new Link({
     },
     note(method, p) {
       if (method === "cancel") boxes.cancel(p.id);
+      else if (method === "live.answer") live.answer(p);
       else if (method === "mcp.open") void localMcp.open(p);
       else if (method === "mcp.send") localMcp.send(p);
       else if (method === "mcp.close") localMcp.close(p);
