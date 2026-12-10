@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -135,7 +135,17 @@ export async function mainChat(workspaceId: string, userId: string): Promise<str
 
 // Where to reach this person on their phone for this business: their channels now pointed at it.
 async function linksHere(workspaceId: string, userId: string) {
-  return db.query.channelLinks.findMany({ where: and(eq(channelLinks.userId, userId), eq(channelLinks.workspaceId, workspaceId)) });
+  return db.query.channelLinks.findMany({ where: and(eq(channelLinks.userId, userId), eq(channelLinks.workspaceId, workspaceId)), orderBy: desc(channelLinks.createdAt) });
+}
+
+// The one of those a note goes to, so someone on both Telegram and WhatsApp gets it once: `channel` when one is asked
+// for, else the one they last wrote from (their main chat's wroteFrom), else (they last wrote in the web app) the newest connected.
+export async function reachHere(workspaceId: string, userId: string, channel?: ChannelName) {
+  const links = await linksHere(workspaceId, userId);
+  if (links.length < 2) return links;
+  const main = await db.query.conversations.findFirst({ where: eq(conversations.id, await mainChat(workspaceId, userId)), columns: { wroteFrom: true } });
+  const want = channel ?? main?.wroteFrom;
+  return [links.find((l) => l.channel === want) ?? links[0]!];
 }
 
 // A chat in the web app, as a link that also works from a phone.
@@ -147,8 +157,8 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string } = {}) {
-  const links = await linksHere(workspaceId, userId);
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName } = {}) {
+  const links = await reachHere(workspaceId, userId, o.channel);
   const id = await mainChat(workspaceId, userId);
   // a phone or an inbox gets the first lines only; the rest waits in the chat
   const brief = shortNote(markdown, chatLink(id));
@@ -224,7 +234,7 @@ export async function heldBack(workspaceId: string) {
 // A job's OK on the person's phone, so it doesn't sit unanswered when they aren't in the web app.
 export async function askOnPhone(workspaceId: string, userId: string, card: Approval) {
   void pushTo(userId, `Needs your OK: ${card.title}`, await mainChat(workspaceId, userId));
-  for (const l of await linksHere(workspaceId, userId)) await CHANNELS()[l.channel].approval(l.address, card).catch((error) => console.error(`asking on ${l.channel} failed`, error));
+  for (const l of await reachHere(workspaceId, userId)) await CHANNELS()[l.channel].approval(l.address, card).catch((error) => console.error(`asking on ${l.channel} failed`, error));
 }
 export async function closeOnPhone(workspaceId: string, userId: string, card: Approval) {
   for (const l of await linksHere(workspaceId, userId)) CHANNELS()[l.channel].closeApproval(l.address, card.id, card.decision!);
@@ -314,7 +324,7 @@ export async function sendTo(workspaceId: string, userId: string, markdown: stri
   const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, userId) });
   const l = links.find((x) => !channel || x.channel === channel);
   if (l && l.workspaceId !== workspaceId) await setLink(l, { workspaceId });
-  return post(workspaceId, userId, markdown, { notice });
+  return post(workspaceId, userId, markdown, { notice, channel });
 }
 
 const CHANNELS_USAGE = `usage: emplio channels list                      teammates and where you can message them (Telegram, WhatsApp)
