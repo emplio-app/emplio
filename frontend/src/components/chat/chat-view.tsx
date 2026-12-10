@@ -54,6 +54,7 @@ import { AssistantParts, doing, isStep } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
 import { InBarContext, ReplyContext } from "@/components/chat/ask-card";
 import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
+import { WhereWorking } from "@/components/chat/where-working";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
@@ -1352,6 +1353,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
               </>
             )}
             <div className="ml-auto flex items-center gap-2">
+              <WhereWorking busy={busy} />
               {/* out of the sidebar and back to the main chat; its line there still opens it */}
               {job && (
                 <Button
