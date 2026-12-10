@@ -11,7 +11,7 @@ import type {
 import { BUSINESS_KINDS } from "@emplio/shared";
 import { db } from "./db";
 import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/schema";
-import { cloud } from "./cloud";
+import { cloud, type Visit } from "./cloud";
 import { sendEmail } from "./mail";
 import { clearLimit, tooMany } from "./rate";
 
@@ -20,6 +20,8 @@ const secure = () => process.env.NODE_ENV === "production" && !process.env.FRONT
 // __Host-: no other address under the same domain can set one in its place
 const COOKIE = () => (secure() ? "__Host-session" : "session");
 // ponytail: sessions from before the rename (until Dec 20, 2026, when the last 30-day one ends); then read COOKIE() only
+// the browser a business was made in (cloud.ts Visit): the site's Meta cookies reach api.emplio.app, being the same site
+const visitOf = (req: FastifyRequest): Visit => ({ fbp: req.cookies._fbp, fbc: req.cookies._fbc, ip: req.ip, agent: req.headers["user-agent"] });
 const tokenOf = (req: FastifyRequest) => req.cookies[COOKIE()] ?? req.cookies.session;
 const SESSION_DAYS = 30;
 const CODE_MINUTES = 10;
@@ -114,7 +116,7 @@ export async function contextOf(req: FastifyRequest): Promise<Ctx | "Not logged 
 
 // A new person's name, once, which also makes their first business, unless someone already added them to one.
 // The cloud then gives that business its free trial.
-async function nameAndFirstBusiness(userId: string, name: string) {
+async function nameAndFirstBusiness(userId: string, name: string, visit: Visit) {
   const made = await db.transaction(async (tx) => {
     await tx.update(users).set({ name }).where(eq(users.id, userId));
     const existing = await tx.select().from(workspaceMembers).where(eq(workspaceMembers.userId, userId)).limit(1);
@@ -123,7 +125,7 @@ async function nameAndFirstBusiness(userId: string, name: string) {
     await tx.insert(workspaceMembers).values({ workspaceId: w!.id, userId, role: "owner" });
     return w!.id;
   });
-  if (made) await cloud.onBusinessCreated(made, userId).catch((error) => console.error("free trial failed", made, error));
+  if (made) await cloud.onBusinessCreated(made, userId, visit).catch((error) => console.error("free trial failed", made, error));
 }
 
 // Signing in with Google: the same Google app as the Calendar, Sheets and Docs connections (integrations/own/google-login.ts),
@@ -318,7 +320,7 @@ export async function authRoutes(app: FastifyInstance) {
     }
     // a new person, or one the owner added without a name: Google's name, else the start of the email
     const joined = !user.name;
-    if (joined) await nameAndFirstBusiness(user.id, (info.name?.trim() || email.split("@")[0]!).slice(0, 100));
+    if (joined) await nameAndFirstBusiness(user.id, (info.name?.trim() || email.split("@")[0]!).slice(0, 100), visitOf(req));
     await startSession(reply, user.id);
     const next = safeNext(saved.next);
     return reply.redirect(`${frontend}/login?${new URLSearchParams({ next, ...(joined ? { joined: "1" } : {}) })}`);
@@ -347,7 +349,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (!user) return reply.code(401).send({ error: "Not logged in" });
       const name = req.body.name.trim();
       if (!name) return reply.code(400).send({ error: "Name is required" });
-      await nameAndFirstBusiness(user.id, name);
+      await nameAndFirstBusiness(user.id, name, visitOf(req));
       return { ok: true };
     },
   );
@@ -368,7 +370,7 @@ export async function authRoutes(app: FastifyInstance) {
         await tx.update(sessions).set({ workspaceId: w!.id }).where(eq(sessions.tokenHash, user.tokenHash));
         return w!;
       });
-      await cloud.onBusinessCreated(w.id, user.id).catch((error) => console.error("free trial failed", w.id, error));
+      await cloud.onBusinessCreated(w.id, user.id, visitOf(req)).catch((error) => console.error("free trial failed", w.id, error));
       return { id: w.id };
     },
   );
