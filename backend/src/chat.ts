@@ -31,7 +31,7 @@ import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
-import { recordUploads } from "./made";
+import { recordUploads, type Saved } from "./made";
 import { listTeam } from "./team";
 import { onboarding } from "./setup";
 import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
@@ -316,15 +316,24 @@ export function holdChat(conversationId: string): Promise<() => void> {
   return before.then(() => (setTimeout(release, REPLY_MS + 60_000), release));
 }
 
-// The last thing the AI said in the chat: the end of its latest reply.
-export async function lastWords(conversationId: string) {
+async function lastReply(conversationId: string) {
   const [reply] = await db
     .select({ parts: messages.parts })
     .from(messages)
     .where(and(eq(messages.conversationId, conversationId), eq(messages.role, "assistant")))
     .orderBy(desc(messages.createdAt))
     .limit(1);
-  return ((reply?.parts ?? []) as UIMessage["parts"]).flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : [])).at(-1) ?? null;
+  return (reply?.parts ?? []) as UIMessage["parts"];
+}
+
+// The last thing the AI said in the chat: the end of its latest reply.
+export async function lastWords(conversationId: string) {
+  return (await lastReply(conversationId)).flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : [])).at(-1) ?? null;
+}
+
+// The files its latest reply showed (a command's `saved`), for a phone that gets that reply outside a turn (post)
+export async function lastShown(conversationId: string) {
+  return (await lastReply(conversationId)).flatMap((p) => ("output" in p && (p.output as { saved?: Saved[] } | undefined)?.saved) || []);
 }
 
 // "/new" on a channel, whose chat is the person's main chat for good: everything so far folded into notes now

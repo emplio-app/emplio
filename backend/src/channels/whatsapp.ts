@@ -305,20 +305,22 @@ function out(to: string, l: Link): Out {
       await say(to, md);
       return 2;
     },
-    async file(name, mediaType, bytes) {
-      try {
-        const form = new FormData();
-        form.set("messaging_product", "whatsapp");
-        form.set("type", mediaType);
-        form.set("file", new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
-        const { id } = await api(`${env().phoneId}/media`, form);
-        await message(to, { type: "document", document: { id, filename: name } });
-      } catch (error) {
-        console.error("whatsapp: sending a file failed", error);
-        await say(to, `I made ${name} but couldn't send it here; it's in the web app.`);
-      }
-    },
+    file: (name, mediaType, bytes) => sendFile(to, name, mediaType, bytes),
   };
+}
+
+async function sendFile(to: string, name: string, mediaType: string, bytes: Uint8Array) {
+  try {
+    const form = new FormData();
+    form.set("messaging_product", "whatsapp");
+    form.set("type", mediaType);
+    form.set("file", new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
+    const { id } = await api(`${env().phoneId}/media`, form);
+    await message(to, { type: "document", document: { id, filename: name } });
+  } catch (error) {
+    console.error("whatsapp: sending a file failed", error);
+    await say(to, `I made ${name} but couldn't send it here; it's in the web app.`);
+  }
 }
 
 // --- incoming ---
@@ -572,6 +574,7 @@ export const whatsapp: Channel & { url(userToken: string): string | null; start(
     await reach(address, { text: md, notice });
   },
   approval: (address, card) => reach(address, { approval: card }),
+  file: sendFile,
   // buttons can't be taken off a sent message; a late tap is told it's already decided (onButton)
   closeApproval: () => {},
   // the "Connect WhatsApp" link: a chat with our number, the message carrying who they are already typed in

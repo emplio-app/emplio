@@ -17,7 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
-import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, lastShown, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
@@ -281,7 +281,7 @@ export async function wake(w: Pick<Row, "id" | "workspaceId" | "userId" | "conve
   await quiet(w.conversationId);
   if (!(await wroteFromPhone(w.conversationId))) return true;
   const said = await lastWords(w.conversationId);
-  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true, notice });
+  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true, notice, files: await lastShown(w.conversationId) });
   return true;
 }
 
@@ -741,12 +741,17 @@ const full = async (w: Row) => {
   const head = `${short(w.id)} "${w.name}"${w.agent ? ` (${w.agent})` : ""}: ${w.status}, ${actions.length} actions\n`;
   return w.status === "working"
     ? `${head}now: ${actions.filter((a) => !a.done).at(-1)?.description ?? "thinking"}`
-    : `${head}${w.report ?? ""}${madeNote(actions)}${await recorded(w)}${agentNudge(w, await bareAgent(w))}`;
+    : `${head}${w.report ?? ""}${madeNote(actions, w.depth === 1 && (await wroteFromPhone(w.conversationId)))}${await recorded(w)}${agentNudge(w, await bareAgent(w))}`;
 };
-// what a job already put in the person's chat, so Emplio doesn't show it again
-const madeNote = (actions: Action[]) => {
+// what a job already put in the person's chat, so Emplio doesn't show it again. Its line is only in the web app:
+// on a phone they haven't got them, so Emplio shows them itself (and the reply sends them there).
+export const madeNote = (actions: Action[], phone: boolean) => {
   const made = new Map(actions.flatMap((a) => a.saved ?? []).map((f) => [f.filename, f.id]));
-  return made.size ? `\n[Files it already showed the person on its line: ${[...made].map(([name, id]) => (id ? `${name} (${id.slice(0, 8)})` : name)).join(", ")}.]` : "";
+  if (!made.size) return "";
+  const list = [...made].map(([name, id]) => (id ? `${name} (${id.slice(0, 8)})` : name)).join(", ");
+  return phone
+    ? `\n[Files it showed on its line in the web app, which did NOT reach their phone: ${list}. Show the ones meant for them yourself (emplio files show <id>).]`
+    : `\n[Files it already showed the person on its line: ${list}.]`;
 };
 const notFound = (ref?: string) => `error: none of your threads starts with ${ref ?? "(nothing)"}; see emplio threads list`;
 
