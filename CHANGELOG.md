@@ -2,6 +2,17 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.65 (2026-12-10)
+
+### What's new
+
+- When Emplio uses the browser on your Mac, you always watch the browser it's working in. Before, after a restart, it could open a second one for the same chat while the app kept showing the first, so its clicks didn't seem to happen.
+
+### For developers
+
+- `browser.ts` `startOn`: after starting a computer's browser, stops any other browser for that chat on the computers (an older one left when its listing failed, e.g. just after a server restart).
+- Desktop (next app release): `pane.js` draws the chat's newest browser, as the server uses.
+
 ## 1.4.64 (2026-12-10)
 
 ### What's new
