@@ -11,7 +11,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 ### For developers
 
 - `browser.ts` `startOn`: after starting a computer's browser, stops any other browser for that chat on the computers (an older one left when its listing failed, e.g. just after a server restart).
-- Desktop (next app release): `pane.js` draws the chat's newest browser, as the server uses.
+- Desktop apps 0.2.8: `pane.js` draws the chat's newest browser, as the server uses.
 
 ## 1.4.64 (2026-12-10)
 
