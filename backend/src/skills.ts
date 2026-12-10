@@ -11,18 +11,14 @@ import { db } from "./db";
 import { automations, connections, skills } from "./db/schema";
 import { listPaths, readFile } from "./gitea";
 import { availableApps } from "./integrations";
+import { builtinSkill, builtinSkills, describe } from "./builtin-skills";
+
+// Emplio's own skills after the business's, minus any a person or the company made their own copy of
+const withBuiltins = (own: Skill[]) => [...own, ...builtinSkills().filter((b) => !own.some((s) => s.name === b.name))];
 
 type Who = { workspaceId: string; userId: string };
 const SKILL_MD = /^skillset\/([^/]+)\/SKILL\.md$/;
 const reposOf = (who: Who) => ["company", `me-${who.userId}`];
-
-// A SKILL.md's description line, or its first line of text when it has none.
-function describe(md: string) {
-  const front = /^---\n([\s\S]*?)\n---/.exec(md);
-  const line = front && /^description:\s*(.+)$/m.exec(front[1]!)?.[1];
-  const text = line?.replace(/^["']|["']$/g, "") ?? md.slice(front?.[0].length ?? 0).split("\n").find((l) => l.trim() && !l.startsWith("#")) ?? "(no description)";
-  return text.trim().slice(0, 150);
-}
 
 // Make the rows match git for the company and this person's own repo, and return them (theirs first).
 // ponytail: one tree listing per repo per call; fine while it's once per message
@@ -46,9 +42,11 @@ export function syncSkills(who: Who): Promise<Skill[]> {
       }
     }
     const synced = await db.select().from(skills).where(and(eq(skills.workspaceId, who.workspaceId), inArray(skills.repo, repos)));
-    return synced
-      .map((r) => ({ name: r.name, description: r.description, scope: r.repo === "company" ? ("company" as const) : ("me" as const) }))
-      .sort((a, b) => (a.scope === b.scope ? a.name.localeCompare(b.name) : a.scope === "me" ? -1 : 1));
+    return withBuiltins(
+      synced
+        .map((r) => ({ name: r.name, description: r.description, scope: r.repo === "company" ? ("company" as const) : ("me" as const) }))
+        .sort((a, b) => (a.scope === b.scope ? a.name.localeCompare(b.name) : a.scope === "me" ? -1 : 1)),
+    );
   });
   syncing.set(key, run.catch(() => {}));
   return run;
@@ -67,7 +65,7 @@ export async function slashCommand(who: Who, text: string) {
       : null;
   }
   const folder = `${found.scope}/skillset/${name}`;
-  const md = await readFile(who.workspaceId, found.scope === "me" ? `me-${who.userId}` : "company", `skillset/${name}/SKILL.md`);
+  const md = found.scope === "emplio" ? builtinSkill(name) : await readFile(who.workspaceId, found.scope === "me" ? `me-${who.userId}` : "company", `skillset/${name}/SKILL.md`);
   return md === null ? null : `The person picked the skill /${name}: follow ${folder}/SKILL.md for this message (its scripts and files are in ${folder}/).\n\n${md}`;
 }
 
@@ -81,9 +79,9 @@ export async function searchCommands(who: Who, query: string): Promise<SlashComm
       .select()
       .from(skills)
       .where(and(eq(skills.workspaceId, who.workspaceId), inArray(skills.repo, reposOf(who))))
-      .then((rows) => rows.map((r) => ({ name: r.name, description: r.description, scope: r.repo === "company" ? ("company" as const) : ("me" as const) })))
+      .then((rows) => rows.map((r): Skill => ({ name: r.name, description: r.description, scope: r.repo === "company" ? "company" : "me" })))
       // nothing mirrored yet: wait for git once; otherwise answer from the rows and catch up with git behind
-      .then((rows) => (rows.length ? (!q && syncSkills(who).catch(() => {}), rows) : syncSkills(who).catch(() => []))),
+      .then((rows) => (rows.length ? (!q && syncSkills(who).catch(() => {}), withBuiltins(rows)) : syncSkills(who).catch(() => withBuiltins([])))),
     db
       .select({ name: automations.name, prompt: automations.prompt })
       .from(automations)

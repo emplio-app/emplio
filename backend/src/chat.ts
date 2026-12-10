@@ -125,8 +125,9 @@ export const NO_BROWSER =
 
 // How long the provider keeps a cached prompt: 5 minutes, or an hour at a dearer write (2x the input price, not
 // 1.25x). People pause between messages, often past 5 minutes, so their chats pay for the hour (most
-// re-writes come after a 5-60 minute pause); runs nobody types into (automations, check-ins, tasks, jobs)
-// go step after step and keep 5 minutes, where the hour would only cost more.
+// re-writes come after a 5-60 minute pause), and so do jobs started from their chats, which they can open and write
+// to. Runs nobody types into (automations, check-ins, tasks, and the jobs those start) go step after step and keep
+// 5 minutes, where the hour would only cost more.
 export const cacheFor = (people: boolean) => ({ type: "ephemeral" as const, ...(people && { ttl: "1h" as const }) });
 const cacheMs = (people: boolean) => (people ? 60 : 5) * 60_000;
 
@@ -1830,7 +1831,10 @@ export async function chatRoutes(app: FastifyInstance) {
       const validated = await safeValidateWebSocketChatTransportRequest({ value });
       if (!validated?.success) return socket.close(1008, "Invalid frame");
       const frame = validated.data;
-      const fail = (errorText: string) => send(socket, { type: "error", requestId: frame.requestId, errorText });
+      const fail = (errorText: string) => {
+        req.log.warn({ chat: "id" in frame ? frame.id : undefined, errorText }, "chat request refused");
+        send(socket, { type: "error", requestId: frame.requestId, errorText });
+      };
       if (frame.type === "abort") {
         aborted.add(frame.requestId);
         return unwatch((w) => w.socket === socket && w.requestId === frame.requestId);

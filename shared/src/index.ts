@@ -131,12 +131,12 @@ export type SentFrom = {
 // GET /commands?q=: what the chat box's / menu offers. A skill or app is put in the message as /name; an
 // automation runs right away. Searched on the server, so a thousand apps don't all come to the page.
 export type SlashCommand =
-  | { kind: "skill"; name: string; description: string; scope: "company" | "me" }
+  | { kind: "skill"; name: string; description: string; scope: Skill["scope"] }
   | { kind: "automation"; name: string; description: string }
   | { kind: "app"; name: string; description: string; logo?: string; connected: boolean };
 
-// GET /skills: a skill the chat box offers as /name; scope "me" is the person's own
-export type Skill = { name: string; description: string; scope: "company" | "me" };
+// GET /skills: a skill the chat box offers as /name; scope "me" is the person's own, "emplio" one of Emplio's own
+export type Skill = { name: string; description: string; scope: "company" | "me" | "emplio" };
 
 // An app action waiting for the person's OK (anything that sends, changes or deletes), shown above the chat box
 // with Allow / Always allow / Deny. decision: set once answered, or "timeout" when nobody did. Kept on the server

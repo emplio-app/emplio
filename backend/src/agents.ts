@@ -13,6 +13,7 @@ import type { AgentInfo } from "@emplio/shared";
 import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import { listPaths, readFile, writeFile } from "./gitea";
+import { builtinSkill } from "./builtin-skills";
 import { dayIn, timezoneOf } from "./time";
 
 type Who = { workspaceId: string; userId: string };
@@ -200,6 +201,7 @@ export async function addTools(w: { workspaceId: string; author: Author; admin?:
   };
   const kept = async (n: string) => !!(await toolDefined(areaFile, n));
   const skillKept = async (n: string) => {
+    if (builtinSkill(n)) return true;
     for (const repo of repos) if (await read(repo, `skillset/${n}/SKILL.md`)) return true;
     return false;
   };
