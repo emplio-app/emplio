@@ -2,6 +2,24 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.64 (2026-12-10)
+
+### What's new
+
+- When Emplio works in a browser, you see its pointer move to each button and field it uses, with a short word on what it's doing, like "Reading the page" or "Typing". It stays above pop-ups and clears its words once a step is done.
+- The top of each chat shows where Emplio is working: on your Mac or PC, or in the cloud. Tap it to see more, with a link to download the app.
+- Fewer "the Python session didn't start" errors when Emplio runs two steps at once.
+- On a phone, the text box keeps its shape while you record a voice message.
+- During a call, approval cards show Always allow and Edit too, and the card and call buttons fit on screen.
+
+### For developers
+
+- #502 `browser-pointer.js` rewritten (Fitts-timed curved flight, overshoot, lean, click ring, labels, Popover API top layer, resting spot); `sandbox.ts` `emplio browser` moves it after actions and labels other steps; session name carries a pointer hash so a new pointer gets a fresh daemon.
+- #500 `GET /devices/working` and `where-working.tsx` in the chat header.
+- #501 `kernel.py` per-session `.starting` lock and own temp file in `serve()`.
+- #476 composer grid layout while recording; #489 call-screen approval card dialogs above the call (z-[70]).
+- #498 desktop apps 0.2.7.
+
 ## 1.4.63 (2026-12-10)
 
 ### What's new
