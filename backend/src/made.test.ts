@@ -76,7 +76,7 @@ test("the same bytes again are still stored in another chat, or once the file wa
   }
 });
 
-test("an older version goes only past both limits; the newest stays, and a removed file's go on the date alone", async () => {
+test("older versions go after the cutoff; the newest stays until its file is removed, then goes too", async () => {
   try {
     const id = await recordMade(asMember, chat!.id, txt("old.txt"), 4, "");
     await recordMade(asMember, chat!.id, txt("old.txt"), 4, "");
@@ -87,13 +87,14 @@ test("an older version goes only past both limits; the newest stays, and a remov
     await db.update(madeFileVersions).set({ createdAt: new Date("2000-01-01") }).where(inArray(madeFileVersions.fileId, [id, gone]));
     const versions = async (fileId: string) =>
       (await db.select().from(madeFileVersions).where(eq(madeFileVersions.fileId, fileId)).orderBy(asc(madeFileVersions.version))).map((v) => [v.version, !!v.removedAt]);
-    expect(await removeOldVersions(1, new Date("1999-01-01"))).toBe(0);
+    expect(await removeOldVersions(new Date("1999-01-01"))).toBe(0);
     expect(await versions(id)).toEqual([[1, false], [2, false], [3, false]]);
 
     const dropped = (await db.select().from(madeFileVersions).where(eq(madeFileVersions.fileId, gone))).map((v) => v.url);
     expect(await filesCommand(asMember, chat!.id, ["remove", gone], async () => "")).toBe("removed");
-    expect(await removeOldVersions(2, new Date("2001-01-01"))).toBe(2);
-    expect(await versions(id)).toEqual([[1, true], [2, false], [3, false]]);
+    // old.txt's two older ones, and dropped.txt's older one (its newest went when it was removed)
+    expect(await removeOldVersions(new Date("2001-01-01"))).toBe(3);
+    expect(await versions(id)).toEqual([[1, true], [2, true], [3, false]]);
     // the removed file's both: its newest when it was removed, the older one now
     const left = await db.select().from(madeFileVersions).where(inArray(madeFileVersions.url, dropped));
     expect(left.map((v) => !!v.removedAt)).toEqual([true, true]);

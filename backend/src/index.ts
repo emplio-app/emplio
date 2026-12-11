@@ -135,14 +135,11 @@ await markOrphanedJobs();
 const expire = () => void expireAsking().catch((error) => console.error("expiring unanswered jobs failed", error));
 expire();
 setInterval(expire, 3_600_000);
-// older file versions, only when both limits are set (.env.example); without them every version is kept
-const keep = Number(process.env.FILE_VERSIONS_KEEP);
-const days = Number(process.env.FILE_VERSIONS_DAYS);
-if (Number.isInteger(keep) && keep >= 1 && Number.isInteger(days) && days >= 1) {
-  const clean = () => void removeOldVersions(keep, new Date(Date.now() - days * 86_400_000)).catch((error) => console.error("removing old file versions failed", error));
-  clean();
-  setInterval(clean, 3_600_000);
-}
+// a file's older versions go 30 days after they were made: time to download one an earlier message showed
+const cleanVersions = () =>
+  void removeOldVersions(new Date(Date.now() - 30 * 86_400_000)).catch((error) => console.error("removing old file versions failed", error));
+cleanVersions();
+setInterval(cleanVersions, 3_600_000);
 await resumeCutOff();
 startHeartbeat();
 startTasks();
