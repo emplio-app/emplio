@@ -37,6 +37,7 @@ const AI = "the AI employee";
 const DAY = 24 * 3_600_000;
 // days a task waits in review before it resolves itself
 export const REVIEW_DAYS = 3;
+export const SUGGEST_DAYS = 3;
 // generateReply's marker for a task run (chat.ts, approvals.ts)
 export const TASK = "task";
 
@@ -144,6 +145,8 @@ export async function listTasks(w: Who, f: { assignee?: string | null; open?: bo
     );
   if (f.assignee === null) where.push(isNull(tasks.assigneeId));
   else if (f.assignee) where.push(eq(tasks.assigneeId, f.assignee));
+  // a hidden suggestion is only for the background rounds not to suggest it again (hiddenSuggestions)
+  where.push(sql`${tasks.status} <> 'hidden'`);
   if (f.open) where.push(inArray(tasks.status, OPEN));
   else if (!f.old) where.push(or(inArray(tasks.status, OPEN), gte(tasks.updatedAt, new Date(Date.now() - 30 * 86_400_000))));
   if (f.due) where.push(lte(tasks.dueAt, new Date()));
@@ -447,7 +450,7 @@ export async function startTask(w: Who, id: string) {
         isNull(tasks.assigneeId),
         stale
           ? and(eq(tasks.status, "doing"), lt(tasks.updatedAt, new Date(Date.now() - 10 * 60_000)))
-          : inArray(tasks.status, ["todo", "waiting"]),
+          : inArray(tasks.status, ["todo", "waiting", "suggested"]),
       ),
     )
     .returning();
@@ -618,14 +621,43 @@ export function startTasks() {
   setInterval(() => void startDueTasks().catch((error) => console.error("starting tasks failed", error)), 30_000);
 }
 
-// Reminders and escalations for people's tasks; called every minute, sent only in the receiver's own work hours
-// (HOURS on their clock). Each send is claimed with a compare-and-set first, so a second server (or an
-// overlapping tick) never sends it twice.
+// The suggestions waiting for one person, soonest due first, then newest: the brief names the first few.
+export async function suggestionsFor(workspaceId: string, userId: string, limit = 3) {
+  return db
+    .select({ id: tasks.id, title: tasks.title })
+    .from(tasks)
+    .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.requesterId, userId), eq(tasks.status, "suggested")))
+    .orderBy(sql`${tasks.dueAt} asc nulls last`, sql`${tasks.createdAt} desc`)
+    .limit(limit);
+}
+
+// For the background rounds: what's suggested now, and what people hid (never again), so nothing is suggested twice.
+// ponytail: the latest 60 hidden; past that the --suggest duplicate check still catches exact titles
+export async function suggestionsNote(workspaceId: string) {
+  const rows = await db
+    .select({ title: tasks.title, status: tasks.status })
+    .from(tasks)
+    .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.status, ["suggested", "hidden"])))
+    .orderBy(sql`${tasks.updatedAt} desc`)
+    .limit(100);
+  const of = (st: string) => rows.filter((r) => r.status === st).slice(0, 60).map((r) => `- ${r.title}`);
+  const [waiting, hidden] = [of("suggested"), of("hidden")];
+  return [waiting.length ? `Suggested, waiting for a Start:\n${waiting.join("\n")}` : "", hidden.length ? `Hidden by them (never suggest these or the like again):\n${hidden.join("\n")}` : ""].filter(Boolean).join("\n\n");
+}
+
 // a task's name in a reminder: a few words, not its whole brief
 const clip = (title: string) => (title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title);
 
+// Reminders and escalations for people's tasks; called every minute, sent only in the receiver's own work hours
+// (HOURS on their clock). Each send is claimed with a compare-and-set first, so a second server (or an
+// overlapping tick) never sends it twice.
 export async function chase() {
   const now = new Date();
+  // a suggestion nobody took up: gone after a few days, or once its own time has passed
+  await db
+    .update(tasks)
+    .set({ status: "cancelled", updatedAt: now })
+    .where(and(eq(tasks.status, "suggested"), or(lte(tasks.createdAt, new Date(now.getTime() - SUGGEST_DAYS * DAY)), lte(tasks.dueAt, now))));
   // ready for review and nobody looked: resolved by itself, kept under Resolved
   await db
     .update(tasks)
@@ -721,6 +753,9 @@ export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or em
        emplio tasks search <words>                tasks with every word in the title, notes or waiting-on, done ones too
        emplio tasks show <id>                     one task in full
        emplio tasks add <title> [options]         a new task, asked for by this chat's person; a short title, 8 words at most ("Reply to Taroon on MSME ETA"), the details in --notes
+       emplio tasks suggest <title> [options]     your own idea nobody asked for: they tap Start (you do it) or Hide;
+                                                  --for <email> who it's for (default: this chat's person), --notes why
+                                                  and how, --due when it stops mattering
        emplio tasks update <id> [options]         change one
        emplio tasks done <id>                     mark it finished
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
@@ -871,8 +906,27 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
   }
   // Dec 3 (owner's call): a title is what reminders, briefs and the Tasks list show, so it stays short
   const titleWords = words.join(" ").split(/\s+/).filter(Boolean).length;
-  if (sub === "add" && titleWords > 12)
+  if ((sub === "add" || sub === "suggest") && titleWords > 12)
     return `error: that title is ${titleWords} words: give it a short one, 8 words at most ("Reply to Taroon on MSME ETA"), and put the details in --notes`;
+  // Emplio's own idea nobody asked for: it waits for a Start (then it's its task and runs) or a Hide, for the person
+  // it's for (--for; else this chat's person), and goes by itself after a few days or once it's due
+  if (sub === "suggest" && words.length) {
+    const i = await input();
+    if (typeof i === "string") return i;
+    const forWho = opts.for === undefined ? w.userId : person(opts.for);
+    if (!forWho || forWho.startsWith("error:")) return forWho ?? "error: --for is someone on the team, not the AI";
+    const title = words.join(" ");
+    // already a task or a suggestion, or hidden once: not again
+    const [same] = await db
+      .select({ status: tasks.status })
+      .from(tasks)
+      .where(and(eq(tasks.workspaceId, w.workspaceId), sql`lower(${tasks.title}) = lower(${title})`, inArray(tasks.status, [...OPEN, "review", "suggested", "hidden"])));
+    if (same) return `error: "${title}" is already ${same.status === "hidden" ? "a suggestion they hid: don't suggest it again" : same.status === "suggested" ? "suggested" : "a task"}`;
+    const r = await addTask(w, { ...i, assigneeId: null, agent: undefined, status: "suggested", title }, conversationId);
+    if (!r.ok) return `error: ${r.error}`;
+    if (forWho !== w.userId) await db.update(tasks).set({ requesterId: forWho }).where(eq(tasks.id, r.task.id));
+    return `suggested ${show(r.task)}. It runs when they tap Start; untouched, it goes after ${SUGGEST_DAYS} days${r.task.dueAt ? " or once it's due" : ""}`;
+  }
   if (sub === "add" && words.length && opts.every !== undefined) {
     if (!repeat || w.role === "member") return "error: only the owner or an admin can set up repeating tasks";
     // a person each time it comes round (a task for them); none or ai: Emplio does it

@@ -2,6 +2,99 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.69 (2026-12-11)
+
+### What's new
+
+- Signing in with your phone when you already have an account by email no longer dead-ends: type that email and we send it a code, sign in, and your number is added to your account.
+- If your number already messages Emplio on WhatsApp, it now signs you straight in by phone.
+- If someone else typed your number into their account, you can still add it under Channels: press Confirm and type the code we text you, and it's yours.
+
+### For developers
+
+- Phone-first `/me/name` with an email already on an account answers 409 "That email already has an Emplio account…"; the login page then sends that email a code. Email-code and Google sign-in add the cookie's code-confirmed number to the account (`joinVerifiedPhone`) unless another account has it confirmed. A typed email alone still never joins a number.
+- Migration `whatsapp_numbers_confirmed`: numbers matching the account's own WhatsApp link are marked confirmed.
+- `/me/phone/start` and `/me/phone/verify` take an optional `phone`: Channels proves a number another account only typed in (`PUT /channels/phone` points there instead of refusing). `/auth/phone/start`'s `isNewUser` looks at confirmed numbers only. `addMember` refuses an email only typed in at a phone sign-up. Console edits of a person's phone clear its confirmation (cloud).
+- Tests in `auth-phone.test.ts`.
+
+## 1.4.68 (2026-12-11)
+
+### What's new
+
+- Sign in with your mobile number: we text you a code. India is picked for you, and a flag button lets you search for any other country. Bigger boxes, easier to tap.
+- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.
+- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
+- The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
+- The code signs you in as soon as all six digits are in.
+- The chat box on a new chat just says "Ask Emplio anything…".
+- WhatsApp and Telegram recognise you by your number only once it's confirmed: press Confirm under Channels and type the code we text you (signing in with your phone confirms it too). Until then, connect with the Connect WhatsApp or Connect Telegram button. Connecting WhatsApp that way confirms your number too.
+- Someone new who messages Emplio on WhatsApp gets a link to sign up.
+- A mistyped email gets a "Did you mean name@gmail.com?" you can tap, and every error is in plain words, never "Bad Request".
+
+### For developers
+
+- `POST /auth/phone/start` and `POST /auth/phone/verify`: MSG91 sends and checks the code (`MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`; off without them, 123456 on a laptop). A new number gets a 30-minute `phone_ok` cookie, held in memory; `POST /me/name` then makes the account with `email`. Email and Google sign-ups send `phone` to `/me/name` when phone sign-in is on. `GET /auth/options` adds `phone`.
+- New `users.email_verified_at` and `users.phone_verified_at` (migration `verified_contacts`): every existing email is counted as confirmed, and no existing phone is. Phone sign-in only matches a confirmed number. A typed number is a contact number only: it never signs anyone in, never blocks a sign-up, and is taken off that account when someone confirms it. A phone sign-up's email is saved unconfirmed (no code); until it's confirmed, emailed-code and Google sign-in refuse that account ("made with a phone number", 403 / `?error=phone-account`). A phone sign-up giving an email already on any account is asked for another. Google emails count as confirmed. `PUT /channels/phone` clears the confirmation when the number changes.
+- A texted code dies after 5 wrong tries until a new one is sent (`phoneTries`, in memory like `verifiedPhones`; fine while the API is one process). Emailed codes already stop at 5.
+- `frontend/src/lib/countries.ts`: every country's calling code, with flags and names from the browser, for the country picker (shadcn Popover + Command).
+- WhatsApp (`ownerOf`) and Telegram (shared contact) match only `phone_verified_at` numbers (`userByConfirmedPhone`). `POST /me/phone/start` and `/me/phone/verify` confirm the saved number (same texting, limits and wrong-try cap as sign-in); `GET /channels` adds `phoneConfirmed`. Test: `channels/unconfirmed.test.ts`. The WhatsApp Connect message confirms the sender's number (`claimPhone`, now in `channels/index.ts`) unless they have another confirmed one or it's confirmed elsewhere; the unlinked reply links to `FRONTEND_URL/login`.
+- `backend/src/auth-phone.test.ts`: trust rules and the wrong-try limit, run against the local database.
+- `POST /auth/start`, the phone routes and `/me/name` use `attachValidation` and answer bad input with a plain `error`. Wrong-code messages say where the code is.
+- The emailed code box sets `autoComplete="off"` on Android, where keyboards suggest SMS codes. The texted one keeps `one-time-code`.
+- New `cloud.onLogin` hook: `login_started`, `login_code_wrong` and `login_done` with `method` (google, email, phone). The id is a hash, never the email or number.
+- `frontend/src/lib/email-typo.ts` (with a test) offers fixes for common email typos.
+
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Suggested tasks. When Emplio spots work it could do for you that nobody asked for, like drafting a reply or a monthly report, it suggests it instead of just starting. Tap Start and it gets to work, or Hide and it won't suggest that again.
+- Your suggestions show on the new chat page in place of the starting ideas, in the morning brief, and under Suggested on the Tasks page. Ones you don't take up go away by themselves after three days.
+
+### For developers
+
+- Task statuses `suggested` and `hidden`, neither counted as open. `emplio tasks suggest "<title>" --for <email> --notes ...` (refuses a title already a task, suggested or hidden); `POST /tasks/:id/start` takes a suggestion; `chase` cancels ones older than `SUGGEST_DAYS` or past due; `listTasks` leaves hidden ones out.
+- `heartbeat.ts`: background rounds suggest new work (`tasks suggest`) instead of adding tasks nobody asked for, and see what's suggested or hidden; the morning brief ends with the person's top three as links.
+
+## 1.4.66 (2026-12-10)
+
+### What's new
+
+- Behind the scenes: when someone signs up from one of our ads, the ad network can now tell which ad brought them, so our ads reach more people like them. Nothing changes in the app.
+
+### For developers
+
+- `cloud.onBusinessCreated(workspaceId, userId, visit?)`: `auth.ts` passes the request's `Visit` (the site's `_fbp`/`_fbc` cookies, IP, user agent) from all three places a business is made.
+
+## 1.4.65 (2026-12-10)
+
+### What's new
+
+- When Emplio uses the browser on your Mac, you always watch the browser it's working in. Before, after a restart, it could open a second one for the same chat while the app kept showing the first, so its clicks didn't seem to happen.
+
+### For developers
+
+- `browser.ts` `startOn`: after starting a computer's browser, stops any other browser for that chat on the computers (an older one left when its listing failed, e.g. just after a server restart).
+- Desktop apps 0.2.8: `pane.js` draws the chat's newest browser, as the server uses.
+
+## 1.4.64 (2026-12-10)
+
+### What's new
+
+- When Emplio works in a browser, you see its pointer move to each button and field it uses, with a short word on what it's doing, like "Reading the page" or "Typing". It stays above pop-ups and clears its words once a step is done.
+- The top of each chat shows where Emplio is working: on your Mac or PC, or in the cloud. Tap it to see more, with a link to download the app.
+- Fewer "the Python session didn't start" errors when Emplio runs two steps at once.
+- On a phone, the text box keeps its shape while you record a voice message.
+- During a call, approval cards show Always allow and Edit too, and the card and call buttons fit on screen.
+
+### For developers
+
+- #502 `browser-pointer.js` rewritten (Fitts-timed curved flight, overshoot, lean, click ring, labels, Popover API top layer, resting spot); `sandbox.ts` `emplio browser` moves it after actions and labels other steps; session name carries a pointer hash so a new pointer gets a fresh daemon.
+- #500 `GET /devices/working` and `where-working.tsx` in the chat header.
+- #501 `kernel.py` per-session `.starting` lock and own temp file in `serve()`.
+- #476 composer grid layout while recording; #489 call-screen approval card dialogs above the call (z-[70]).
+- #498 desktop apps 0.2.7.
+
 ## 1.4.63 (2026-12-10)
 
 ### What's new
