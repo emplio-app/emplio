@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Signing up is clearer: the code screen says the code is in your email, not in a text message, and Gmail users get an "Open Gmail" button.
+- A wrong code now says it isn't the one we emailed, and a mistyped email address says what to fix instead of "Bad Request".
+
+### For developers
+
+- `POST /auth/start` uses `attachValidation` and answers a bad email with a plain `error`. `POST /auth/verify` wrong-code and run-out messages reworded.
+- The login code box sets `autoComplete="off"` on Android (keyboards there suggest SMS codes) and keeps `one-time-code` elsewhere.
+
 ## 1.4.66 (2026-12-10)
 
 ### What's new
