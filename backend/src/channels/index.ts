@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -97,6 +97,9 @@ export const setLink = (l: Link, set: Partial<Pick<Link, "workspaceId" | "conver
   db.update(channelLinks).set(set).where(and(eq(channelLinks.channel, l.channel), eq(channelLinks.address, l.address)));
 
 export const userByPhone = (phone: string) => db.query.users.findFirst({ where: eq(users.phone, phone) });
+// Who a number belongs to for signing in and for WhatsApp and Telegram: only a number confirmed with a texted code.
+// One only typed in is a contact number and reaches no account (they connect with the web app's link instead).
+export const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 
 // A "Connect Telegram" or "Connect WhatsApp" link from the web app carries this, so the channel knows who opened it.
 // ponytail: never expires; a leaked link links that chat to the person until they disconnect it
@@ -367,11 +370,13 @@ export async function channelRoutes(app: FastifyInstance) {
   app.get("/channels", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
+    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
     const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, ctx.userId) });
     const bot = await telegram.username();
     return {
       phone: me?.phone ? `+${me.phone}` : null,
+      // confirmed with a texted code: only then do WhatsApp and Telegram know them by it
+      phoneConfirmed: !!me?.phoneVerifiedAt,
       telegram: {
         connected: links.some((l) => l.channel === "telegram"),
         url: bot ? `https://t.me/${bot}?start=${linkToken(ctx.userId)}` : null,
