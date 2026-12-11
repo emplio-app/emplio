@@ -1681,6 +1681,7 @@ export const commandList = (agent: boolean) =>
           "hand(agent_or_job_id, input=brief, new=False, description=None)  # finishes after the run",
           "files.show(name_or_id); files.share(id)",
           "tasks.add(title, to=\"ai\"|\"me\"|email, due=\"YYYY-MM-DD[ HH:MM]\", notes=None, client=None, project=None, private=None, agent=None, every=\"<cron>\", actions=\"app.action,...\")",
+          "tasks.suggest(title, for_=email, notes=why_and_how, due=None)  # your own idea nobody asked for: they tap Start or Hide",
           "tasks.list(all=False, who=None, due=False) -> [{id, title, status, due, assignee, agent, waiting_on}]",
           "tasks.update(id, to=, due=, notes=, status=\"todo\"|\"doing\"|\"waiting\"|\"done\"|\"cancelled\", waiting=); tasks.done(id)",
           "plan.set(*steps); plan.done(*n); plan.update(n, step); plan.clear()",

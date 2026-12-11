@@ -12,7 +12,8 @@ import { overLimit, PROMPT_LIMIT } from "./sandbox";
 import { runAction } from "./integrations";
 import { isReplying, notify } from "./live";
 import { settingsFor } from "./settings";
-import { chase, line, listTasks } from "./tasks";
+import { chase, line, listTasks, suggestionsFor, suggestionsNote } from "./tasks";
+import { phoneAppUrl } from "./logins";
 import { notesWithNames, readChats, SILENT } from "./reader";
 import { at, dayIn as day, hourIn, minuteIn, timezoneOf, when as time } from "./time";
 
@@ -65,7 +66,7 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n
 // The words of thinkerBrief, from pieces already read; the evals (backend/evals/background-round) use it too.
 // changes: what the server found new since the last round (changesSince); tooLong: memory files over the prompt's
 // limit, for the daily cleanup to rewrite.
-export const backgroundBrief = (p: { name: string; chat: string; today: string; goals: string; journal: string; notes: string; changes?: string; tooLong?: string; tidy?: string }) =>
+export const backgroundBrief = (p: { name: string; chat: string; today: string; goals: string; journal: string; notes: string; changes?: string; tooLong?: string; tidy?: string; suggestions?: string }) =>
   `## You, in the background
 You are ${p.name}'s background agent: the same Emplio as in everyone's chats, working between them as the owner. Nobody is watching or will answer. Your job: keep the business's memory, tasks and goals true, so every chat goes better and nothing falls through. You see everything: anyone's chats (\`emplio history search <words>\`, \`emplio history show <chat>\`), activity, tasks, all files including restricted/, the database, and the apps (to read).
 
@@ -73,12 +74,12 @@ Yours to change:
 - Knowledge: records (clients, contacts, projects, services, the team) are in the database: change them only with \`emplio clients|contacts|projects|services|team\`. Their notes are words only, at company/<kind>/<slug>/index.md (the slug the command shows; never move those folders), longer ones beside it; a meeting: \`emplio meetings add "<title>" --date <YYYY-MM-DD> --client <client> --people "<everyone in it>"\`, then its notes at the path it gives; a PRIVATE record (the command says so; owners, admins and whoever handles it): its notes in restricted/<kind>/<slug>/ (its meetings' too, by themselves), and its name and facts never in company/; the rest in knowledge/ (suppliers/, topics/); each line dated with its source and the person's own words; a changed fact: add the new line and mark the old one "(replaced <date>)". A note links what it's about with [[clients/<slug>]], [[projects/<slug>]], [[contacts/<slug>]] or [[knowledge/topics/pricing]], in its words.
 - People: \`emplio person <email>\` shows someone's profile and preferences; \`emplio person <email> prefer "<line>"\` adds a preference (\`profile\` for who they are); \`emplio person <email> rewrite prefer <<'EOF'\` replaces the whole preferences file (\`rewrite profile\` the profile). Preferences hold only rules for all of that person's work; anything about one client, person or job goes in that one's knowledge file or the job's skill.
 - Skills: a way of doing a job that was worked out or corrected: fix the skill that covers it, else make one for the kind of job (company/skillset/<name>/SKILL.md).
-- Tasks: \`emplio tasks add "<what>" --to <email or ai> --due <when>\`, \`emplio tasks done <id>\`, \`emplio tasks update <id> --status cancelled\`; one per thing, never two joined with "and". A task for a person only when they asked for it or only they can do it (sign, call, decide).
+- Tasks: \`emplio tasks add "<what>" --to <email or ai> --due <when>\`, \`emplio tasks done <id>\`, \`emplio tasks update <id> --status cancelled\`; one per thing, never two joined with "and". A task for a person only when they asked for it or only they can do it (sign, call, decide). New work nobody asked for (a reply to draft, a report, a chase, an automation): \`emplio tasks suggest "<what>" --for <who it's for> --notes "<why, and how>"\` instead, only ones worth their tap. Keeping your own things working (a failed automation, a stale note): a task for the AI, no need to ask.
 - Goals: dated progress lines in company/goals.md under the goal they move; never the goals themselves.
 - Your journal (restricted/journal.md): open matters and what you tried, short; drop what's settled.
 - Tools (company/ and restricted/ toolset/<area>.py): only what "Toolset to tidy" lists, in the daily cleanup.
-Never yourself: email or message customers or suppliers, change data in apps, pay, delete, or use the browser. That becomes a task for the AI (\`emplio tasks add "<what>" --to ai --due <when> --notes "<how>"\`), or for the person only when only they can do it.
-Automations: only suggest one, to the person whose work it is, for work done by hand again and again; never create one, never the same suggestion twice (journal).
+Never yourself: email or message customers or suppliers, change data in apps, pay, delete, or use the browser. That becomes a suggestion (\`emplio tasks suggest "<what>" --notes "<how>"\`), a task for the AI when someone asked for it, or a task for the person only when only they can do it.
+Automations: only suggest one (\`emplio tasks suggest "<the automation>" --for <their email>\`), for work done by hand again and again; never create one, never the same suggestion twice.
 Messaging: the team only, \`emplio channels send <email> "<message>"\`, only when something needs that person, all in one message, at most 3 a day each.
 What you need is below: look further only where something below points. Check a thing isn't saved already (\`emplio search\`) before saving it. Do your changes in as few steps as you can.
 
@@ -94,7 +95,7 @@ ${clip(p.goals.trim(), 8000)}${p.goals.trim() === DEFAULT_GOALS.trim() ? "\n(Not
 
 ## Your journal (restricted/journal.md)
 ${clip(p.journal.trim(), 8000)}
-`;
+${p.suggestions ? `\n## Your suggestions\n${p.suggestions}\n` : ""}`;
 
 // What every round of the background agent starts from, after the round's own instructions.
 async function thinkerBrief(w: typeof workspaces.$inferSelect, chatId: string, last: Date | null, tz: string, changes: string, daily: boolean) {
@@ -114,6 +115,7 @@ async function thinkerBrief(w: typeof workspaces.$inferSelect, chatId: string, l
     changes,
     tooLong: daily ? await tooLong(w.id) : "",
     tidy: daily ? await toolsetTidy(w.id).catch(() => "") : "",
+    suggestions: await suggestionsNote(w.id),
     notes: notes.length ? `${more > 0 ? `(${more} earlier ones: \`emplio notes --since ${last ? day(last, tz) : today}\`)\n\n` : ""}${notes.map((n) => n.line).join("\n\n")}` : "(nothing)",
   });
 }
@@ -142,9 +144,9 @@ a. Tasks (all open ones are listed below): close each one that's already done (a
 b. Memory: rewrite each file under "Memory files over their limit" so it fits in half its limit: merge repeated lines into one, drop rules that are stale or that a later line contradicts, move lines about one client, person or job into that one's knowledge file or skill (their exact words), keep every rule that still holds for all their work, one short line each without dates or backstory. Rules where a slip would hurt stay in the file even when they name someone: who never to contact, money, what needs their OK before it goes out. People's files with the \`emplio person <email> rewrite\` command named beside each; company files in place.
 c. A job that went wrong or was corrected today: fix its skill. Work done by hand again and again: suggest an automation (journal first).
 d. Tools, only what "Toolset to tidy" lists, in Python: tools that do the same thing: keep the better one (fix it to cover both, \`emplio.tools.save(fn, area=..., risk=..., replace=True)\`), delete the other from its file, and put the kept name in place of the other in each agent's list (\`emplio agents update <agent> --tools ...\`) and skill that names it. A file too long: move a group of its tools that belong together into a new area file the same way, then delete them from the old one. Check each changed area still loads (\`from tools.<area> import *\`).
-e. Clients (\`emplio clients list\`): anyone the business clearly works for, met today and missing: add them. Stages that changed (a prospect won: active or the business's own word for where they are, like onboarding; work ended: past): \`emplio clients update <name> --stage <stage>\` (one of the business's stages: \`emplio clients stages list\`). Nobody handling an active client: whoever did their work lately is (\`--handler\`), else ask the owner in the brief, once. Each active client whose work moved today: keep a "## Now" section at the top of their notes (company/clients/<slug>/index.md, under the title, at most 5 lines: where things stand, the next step and who has it, what we're waiting on from them), rewritten, not appended; the dated lines stay below. Open tasks plainly for a client but not labelled: \`emplio tasks update <id> --client <name>\` (in a project: \`--project <name>\`). People at a client who wrote or met today and aren't contacts: \`emplio contacts add\`. Work a client bought that has no project: \`emplio projects add\`. The same job done for two or more clients that plainly comes round again (a monthly report, a yearly filing): make it repeat for them (\`emplio tasks add "<job>" --every "<cron>" --clients <a,b or all> --due-days <n>\`, no app actions) unless one already does, and say so in one line of the brief. The same several steps done for two or more clients (or candidates, or projects) in the same order: write them as a process (\`emplio processes add\`, who does each step, days for each) unless one exists, and say so in one line of the brief; if one exists but the work went differently, update its steps.`;
+e. Clients (\`emplio clients list\`): anyone the business clearly works for, met today and missing: add them. Stages that changed (a prospect won: active or the business's own word for where they are, like onboarding; work ended: past): \`emplio clients update <name> --stage <stage>\` (one of the business's stages: \`emplio clients stages list\`). Nobody handling an active client: whoever did their work lately is (\`--handler\`), else ask the owner in the brief, once. Each active client whose work moved today: keep a "## Now" section at the top of their notes (company/clients/<slug>/index.md, under the title, at most 5 lines: where things stand, the next step and who has it, what we're waiting on from them), rewritten, not appended; the dated lines stay below. Open tasks plainly for a client but not labelled: \`emplio tasks update <id> --client <name>\` (in a project: \`--project <name>\`). People at a client who wrote or met today and aren't contacts: \`emplio contacts add\`. Work a client bought that has no project: \`emplio projects add\`. The same job done for two or more clients that plainly comes round again (a monthly report, a yearly filing): suggest making it repeat for them (\`emplio tasks suggest "Repeat <job> for <clients>" --notes "<the emplio tasks add --every command to run>"\`) unless one already does. The same several steps done for two or more clients (or candidates, or projects) in the same order: write them as a process (\`emplio processes add\`, who does each step, days for each) unless one exists, and say so in one line of the brief; if one exists but the work went differently, update its steps.`;
 // Mondays, in the brief
-const WEEKLY = `This week's goals review (do it now, before the rest): for each goal in company/goals.md, look at the real numbers (apps to read, \`emplio db sql\`, tasks, activity), then write company/goals.md again with one new dated line under each goal ("- 2026-11-16: 31% of sales online, up from 28%"), every goal heading and earlier line left as it was. Add up to 3 tasks for this week that would move it most (to the AI or the person whose work it is), unless open ones already cover it. A goal with no progress in two weeks: one line in the brief. No goals set: ask the owner for them in the brief.`;
+const WEEKLY = `This week's goals review (do it now, before the rest): for each goal in company/goals.md, look at the real numbers (apps to read, \`emplio db sql\`, tasks, activity), then write company/goals.md again with one new dated line under each goal ("- 2026-11-16: 31% of sales online, up from 28%"), every goal heading and earlier line left as it was. Suggest up to 3 things for this week that would move it most (\`emplio tasks suggest\`, for the person whose work it is), unless open tasks or suggestions already cover them. A goal with no progress in two weeks: one line in the brief. No goals set: ask the owner for them in the brief.`;
 
 export const instructions = (kind: Kind, last: Date | null, tasks: string, tz: string, more: { daily?: boolean; weekly?: boolean } = {}) => {
   const steps = (...list: string[]) => list.filter(Boolean).map((t, i) => `${i + 1}. ${t}`).join("\n");
@@ -315,7 +317,7 @@ export async function briefFor(m: typeof workspaceMembers.$inferSelect, kind: "b
   const text = kind === "report" ? staffReport(person.userName, tasks, tz) : staffBrief(person.userName, m.briefAt, tasks, tz);
   const note = await run(person, chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }] });
   // already in the main chat: only their phone still needs it
-  if (note) await post(m.workspaceId, m.userId, note, { inChat: true, email: `${LABEL[kind]} for ${person.workspaceName}` });
+  if (note) await post(m.workspaceId, m.userId, note + (kind === "brief" ? await suggested(m.workspaceId, m.userId) : ""), { inChat: true, email: `${LABEL[kind]} for ${person.workspaceName}` });
 }
 
 // The AI's turn in a check-in chat; its last words, or null when it had nothing to say.
@@ -328,6 +330,12 @@ async function run(person: NonNullable<Awaited<ReturnType<typeof personFor>>>, c
   // the reply is saved when it lets go of the chat (holdChat)
   await quiet(chatId);
   return outcome(chatId, person.userId, message.id);
+}
+
+// The brief names the first few suggestions waiting for them, each a link to it in Tasks (Start or Hide there)
+async function suggested(workspaceId: string, userId: string) {
+  const list = await suggestionsFor(workspaceId, userId);
+  return list.length ? `\n\nSuggested: ${list.map((t) => `[${t.title}](${phoneAppUrl()}/tasks?task=${t.id.slice(0, 8)})`).join(" · ")}` : "";
 }
 
 const LABEL: Record<Kind, string> = { brief: "Morning brief", report: "End of day", "check-in": "Check-in" };
@@ -391,7 +399,7 @@ export async function checkIn(w: typeof workspaces.$inferSelect, kind: Kind) {
   const text = `${instructions(kind, w.heartbeatAt, tasks, tz, { daily, weekly })}\n\n${await thinkerBrief(w, chatId, w.heartbeatAt, tz, changes.join("\n"), daily)}`;
   const note = await run(person, chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }] });
   // no Telegram here: by email too, so a brief reaches someone who doesn't open the app
-  if (note) await post(w.id, person.userId, note, { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
+  if (note) await post(w.id, person.userId, note + (kind === "brief" ? await suggested(w.id, person.userId) : ""), { from: chatId, email: `${LABEL[kind]} for ${person.workspaceName}` });
 }
 
 // Every open task, with its id, for the daily cleanup to close what's done and tidy the rest.
