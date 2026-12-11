@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Suggested tasks. When Emplio spots work it could do for you that nobody asked for, like drafting a reply or a monthly report, it suggests it instead of just starting. Tap Start and it gets to work, or Hide and it won't suggest that again.
+- Your suggestions show on the new chat page in place of the starting ideas, in the morning brief, and under Suggested on the Tasks page. Ones you don't take up go away by themselves after three days.
+
+### For developers
+
+- Task statuses `suggested` and `hidden`, neither counted as open. `emplio tasks suggest "<title>" --for <email> --notes ...` (refuses a title already a task, suggested or hidden); `POST /tasks/:id/start` takes a suggestion; `chase` cancels ones older than `SUGGEST_DAYS` or past due; `listTasks` leaves hidden ones out.
+- `heartbeat.ts`: background rounds suggest new work (`tasks suggest`) instead of adding tasks nobody asked for, and see what's suggested or hidden; the morning brief ends with the person's top three as links.
+
 ## 1.4.66 (2026-12-10)
 
 ### What's new

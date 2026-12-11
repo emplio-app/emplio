@@ -194,6 +194,7 @@ const one = (c: string): string => {
   if (/\bemplio browser\b/.test(c)) return "Page opened: 48 links, 12 buttons. Snapshot saved to /work/tmp/browser/page.txt";
   if (/tmp\/browser\/page\.txt/.test(c)) return "[1] link Home  [2] link Shop  [3] textbox Search  [4] link Offers  [5] link Account  … 43 more links, 12 buttons; the page's own content starts below the menu";
   if (/\bemplio tasks add\b/.test(c)) return "Task added.";
+  if (/\bemplio tasks suggest\b/.test(c)) return "Suggested. It runs when they tap Start.";
   if (/\bemplio tasks\b/.test(c)) return "(no tasks)";
   if (/\bemplio person\b/.test(c)) return "Saved.";
   if (/\bemplio (activity|notes)\b/.test(c)) return "(nothing since the last round)";
