@@ -101,18 +101,24 @@ export async function recordMade(w: Who, conversationId: string, f: Saved, size:
   return row!.id;
 }
 
-// The cleanup (index.ts, hourly): every version made before `before` goes, except a file's newest, which stays until
-// the file is removed (a removed file's versions all go on the date). In storage too: S3 on the cloud, the folder here.
+// The cleanup (index.ts, hourly): a version goes once it was made before `before`, or once its file has `keep` newer
+// ones. A file's newest stays until the file is removed (a removed file's versions all go on the date). In storage too:
+// S3 on the cloud, the folder here.
 // Marked first, so two servers never both take one; bytes a failed delete leaves behind are only space, never a lost file.
-export async function removeOldVersions(before: Date) {
+export async function removeOldVersions(before: Date, keep = 10) {
   const { rows } = await db.execute<{ url: string; preview_url: string | null }>(sql`
     UPDATE made_file_versions v SET removed_at = now()
-    WHERE v.removed_at IS NULL AND v.created_at < ${before.toISOString()}
+    WHERE v.removed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM made_files f WHERE f.id = v.file_id AND f.url = v.url)
+      AND (v.created_at < ${before.toISOString()} OR v.id IN (
+        SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY file_id ORDER BY version DESC) AS n FROM made_file_versions WHERE file_id IS NOT NULL) r
+        WHERE r.n > ${keep}))
     RETURNING v.url, v.preview_url`);
+  // one that can't be removed (even before it starts) never stops the rest
+  const drop = async (url: string) => removeStored(url);
   for (const r of rows) {
-    await removeStored(r.url).catch(() => {});
-    if (r.preview_url) await removeStored(r.preview_url).catch(() => {});
+    await drop(r.url).catch(() => {});
+    if (r.preview_url) await drop(r.preview_url).catch(() => {});
   }
   return rows.length;
 }
