@@ -608,7 +608,9 @@ export type DbRows = { columns: string[]; rows: (string | number | null)[][]; to
 export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
 
 // Tasks for people and for the AI (assigneeId null).
-export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled"] as const;
+// suggested: Emplio's own idea nobody asked for, waiting for a Start (it runs then) or a Hide (hidden: never again);
+// gone by itself after SUGGEST_DAYS or its due time (tasks.ts chase). Neither counts as open anywhere.
+export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled", "suggested", "hidden"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Task = {
   id: string;
