@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { useConfirm } from "@/components/confirm";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -20,6 +21,7 @@ import { api } from "@/lib/api";
 type Link = { connected: boolean; url: string | null };
 export type Channels = {
   phone: string | null;
+  phoneConfirmed: boolean;
   telegram: Link;
   whatsapp: Link;
 };
@@ -82,6 +84,19 @@ export function ChannelsPanel() {
     mutationFn: (name: Name) => api(`/channels/${name}`, undefined, "DELETE"),
     onSettled: refresh,
   });
+  // Confirm: a code texted to the saved number, typed here; WhatsApp and Telegram only know a confirmed number
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const sendCode = useMutation({
+    mutationFn: () => api<{ ok: true; confirmed?: boolean }>("/me/phone/start", {}),
+    onSuccess: (r) => (r.confirmed ? void refresh() : setCodeSent(true)),
+  });
+  const checkCode = useMutation({
+    mutationFn: (typed: string) => api("/me/phone/verify", { code: typed }),
+    onSuccess: () => (setCodeSent(false), setCode(""), void refresh()),
+    // a wrong code empties the boxes for another go
+    onError: () => setCode(""),
+  });
   const [confirmDialog, confirm] = useConfirm();
   const d = data.data;
   const shown = phone ?? d?.phone ?? "";
@@ -119,18 +134,45 @@ export function ChannelsPanel() {
                 <Button type="submit" disabled={savePhone.isPending}>
                   {savePhone.isPending ? "Saving…" : "Save"}
                 </Button>
+              ) : d.phone && d.phoneConfirmed ? (
+                <span className="inline-flex shrink-0 items-center gap-1 px-2 text-xs font-medium text-primary">
+                  <CheckIcon className="size-3.5" /> Confirmed
+                </span>
               ) : (
                 d.phone && (
-                  <span className="inline-flex shrink-0 items-center gap-1 px-2 text-xs font-medium text-primary">
-                    <CheckIcon className="size-3.5" /> Saved
-                  </span>
+                  <Button type="button" variant="outline" disabled={sendCode.isPending} onClick={() => (setCode(""), checkCode.reset(), sendCode.mutate())}>
+                    {sendCode.isPending ? "Sending…" : codeSent ? "Send again" : "Confirm"}
+                  </Button>
                 )
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              With the country code. Telegram and, later, calls know it&apos;s
-              you by this number.
+              With the country code. Once it&apos;s confirmed, WhatsApp and
+              Telegram know it&apos;s you by this number.
             </p>
+            {codeSent && !d.phoneConfirmed && !dirty && (
+              <div className="grid gap-1.5 pt-1">
+                <span className="text-xs text-muted-foreground">We texted a 6-digit code to {d.phone}.</span>
+                <InputOTP
+                  maxLength={6}
+                  value={code}
+                  onChange={setCode}
+                  onComplete={(typed: string) => !checkCode.isPending && checkCode.mutate(typed)}
+                  autoFocus
+                  autoComplete="one-time-code"
+                  aria-label="Code from the text"
+                >
+                  <InputOTPGroup>
+                    {[0, 1, 2, 3, 4, 5].map((i) => (
+                      <InputOTPSlot key={i} index={i} />
+                    ))}
+                  </InputOTPGroup>
+                </InputOTP>
+              </div>
+            )}
+            {(sendCode.error ?? checkCode.error) && (
+              <p className="text-sm text-destructive">{(sendCode.error ?? checkCode.error)!.message}</p>
+            )}
             {savePhone.error && (
               <p className="text-sm text-destructive">
                 {savePhone.error.message}
