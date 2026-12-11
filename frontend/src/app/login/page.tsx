@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
-import type { AuthStartResponse } from "@emplio/shared";
+import type { AuthPhoneVerifyResponse, AuthStartResponse } from "@emplio/shared";
 import { api, API_URL, meQueryKey, useMe } from "@/lib/api";
 import { JUST_JOINED } from "@/components/chat/first-run";
 import { track } from "@cloud/client";
@@ -33,27 +33,39 @@ export default function LoginPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data: me, isPending } = useMe();
-  const [email, setEmail] = useState("");
+  // an email, or a phone number when phone sign-in is on
+  const [contact, setContact] = useState("");
   const [code, setCode] = useState("");
-  const [name, setName] = useState("");
+  // Google's name, when a Google sign-up still needs a phone number
+  const [name, setName] = useState(() => (typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("name") ?? "")));
+  // the other of the two, asked with the name: email after a phone sign-up, phone after an email or Google one
+  const [other, setOther] = useState("");
   const [codeSent, setCodeSent] = useState(false);
+  // a new number, checked: no account until they give their name and email
+  const [needsEmail, setNeedsEmail] = useState(false);
   // just named a new account (and made their first business): the welcome steps first
   const [joined, setJoined] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("joined"));
   // a failed Google sign-in comes back with ?error=<code>
   const [googleError] = useState(() => (typeof location === "undefined" ? null : GOOGLE_ERRORS[new URLSearchParams(location.search).get("error") ?? ""] ?? null));
-  const options = useQuery({ queryKey: ["auth-options"], queryFn: () => api<{ google: boolean }>("/auth/options"), staleTime: Infinity });
+  const options = useQuery({ queryKey: ["auth-options"], queryFn: () => api<{ google: boolean; phone?: boolean }>("/auth/options"), staleTime: Infinity });
+  const phoneOn = !!options.data?.phone;
+  const isPhone = phoneOn && !contact.includes("@");
 
-  // Logged in without a name = new account that still needs onboarding.
-  const step = me ? "name" : codeSent ? "code" : "email";
+  // Logged in without a name, or a new number checked = new account that still needs onboarding.
+  const step = me || needsEmail ? "name" : codeSent ? "code" : "email";
+  const askEmail = !me && needsEmail;
+  const askPhone = !!me && phoneOn;
 
   // where they were going before being sent here (only a page of this app)
   useEffect(() => {
     if (!me?.user.name) return;
     // cacheComponents keeps this page alive, hidden, after leaving it: start from a blank email next time
     // (after logging out or deleting the account), not the old code step with its code filled in
-    setEmail("");
+    setContact("");
     setCode("");
+    setOther("");
     setCodeSent(false);
+    setNeedsEmail(false);
     if (joined) {
       track("signed_up", { google: new URLSearchParams(location.search).has("joined") });
       try {
@@ -68,15 +80,15 @@ export default function LoginPage() {
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: meQueryKey });
 
   const start = useMutation({
-    mutationFn: () => api<AuthStartResponse>("/auth/start", { email }),
+    mutationFn: () => (isPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: contact }) : api<AuthStartResponse>("/auth/start", { email: contact })),
     onError: () => (setCodeSent(false), setCode("")),
   });
   const verify = useMutation({
-    mutationFn: () => api("/auth/verify", { email, code }),
-    onSuccess: refreshMe,
+    mutationFn: () => (isPhone ? api<AuthPhoneVerifyResponse>("/auth/phone/verify", { phone: contact, code }) : api<AuthPhoneVerifyResponse>("/auth/verify", { email: contact, code })),
+    onSuccess: (r) => (r?.needsEmail ? setNeedsEmail(true) : refreshMe()),
   });
   const saveName = useMutation({
-    mutationFn: () => api("/me/name", { name }),
+    mutationFn: () => api("/me/name", { name, ...(askEmail && { email: other }), ...(askPhone && { phone: other }) }),
     onSuccess: () => (setJoined(true), refreshMe()),
   });
 
@@ -99,8 +111,8 @@ export default function LoginPage() {
             {step === "name" ? "Welcome aboard" : "Sign up or log in"}
           </CardTitle>
           <CardDescription>
-            {step === "email" && "Enter your email and we'll send you a code. Joining a team? Use the email they added you with."}
-            {step === "code" && !start.data?.notEmailed && `We sent a 6-digit code to ${email}.`}
+            {step === "email" && `Enter your email${phoneOn ? " or phone number" : ""} and we'll send you a code. Joining a team? Use the email they added you with.`}
+            {step === "code" && !start.data?.notEmailed && `We sent a 6-digit code to ${contact}.`}
             {step === "code" && start.data?.notEmailed && (
               <>
                 Email isn't set up on this server, so the code is in its log. On the server, run{" "}
@@ -127,7 +139,7 @@ export default function LoginPage() {
               </a>
               <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />
-                or use your email
+                {phoneOn ? "or use your email or phone" : "or use your email"}
                 <span className="h-px flex-1 bg-border" />
               </div>
             </>
@@ -144,16 +156,17 @@ export default function LoginPage() {
           >
             {step === "email" && (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">{phoneOn ? "Email or phone" : "Email"}</Label>
                 <Input
                   id="email"
-                  type="email"
-                  autoComplete="email"
+                  type={phoneOn ? "text" : "email"}
+                  autoComplete={phoneOn ? "username" : "email"}
+                  autoCapitalize="none"
                   required
                   autoFocus
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@company.com"
+                  value={contact}
+                  onChange={(e) => setContact(e.target.value)}
+                  placeholder={phoneOn ? "Email or mobile number" : "you@company.com"}
                 />
               </div>
             )}
@@ -187,6 +200,22 @@ export default function LoginPage() {
               </div>
             )}
 
+            {(askEmail || askPhone) && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="other">{askEmail ? "Email" : "Phone number"}</Label>
+                <Input
+                  id="other"
+                  type={askEmail ? "email" : "tel"}
+                  autoComplete={askEmail ? "email" : "tel"}
+                  required
+                  maxLength={askEmail ? 254 : 30}
+                  value={other}
+                  onChange={(e) => setOther(e.target.value)}
+                  placeholder={askEmail ? "you@company.com" : "+91 98765 43210"}
+                />
+              </div>
+            )}
+
             {(current.error || (step === "email" && googleError)) && <p className="text-sm text-destructive">{current.error?.message ?? googleError}</p>}
 
             <Button
@@ -208,7 +237,22 @@ export default function LoginPage() {
                   verify.reset();
                 }}
               >
-                Use a different email
+                {phoneOn ? "Use a different email or number" : "Use a different email"}
+              </Button>
+            )}
+
+            {askEmail && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setNeedsEmail(false);
+                  setCodeSent(false);
+                  setCode("");
+                  saveName.reset();
+                }}
+              >
+                Use a different number
               </Button>
             )}
           </form>
