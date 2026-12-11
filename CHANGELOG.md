@@ -2,6 +2,26 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Sign in with your mobile number: we text you a code. Indian numbers need just the 10 digits.
+- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.
+- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
+- The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
+- The code signs you in as soon as all six digits are in.
+- A mistyped email gets a "Did you mean name@gmail.com?" you can tap, and every error is in plain words, never "Bad Request".
+
+### For developers
+
+- `POST /auth/phone/start` and `POST /auth/phone/verify`: MSG91 sends and checks the code (`MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`; off without them, 123456 on a laptop). A new number gets a 30-minute `phone_ok` cookie, held in memory; `POST /me/name` then makes the account with `email`. Email and Google sign-ups send `phone` to `/me/name` when phone sign-in is on. `GET /auth/options` adds `phone`.
+- The second contact is typed, not checked with a code. One already on another account is refused.
+- `POST /auth/start`, the phone routes and `/me/name` use `attachValidation` and answer bad input with a plain `error`. Wrong-code messages say where the code is.
+- The emailed code box sets `autoComplete="off"` on Android, where keyboards suggest SMS codes. The texted one keeps `one-time-code`.
+- New `cloud.onLogin` hook: `login_started`, `login_code_wrong` and `login_done` with `method` (google, email, phone). The id is a hash, never the email or number.
+- `frontend/src/lib/email-typo.ts` (with a test) offers fixes for common email typos.
+
 ## 1.4.66 (2026-12-10)
 
 ### What's new

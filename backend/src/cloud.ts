@@ -40,6 +40,9 @@ export const cloud = {
   // a person just made a business (signing up, or "New business"): the cloud gives a first one its free trial.
   // `visit` is the browser it happened in, so the cloud can tell an ad network which ad click it came from.
   onBusinessCreated: async (_workspaceId: string, _userId: string, _visit?: Visit) => {},
+  // a step of signing in (asked for a code, typed a wrong one, signed in), for seeing where people drop off. `key`
+  // is the same for one person's tries and is never their email or number
+  onLogin: (_event: "login_started" | "login_code_wrong" | "login_done", _key: string, _method: "google" | "email" | "phone") => {},
   // a finished piece of work someone can use (a file made, an app action done, an agent's job done, a repeating task
   // set up): the cloud counts a business's first one
   onWork: (_workspaceId: string, _userId: string | null, _kind: "file" | "app" | "agent" | "automation") => {},
