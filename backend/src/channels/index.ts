@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -390,7 +390,8 @@ export async function channelRoutes(app: FastifyInstance) {
       if (req.body.phone?.trim() && !phone) return reply.code(400).send({ error: "Write it with the country code, like +91 98765 43210." });
       const taken = phone && (await userByPhone(phone));
       if (taken && taken.id !== ctx.userId) return reply.code(409).send({ error: "That number is already someone else's." });
-      await db.update(users).set({ phone }).where(eq(users.id, ctx.userId));
+      // a different number isn't confirmed (sign-in by phone ignores it until it's texted a code)
+      await db.update(users).set({ phone, phoneVerifiedAt: sql`case when ${users.phone} = ${phone} then ${users.phoneVerifiedAt} end` }).where(eq(users.id, ctx.userId));
       return { phone: phone ? `+${phone}` : null };
     },
   );

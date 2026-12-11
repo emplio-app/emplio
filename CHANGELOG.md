@@ -6,8 +6,8 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- Sign in with your mobile number: we text you a code. Indian numbers need just the 10 digits.
-- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.
+- Sign in with your mobile number: we text you a code. India is picked for you, and a flag button lets you search for any other country. Bigger boxes, easier to tap.
+- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name. An email added this way gets its own code, so it's confirmed too.
 - "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
 - The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
 - The code signs you in as soon as all six digits are in.
@@ -16,7 +16,10 @@ The newest version is at the top, and its heading is where Emplio's version numb
 ### For developers
 
 - `POST /auth/phone/start` and `POST /auth/phone/verify`: MSG91 sends and checks the code (`MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`; off without them, 123456 on a laptop). A new number gets a 30-minute `phone_ok` cookie, held in memory; `POST /me/name` then makes the account with `email`. Email and Google sign-ups send `phone` to `/me/name` when phone sign-in is on. `GET /auth/options` adds `phone`.
-- The second contact is typed, not checked with a code. One already on another account is refused.
+- New `users.email_verified_at` and `users.phone_verified_at` (migration `verified_contacts`): every existing email is counted as confirmed, and no existing phone is. Phone sign-in only matches a confirmed number. A typed number is a contact number only: it never signs anyone in, never blocks a sign-up, and is taken off that account when someone confirms it. A phone sign-up confirms its email with a code (`/me/name` takes `email` + `code`), and an email that already has an account gets the number added to it. Google emails count as confirmed. `PUT /channels/phone` clears the confirmation when the number changes.
+- A texted code dies after 5 wrong tries until a new one is sent (`phoneTries`, in memory like `verifiedPhones`; fine while the API is one process). Emailed codes already stop at 5.
+- `frontend/src/lib/countries.ts`: every country's calling code, with flags and names from the browser, for the country picker (shadcn Popover + Command).
+- `backend/src/auth-phone.test.ts`: trust rules and the wrong-try limit, run against the local database.
 - `POST /auth/start`, the phone routes and `/me/name` use `attachValidation` and answer bad input with a plain `error`. Wrong-code messages say where the code is.
 - The emailed code box sets `autoComplete="off"` on Android, where keyboards suggest SMS codes. The texted one keeps `one-time-code`.
 - New `cloud.onLogin` hook: `login_started`, `login_code_wrong` and `login_done` with `method` (google, email, phone). The id is a hash, never the email or number.
