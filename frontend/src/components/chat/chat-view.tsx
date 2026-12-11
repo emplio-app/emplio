@@ -1263,7 +1263,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       roomy={empty}
       // not on phones: the keyboard would cover half the chat the moment it opens
       autoFocus={typeof window !== "undefined" && matchMedia("(pointer: fine)").matches}
-      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : empty ? "Ask Emplio anything. Type / for commands, @ to mention" : "Ask Emplio anything…")}
+      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : "Ask Emplio anything…")}
       above={
         <>
           {/* what's still going, however far up it was asked: each opens its chat */}
