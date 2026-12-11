@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -97,6 +97,14 @@ export const setLink = (l: Link, set: Partial<Pick<Link, "workspaceId" | "conver
   db.update(channelLinks).set(set).where(and(eq(channelLinks.channel, l.channel), eq(channelLinks.address, l.address)));
 
 export const userByPhone = (phone: string) => db.query.users.findFirst({ where: eq(users.phone, phone) });
+// Who a number belongs to for signing in and for WhatsApp and Telegram: only a number confirmed with a texted code.
+// One only typed in is a contact number and reaches no account (they connect with the web app's link instead).
+// a confirmed number is its owner's: off any account that only typed it
+export async function claimPhone(userId: string, phone: string) {
+  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+}
+export const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 
 // A "Connect Telegram" or "Connect WhatsApp" link from the web app carries this, so the channel knows who opened it.
 // ponytail: never expires; a leaked link links that chat to the person until they disconnect it
@@ -367,11 +375,13 @@ export async function channelRoutes(app: FastifyInstance) {
   app.get("/channels", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
+    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
     const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, ctx.userId) });
     const bot = await telegram.username();
     return {
       phone: me?.phone ? `+${me.phone}` : null,
+      // confirmed with a texted code: only then do WhatsApp and Telegram know them by it
+      phoneConfirmed: !!me?.phoneVerifiedAt,
       telegram: {
         connected: links.some((l) => l.channel === "telegram"),
         url: bot ? `https://t.me/${bot}?start=${linkToken(ctx.userId)}` : null,
@@ -390,7 +400,8 @@ export async function channelRoutes(app: FastifyInstance) {
       if (req.body.phone?.trim() && !phone) return reply.code(400).send({ error: "Write it with the country code, like +91 98765 43210." });
       const taken = phone && (await userByPhone(phone));
       if (taken && taken.id !== ctx.userId) return reply.code(409).send({ error: "That number is already someone else's." });
-      await db.update(users).set({ phone }).where(eq(users.id, ctx.userId));
+      // a different number isn't confirmed (sign-in by phone ignores it until it's texted a code)
+      await db.update(users).set({ phone, phoneVerifiedAt: sql`case when ${users.phone} = ${phone} then ${users.phoneVerifiedAt} end` }).where(eq(users.id, ctx.userId));
       return { phone: phone ? `+${phone}` : null };
     },
   );

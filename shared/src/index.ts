@@ -16,7 +16,10 @@ export type AuthStartResponse = { isNewUser: boolean; notEmailed?: boolean };
 
 export type AuthVerifyRequest = { email: string; code: string };
 
-export type SetNameRequest = { name: string };
+// email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
+export type SetNameRequest = { name: string; email?: string; phone?: string };
+// needsEmail: a new number, checked; the account is made once they give their name and email
+export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 
 export type MeResponse = { user: User; workspaces: Workspace[] };
 
