@@ -676,7 +676,7 @@ export const tasks = pgTable(
     requesterId: uuid().references(() => users.id, { onDelete: "set null" }),
     // review: Emplio (or its agent) says it's finished; the person resolves it (done), or it resolves itself after
     // REVIEW_DAYS (tasks.ts)
-    status: text({ enum: ["todo", "doing", "waiting", "review", "done", "cancelled"] }).notNull().default("todo"),
+    status: text({ enum: ["todo", "doing", "waiting", "review", "done", "cancelled", "suggested", "hidden"] }).notNull().default("todo"),
     // who or what it's waiting on, while status is waiting
     waitingOn: text(),
     // the latest line on how it's going (a report's first lines, a run's last words), shown under its title

@@ -2,15 +2,17 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
-## 1.4.67 (2026-12-11)
+## 1.4.68 (2026-12-11)
 
 ### What's new
 
 - Sign in with your mobile number: we text you a code. India is picked for you, and a flag button lets you search for any other country. Bigger boxes, easier to tap.
-- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
+- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.
+- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
 - The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
 - The code signs you in as soon as all six digits are in.
 - The chat box on a new chat just says "Ask Emplio anything…".
+- WhatsApp and Telegram recognise you by your number only once it's confirmed: press Confirm under Channels and type the code we text you (signing in with your phone confirms it too). Until then, connect with the Connect WhatsApp or Connect Telegram button.
 - A mistyped email gets a "Did you mean name@gmail.com?" you can tap, and every error is in plain words, never "Bad Request".
 
 ### For developers
@@ -19,11 +21,24 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - New `users.email_verified_at` and `users.phone_verified_at` (migration `verified_contacts`): every existing email is counted as confirmed, and no existing phone is. Phone sign-in only matches a confirmed number. A typed number is a contact number only: it never signs anyone in, never blocks a sign-up, and is taken off that account when someone confirms it. A phone sign-up's email is saved unconfirmed (no code); until it's confirmed, emailed-code and Google sign-in refuse that account ("made with a phone number", 403 / `?error=phone-account`). A phone sign-up giving an email already on any account is asked for another. Google emails count as confirmed. `PUT /channels/phone` clears the confirmation when the number changes.
 - A texted code dies after 5 wrong tries until a new one is sent (`phoneTries`, in memory like `verifiedPhones`; fine while the API is one process). Emailed codes already stop at 5.
 - `frontend/src/lib/countries.ts`: every country's calling code, with flags and names from the browser, for the country picker (shadcn Popover + Command).
+- WhatsApp (`ownerOf`) and Telegram (shared contact) match only `phone_verified_at` numbers (`userByConfirmedPhone`). `POST /me/phone/start` and `/me/phone/verify` confirm the saved number (same texting, limits and wrong-try cap as sign-in); `GET /channels` adds `phoneConfirmed`. Test: `channels/unconfirmed.test.ts`.
 - `backend/src/auth-phone.test.ts`: trust rules and the wrong-try limit, run against the local database.
 - `POST /auth/start`, the phone routes and `/me/name` use `attachValidation` and answer bad input with a plain `error`. Wrong-code messages say where the code is.
 - The emailed code box sets `autoComplete="off"` on Android, where keyboards suggest SMS codes. The texted one keeps `one-time-code`.
 - New `cloud.onLogin` hook: `login_started`, `login_code_wrong` and `login_done` with `method` (google, email, phone). The id is a hash, never the email or number.
 - `frontend/src/lib/email-typo.ts` (with a test) offers fixes for common email typos.
+
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Suggested tasks. When Emplio spots work it could do for you that nobody asked for, like drafting a reply or a monthly report, it suggests it instead of just starting. Tap Start and it gets to work, or Hide and it won't suggest that again.
+- Your suggestions show on the new chat page in place of the starting ideas, in the morning brief, and under Suggested on the Tasks page. Ones you don't take up go away by themselves after three days.
+
+### For developers
+
+- Task statuses `suggested` and `hidden`, neither counted as open. `emplio tasks suggest "<title>" --for <email> --notes ...` (refuses a title already a task, suggested or hidden); `POST /tasks/:id/start` takes a suggestion; `chase` cancels ones older than `SUGGEST_DAYS` or past due; `listTasks` leaves hidden ones out.
+- `heartbeat.ts`: background rounds suggest new work (`tasks suggest`) instead of adding tasks nobody asked for, and see what's suggested or hidden; the morning brief ends with the person's top three as links.
 
 ## 1.4.66 (2026-12-10)
 
