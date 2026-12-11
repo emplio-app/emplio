@@ -103,6 +103,19 @@ test("older versions go after the cutoff; the newest stays until its file is rem
   }
 });
 
+test("past 10 versions the oldest go at once, however new", async () => {
+  try {
+    const id = await recordMade(asMember, chat!.id, txt("many.txt"), 4, "");
+    for (let i = 0; i < 11; i++) await recordMade(asMember, chat!.id, txt("many.txt"), 4, "");
+    // a cutoff long ago: only the count decides
+    await removeOldVersions(new Date("1999-01-01"));
+    const kept = (await db.select().from(madeFileVersions).where(eq(madeFileVersions.fileId, id)).orderBy(asc(madeFileVersions.version))).map((v) => [v.version, !!v.removedAt]);
+    expect(kept).toEqual(Array.from({ length: 12 }, (_, i) => [i + 1, i < 2]));
+  } finally {
+    await forget("many.txt");
+  }
+});
+
 test("the same name in the same chat is the next version; search finds the words inside", async () => {
   const id = await recordMade(asMember, chat!.id, pdf(1), 100, "Acme Traders revised quote");
   const again = await recordMade(asMember, chat!.id, pdf(2), 120, "Acme Traders revised quote, 5% off");
