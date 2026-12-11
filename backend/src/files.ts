@@ -1,8 +1,11 @@
 import type { FileUIPart, UIMessage } from "ai";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import type { Bill } from "./credit";
 import { cloud } from "./cloud";
+import { db } from "./db";
+import { madeFileVersions } from "./db/schema";
 import { LISTEN_USD_PER_SECOND, transcribeFile } from "./scribe";
 import sharp from "sharp";
 
@@ -161,6 +164,9 @@ export async function fileRoutes(app: FastifyInstance) {
     if (!ctx) return;
     const path = `/files/${req.params["*"]}`;
     if (!isOwnFile(path, ctx.workspaceId)) return reply.code(404).send({ error: "Not found" });
+    // an older version the cleanup took (made.ts removeOldVersions), or a removed file: an earlier message still shows it
+    const gone = await db.query.madeFileVersions.findFirst({ columns: { id: true }, where: and(eq(madeFileVersions.url, path), isNotNull(madeFileVersions.removedAt)) });
+    if (gone) return reply.code(410).type("text/plain").send("This version of the file was removed.");
     // ?raw: the bytes themselves, for the web app to read (the spreadsheet viewer); storage won't hand them to the page
     if (req.query.raw !== undefined)
       return reply.header("cache-control", "private, max-age=300").type("application/octet-stream").send(Buffer.from(await readStored(path)));

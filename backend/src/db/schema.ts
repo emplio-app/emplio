@@ -475,6 +475,24 @@ export const madeFiles = pgTable(
   (t) => [index().on(t.workspaceId, t.updatedAt), index().on(t.conversationId, t.name), index().using("gin", t.search), uniqueIndex().on(t.url)],
 );
 
+// Every version of a file Emplio made, the newest included: older ones stay where earlier chat messages show them,
+// until the cleanup removes them (made.ts removeOldVersions). Kept after the file is removed, so its old versions still go.
+export const madeFileVersions = pgTable(
+  "made_file_versions",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    fileId: uuid().references(() => madeFiles.id, { onDelete: "set null" }),
+    version: integer().notNull(),
+    url: text().notNull(),
+    previewUrl: text(),
+    size: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    // its bytes are gone: a message showing it says so
+    removedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [index().on(t.fileId, t.version), uniqueIndex().on(t.url)],
+);
+
 // What a reader saw in a stretch of someone's chat, for the background agent (reader.ts). Outlives the chat.
 export const chatNotes = pgTable(
   "chat_notes",

@@ -1,8 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { eq, inArray } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, eq, inArray, like } from "drizzle-orm";
 import { db } from "./db";
-import { conversations, madeFiles, users, workspaceMembers, workspaces } from "./db/schema";
-import { filesCommand, getMade, listMade, recordMade, shareMade, uploadRead } from "./made";
+import { conversations, madeFileVersions, madeFiles, users, workspaceMembers, workspaces } from "./db/schema";
+import { removeStored } from "./files";
+import { filesCommand, getMade, listMade, recordMade, removeOldVersions, shareMade, uploadRead } from "./made";
+import { collectOut } from "./sandbox";
 
 // against the local database: a throwaway business with an owner and a member
 const tag = crypto.randomUUID().slice(0, 8);
@@ -20,9 +23,84 @@ afterAll(async () => {
   await Bun.sleep(100);
   await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
   await db.delete(users).where(inArray(users.id, [owner!.id, member!.id]));
+  // they outlive their files on purpose: gone here, so the cleanup never looks for them
+  await db.delete(madeFileVersions).where(like(madeFileVersions.url, `/files/${ws!.id}/%`));
 });
 
 const pdf = (_: number) => ({ url: `/files/${ws!.id}/${crypto.randomUUID()}/quote.pdf`, filename: "quote.pdf", mediaType: "application/pdf" });
+
+// A file in out/ already stored (as `id`, with these bytes) and written again unchanged: only its time moved.
+// What the pickup stored, and the list it kept on the computer.
+const ONE = new TextEncoder().encode("one\n");
+const ONE_HASH = createHash("sha256").update(ONE).digest("hex");
+const txt = (name: string) => ({ url: `/files/${ws!.id}/${crypto.randomUUID()}/${name}`, filename: name, mediaType: "text/plain" });
+async function writtenAgain(conversationId: string, id: string, name: string) {
+  const saved: string[] = [];
+  const box = {
+    id: `box-${crypto.randomUUID()}`,
+    run: async () => ({ exitCode: 0, result: `/work/out/${name}\t1:4\t${id}\t${ONE_HASH}\n\u001f\n/work/out/${name}\t2\t4\n\u001f\n` }),
+    read: async () => ONE,
+    write: async (_: string, text: string) => void saved.push(text),
+  };
+  const session = { workspaceId: ws!.id, conversationId, role: "member", user: { id: member!.id, name: "M", email: "m@test.local" } };
+  const made = await collectOut(box as never, session as never, false);
+  for (const f of made.stored) await removeStored(f.url);
+  return { stored: made.stored.length, saved };
+}
+// these tests' files go again after them, so the listing tests below see only their own
+const forget = (...names: string[]) => db.delete(madeFiles).where(and(eq(madeFiles.workspaceId, ws!.id), inArray(madeFiles.name, names)));
+
+test("a file in out/ written again with the same bytes isn't stored again in the chat that made it", async () => {
+  try {
+    const id = await recordMade(asMember, chat!.id, txt("same.txt"), 4, "one");
+    const { stored, saved } = await writtenAgain(chat!.id, id, "same.txt");
+    expect(stored).toBe(0);
+    expect((await getMade(asMember, id))!.version).toBe(1);
+    // its new time is kept, so it isn't fetched again after the next command
+    expect(saved).toEqual([`/work/out/same.txt\t2:4\t${id}\t${ONE_HASH}\n`]);
+  } finally {
+    await forget("same.txt");
+  }
+});
+
+test("the same bytes again are still stored in another chat, or once the file was removed from Files", async () => {
+  try {
+    const [elsewhere] = await db.insert(conversations).values({ id: crypto.randomUUID(), workspaceId: ws!.id, userId: member!.id, title: "Elsewhere" }).returning();
+    const theirs = await recordMade(asMember, elsewhere!.id, txt("other.txt"), 4, "one");
+    expect((await writtenAgain(chat!.id, theirs, "other.txt")).stored).toBe(1);
+    const gone = await recordMade(asMember, chat!.id, txt("gone.txt"), 4, "one");
+    await db.delete(madeFiles).where(eq(madeFiles.id, gone));
+    expect((await writtenAgain(chat!.id, gone, "gone.txt")).stored).toBe(1);
+  } finally {
+    await forget("other.txt", "gone.txt");
+  }
+});
+
+test("an older version goes only past both limits; the newest stays, and a removed file's go on the date alone", async () => {
+  try {
+    const id = await recordMade(asMember, chat!.id, txt("old.txt"), 4, "");
+    await recordMade(asMember, chat!.id, txt("old.txt"), 4, "");
+    await recordMade(asMember, chat!.id, txt("old.txt"), 4, "");
+    const gone = await recordMade(asMember, chat!.id, txt("dropped.txt"), 4, "");
+    await recordMade(asMember, chat!.id, txt("dropped.txt"), 4, "");
+    // made long ago, so the cutoffs below never reach a real file in this database
+    await db.update(madeFileVersions).set({ createdAt: new Date("2000-01-01") }).where(inArray(madeFileVersions.fileId, [id, gone]));
+    const versions = async (fileId: string) =>
+      (await db.select().from(madeFileVersions).where(eq(madeFileVersions.fileId, fileId)).orderBy(asc(madeFileVersions.version))).map((v) => [v.version, !!v.removedAt]);
+    expect(await removeOldVersions(1, new Date("1999-01-01"))).toBe(0);
+    expect(await versions(id)).toEqual([[1, false], [2, false], [3, false]]);
+
+    const dropped = (await db.select().from(madeFileVersions).where(eq(madeFileVersions.fileId, gone))).map((v) => v.url);
+    expect(await filesCommand(asMember, chat!.id, ["remove", gone], async () => "")).toBe("removed");
+    expect(await removeOldVersions(2, new Date("2001-01-01"))).toBe(2);
+    expect(await versions(id)).toEqual([[1, true], [2, false], [3, false]]);
+    // the removed file's both: its newest when it was removed, the older one now
+    const left = await db.select().from(madeFileVersions).where(inArray(madeFileVersions.url, dropped));
+    expect(left.map((v) => !!v.removedAt)).toEqual([true, true]);
+  } finally {
+    await forget("old.txt", "dropped.txt");
+  }
+});
 
 test("the same name in the same chat is the next version; search finds the words inside", async () => {
   const id = await recordMade(asMember, chat!.id, pdf(1), 100, "Acme Traders revised quote");
