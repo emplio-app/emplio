@@ -38,38 +38,84 @@ afterAll(async () => {
   await db.delete(users).where(inArray(users.id, mine));
 });
 
+// a phone sign-up, all the way: the number confirmed by its code, the email typed
+async function phoneSignUp(email: string) {
+  const phone = number();
+  const go = browser();
+  await go("/auth/phone/start", { phone: `+${phone}` });
+  const verified = await go("/auth/phone/verify", { phone: `+${phone}`, code: "123456" });
+  return { phone, go, verified, done: await go("/me/name", { name: "Owner", email }) };
+}
+const PHONE_MADE = "This email is on an account made with a phone number. Sign in with that number.";
+
 test("a typed, never-texted number signs no one in, and doesn't stop its owner signing up", async () => {
   const phone = number();
   const squatter = await person({ phone });
   const go = browser();
-  await go("/auth/phone/start", { phone: `+${phone}` });
   const verified = await go("/auth/phone/verify", { phone: `+${phone}`, code: "123456" });
   expect(verified.body).toEqual({ ok: true, needsEmail: true });
   expect(verified.signedIn).toBe(false);
-
   const email = `phone-test-${uid()}@example.com`;
-  const done = await go("/me/name", { name: "Owner", email, code: "123456" });
-  expect(done.body).toEqual({ ok: true, joined: true });
+  expect((await go("/me/name", { name: "Owner", email })).body).toEqual({ ok: true, joined: true });
   const owner = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
   made.push(owner.id);
   expect(owner.phone).toBe(phone);
   expect(owner.phoneVerifiedAt).not.toBeNull();
-  expect(owner.emailVerifiedAt).not.toBeNull();
   expect((await db.query.users.findFirst({ where: eq(users.id, squatter.id) }))!.phone).toBeNull();
 });
 
-test("a phone sign-up's email needs its own code, and an email's account takes the confirmed number", async () => {
-  const existing = await person({ emailVerifiedAt: new Date() });
-  const phone = number();
+test("a phone sign-up's email is saved unconfirmed, without a code", async () => {
+  const email = `phone-test-${uid()}@example.com`;
+  const { done } = await phoneSignUp(email);
+  expect(done.body).toEqual({ ok: true, joined: true });
+  expect(done.signedIn).toBe(true);
+  const u = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  made.push(u.id);
+  expect(u.emailVerifiedAt).toBeNull();
+});
+
+test("an emailed code doesn't open an account a phone sign-up made", async () => {
+  const email = `phone-test-${uid()}@example.com`;
+  await phoneSignUp(email);
+  made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);
   const go = browser();
-  await go("/auth/phone/verify", { phone: `+${phone}`, code: "123456" });
-  const wrong = await go("/me/name", { name: "Owner", email: existing.email, code: "000000" });
-  expect(wrong.status).toBe(401);
-  expect(wrong.signedIn).toBe(false);
-  const right = await go("/me/name", { name: "Owner", email: existing.email, code: "123456" });
-  expect(right.body).toEqual({ ok: true, joined: false });
-  expect(right.signedIn).toBe(true);
-  expect((await db.query.users.findFirst({ where: eq(users.id, existing.id) }))!.phone).toBe(phone);
+  const start = await go("/auth/start", { email });
+  expect(start.status).toBe(403);
+  expect(start.body.error).toBe(PHONE_MADE);
+  const verify = await go("/auth/verify", { email, code: "123456" });
+  expect(verify.status).toBe(403);
+  expect(verify.body.error).toBe(PHONE_MADE);
+  expect(verify.signedIn).toBe(false);
+});
+
+test("Google doesn't open an account a phone sign-up made", async () => {
+  const email = `phone-test-${uid()}@example.com`;
+  await phoneSignUp(email);
+  made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);
+  Object.assign(process.env, { GOOGLE_SIGN_IN: "1", GOOGLE_CLIENT_ID: "test", GOOGLE_CLIENT_SECRET: "test" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) =>
+    Response.json(String(url).includes("token") ? { access_token: "t" } : { email, email_verified: true, name: "Someone" })) as typeof fetch;
+  try {
+    const res = await app.inject({ method: "GET", url: "/auth/google/callback?code=c&state=s", cookies: { google_state: JSON.stringify({ state: "s", next: "/home" }) } });
+    expect(res.headers.location).toContain("error=phone-account");
+    expect(res.cookies.some((c) => c.name.includes("session") && c.value)).toBe(false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a phone sign-up giving an email already on an account is asked for another", async () => {
+  const taken = await person({ emailVerifiedAt: new Date() });
+  const { done, go } = await phoneSignUp(taken.email);
+  expect(done.status).toBe(409);
+  expect(done.body.error).toBe("That email is already on another account. Use a different email.");
+  expect(done.signedIn).toBe(false);
+  // another email goes through
+  const email = `phone-test-${uid()}@example.com`;
+  expect((await go("/me/name", { name: "Owner", email })).body).toEqual({ ok: true, joined: true });
+  made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);
+  expect((await db.query.users.findFirst({ where: eq(users.id, taken.id) }))!.phone).toBeNull();
 });
 
 test("five wrong codes kill the code, even the right one after, until a new one is sent", async () => {
