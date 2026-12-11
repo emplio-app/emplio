@@ -6,7 +6,8 @@ import { SeePlans, track, useCreditStatus } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
 import { kindOf } from "@emplio/shared";
 import type { UIMessage } from "ai";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   ArrowUpRightIcon,
   BriefcaseIcon,
@@ -30,7 +31,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChannelsDialog, type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
-import { api, useMe } from "@/lib/api";
+import { api, tasksQueryKey, useMe, useTasks } from "@/lib/api";
 import { skipTour, startTour } from "@/components/tour";
 
 type Capability = { icon: LucideIcon; title: string; what: string; job: string };
@@ -95,11 +96,51 @@ const ROTATE_MS = 8000;
 // the business's own kind of work first (shared kinds.ts, picked on the welcome page)
 const OWN = "Client work";
 
+// Emplio's own ideas for this person (tasks.ts "suggest"), in place of the starting ideas once there are any: Start
+// sets it to work, Hide drops it for good. The rest are under Suggested in Tasks.
+function Suggestions({ list }: { list: { id: string; title: string; notes: string | null }[] }) {
+  const queryClient = useQueryClient();
+  const act = useMutation({
+    mutationFn: ({ id, start }: { id: string; start: boolean }) =>
+      start ? api(`/tasks/${id}/start`, {}) : api(`/tasks/${id}`, { status: "hidden" }, "PATCH"),
+    onSuccess: (_, { start }) => start && toast.success("Emplio started on it", { description: "You'll get a message when it's done or needs you." }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+  });
+  return (
+    <div className="mt-5">
+      <p className="mb-2 flex items-center gap-1.5 px-1 text-sm text-muted-foreground">
+        <SparklesIcon className="size-4 text-primary" />
+        Suggested for you
+      </p>
+      <div className="overflow-hidden rounded-xl border bg-card">
+        {list.slice(0, 3).map((t) => (
+          <div key={t.id} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
+            <span className="grid min-w-0 flex-1 gap-0.5 text-sm">
+              <span className="font-medium">{t.title}</span>
+              {t.notes && <span className="truncate text-muted-foreground">{t.notes}</span>}
+            </span>
+            <Button size="sm" variant="ghost" className="shrink-0 rounded-full text-muted-foreground" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: false })}>
+              Hide
+            </Button>
+            <Button size="sm" variant="outline" className="shrink-0 rounded-full" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: true })}>
+              Start
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function JobCards({ onPick, paused }: { onPick: (job: string) => void; paused?: boolean }) {
   const [shuffle, setShuffle] = useState(0);
   const [hover, setHover] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const kind = kindOf(useMe().data?.workspaces[0]?.kind);
+  const me = useMe().data;
+  const kind = kindOf(me?.workspaces[0]?.kind);
+  const suggested = (useTasks().data ?? [])
+    .filter((t) => t.status === "suggested" && t.requesterId === me?.user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cards = useMemo(() => {
     const hour = new Date().getHours();
     const first = BY_HOUR[hour < 12 ? 0 : hour < 18 ? 1 : 2]!;
@@ -115,6 +156,7 @@ export function JobCards({ onPick, paused }: { onPick: (job: string) => void; pa
   }, [card, shuffle, kind]);
 
   const next = () => (setPicked(cards[(cards.indexOf(card) + 1) % cards.length]!.title), setShuffle(0));
+  if (suggested.length) return <Suggestions list={suggested} />;
 
   return (
     <div className="mt-5" onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>

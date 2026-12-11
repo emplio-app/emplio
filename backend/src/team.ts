@@ -32,6 +32,9 @@ export async function addMember(
 
   await db.insert(users).values({ email, name }).onConflictDoNothing();
   const user = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  // an email only typed in at a phone sign-up isn't proven theirs: never handed someone else's invite
+  if (!user.emailVerifiedAt && user.phoneVerifiedAt)
+    return { ok: false, error: `${email} is on an account that hasn't confirmed it. Ask them which email to use, or to sign in with it first.` };
   const memberships = await db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, user.id));
   if (memberships.some((m) => m.workspaceId === ctx.workspaceId)) return { ok: false, error: `${email} is already on the team.` };
   // ponytail: one business per person until there's a workspace switcher

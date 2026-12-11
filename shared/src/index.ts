@@ -16,7 +16,10 @@ export type AuthStartResponse = { isNewUser: boolean; notEmailed?: boolean };
 
 export type AuthVerifyRequest = { email: string; code: string };
 
-export type SetNameRequest = { name: string };
+// email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
+export type SetNameRequest = { name: string; email?: string; phone?: string };
+// needsEmail: a new number, checked; the account is made once they give their name and email
+export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 
 export type MeResponse = { user: User; workspaces: Workspace[] };
 
@@ -608,7 +611,9 @@ export type DbRows = { columns: string[]; rows: (string | number | null)[][]; to
 export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
 
 // Tasks for people and for the AI (assigneeId null).
-export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled"] as const;
+// suggested: Emplio's own idea nobody asked for, waiting for a Start (it runs then) or a Hide (hidden: never again);
+// gone by itself after SUGGEST_DAYS or its due time (tasks.ts chase). Neither counts as open anywhere.
+export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled", "suggested", "hidden"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Task = {
   id: string;

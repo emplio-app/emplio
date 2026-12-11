@@ -100,6 +100,7 @@ const STATUS: { value: TaskStatus; label: string }[] = [
   { value: "review", label: "Ready for review" },
   { value: "done", label: "Done" },
   { value: "cancelled", label: "Cancelled" },
+  { value: "suggested", label: "Suggested" },
 ];
 const AI = "ai";
 // a picker value for one of Emplio's agents
@@ -134,7 +135,9 @@ const matches = (t: Task, words: string[]) => {
   return words.every((w) => text.includes(w));
 };
 
-const isOpen = (t: Task) => t.status !== "done" && t.status !== "cancelled";
+// a suggestion (Emplio's own idea, waiting for Start or Hide) is neither open nor finished: it has its own group
+const isOpen = (t: Task) => ["todo", "doing", "waiting", "review"].includes(t.status);
+const isFinished = (t: Task) => t.status === "done" || t.status === "cancelled";
 const isLate = (t: Task) =>
   isOpen(t) && !!t.dueAt && new Date(t.dueAt) < new Date();
 // the date part of an ISO time, local, for <input type="date">
@@ -166,7 +169,7 @@ const WEEK = 7 * 86_400_000;
 const FEW = 5;
 
 // Emplio's work in the words of its own list: what state it's in, then the latest line on it
-const SAID: Record<TaskStatus, string> = { todo: "Idle", doing: "Working", waiting: "Needs input", review: "Ready for review", done: "Resolved", cancelled: "Stopped" };
+const SAID: Record<TaskStatus, string> = { todo: "Idle", doing: "Working", waiting: "Needs input", review: "Ready for review", done: "Resolved", cancelled: "Stopped", suggested: "Suggested", hidden: "Hidden" };
 // a day heading for the All view: Today, Yesterday, a weekday this week, else the date
 function dayLabel(iso: string) {
   const n = -daysAway(iso);
@@ -196,6 +199,7 @@ function Open({ chat, onClick, className, children }: { chat: string | null; onC
 // a person's own task is a plain box to tick
 function StatusIcon({ t }: { t: Task }) {
   if (t.status === "done") return <CircleCheckIcon className="size-5 text-muted-foreground" />;
+  if (t.status === "suggested") return <SparklesIcon className="size-5 text-primary" />;
   if (t.status === "cancelled") return <CircleSlashIcon className="size-5 text-muted-foreground/60" />;
   if (t.status === "waiting") return <ContrastIcon className="size-5 text-warning" />;
   if (t.status === "review") return <CircleCheckIcon className="size-5 text-emerald-600 dark:text-emerald-400" />;
@@ -381,6 +385,8 @@ export function TasksPage() {
     .filter((t) => matches(t, words))
     .sort(byDue);
   const openTasks = all.filter(isOpen);
+  // Emplio's ideas for me (or anyone's, for the owner), newest first: Start makes one its task, Hide drops it for good
+  const suggested = all.filter((t) => t.status === "suggested").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // first in the list: what's waiting on me. Mine due by tonight, and Emplio's that stopped for my look
   const endOfToday = new Date().setHours(24, 0, 0, 0);
   const needsMe = (t: Task) =>
@@ -403,12 +409,13 @@ export function TasksPage() {
   const groups =
     showing === "today"
       ? [
+          { label: "Suggested", items: suggested },
           { label: "Late", items: dated.filter((t) => days(t) < 0) },
           { label: "Due today", items: dated.filter((t) => days(t) === 0) },
           { label: "Waiting on others", items: othersHold },
           { label: "This week", items: dated.filter((t) => days(t) > 0 && days(t) < 7) },
         ]
-      : // All: every open task by the day it last moved, latest first, like a feed
+      : // All: the suggestions, then every open task by the day it last moved, latest first, like a feed
         [...openTasks]
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .reduce<{ label: string; items: Task[] }[]>((acc, t) => {
@@ -417,7 +424,7 @@ export function TasksPage() {
             if (last?.label === label) last.items.push(t);
             else acc.push({ label, items: [t] });
             return acc;
-          }, []);
+          }, [{ label: "Suggested", items: suggested }]);
   // first on Today: one card at a time for each of them (needs-you.tsx), mine due and Emplio's to answer or check
   const deck = showing === "today" ? [...needsYou, ...review] : [];
   const nothingToday = showing === "today" && !deck.length && !groups.some((g) => g.items.length) && !projectsSoon.length;
@@ -425,7 +432,7 @@ export function TasksPage() {
   const finished = all
     .filter(
       (t) =>
-        !isOpen(t) &&
+        isFinished(t) &&
         (words.length > 0 ||
           new Date(t.doneAt ?? t.createdAt).getTime() > endOfToday - WEEK),
     )
@@ -469,8 +476,8 @@ export function TasksPage() {
 
   const row = (t: Task): ReactNode => {
     const mine = !!t.assigneeId;
-    // Emplio's, not started yet: its details (when it starts, Start now), as its chat has nothing in it yet
-    const details = mine || (t.status === "todo" && !t.running);
+    // Emplio's, not started yet (or only suggested): its details (when it starts, Start now), as its chat has nothing in it yet
+    const details = mine || t.status === "suggested" || (t.status === "todo" && !t.running);
     // its own chat, never the one it came from (a check-in, say)
     const chat = details ? null : t.workConversationId;
     return (
@@ -479,6 +486,7 @@ export function TasksPage() {
           <button
             type="button"
             onClick={() => toggle(t)}
+            disabled={t.status === "suggested"}
             aria-label={isOpen(t) ? `Mark "${t.title}" done` : `Reopen "${t.title}"`}
             className="mt-0.5 grid size-5 shrink-0 place-items-center"
           >
@@ -532,6 +540,16 @@ export function TasksPage() {
             <Button size="sm" variant="outline" className="shrink-0 rounded-full" onClick={() => resolve(t)}>
               Resolve
             </Button>
+          )}
+          {t.status === "suggested" && (
+            <>
+              <Button size="sm" variant="ghost" className="shrink-0 rounded-full text-muted-foreground" onClick={() => update.mutate({ id: t.id, status: "hidden" })}>
+                Hide
+              </Button>
+              <Button size="sm" variant="outline" className="shrink-0 rounded-full" onClick={() => start.mutate(t.id)} disabled={start.isPending && start.variables === t.id}>
+                Start
+              </Button>
+            </>
           )}
         </div>
       </li>
@@ -1270,7 +1288,7 @@ function TaskDetails({
             Open chat
           </Button>
         )}
-        {!t.assigneeId && (t.status === "todo" || t.status === "waiting") && (
+        {!t.assigneeId && (t.status === "todo" || t.status === "waiting" || t.status === "suggested") && (
           <Button
             size="sm"
             className={cn(!(chat && !t.running) && "ml-auto")}
@@ -1282,6 +1300,11 @@ function TaskDetails({
             Start now
           </Button>
         )}
+        {t.status === "suggested" ? (
+          <Button size="sm" variant="outline" onClick={() => onChange({ status: "hidden" })}>
+            Hide
+          </Button>
+        ) : (
         <Button
           size="sm"
           className={cn(!(!t.assigneeId && (t.status === "todo" || t.status === "waiting")) && !(chat && !(t.running || t.status === "doing")) && "ml-auto")}
@@ -1301,6 +1324,7 @@ function TaskDetails({
           <CheckIcon />
           {isOpen(t) ? "Mark done" : "Reopen"}
         </Button>
+        )}
       </SheetFooter>
     </>
   );
