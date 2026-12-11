@@ -10,6 +10,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
 - The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
 - The code signs you in as soon as all six digits are in.
+- The chat box on a new chat just says "Ask Emplio anything…".
 - A mistyped email gets a "Did you mean name@gmail.com?" you can tap, and every error is in plain words, never "Bad Request".
 
 ### For developers
