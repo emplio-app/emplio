@@ -26,6 +26,8 @@ const tokenOf = (req: FastifyRequest) => req.cookies[COOKIE()] ?? req.cookies.se
 const SESSION_DAYS = 30;
 const CODE_MINUTES = 10;
 const MAX_TRIES = 5;
+// people reach for a code their phone suggests from an SMS: say where ours is
+const WRONG_CODE = "That's not the code we emailed. Open the newest email from Emplio.";
 // On a laptop this is the code, unmailed, for anyone reaching it from this machine or the local network.
 // Never on production, and never through the tunnel (cloudflared adds cf-connecting-ip; its socket is localhost).
 const DEV_OTP = "123456";
@@ -156,8 +158,11 @@ export async function authRoutes(app: FastifyInstance) {
           properties: { email: emailSchema },
         },
       },
+      attachValidation: true,
     },
     async (req, reply) => {
+      // phones accept "name@gmail" as an email; plain words beat "Bad Request"
+      if (req.validationError) return reply.code(400).send({ error: "That email looks incomplete. Check it, like name@gmail.com." });
       const email = normalizeEmail(req.body.email);
       if (limited(req, "start", email, 30, 6)) return reply.code(429).send({ error: SLOW_DOWN });
       const user = await findUser(email);
@@ -222,7 +227,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (code === DEV_OTP && localRequest(req)) {
         // let through
       } else if (devCodes()) {
-        if (code !== DEV_OTP) return reply.code(401).send({ error: "Invalid code" });
+        if (code !== DEV_OTP) return reply.code(401).send({ error: WRONG_CODE });
       } else {
         // count the try before checking it, in one step, so guessing runs out either way, even all at once
         const [row] = await db
@@ -230,10 +235,10 @@ export async function authRoutes(app: FastifyInstance) {
           .set({ tries: sql`${loginCodes.tries} + 1` })
           .where(and(eq(loginCodes.email, email), gt(loginCodes.expiresAt, new Date()), lt(loginCodes.tries, MAX_TRIES)))
           .returning();
-        if (!row) return reply.code(401).send({ error: "That code has expired. Ask for a new one." });
+        if (!row) return reply.code(401).send({ error: "That code has run out. Tap \"Use a different email\" to get a new one." });
         if (row.tries >= MAX_TRIES) await db.delete(loginCodes).where(eq(loginCodes.email, email));
         if (!timingSafeEqual(Buffer.from(hash(code)), Buffer.from(row.codeHash)))
-          return reply.code(401).send({ error: "Invalid code" });
+          return reply.code(401).send({ error: WRONG_CODE });
         await db.delete(loginCodes).where(eq(loginCodes.email, email));
       }
       clearLimit(`verify:email:${email}`);

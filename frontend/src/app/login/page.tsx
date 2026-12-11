@@ -100,7 +100,7 @@ export default function LoginPage() {
           </CardTitle>
           <CardDescription>
             {step === "email" && "Enter your email and we'll send you a code. Joining a team? Use the email they added you with."}
-            {step === "code" && !start.data?.notEmailed && `We sent a 6-digit code to ${email}.`}
+            {step === "code" && !start.data?.notEmailed && `We emailed a 6-digit code to ${email}. It's in your email, not SMS. Not there? Check Spam.`}
             {step === "code" && start.data?.notEmailed && (
               <>
                 Email isn't set up on this server, so the code is in its log. On the server, run{" "}
@@ -161,7 +161,16 @@ export default function LoginPage() {
             {step === "code" && (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="code">Verification code</Label>
-                <InputOTP id="code" containerClassName="justify-center" maxLength={6} value={code} onChange={setCode} autoFocus>
+                <InputOTP
+                  id="code"
+                  containerClassName="justify-center"
+                  maxLength={6}
+                  value={code}
+                  onChange={setCode}
+                  autoFocus
+                  // Android keyboards offer the newest SMS code here, which is never ours; iPhones offer the email's
+                  autoComplete={/Android/i.test(navigator.userAgent) ? "off" : "one-time-code"}
+                >
                   <InputOTPGroup>
                     {[0, 1, 2, 3, 4, 5].map((i) => (
                       <InputOTPSlot key={i} index={i} />
@@ -197,6 +206,12 @@ export default function LoginPage() {
             >
               {step === "code" ? "Verify" : "Continue"}
             </Button>
+
+            {step === "code" && /@gmail\.com$/i.test(email.trim()) && (
+              <a className={buttonVariants({ variant: "outline", className: "w-full" })} href="https://mail.google.com/mail/u/0/#search/from%3Aemplio+in%3Aanywhere" target="_blank" rel="noreferrer">
+                Open Gmail
+              </a>
+            )}
 
             {step === "code" && (
               <Button
