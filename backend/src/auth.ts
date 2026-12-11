@@ -28,6 +28,9 @@ const tokenOf = (req: FastifyRequest) => req.cookies[COOKIE()] ?? req.cookies.se
 const SESSION_DAYS = 30;
 const CODE_MINUTES = 10;
 const MAX_TRIES = 5;
+// people reach for a code their phone suggests from an SMS: say where ours is
+const WRONG_CODE = "That's not the code we emailed. Open the newest email from Emplio.";
+const WRONG_TEXT_CODE = "That's not the code we texted. Use the newest text from Emplio.";
 // On a laptop this is the code, unmailed, for anyone reaching it from this machine or the local network.
 // Never on production, and never through the tunnel (cloudflared adds cf-connecting-ip; its socket is localhost).
 const DEV_OTP = "123456";
@@ -178,6 +181,17 @@ export const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])[^\\
 // by email, so many machines can't work through one person, and asking for a new code doesn't buy more guesses.
 const HOUR = 3_600_000;
 export const SLOW_DOWN = "Too many tries. Wait a while and try again.";
+// Each step of signing in, to see where people drop off. The key is the same for one person's tries and is never
+// their email or number. ponytail: an unsalted hash of a phone number can be guessed back; salt it if the analytics
+// ever leave our own accounts
+type LoginEvent = "login_started" | "login_code_wrong" | "login_done";
+const loginEvent = (event: LoginEvent, who: string, method: "google" | "email" | "phone") => {
+  try {
+    cloud.onLogin(event, `login_${hash(`emplio-login:${who}`).slice(0, 16)}`, method);
+  } catch (error) {
+    console.error("login event failed", event, error);
+  }
+};
 export const limited = (req: FastifyRequest, what: string, email: string, perAddress: number, perEmail: number) =>
   !localRequest(req) && (tooMany(`${what}:ip:${req.ip}`, perAddress, HOUR) || tooMany(`${what}:email:${email}`, perEmail, HOUR));
 
@@ -192,8 +206,11 @@ export async function authRoutes(app: FastifyInstance) {
           properties: { email: emailSchema },
         },
       },
+      attachValidation: true,
     },
     async (req, reply) => {
+      // phones accept "name@gmail" as an email; plain words beat "Bad Request"
+      if (req.validationError) return reply.code(400).send({ error: "That email looks incomplete. Check it, like name@gmail.com." });
       const email = normalizeEmail(req.body.email);
       if (limited(req, "start", email, 30, 6)) return reply.code(429).send({ error: SLOW_DOWN });
       const user = await findUser(email);
@@ -201,6 +218,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
+      loginEvent("login_started", email, "email");
       // on a laptop's own network nothing is mailed: the code is 123456
       if (devCodes() || localRequest(req)) {
         req.log.warn(`Not emailed: the sign-in code for ${email} is ${DEV_OTP}`);
@@ -258,7 +276,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (code === DEV_OTP && localRequest(req)) {
         // let through
       } else if (devCodes()) {
-        if (code !== DEV_OTP) return reply.code(401).send({ error: "Invalid code" });
+        if (code !== DEV_OTP) return (loginEvent("login_code_wrong", email, "email"), reply.code(401).send({ error: WRONG_CODE }));
       } else {
         // count the try before checking it, in one step, so guessing runs out either way, even all at once
         const [row] = await db
@@ -266,13 +284,14 @@ export async function authRoutes(app: FastifyInstance) {
           .set({ tries: sql`${loginCodes.tries} + 1` })
           .where(and(eq(loginCodes.email, email), gt(loginCodes.expiresAt, new Date()), lt(loginCodes.tries, MAX_TRIES)))
           .returning();
-        if (!row) return reply.code(401).send({ error: "That code has expired. Ask for a new one." });
+        if (!row) return reply.code(401).send({ error: "That code has run out. Tap \"Send a new code\"." });
         if (row.tries >= MAX_TRIES) await db.delete(loginCodes).where(eq(loginCodes.email, email));
         if (!timingSafeEqual(Buffer.from(hash(code)), Buffer.from(row.codeHash)))
-          return reply.code(401).send({ error: "Invalid code" });
+          return (loginEvent("login_code_wrong", email, "email"), reply.code(401).send({ error: WRONG_CODE }));
         await db.delete(loginCodes).where(eq(loginCodes.email, email));
       }
       clearLimit(`verify:email:${email}`);
+      loginEvent("login_done", email, "email");
 
       // onConflictDoNothing guards two verifies racing for the same new email
       await db.insert(users).values({ email }).onConflictDoNothing();
@@ -285,8 +304,9 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { phone: string } }>(
     "/auth/phone/start",
-    { schema: { body: { type: "object", required: ["phone"], properties: { phone: { type: "string", maxLength: 30 } } } } },
+    { schema: { body: { type: "object", required: ["phone"], properties: { phone: { type: "string", maxLength: 30 } } } }, attachValidation: true },
     async (req, reply) => {
+      if (req.validationError) return reply.code(400).send({ error: BAD_PHONE });
       if (!phoneLogin()) return reply.code(404).send({ error: "Sign in with your email." });
       const phone = loginPhone(req.body.phone);
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
@@ -296,6 +316,7 @@ export async function authRoutes(app: FastifyInstance) {
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
+      loginEvent("login_started", phone, "phone");
       if (!msg91() || localRequest(req)) {
         req.log.warn(`Not texted: the sign-in code for +${phone} is ${DEV_OTP}`);
         return res;
@@ -307,16 +328,18 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { phone: string; code: string } }>(
     "/auth/phone/verify",
-    { schema: { body: { type: "object", required: ["phone", "code"], properties: { phone: { type: "string", maxLength: 30 }, code: { type: "string", maxLength: 12 } } } } },
+    { schema: { body: { type: "object", required: ["phone", "code"], properties: { phone: { type: "string", maxLength: 30 }, code: { type: "string", maxLength: 12 } } } }, attachValidation: true },
     async (req, reply) => {
+      if (req.validationError) return reply.code(400).send({ error: "Type the 6-digit code from the text." });
       if (!phoneLogin()) return reply.code(404).send({ error: "Sign in with your email." });
       const phone = loginPhone(req.body.phone);
       const code = req.body.code.trim();
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
       if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
       const ok = !msg91() || localRequest(req) ? code === DEV_OTP : /^\d{4,9}$/.test(code) && (await msg91Otp("/otp/verify", { mobile: phone, otp: code }));
-      if (!ok) return reply.code(401).send({ error: "Invalid code" });
+      if (!ok) return (loginEvent("login_code_wrong", phone, "phone"), reply.code(401).send({ error: WRONG_TEXT_CODE }));
       clearLimit(`verify:email:${phone}`);
+      loginEvent("login_done", phone, "phone");
       const user = await userByPhone(phone);
       if (user) {
         await startSession(reply, user.id);
@@ -353,6 +376,7 @@ export async function authRoutes(app: FastifyInstance) {
     const frontend = process.env.FRONTEND_URL ?? "http://localhost:3000";
     if (!g) return reply.redirect(`${frontend}/login`);
     const state = randomBytes(24).toString("base64url");
+    loginEvent("login_started", state, "google");
     // ten minutes to pick an account; lax so it comes back on Google's redirect
     reply.setCookie(GOOGLE_STATE, JSON.stringify({ state, next: safeNext(req.query.next) }), {
       path: "/",
@@ -409,6 +433,7 @@ export async function authRoutes(app: FastifyInstance) {
     const asks = joined && phoneLogin() && !user.phone;
     if (joined && !asks) await nameAndFirstBusiness(user.id, googleName, visitOf(req));
     await startSession(reply, user.id);
+    loginEvent("login_done", saved.state, "google");
     const next = safeNext(saved.next);
     return reply.redirect(`${frontend}/login?${new URLSearchParams({ next, ...(joined ? { joined: "1" } : {}), ...(asks ? { name: googleName } : {}) })}`);
   });
@@ -430,11 +455,14 @@ export async function authRoutes(app: FastifyInstance) {
           properties: { name: { type: "string", minLength: 1, maxLength: 100 }, email: emailSchema, phone: { type: "string", maxLength: 30 } },
         },
       },
+      attachValidation: true,
     },
     async (req, reply) => {
+      if (req.validationError)
+        return reply.code(400).send({ error: /email/.test(req.validationError.message) ? "That email looks incomplete. Check it, like name@gmail.com." : /phone/.test(req.validationError.message) ? BAD_PHONE : "Type your name." });
       const user = await currentUser(req);
       const name = req.body.name.trim();
-      if (!name) return reply.code(400).send({ error: "Name is required" });
+      if (!name) return reply.code(400).send({ error: "Type your name." });
       if (!user) {
         // signed up by phone: the account is made now, with the email they typed (not checked with a code: their call)
         const phone = verifiedPhone(req);

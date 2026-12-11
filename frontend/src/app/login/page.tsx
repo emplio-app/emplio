@@ -12,6 +12,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { Label } from "@/components/ui/label";
 import type { AuthPhoneVerifyResponse, AuthStartResponse } from "@emplio/shared";
 import { api, API_URL, meQueryKey, useMe } from "@/lib/api";
+import { emailTypo } from "@/lib/email-typo";
 import { JUST_JOINED } from "@/components/chat/first-run";
 import { track } from "@cloud/client";
 import { hideSplash } from "@/lib/splash";
@@ -23,45 +24,96 @@ const GOOGLE_ERRORS: Record<string, string> = {
   "invite-only": "This Emplio is invite-only. Ask its owner to add you to the team.",
 };
 
+// a new code can be asked for this long after the last (the server sends at most one a minute)
+const RESEND_SECONDS = 60;
+
 const nextOf = () => {
   const next = new URLSearchParams(location.search).get("next");
   // only a page of this app: no "//", "/\\" or tabs and spaces a browser would turn into another site
   return next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : null;
 };
 
+// never "Bad Request" or "Failed to fetch": the server's own words when it has them, else plain ones
+const plain = (error: Error | null) => {
+  if (!error) return null;
+  if (/fetch|network|load failed/i.test(error.message)) return "Can't reach Emplio. Check your internet and try again.";
+  if (/^(bad request|unauthorized|forbidden|not found|internal server error|too many requests|something went wrong)$/i.test(error.message) || /^body\//.test(error.message))
+    return "That didn't work. Check what you typed and try again.";
+  return error.message;
+};
+
+// Indian numbers by default: the country code in its own small box, the number on a number pad
+function PhoneInput({ id, cc, setCc, value, setValue, autoFocus }: { id: string; cc: string; setCc: (v: string) => void; value: string; setValue: (v: string) => void; autoFocus?: boolean }) {
+  return (
+    <div className="flex gap-2">
+      <Input
+        aria-label="Country code"
+        className="w-16 text-center"
+        inputMode="tel"
+        autoComplete="tel-country-code"
+        maxLength={5}
+        value={cc}
+        onChange={(e) => setCc("+" + e.target.value.replace(/\D/g, ""))}
+      />
+      <Input
+        id={id}
+        type="tel"
+        inputMode="numeric"
+        autoComplete="tel-national"
+        required
+        autoFocus={autoFocus}
+        maxLength={cc === "+91" ? 10 : 14}
+        value={value}
+        onChange={(e) => setValue(e.target.value.replace(/\D/g, ""))}
+        placeholder={cc === "+91" ? "98765 43210" : "Mobile number"}
+      />
+    </div>
+  );
+}
+// an Indian mobile number is 10 digits; elsewhere the server checks
+const phoneProblem = (cc: string, digits: string) => (cc === "+91" && !/^[6-9]\d{9}$/.test(digits) ? "Enter your 10-digit mobile number." : cc.length < 2 || digits.length < 6 ? "Enter your mobile number with its country code." : null);
+
 export default function LoginPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data: me, isPending } = useMe();
-  // an email, or a phone number when phone sign-in is on
-  const [contact, setContact] = useState("");
+  const options = useQuery({ queryKey: ["auth-options"], queryFn: () => api<{ google: boolean; phone?: boolean }>("/auth/options"), staleTime: Infinity });
+  const phoneOn = !!options.data?.phone;
+  // phone first where phone sign-in is on; email is one tap away
+  const [useEmail, setUseEmail] = useState(false);
+  const byPhone = phoneOn && !useEmail;
+  const [email, setEmail] = useState("");
+  const [cc, setCc] = useState("+91");
+  const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   // Google's name, when a Google sign-up still needs a phone number
   const [name, setName] = useState(() => (typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("name") ?? "")));
   // the other of the two, asked with the name: email after a phone sign-up, phone after an email or Google one
   const [other, setOther] = useState("");
   const [codeSent, setCodeSent] = useState(false);
+  // when the last code was asked for, for the "Send a new code" countdown
+  const [sentAt, setSentAt] = useState(0);
+  const [now, setNow] = useState(0);
   // a new number, checked: no account until they give their name and email
   const [needsEmail, setNeedsEmail] = useState(false);
   // just named a new account (and made their first business): the welcome steps first
   const [joined, setJoined] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("joined"));
   // a failed Google sign-in comes back with ?error=<code>
   const [googleError] = useState(() => (typeof location === "undefined" ? null : GOOGLE_ERRORS[new URLSearchParams(location.search).get("error") ?? ""] ?? null));
-  const options = useQuery({ queryKey: ["auth-options"], queryFn: () => api<{ google: boolean; phone?: boolean }>("/auth/options"), staleTime: Infinity });
-  const phoneOn = !!options.data?.phone;
-  const isPhone = phoneOn && !contact.includes("@");
 
   // Logged in without a name, or a new number checked = new account that still needs onboarding.
-  const step = me || needsEmail ? "name" : codeSent ? "code" : "email";
+  const step = me || needsEmail ? "name" : codeSent ? "code" : "start";
   const askEmail = !me && needsEmail;
   const askPhone = !!me && phoneOn;
+  const fullPhone = cc + phone;
+  const shownContact = byPhone ? `${cc} ${phone}` : email.trim();
 
-  // where they were going before being sent here (only a page of this app)
   useEffect(() => {
     if (!me?.user.name) return;
-    // cacheComponents keeps this page alive, hidden, after leaving it: start from a blank email next time
+    // cacheComponents keeps this page alive, hidden, after leaving it: start blank next time
     // (after logging out or deleting the account), not the old code step with its code filled in
-    setContact("");
+    setEmail("");
+    setPhone("");
     setCode("");
     setOther("");
     setCodeSent(false);
@@ -77,27 +129,49 @@ export default function LoginPage() {
     router.replace(joined && me.workspaces[0]?.role === "owner" ? "/welcome" : (nextOf() ?? "/home"));
   }, [me, router, joined]);
 
+  // the countdown ticks only while it runs
+  const wait = Math.max(0, RESEND_SECONDS - Math.floor((now - sentAt) / 1000));
+  useEffect(() => {
+    if (step !== "code" || !sentAt) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [step, sentAt]);
+
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: meQueryKey });
 
   const start = useMutation({
-    mutationFn: () => (isPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: contact }) : api<AuthStartResponse>("/auth/start", { email: contact })),
-    onError: () => (setCodeSent(false), setCode("")),
+    mutationFn: () => (byPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: fullPhone }) : api<AuthStartResponse>("/auth/start", { email: email.trim() })),
+    onMutate: () => (setSentAt(Date.now()), setNow(Date.now())),
+    onError: () => (setCodeSent(false), setCode(""), setSentAt(0)),
   });
   const verify = useMutation({
-    mutationFn: () => (isPhone ? api<AuthPhoneVerifyResponse>("/auth/phone/verify", { phone: contact, code }) : api<AuthPhoneVerifyResponse>("/auth/verify", { email: contact, code })),
+    mutationFn: (typed: string) =>
+      byPhone ? api<AuthPhoneVerifyResponse>("/auth/phone/verify", { phone: fullPhone, code: typed }) : api<AuthPhoneVerifyResponse>("/auth/verify", { email: email.trim(), code: typed }),
     onSuccess: (r) => (r?.needsEmail ? setNeedsEmail(true) : refreshMe()),
   });
   const saveName = useMutation({
-    mutationFn: () => api("/me/name", { name, ...(askEmail && { email: other }), ...(askPhone && { phone: other }) }),
+    mutationFn: () => api("/me/name", { name, ...(askEmail && { email: other.trim() }), ...(askPhone && { phone: cc + other }) }),
     onSuccess: () => (setJoined(true), refreshMe()),
   });
 
-  const current = { email: start, code: verify, name: saveName }[step];
+  const typo = step === "start" && !byPhone ? emailTypo(email) : step === "name" && askEmail ? emailTypo(other) : null;
+  // a wrong number caught here, before a text is paid for
+  const [checked, setChecked] = useState<string | null>(null);
+  const current = { start, code: verify, name: saveName }[step];
+  // a failed "Send a new code" shows on the code step too
+  const error = checked ?? plain(current.error ?? (step === "code" ? start.error : null)) ?? (step === "start" ? googleError : null);
 
   const showing = !isPending && !me?.user.name;
   useEffect(() => void (showing && hideSplash()), [showing]);
 
   if (!showing) return null;
+
+  const differentContact = () => {
+    setCodeSent(false);
+    setCode("");
+    setSentAt(0);
+    verify.reset();
+  };
 
   return (
     // centered on a phone too, clear of the status bar; "safe" centering falls back to the top when the keyboard
@@ -107,13 +181,12 @@ export default function LoginPage() {
       <Logo />
       <Card className="w-full max-w-sm shadow-xl shadow-primary/5">
         <CardHeader>
-          <CardTitle className="font-heading text-2xl">
-            {step === "name" ? "Welcome aboard" : "Sign up or log in"}
-          </CardTitle>
+          <CardTitle className="font-heading text-2xl">{step === "name" ? "Welcome aboard" : "Sign up or log in"}</CardTitle>
           <CardDescription>
-            {step === "email" && `Enter your email${phoneOn ? " or phone number" : ""} and we'll send you a code. Joining a team? Use the email they added you with.`}
-            {step === "code" && !start.data?.notEmailed && `We sent a 6-digit code to ${contact}.`}
-            {step === "code" && start.data?.notEmailed && (
+            {step === "start" && !byPhone && "Joining a team? Use the email they added you with."}
+            {step === "code" && byPhone && `We texted a 6-digit code to ${shownContact}.`}
+            {step === "code" && !byPhone && !start.data?.notEmailed && `We emailed a 6-digit code to ${shownContact}. It's in your email, not SMS. Not there? Check Spam.`}
+            {step === "code" && !byPhone && start.data?.notEmailed && (
               <>
                 Email isn't set up on this server, so the code is in its log. On the server, run{" "}
                 <code className="rounded bg-muted px-1 py-0.5 text-xs">docker compose logs app | grep "sign-in code"</code>
@@ -123,10 +196,10 @@ export default function LoginPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {step === "email" && options.data?.google && (
+          {step === "start" && options.data?.google && (
             <>
               <a
-                className={buttonVariants({ variant: "outline", size: "lg", className: "h-10 w-full" })}
+                className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 w-full text-base" })}
                 href={`${API_URL}/auth/google?${new URLSearchParams({ next: nextOf() ?? "" })}`}
               >
                 <svg viewBox="0 0 24 24" aria-hidden className="size-4">
@@ -139,7 +212,7 @@ export default function LoginPage() {
               </a>
               <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />
-                {phoneOn ? "or use your email or phone" : "or use your email"}
+                or
                 <span className="h-px flex-1 bg-border" />
               </div>
             </>
@@ -148,25 +221,36 @@ export default function LoginPage() {
             className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault();
+              if (step === "code") return verify.mutate(code);
+              const problem = step === "start" && byPhone ? phoneProblem(cc, phone) : step === "name" && askPhone ? phoneProblem(cc, other) : null;
+              setChecked(problem);
+              if (problem) return;
               // the code box opens during the tap, not after the request: a phone only brings up its keyboard for
-              // a field focused during a tap. If sending fails it goes back to the email, with the error.
-              if (step === "email") flushSync(() => setCodeSent(true));
-              current.mutate();
+              // a field focused during a tap. If sending fails it goes back to the start, with the error.
+              if (step === "start") flushSync(() => setCodeSent(true));
+              (step === "start" ? start : saveName).mutate();
             }}
           >
-            {step === "email" && (
+            {step === "start" && byPhone && (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="email">{phoneOn ? "Email or phone" : "Email"}</Label>
+                <Label htmlFor="phone">Mobile number</Label>
+                <PhoneInput id="phone" cc={cc} setCc={setCc} value={phone} setValue={(v) => (setPhone(v), setChecked(null))} autoFocus />
+              </div>
+            )}
+
+            {step === "start" && !byPhone && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="email">Email</Label>
                 <Input
                   id="email"
-                  type={phoneOn ? "text" : "email"}
-                  autoComplete={phoneOn ? "username" : "email"}
+                  type="email"
+                  autoComplete="email"
                   autoCapitalize="none"
                   required
                   autoFocus
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  placeholder={phoneOn ? "Email or mobile number" : "you@company.com"}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
                 />
               </div>
             )}
@@ -174,7 +258,18 @@ export default function LoginPage() {
             {step === "code" && (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="code">Verification code</Label>
-                <InputOTP id="code" containerClassName="justify-center" maxLength={6} value={code} onChange={setCode} autoFocus>
+                <InputOTP
+                  id="code"
+                  containerClassName="justify-center"
+                  maxLength={6}
+                  value={code}
+                  onChange={setCode}
+                  // signs in as soon as the sixth digit is typed or pasted
+                  onComplete={(typed: string) => !verify.isPending && verify.mutate(typed)}
+                  autoFocus
+                  // Android keyboards offer the newest SMS code: right for a texted code, never ours for an emailed one
+                  autoComplete={!byPhone && /Android/i.test(navigator.userAgent) ? "off" : "one-time-code"}
+                >
                   <InputOTPGroup>
                     {[0, 1, 2, 3, 4, 5].map((i) => (
                       <InputOTPSlot key={i} index={i} />
@@ -187,68 +282,80 @@ export default function LoginPage() {
             {step === "name" && (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="name">Full name</Label>
-                <Input
-                  id="name"
-                  autoComplete="name"
-                  required
-                  autoFocus
-                  maxLength={100}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Jane Doe"
-                />
+                <Input id="name" autoComplete="name" required autoFocus maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Doe" />
               </div>
             )}
 
-            {(askEmail || askPhone) && (
+            {step === "name" && askEmail && (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="other">{askEmail ? "Email" : "Phone number"}</Label>
-                <Input
-                  id="other"
-                  type={askEmail ? "email" : "tel"}
-                  autoComplete={askEmail ? "email" : "tel"}
-                  required
-                  maxLength={askEmail ? 254 : 30}
-                  value={other}
-                  onChange={(e) => setOther(e.target.value)}
-                  placeholder={askEmail ? "you@company.com" : "+91 98765 43210"}
-                />
+                <Label htmlFor="other">Email</Label>
+                <Input id="other" type="email" autoComplete="email" autoCapitalize="none" required maxLength={254} value={other} onChange={(e) => setOther(e.target.value)} placeholder="you@company.com" />
               </div>
             )}
 
-            {(current.error || (step === "email" && googleError)) && <p className="text-sm text-destructive">{current.error?.message ?? googleError}</p>}
+            {step === "name" && askPhone && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="other">Mobile number</Label>
+                <PhoneInput id="other" cc={cc} setCc={setCc} value={other} setValue={(v) => (setOther(v), setChecked(null))} />
+              </div>
+            )}
 
-            <Button
-              type="submit"
-              size="lg"
-              className="h-10"
-              disabled={current.isPending || (step === "code" && code.length < 6)}
-            >
+            {typo && (
+              <button
+                type="button"
+                className="-mt-2 text-left text-sm text-muted-foreground"
+                onClick={() => (step === "start" ? setEmail(typo) : setOther(typo))}
+              >
+                Did you mean <span className="font-medium text-foreground underline underline-offset-2">{typo}</span>?
+              </button>
+            )}
+
+            {error && <p className="text-sm text-destructive">{error}</p>}
+
+            <Button type="submit" size="lg" className="h-10" disabled={current.isPending || (step === "code" && code.length < 6)}>
               {step === "code" ? "Verify" : "Continue"}
             </Button>
+
+            {step === "start" && phoneOn && (
+              <Button type="button" variant="ghost" onClick={() => (setUseEmail(!useEmail), setChecked(null), start.reset())}>
+                {byPhone ? "Use email instead" : "Use phone number instead"}
+              </Button>
+            )}
+
+            {step === "code" && !byPhone && /@gmail\.com$/i.test(email.trim()) && (
+              <a className={buttonVariants({ variant: "outline", className: "w-full" })} href="https://mail.google.com/mail/u/0/#search/from%3Aemplio+in%3Aanywhere" target="_blank" rel="noreferrer">
+                Open Gmail
+              </a>
+            )}
 
             {step === "code" && (
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
+                disabled={wait > 0 || start.isPending}
                 onClick={() => {
-                  setCodeSent(false);
                   setCode("");
                   verify.reset();
+                  start.mutate(undefined, { onError: () => setCodeSent(true) });
                 }}
               >
-                {phoneOn ? "Use a different email or number" : "Use a different email"}
+                {wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}
               </Button>
             )}
 
-            {askEmail && (
+            {step === "code" && (
+              <Button type="button" variant="ghost" onClick={differentContact}>
+                {byPhone ? "Use a different number" : "Use a different email"}
+              </Button>
+            )}
+
+            {step === "name" && askEmail && (
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => {
                   setNeedsEmail(false);
-                  setCodeSent(false);
-                  setCode("");
+                  differentContact();
                   saveName.reset();
                 }}
               >
