@@ -3,6 +3,7 @@ import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   AuthStartRequest,
+  AuthPhoneVerifyResponse,
   AuthStartResponse,
   AuthVerifyRequest,
   MeResponse,
@@ -14,6 +15,7 @@ import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/
 import { cloud, type Visit } from "./cloud";
 import { sendEmail } from "./mail";
 import { clearLimit, tooMany } from "./rate";
+import { normalPhone, userByPhone } from "./channels";
 
 // production on a plain http address (a self-hosted install on localhost) couldn't keep a secure cookie
 const secure = () => process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL?.startsWith("http:");
@@ -42,6 +44,40 @@ export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 const findUser = (email: string) => db.query.users.findFirst({ where: eq(users.email, email) });
 
 export const emailSchema = { type: "string", format: "email", maxLength: 254 } as const;
+
+// Sign-in by phone: MSG91 makes, texts and checks the code (a DLT template with ##OTP##), so nothing is stored here.
+// Off until both are set (self-hosted installs without SMS keep email only); on a laptop 123456 works without them.
+const msg91 = () => (process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID ? { key: process.env.MSG91_AUTH_KEY, template: process.env.MSG91_OTP_TEMPLATE_ID } : null);
+const phoneLogin = () => !!msg91() || devLogin();
+// MSG91 answers {"type": "success"} or {"type": "error"}, often with a 200
+async function msg91Otp(path: "/otp" | "/otp/verify", params: Record<string, string>) {
+  const m = msg91()!;
+  const send = path === "/otp";
+  const query = new URLSearchParams(send ? { ...params, template_id: m.template, otp_length: "6", otp_expiry: String(CODE_MINUTES) } : params);
+  const res = await fetch(`https://control.msg91.com/api/v5${path}?${query}`, {
+    method: send ? "POST" : "GET",
+    headers: { authkey: m.key, "content-type": "application/json" },
+    body: send ? "{}" : undefined,
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  const body = (await res?.json().catch(() => null)) as { type?: string; message?: string } | null;
+  if (body?.type !== "success") console.warn("msg91", path, res?.status, body?.message);
+  return body?.type === "success";
+}
+// with the country code; ponytail: a bare 10-digit mobile number is Indian, other countries type their +code
+export const loginPhone = (raw: string) => {
+  const digits = raw.replace(/[\s()-]/g, "");
+  return normalPhone(raw) ?? (/^[6-9]\d{9}$/.test(digits) ? `91${digits}` : null);
+};
+const BAD_PHONE = "Write your number with the country code, like +91 98765 43210.";
+// A new number, checked: the account is made once they give their name and email (/me/name). Held here till then.
+// ponytail: one server's memory, so a restart means verifying again; a table if this ever runs on several servers
+const PHONE_OK = "phone_ok";
+const verifiedPhones = new Map<string, { phone: string; until: number }>();
+const verifiedPhone = (req: FastifyRequest) => {
+  const v = verifiedPhones.get(hash(req.cookies[PHONE_OK] ?? ""));
+  return v && v.until > Date.now() ? v.phone : null;
+};
 
 export async function currentUser(req: FastifyRequest) {
   const token = tokenOf(req);
@@ -247,6 +283,54 @@ export async function authRoutes(app: FastifyInstance) {
     },
   );
 
+  app.post<{ Body: { phone: string } }>(
+    "/auth/phone/start",
+    { schema: { body: { type: "object", required: ["phone"], properties: { phone: { type: "string", maxLength: 30 } } } } },
+    async (req, reply) => {
+      if (!phoneLogin()) return reply.code(404).send({ error: "Sign in with your email." });
+      const phone = loginPhone(req.body.phone);
+      if (!phone) return reply.code(400).send({ error: BAD_PHONE });
+      // each text costs money: fewer than emails
+      if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
+      const user = await userByPhone(phone);
+      if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
+        return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
+      const res: AuthStartResponse = { isNewUser: !user };
+      if (!msg91() || localRequest(req)) {
+        req.log.warn(`Not texted: the sign-in code for +${phone} is ${DEV_OTP}`);
+        return res;
+      }
+      if (!(await msg91Otp("/otp", { mobile: phone }))) return reply.code(400).send({ error: "We couldn't text that number. Check it, or try again in a minute." });
+      return res;
+    },
+  );
+
+  app.post<{ Body: { phone: string; code: string } }>(
+    "/auth/phone/verify",
+    { schema: { body: { type: "object", required: ["phone", "code"], properties: { phone: { type: "string", maxLength: 30 }, code: { type: "string", maxLength: 12 } } } } },
+    async (req, reply) => {
+      if (!phoneLogin()) return reply.code(404).send({ error: "Sign in with your email." });
+      const phone = loginPhone(req.body.phone);
+      const code = req.body.code.trim();
+      if (!phone) return reply.code(400).send({ error: BAD_PHONE });
+      if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
+      const ok = !msg91() || localRequest(req) ? code === DEV_OTP : /^\d{4,9}$/.test(code) && (await msg91Otp("/otp/verify", { mobile: phone, otp: code }));
+      if (!ok) return reply.code(401).send({ error: "Invalid code" });
+      clearLimit(`verify:email:${phone}`);
+      const user = await userByPhone(phone);
+      if (user) {
+        await startSession(reply, user.id);
+        return { ok: true } satisfies AuthPhoneVerifyResponse;
+      }
+      // new: name and email next, then the account
+      const token = randomBytes(24).toString("base64url");
+      for (const [k, v] of verifiedPhones) if (v.until < Date.now()) verifiedPhones.delete(k);
+      verifiedPhones.set(hash(token), { phone, until: Date.now() + 30 * 60_000 });
+      reply.setCookie(PHONE_OK, token, { path: "/", httpOnly: true, sameSite: "lax", secure: secure(), maxAge: 30 * 60 });
+      return { ok: true, needsEmail: true } satisfies AuthPhoneVerifyResponse;
+    },
+  );
+
   // A new self-hosted install: the link its setup printed signs in its first person, with no code. Once anyone
   // exists it does nothing. Never set on Emplio Cloud, so there it does nothing either.
   app.get<{ Querystring: { t?: string } }>("/auth/setup", async (req, reply) => {
@@ -262,7 +346,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   // what the login page can offer besides the emailed code
-  app.get("/auth/options", async () => ({ google: !!googleSignIn() }));
+  app.get("/auth/options", async () => ({ google: !!googleSignIn(), phone: phoneLogin() }));
 
   app.get<{ Querystring: { next?: string } }>("/auth/google", async (req, reply) => {
     const g = googleSignIn();
@@ -320,10 +404,13 @@ export async function authRoutes(app: FastifyInstance) {
     }
     // a new person, or one the owner added without a name: Google's name, else the start of the email
     const joined = !user.name;
-    if (joined) await nameAndFirstBusiness(user.id, (info.name?.trim() || email.split("@")[0]!).slice(0, 100), visitOf(req));
+    const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
+    // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
+    const asks = joined && phoneLogin() && !user.phone;
+    if (joined && !asks) await nameAndFirstBusiness(user.id, googleName, visitOf(req));
     await startSession(reply, user.id);
     const next = safeNext(saved.next);
-    return reply.redirect(`${frontend}/login?${new URLSearchParams({ next, ...(joined ? { joined: "1" } : {}) })}`);
+    return reply.redirect(`${frontend}/login?${new URLSearchParams({ next, ...(joined ? { joined: "1" } : {}), ...(asks ? { name: googleName } : {}) })}`);
   });
 
   app.get("/auth/me", async (req, reply) => {
@@ -340,15 +427,40 @@ export async function authRoutes(app: FastifyInstance) {
         body: {
           type: "object",
           required: ["name"],
-          properties: { name: { type: "string", minLength: 1, maxLength: 100 } },
+          properties: { name: { type: "string", minLength: 1, maxLength: 100 }, email: emailSchema, phone: { type: "string", maxLength: 30 } },
         },
       },
     },
     async (req, reply) => {
       const user = await currentUser(req);
-      if (!user) return reply.code(401).send({ error: "Not logged in" });
       const name = req.body.name.trim();
       if (!name) return reply.code(400).send({ error: "Name is required" });
+      if (!user) {
+        // signed up by phone: the account is made now, with the email they typed (not checked with a code: their call)
+        const phone = verifiedPhone(req);
+        if (!phone) return reply.code(401).send({ error: "That took too long. Start again." });
+        const email = normalizeEmail(req.body.email ?? "");
+        if (!email) return reply.code(400).send({ error: "Your email is needed too." });
+        // not a way into someone's account, or a business they were added to by email
+        if (await findUser(email)) return reply.code(409).send({ error: "That email already has an account. Sign in with your email instead." });
+        const [made] = await db.insert(users).values({ email, phone }).onConflictDoNothing().returning();
+        if (!made) return reply.code(409).send({ error: "That email or number already has an account." });
+        verifiedPhones.delete(hash(req.cookies[PHONE_OK]!));
+        reply.clearCookie(PHONE_OK, { path: "/", secure: secure() });
+        await nameAndFirstBusiness(made.id, name, visitOf(req));
+        await startSession(reply, made.id);
+        return { ok: true };
+      }
+      // signed up by email or Google: their number too (typed, not texted a code)
+      const had = await db.query.users.findFirst({ where: eq(users.id, user.id), columns: { phone: true } });
+      if (phoneLogin() && !had?.phone) {
+        const phone = loginPhone(req.body.phone ?? "");
+        if (!phone) return reply.code(400).send({ error: BAD_PHONE });
+        const taken = { error: "That number already has an account. Sign in with it instead." };
+        if (await userByPhone(phone)) return reply.code(409).send(taken);
+        // the unique index settles two at once
+        if (!(await db.update(users).set({ phone }).where(eq(users.id, user.id)).then(() => true, () => false))) return reply.code(409).send(taken);
+      }
       await nameAndFirstBusiness(user.id, name, visitOf(req));
       return { ok: true };
     },
