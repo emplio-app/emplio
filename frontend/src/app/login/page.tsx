@@ -26,6 +26,7 @@ const GOOGLE_ERRORS: Record<string, string> = {
   failed: "Google sign-in didn't work. Try again.",
   "no-email": "Google didn't share a confirmed email address.",
   "invite-only": "This Emplio is invite-only. Ask its owner to add you to the team.",
+  "phone-account": "This email is on an account made with a phone number. Sign in with that number.",
 };
 
 // a new code can be asked for this long after the last (the server sends at most one a minute)
@@ -137,24 +138,18 @@ export default function LoginPage() {
   const [now, setNow] = useState(0);
   // a new number, checked: no account until they give their name and email
   const [needsEmail, setNeedsEmail] = useState(false);
-  // that email's own code is on its way (a phone sign-up confirms its email too)
-  const [emailCodeSent, setEmailCodeSent] = useState(false);
   // just named a new account (and made their first business): the welcome steps first
   const [joined, setJoined] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("joined"));
   // a failed Google sign-in comes back with ?error=<code>
   const [googleError] = useState(() => (typeof location === "undefined" ? null : GOOGLE_ERRORS[new URLSearchParams(location.search).get("error") ?? ""] ?? null));
 
   // Logged in without a name, or a new number checked = new account that still needs onboarding.
-  const step = me || needsEmail ? (emailCodeSent && !me ? "code" : "name") : codeSent ? "code" : "start";
-  // the code screen for the email a phone sign-up gives
-  const confirmingEmail = step === "code" && needsEmail;
+  const step = me || needsEmail ? "name" : codeSent ? "code" : "start";
   const askEmail = !me && needsEmail;
   const askPhone = !!me && phoneOn;
   const dial = `+${countryOf(country).dial}`;
   const fullPhone = dial + phone;
-  // whose code the code screen is about: the phone or email signed in with, or a phone sign-up's email
-  const codeByPhone = byPhone && !confirmingEmail;
-  const shownContact = confirmingEmail ? other.trim() : byPhone ? `${dial} ${phone}` : email.trim();
+  const shownContact = byPhone ? `${dial} ${phone}` : email.trim();
 
   useEffect(() => {
     if (!me?.user.name) return;
@@ -166,7 +161,6 @@ export default function LoginPage() {
     setOther("");
     setCodeSent(false);
     setNeedsEmail(false);
-    setEmailCodeSent(false);
     if (joined) {
       track("signed_up", { google: new URLSearchParams(location.search).has("joined") });
       try {
@@ -189,19 +183,19 @@ export default function LoginPage() {
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: meQueryKey });
 
   const start = useMutation({
-    mutationFn: () => (confirmingEmail || (step === "name" && askEmail) ? api<AuthStartResponse>("/auth/start", { email: other.trim() }) : byPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: fullPhone }) : api<AuthStartResponse>("/auth/start", { email: email.trim() })),
+    mutationFn: () => (byPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: fullPhone }) : api<AuthStartResponse>("/auth/start", { email: email.trim() })),
     onMutate: () => (setSentAt(Date.now()), setNow(Date.now())),
     onError: () => (setCodeSent(false), setCode(""), setSentAt(0)),
   });
   const verify = useMutation({
     mutationFn: (typed: string) =>
-      confirmingEmail ? api<{ ok: true; joined: boolean }>("/me/name", { name, email: other.trim(), code: typed }) : byPhone ? api<AuthPhoneVerifyResponse>("/auth/phone/verify", { phone: fullPhone, code: typed }) : api<AuthPhoneVerifyResponse>("/auth/verify", { email: email.trim(), code: typed }),
+      byPhone ? api<AuthPhoneVerifyResponse>("/auth/phone/verify", { phone: fullPhone, code: typed }) : api<AuthPhoneVerifyResponse>("/auth/verify", { email: email.trim(), code: typed }),
     // a wrong code empties the boxes, still focused, for another go
     onError: () => setCode(""),
-    onSuccess: (r: AuthPhoneVerifyResponse & { joined?: boolean }) => (r?.needsEmail ? setNeedsEmail(true) : (r?.joined && setJoined(true), refreshMe())),
+    onSuccess: (r) => (r?.needsEmail ? setNeedsEmail(true) : refreshMe()),
   });
   const saveName = useMutation({
-    mutationFn: () => api("/me/name", { name, ...(askPhone && { phone: dial + other }) }),
+    mutationFn: () => api("/me/name", { name, ...(askEmail && { email: other.trim() }), ...(askPhone && { phone: dial + other }) }),
     onSuccess: () => (setJoined(true), refreshMe()),
   });
 
@@ -210,7 +204,7 @@ export default function LoginPage() {
   const [checked, setChecked] = useState<string | null>(null);
   const current = { start, code: verify, name: saveName }[step];
   // a failed "Send a new code" shows on the code step too
-  const error = checked ?? plain(current.error ?? (step === "code" || (step === "name" && askEmail) ? start.error : null)) ?? (step === "start" ? googleError : null);
+  const error = checked ?? plain(current.error ?? (step === "code" ? start.error : null)) ?? (step === "start" ? googleError : null);
 
   const showing = !isPending && !me?.user.name;
   useEffect(() => void (showing && hideSplash()), [showing]);
@@ -235,9 +229,9 @@ export default function LoginPage() {
           <CardTitle className="font-heading text-2xl">{step === "name" ? "Welcome aboard" : "Sign up or log in"}</CardTitle>
           <CardDescription>
             {step === "start" && !byPhone && "Joining a team? Use the email they added you with."}
-            {step === "code" && codeByPhone && `We texted a 6-digit code to ${shownContact}.`}
-            {step === "code" && !codeByPhone && !start.data?.notEmailed && `We emailed a 6-digit code to ${shownContact}. It's in your email, not SMS. Not there? Check Spam.`}
-            {step === "code" && !codeByPhone && start.data?.notEmailed && (
+            {step === "code" && byPhone && `We texted a 6-digit code to ${shownContact}.`}
+            {step === "code" && !byPhone && !start.data?.notEmailed && `We emailed a 6-digit code to ${shownContact}. It's in your email, not SMS. Not there? Check Spam.`}
+            {step === "code" && !byPhone && start.data?.notEmailed && (
               <>
                 Email isn't set up on this server, so the code is in its log. On the server, run{" "}
                 <code className="rounded bg-muted px-1 py-0.5 text-xs">docker compose logs app | grep "sign-in code"</code>
@@ -279,11 +273,6 @@ export default function LoginPage() {
               // the code box opens during the tap, not after the request: a phone only brings up its keyboard for
               // a field focused during a tap. If sending fails it goes back to the start, with the error.
               if (step === "start") flushSync(() => setCodeSent(true));
-              // a phone sign-up's email: its code first, then the account
-              if (step === "name" && askEmail) {
-                flushSync(() => (setCode(""), verify.reset(), setEmailCodeSent(true)));
-                return start.mutate(undefined, { onError: () => setEmailCodeSent(false) });
-              }
               (step === "start" ? start : saveName).mutate();
             }}
           >
@@ -324,7 +313,7 @@ export default function LoginPage() {
                   onComplete={(typed: string) => !verify.isPending && verify.mutate(typed)}
                   autoFocus
                   // Android keyboards offer the newest SMS code: right for a texted code, never ours for an emailed one
-                  autoComplete={!codeByPhone && /Android/i.test(navigator.userAgent) ? "off" : "one-time-code"}
+                  autoComplete={!byPhone && /Android/i.test(navigator.userAgent) ? "off" : "one-time-code"}
                 >
                   <InputOTPGroup>
                     {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -378,7 +367,7 @@ export default function LoginPage() {
               </Button>
             )}
 
-            {step === "code" && !codeByPhone && /@gmail\.com$/i.test(shownContact) && (
+            {step === "code" && !byPhone && /@gmail\.com$/i.test(shownContact) && (
               <a className={buttonVariants({ variant: "outline", className: "w-full" })} href="https://mail.google.com/mail/u/0/#search/from%3Aemplio+in%3Aanywhere" target="_blank" rel="noreferrer">
                 Open Gmail
               </a>
@@ -400,8 +389,8 @@ export default function LoginPage() {
             )}
 
             {step === "code" && (
-              <Button type="button" variant="ghost" onClick={confirmingEmail ? () => (setEmailCodeSent(false), setCode(""), verify.reset()) : differentContact}>
-                {codeByPhone ? "Use a different number" : "Use a different email"}
+              <Button type="button" variant="ghost" onClick={differentContact}>
+                {byPhone ? "Use a different number" : "Use a different email"}
               </Button>
             )}
 
@@ -411,7 +400,6 @@ export default function LoginPage() {
                 variant="ghost"
                 onClick={() => {
                   setNeedsEmail(false);
-                  setEmailCodeSent(false);
                   differentContact();
                   saveName.reset();
                 }}

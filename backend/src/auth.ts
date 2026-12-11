@@ -95,6 +95,9 @@ async function claimPhone(userId: string, phone: string) {
   await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
   await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
 }
+// made by a phone sign-up, its email never confirmed: email and Google sign-in don't open it
+const phoneMade = (u: { emailVerifiedAt: Date | null; phoneVerifiedAt: Date | null } | undefined) => !!u && !u.emailVerifiedAt && !!u.phoneVerifiedAt;
+const PHONE_MADE = "This email is on an account made with a phone number. Sign in with that number.";
 const emailConfirmed = { emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())` };
 
 export async function currentUser(req: FastifyRequest) {
@@ -246,6 +249,7 @@ export async function authRoutes(app: FastifyInstance) {
       const email = normalizeEmail(req.body.email);
       if (limited(req, "start", email, 30, 6)) return reply.code(429).send({ error: SLOW_DOWN });
       const user = await findUser(email);
+      if (phoneMade(user)) return reply.code(403).send({ error: PHONE_MADE });
       // Closed: the first person to sign up owns this install, everyone after that is added from the team page.
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
@@ -310,6 +314,7 @@ export async function authRoutes(app: FastifyInstance) {
       clearLimit(`verify:email:${email}`);
       loginEvent("login_done", email, "email");
 
+      if (phoneMade(await findUser(email))) return reply.code(403).send({ error: PHONE_MADE });
       // the conflict update guards two verifies racing for the same new email
       await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
       const user = (await findUser(email))!;
@@ -421,7 +426,7 @@ export async function authRoutes(app: FastifyInstance) {
     } catch {}
     reply.clearCookie(GOOGLE_STATE, { path: "/" });
     // a code the login page turns into words; next kept, so a job typed on the homepage still goes after an email sign-in
-    const fail = (error: "cancelled" | "failed" | "no-email" | "invite-only") =>
+    const fail = (error: "cancelled" | "failed" | "no-email" | "invite-only" | "phone-account") =>
       reply.redirect(`${frontend}/login?${new URLSearchParams({ error, next: safeNext(saved.next) })}`);
     if (req.query.error) return fail("cancelled");
     if (!g || !req.query.code || !saved.state || saved.state !== req.query.state) return fail("failed");
@@ -443,6 +448,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     const email = normalizeEmail(info.email);
     let user = await findUser(email);
+    if (phoneMade(user)) return fail("phone-account");
     if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
       return fail("invite-only");
     // Google confirmed this email
@@ -486,28 +492,23 @@ export async function authRoutes(app: FastifyInstance) {
       const name = req.body.name.trim();
       if (!name) return reply.code(400).send({ error: "Type your name." });
       if (!user) {
-        // signed up by phone: the email they give is confirmed with its own code (sent by /auth/start), so it's
-        // theirs. An account it already has (a team invite, an earlier email sign-up) takes this number.
+        // signed up by phone: the account is made now with the email they typed, not confirmed (no code is sent).
+        // Until it's confirmed it opens nothing: email and Google sign-in refuse it (phoneMade).
         const phone = verifiedPhone(req);
         if (!phone) return reply.code(401).send({ error: "That took too long. Start again." });
         const email = normalizeEmail(req.body.email ?? "");
         if (!email) return reply.code(400).send({ error: "Your email is needed too." });
-        const problem = await emailCodeProblem(req, email, (req.body.code ?? "").trim());
-        if (problem) return reply.code(401).send({ error: problem });
-        clearLimit(`verify:email:${email}`);
         if (await userByConfirmedPhone(phone)) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
-        const existing = await findUser(email);
-        if (existing?.phoneVerifiedAt && existing.phone !== phone)
-          return reply.code(409).send({ error: "That email's account has another number. Sign in with your email instead." });
-        await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
-        const account = (await findUser(email))!;
-        await claimPhone(account.id, phone);
+        // someone else's (or an invite to a team): never joined to this number without its own sign-in
+        if (await findUser(email)) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
+        const [made] = await db.insert(users).values({ email }).onConflictDoNothing().returning();
+        if (!made) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
+        await claimPhone(made.id, phone);
         verifiedPhones.delete(hash(req.cookies[PHONE_OK]!));
         reply.clearCookie(PHONE_OK, { path: "/", secure: secure() });
-        if (!account.name) await nameAndFirstBusiness(account.id, name, visitOf(req));
-        await startSession(reply, account.id);
-        // joined: a new account (else an email that already had one, which now has this number too)
-        return { ok: true, joined: !account.name };
+        await nameAndFirstBusiness(made.id, name, visitOf(req));
+        await startSession(reply, made.id);
+        return { ok: true, joined: true };
       }
       // signed up by email or Google: their number too (typed, not texted a code)
       const had = await db.query.users.findFirst({ where: eq(users.id, user.id), columns: { phone: true } });
