@@ -46,7 +46,7 @@ import { clientRoutes } from "./clients";
 import { fieldRoutes } from "./fields";
 import { processRoutes } from "./processes";
 import { importRoutes } from "./imports";
-import { madeRoutes } from "./made";
+import { madeRoutes, removeOldVersions } from "./made";
 import { linkTitleRoutes } from "./link-title";
 import { chargeSleptBoxes } from "./sandbox";
 import { releases, version } from "./changelog";
@@ -135,6 +135,11 @@ await markOrphanedJobs();
 const expire = () => void expireAsking().catch((error) => console.error("expiring unanswered jobs failed", error));
 expire();
 setInterval(expire, 3_600_000);
+// a file's older versions go 30 days after they were made, or once it has 10 newer (made.ts): time to download one an earlier message showed
+const cleanVersions = () =>
+  void removeOldVersions(new Date(Date.now() - 30 * 86_400_000)).catch((error) => console.error("removing old file versions failed", error));
+cleanVersions();
+setInterval(cleanVersions, 3_600_000);
 await resumeCutOff();
 startHeartbeat();
 startTasks();

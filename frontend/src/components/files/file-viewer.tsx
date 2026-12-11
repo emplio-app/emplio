@@ -630,7 +630,18 @@ function Preview({ file }: { file: Shown }) {
     queryFn: () => api<MadeFile & { text: string }>(`/made/${file.id}`),
     enabled: words && !!file.id,
   });
-  const text = { isPending: made.isPending, data: made.data?.text };
+  // an older version, shown in an earlier message: the file's kept words and PDF copy are its newest version's
+  const older = !!made.data && made.data.url !== file.url;
+  const own = useQuery({
+    queryKey: ["file-text", file.url],
+    queryFn: async () => {
+      const res = await fetch(`${href}?raw`, { credentials: "include" });
+      if (!res.ok) throw new Error("not found");
+      return res.text();
+    },
+    enabled: older && (kind === "markdown" || kind === "text"),
+  });
+  const text = older ? { isPending: own.isPending, data: own.data } : { isPending: made.isPending, data: made.data?.text };
 
   // as wide as the screen at most: a phone gets a shrunk copy, a big screen the original (imageHref)
   if (kind === "image") return <img src={imageHref(file.url, window.innerWidth)} alt={file.name} className="mx-auto max-h-full max-w-full object-contain" />;
@@ -640,6 +651,8 @@ function Preview({ file }: { file: Shown }) {
   if (kind === "sheet") return <SheetView file={file} />;
   if (kind === "html") return <HtmlFrame href={href} title={file.name} />;
   if (words && file.id) {
+    // a Word or PowerPoint file's older version has only its download
+    if (older && kind === "office") return <NoPreview file={file} />;
     if (text.isPending) return <Spinner className="mx-auto mt-10 size-5" />;
     // shown as it looks; Download and Share still give the Word or PowerPoint file itself
     if (made.data?.previewUrl) return <PdfFrame href={fileHref(made.data.previewUrl)} title={file.name} />;

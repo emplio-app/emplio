@@ -1,5 +1,6 @@
 import { countAwake, PRIORITY, withComputer } from "./computer-queue";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { BACKGROUND_MAX_S, FOREGROUND_MAX_S, type Box } from "./computer";
 export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
@@ -2242,8 +2243,8 @@ async function pdfCopy(box: Box, s: Session, path: string, name: string) {
 
 // out/ is a working folder that stays: what's new or changed in it after a command is stored in Files (the same name
 // again in the same chat is its next version), quietly. The person sees one only when it's shown (`emplio files show`).
-// What was stored, by path with its time and size, is kept beside it, so nothing is stored twice; a new computer
-// starts with an empty out/ and an empty list.
+// What was stored, by path with its time, size and a fingerprint of its bytes, is kept beside it, so nothing is stored
+// twice; a new computer starts with an empty out/ and an empty list.
 const OUT_SEEN = `${WORK}/tmp/.emplio/out-seen`;
 // path, time (to the second), size: perl's own stat, as the cloud computer, a Mac and Git Bash all have it
 export const LIST_OUT = `find ${WORK}/out -type f -print0 2>/dev/null | perl -0ne 'chomp; my @s = stat; print "$_\\t$s[9]\\t$s[7]\\n" if @s'`;
@@ -2269,17 +2270,31 @@ export async function collectOut(box: Box, s: Session, others: boolean, show: st
     t
       .split("\n").filter(Boolean)
       .map((l) => l.split("\t"));
-  const seen = new Map<string, { sig: string; id?: string }>(rows(seenText).map(([path, sig, id]) => [path!, { sig: sig!, id: id || undefined }]));
+  const seen = new Map<string, { sig: string; id?: string; hash?: string }>(
+    rows(seenText).map(([path, sig, id, hash]) => [path!, { sig: sig!, id: id || undefined, hash: hash || undefined }]),
+  );
   const open = new Set(openText.split("\n").filter(Boolean));
   // only the listing's own lines: something the command left running can print after the command ended
   const now = new Map(rows(nowText).filter(([path]) => path!.startsWith(`${WORK}/out/`)).map(([path, time, size]) => [path!, `${time}:${size}`]));
   const stored: Saved[] = [];
   const failed: string[] = [];
+  let moved = false;
   for (const [path, sig] of now) {
-    if (seen.get(path)?.sig === sig || open.has(path)) continue;
+    const was = seen.get(path);
+    if (was?.sig === sig || open.has(path)) continue;
     const name = path.split("/").pop()!;
     try {
       const bytes = await download(box, path);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      // written again with the same bytes (a script that remakes all its outputs): only its time moved, so it isn't
+      // stored again, as long as this chat stored it and it's still in Files
+      // shortcut: two paths in out/ with one name share a file in this chat; one skipped can leave the other's bytes showing
+      const same = was?.id && was.hash === hash ? await getMade({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, was.id) : null;
+      if (same && same.conversationId === s.conversationId) {
+        seen.set(path, { ...was!, sig });
+        moved = true;
+        continue;
+      }
       const f = await storeFile(s.workspaceId, name, typeOf(name), bytes);
       const text = DOCUMENT.test(name)
         ? ((await exec(box, `emplio text ${quote(path)} 2>/dev/null | head -c ${TEXT_MAX}`, undefined, 120)).result ?? "")
@@ -2292,7 +2307,7 @@ export async function collectOut(box: Box, s: Session, others: boolean, show: st
         return undefined;
       });
       stored.push({ ...f, id });
-      seen.set(path, { sig, id });
+      seen.set(path, { sig, id, hash });
     } catch (error) {
       failed.push(name);
       failedAfter(s, "storing a file from out/", error);
@@ -2300,8 +2315,9 @@ export async function collectOut(box: Box, s: Session, others: boolean, show: st
   }
   // gone from out/: forgotten, so a file made again under that name is stored again
   const keep = [...seen].filter(([path]) => now.has(path));
-  const seenNow = keep.map(([path, v]) => `${path}\t${v.sig}\t${v.id ?? ""}\n`).join("");
-  if (stored.length || keep.length !== seen.size) await upload(box, OUT_SEEN, seenNow);
+  const seenNow = keep.map(([path, v]) => `${path}\t${v.sig}\t${v.id ?? ""}\t${v.hash ?? ""}\n`).join("");
+  // also when only a time moved (a file skipped above), so it isn't fetched again after every command
+  if (stored.length || moved || keep.length !== seen.size) await upload(box, OUT_SEEN, seenNow);
   seenOn.set(box.id, seenNow);
   const shown: Saved[] = [];
   for (const path of show) {
