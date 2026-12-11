@@ -366,7 +366,8 @@ export async function authRoutes(app: FastifyInstance) {
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
       // each text costs money: fewer than emails
       if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
-      const user = await userByPhone(phone);
+      // only a confirmed number is anyone's account: a typed one says nothing
+      const user = await userByConfirmedPhone(phone);
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
@@ -405,33 +406,38 @@ export async function authRoutes(app: FastifyInstance) {
   );
 
   // Channels → Confirm: text a code to the number they saved, so WhatsApp and Telegram know them by it
-  app.post("/me/phone/start", async (req, reply) => {
+  // phone: a number typed here that another account only typed in too (Channels can't save it until it's proven)
+  app.post<{ Body: { phone?: string } }>("/me/phone/start", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
-    if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
-    if (me.phoneVerifiedAt) return { ok: true, confirmed: true };
+    const phone = req.body?.phone ? normalPhone(req.body.phone) : me?.phone;
+    if (!phone) return reply.code(400).send({ error: req.body?.phone ? "Write it with the country code, like +91 98765 43210." : "Save your number first." });
+    if (phone === me?.phone && me.phoneVerifiedAt) return { ok: true, confirmed: true };
+    const other = await userByConfirmedPhone(phone);
+    if (other && other.id !== ctx.userId) return reply.code(409).send({ error: "That number is confirmed on another account." });
     if (!phoneLogin()) return reply.code(404).send({ error: "Texting codes isn't set up on this server." });
-    if (limited(req, "text", me.phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
-    const problem = await textCode(req, me.phone);
+    if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
+    const problem = await textCode(req, phone);
     return problem ? reply.code(400).send({ error: problem }) : { ok: true };
   });
 
-  app.post<{ Body: { code: string } }>(
+  app.post<{ Body: { code: string; phone?: string } }>(
     "/me/phone/verify",
-    { schema: { body: { type: "object", required: ["code"], properties: { code: { type: "string", maxLength: 12 } } } }, attachValidation: true },
+    { schema: { body: { type: "object", required: ["code"], properties: { code: { type: "string", maxLength: 12 }, phone: { type: "string", maxLength: 30 } } } }, attachValidation: true },
     async (req, reply) => {
       if (req.validationError) return reply.code(400).send({ error: "Type the 6-digit code from the text." });
       const ctx = await context(req, reply);
       if (!ctx) return;
       const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
-      if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
-      if (limited(req, "verify", me.phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
-      const problem = await textedCodeProblem(req, me.phone, req.body.code.trim());
+      const phone = req.body.phone ? normalPhone(req.body.phone) : me?.phone;
+      if (!phone) return reply.code(400).send({ error: "Save your number first." });
+      if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
+      const problem = await textedCodeProblem(req, phone, req.body.code.trim());
       if (problem) return reply.code(401).send({ error: problem });
-      const other = await userByConfirmedPhone(me.phone);
+      const other = await userByConfirmedPhone(phone);
       if (other && other.id !== ctx.userId) return reply.code(409).send({ error: "That number is confirmed on another account." });
-      await claimPhone(ctx.userId, me.phone);
+      await claimPhone(ctx.userId, phone);
       return { ok: true };
     },
   );
