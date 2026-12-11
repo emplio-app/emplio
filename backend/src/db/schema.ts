@@ -476,7 +476,7 @@ export const madeFiles = pgTable(
 );
 
 // Every version of a file Emplio made, the newest included: older ones stay where earlier chat messages show them,
-// until the cleanup removes them (made.ts removeOldVersions). Kept after the file is removed, so its old versions still go.
+// until the cleanup removes them after 30 days (made.ts removeOldVersions). Kept after the file is removed, so its old versions still go.
 export const madeFileVersions = pgTable(
   "made_file_versions",
   {

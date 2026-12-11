@@ -101,20 +101,15 @@ export async function recordMade(w: Who, conversationId: string, f: Saved, size:
   return row!.id;
 }
 
-// The cleanup (index.ts, hourly): an older version goes once it's past both limits, not one of its file's newest
-// `keep` and made before `before`. A removed file's versions go on the date alone. The newest is never one: Files shows it.
+// The cleanup (index.ts, hourly): every version made before `before` goes, except a file's newest, which stays until
+// the file is removed (a removed file's versions all go on the date). In storage too: S3 on the cloud, the folder here.
 // Marked first, so two servers never both take one; bytes a failed delete leaves behind are only space, never a lost file.
-export async function removeOldVersions(keep: number, before: Date) {
+export async function removeOldVersions(before: Date) {
   const { rows } = await db.execute<{ url: string; preview_url: string | null }>(sql`
-    UPDATE made_file_versions SET removed_at = now()
-    WHERE removed_at IS NULL AND id IN (
-      SELECT v.id FROM (
-        SELECT id, file_id, url, created_at, row_number() OVER (PARTITION BY file_id ORDER BY version DESC) AS n
-        FROM made_file_versions WHERE removed_at IS NULL
-      ) v LEFT JOIN made_files f ON f.id = v.file_id
-      WHERE v.created_at < ${before.toISOString()} AND (v.file_id IS NULL OR (v.n > ${keep} AND v.url <> f.url))
-    )
-    RETURNING url, preview_url`);
+    UPDATE made_file_versions v SET removed_at = now()
+    WHERE v.removed_at IS NULL AND v.created_at < ${before.toISOString()}
+      AND NOT EXISTS (SELECT 1 FROM made_files f WHERE f.id = v.file_id AND f.url = v.url)
+    RETURNING v.url, v.preview_url`);
   for (const r of rows) {
     await removeStored(r.url).catch(() => {});
     if (r.preview_url) await removeStored(r.preview_url).catch(() => {});
