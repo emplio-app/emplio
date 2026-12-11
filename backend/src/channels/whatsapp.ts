@@ -23,7 +23,7 @@ import { db } from "../db";
 import { channelLinks, users } from "../db/schema";
 import { storeFile, transcribe } from "../files";
 import { connectLink } from "../integrations";
-import { askText, converse, findLink, gather, inLine, link, mainChat, membershipsOf, setLink, tokenUser, type Channel, type Link, type Notice, type Out } from ".";
+import { askText, claimPhone, converse, findLink, gather, inLine, link, mainChat, membershipsOf, setLink, tokenUser, userByConfirmedPhone, type Channel, type Link, type Notice, type Out } from ".";
 
 type Json = Record<string, any>;
 const env = () => ({
@@ -361,8 +361,9 @@ export const tokenIn = (text: string) => /\b([0-9a-f]{56})\b/.exec(text)?.[1] ??
 // Typed commands; "/" is optional, as WhatsApp has no command menu.
 export const command = (text: string) => /^\/?(new|switch|stop)\s*$/i.exec(text.trim())?.[1]?.toLowerCase() as "new" | "switch" | "stop" | undefined;
 
-const unlinkedHelp =
-  "Hi! I'm Emplio, your team's AI employee. To connect, press Connect WhatsApp in Emplio → your menu → Channels, or add and confirm this number there and message me again.";
+// someone new: where to sign up; someone on a team: how to connect
+const unlinkedHelp = () =>
+  `Hi! I'm Emplio, an AI employee for your whole team.\n\nNew here? Sign up free: ${process.env.FRONTEND_URL ?? "https://emplio.app"}/login\n\nAlready on Emplio? Press Connect WhatsApp in your menu → Channels, or sign in with this number there and message me again.`;
 
 // Their number confirmed (texted a code) on exactly one account: messaging us from it links them. A number only typed
 // in reaches no one, or typing someone else's would let them into your chat.
@@ -392,15 +393,18 @@ async function onMessage(msg: Json, address: string) {
     const linked = userId ? await link("whatsapp", address, userId) : null;
     if (!linked) return say(address, "That link didn't work. Open a fresh one from Emplio → your menu → Channels.");
     await db.update(channelLinks).set({ lastInboundAt: new Date() }).where(linkWhere(address));
-    const me = await db.query.users.findFirst({ where: eq(users.id, linked.userId), columns: { phone: true } });
-    if (!me?.phone) await db.update(users).set({ phone: address }).where(eq(users.id, linked.userId)).catch(() => {});
+    // WhatsApp proves the number, so it's confirmed too: unless they already have another confirmed one, or it's
+    // confirmed on someone else's account
+    const me = await db.query.users.findFirst({ where: eq(users.id, linked.userId), columns: { phone: true, phoneVerifiedAt: true } });
+    const elsewhere = await userByConfirmedPhone(address);
+    if ((!me?.phoneVerifiedAt || me.phone === address) && (!elsewhere || elsewhere.id === linked.userId)) await claimPhone(linked.userId, address).catch(() => {});
     return welcome(address, linked);
   }
   if (!l) {
     // "stop" from a number that isn't linked mustn't link it again
     const userId = command(text) === "stop" ? null : await ownerOf(address);
     l = (userId && (await link("whatsapp", address, userId))) || undefined;
-    if (!l) return say(address, unlinkedHelp);
+    if (!l) return say(address, unlinkedHelp());
     await welcome(address, l);
     // a plain hello needs nothing more; anything else is answered as usual below
     if (/^\W*(hi|hii+|hello|hey|hlo|namaste)\W*$/i.test(text)) {

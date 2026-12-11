@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -99,6 +99,11 @@ export const setLink = (l: Link, set: Partial<Pick<Link, "workspaceId" | "conver
 export const userByPhone = (phone: string) => db.query.users.findFirst({ where: eq(users.phone, phone) });
 // Who a number belongs to for signing in and for WhatsApp and Telegram: only a number confirmed with a texted code.
 // One only typed in is a contact number and reaches no account (they connect with the web app's link instead).
+// a confirmed number is its owner's: off any account that only typed it
+export async function claimPhone(userId: string, phone: string) {
+  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+}
 export const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 
 // A "Connect Telegram" or "Connect WhatsApp" link from the web app carries this, so the channel knows who opened it.

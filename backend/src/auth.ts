@@ -15,7 +15,7 @@ import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/
 import { cloud, type Visit } from "./cloud";
 import { sendEmail } from "./mail";
 import { clearLimit, tooMany } from "./rate";
-import { normalPhone, userByConfirmedPhone, userByPhone } from "./channels";
+import { claimPhone, normalPhone, userByConfirmedPhone, userByPhone } from "./channels";
 
 // production on a plain http address (a self-hosted install on localhost) couldn't keep a secure cookie
 const secure = () => process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL?.startsWith("http:");
@@ -89,11 +89,6 @@ const verifiedPhone = (req: FastifyRequest) => {
 };
 // Sign-in trusts only what was confirmed with a code. A number typed in (sign-up, Channels) is just a contact number:
 // it never signs anyone in and never stops someone who confirms it from signing up.
-// a confirmed number is its owner's: off any account that only typed it
-async function claimPhone(userId: string, phone: string) {
-  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
-  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
-}
 // made by a phone sign-up, its email never confirmed: email and Google sign-in don't open it
 const phoneMade = (u: { emailVerifiedAt: Date | null; phoneVerifiedAt: Date | null } | undefined) => !!u && !u.emailVerifiedAt && !!u.phoneVerifiedAt;
 const PHONE_MADE = "This email is on an account made with a phone number. Sign in with that number.";

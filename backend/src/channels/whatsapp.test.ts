@@ -76,6 +76,8 @@ test("someone new is told how to connect; the web app's message links them and p
   sent.length = 0;
   await deliver({ type: "text", text: { body: "hello" } });
   await until(() => texts().some((t) => t.includes("Connect WhatsApp")));
+  // and where to sign up, if they're new
+  expect(texts().some((t) => t.includes("/login"))).toBe(true);
   expect(await theLink()).toBeUndefined();
 
   expect(whatsapp.url(linkToken(user!.id))).toBe(`https://wa.me/15550100?text=Connect%20${linkToken(user!.id)}`);
@@ -84,6 +86,8 @@ test("someone new is told how to connect; the web app's message links them and p
   await until(() => texts().some((t) => t.includes("You're connected")));
   const me = await db.query.users.findFirst({ where: eq(users.id, user!.id) });
   expect(me?.phone).toBe(address);
+  // WhatsApp proved it, so it's confirmed: no code asked later
+  expect(me?.phoneVerifiedAt).not.toBeNull();
 });
 
 test("in the window it's sent; after it, held behind one template until they tap Show details", async () => {
@@ -155,9 +159,8 @@ test("stop disconnects", async () => {
 });
 
 test("messaging from a number confirmed on one account links it; stop doesn't", async () => {
-  // the token link above saved this number as theirs, and stop unlinked them; here it's confirmed too
+  // the token link above saved this number as theirs, confirmed, and stop unlinked them
   // (a typed, unconfirmed one reaches no one: unconfirmed.test.ts)
-  await db.update(users).set({ phoneVerifiedAt: new Date() }).where(eq(users.id, user!.id));
   sent.length = 0;
   await deliver({ type: "text", text: { body: "stop" } });
   await until(() => texts().some((t) => t.includes("Connect WhatsApp")));
