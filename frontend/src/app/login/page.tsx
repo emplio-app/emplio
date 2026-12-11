@@ -138,6 +138,8 @@ export default function LoginPage() {
   const [now, setNow] = useState(0);
   // a new number, checked: no account until they give their name and email
   const [needsEmail, setNeedsEmail] = useState(false);
+  // a phone sign-up found its email already has an account: signing in to it adds the number
+  const [joining, setJoining] = useState(false);
   // just named a new account (and made their first business): the welcome steps first
   const [joined, setJoined] = useState(() => typeof location !== "undefined" && new URLSearchParams(location.search).has("joined"));
   // a failed Google sign-in comes back with ?error=<code>
@@ -161,6 +163,7 @@ export default function LoginPage() {
     setOther("");
     setCodeSent(false);
     setNeedsEmail(false);
+    setJoining(false);
     if (joined) {
       track("signed_up", { google: new URLSearchParams(location.search).has("joined") });
       try {
@@ -183,7 +186,9 @@ export default function LoginPage() {
   const refreshMe = () => queryClient.invalidateQueries({ queryKey: meQueryKey });
 
   const start = useMutation({
-    mutationFn: () => (byPhone ? api<AuthStartResponse>("/auth/phone/start", { phone: fullPhone }) : api<AuthStartResponse>("/auth/start", { email: email.trim() })),
+    // to: an email given straight away (a phone sign-up whose email already has an account), before the state catches up
+    mutationFn: (to?: string) =>
+      byPhone && !to ? api<AuthStartResponse>("/auth/phone/start", { phone: fullPhone }) : api<AuthStartResponse>("/auth/start", { email: to ?? email.trim() }),
     onMutate: () => (setSentAt(Date.now()), setNow(Date.now())),
     onError: () => (setCodeSent(false), setCode(""), setSentAt(0)),
   });
@@ -197,6 +202,19 @@ export default function LoginPage() {
   const saveName = useMutation({
     mutationFn: () => api("/me/name", { name, ...(askEmail && { email: other.trim() }), ...(askPhone && { phone: dial + other }) }),
     onSuccess: () => (setJoined(true), refreshMe()),
+    // their email already has an account: sign in to it with an emailed code, and the number joins it (backend)
+    onError: (e) => {
+      if (!/already has an Emplio account/.test(e.message)) return;
+      const to = other.trim();
+      setUseEmail(true);
+      setEmail(to);
+      setNeedsEmail(false);
+      setCode("");
+      setJoining(true);
+      setCodeSent(true);
+      saveName.reset();
+      start.mutate(to, { onError: () => setCodeSent(true) });
+    },
   });
 
   const typo = step === "start" && !byPhone ? emailTypo(email) : step === "name" && askEmail ? emailTypo(other) : null;
@@ -212,6 +230,7 @@ export default function LoginPage() {
   if (!showing) return null;
 
   const differentContact = () => {
+    setJoining(false);
     setCodeSent(false);
     setCode("");
     setSentAt(0);
@@ -230,7 +249,8 @@ export default function LoginPage() {
           <CardDescription>
             {step === "start" && !byPhone && "Joining a team? Use the email they added you with."}
             {step === "code" && byPhone && `We texted a 6-digit code to ${shownContact}.`}
-            {step === "code" && !byPhone && !start.data?.notEmailed && `We emailed a 6-digit code to ${shownContact}. It's in your email, not SMS. Not there? Check Spam.`}
+            {step === "code" && !byPhone && !start.data?.notEmailed && joining && `${shownContact} already has an account. Type the code we emailed it to sign in, and your number is added.`}
+            {step === "code" && !byPhone && !start.data?.notEmailed && !joining && `We emailed a 6-digit code to ${shownContact}. It's in your email, not SMS. Not there? Check Spam.`}
             {step === "code" && !byPhone && start.data?.notEmailed && (
               <>
                 Email isn't set up on this server, so the code is in its log. On the server, run{" "}
