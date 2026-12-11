@@ -13,7 +13,7 @@
 import type { Approval } from "@emplio/shared";
 import type { UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { decide, moveOn } from "../approvals";
 import { personFor } from "../automations";
@@ -362,13 +362,13 @@ export const tokenIn = (text: string) => /\b([0-9a-f]{56})\b/.exec(text)?.[1] ??
 export const command = (text: string) => /^\/?(new|switch|stop)\s*$/i.exec(text.trim())?.[1]?.toLowerCase() as "new" | "switch" | "stop" | undefined;
 
 const unlinkedHelp =
-  "Hi! I'm Emplio, your team's AI employee. To connect, add this number in Emplio → your menu → Channels and message me again, or press Connect WhatsApp there.";
+  "Hi! I'm Emplio, your team's AI employee. To connect, press Connect WhatsApp in Emplio → your menu → Channels, or add and confirm this number there and message me again.";
 
-// Their number saved on exactly one account: messaging us from it links them, no code needed. WhatsApp itself proves
-// the number is theirs; the saved one isn't checked, but typing someone else's only lets that person reach your chat.
+// Their number confirmed (texted a code) on exactly one account: messaging us from it links them. A number only typed
+// in reaches no one, or typing someone else's would let them into your chat.
 // ponytail: numbers are unique when saved (/channels/phone), the limit 2 guards older duplicates
 async function ownerOf(address: string) {
-  const found = await db.query.users.findMany({ where: eq(users.phone, address), columns: { id: true }, limit: 2 });
+  const found = await db.query.users.findMany({ where: and(eq(users.phone, address), isNotNull(users.phoneVerifiedAt)), columns: { id: true }, limit: 2 });
   return found.length === 1 ? found[0]!.id : null;
 }
 

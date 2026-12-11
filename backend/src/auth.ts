@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   AuthStartRequest,
@@ -15,7 +15,7 @@ import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/
 import { cloud, type Visit } from "./cloud";
 import { sendEmail } from "./mail";
 import { clearLimit, tooMany } from "./rate";
-import { normalPhone, userByPhone } from "./channels";
+import { normalPhone, userByConfirmedPhone, userByPhone } from "./channels";
 
 // production on a plain http address (a self-hosted install on localhost) couldn't keep a secure cookie
 const secure = () => process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL?.startsWith("http:");
@@ -89,7 +89,6 @@ const verifiedPhone = (req: FastifyRequest) => {
 };
 // Sign-in trusts only what was confirmed with a code. A number typed in (sign-up, Channels) is just a contact number:
 // it never signs anyone in and never stops someone who confirms it from signing up.
-const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 // a confirmed number is its owner's: off any account that only typed it
 async function claimPhone(userId: string, phone: string) {
   await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
@@ -216,6 +215,28 @@ async function emailCodeProblem(req: FastifyRequest, email: string, code: string
   return null;
 }
 
+// Text a code to a number (or, on a laptop, log 123456): what went wrong, or null
+async function textCode(req: FastifyRequest, phone: string) {
+  if (!msg91() || localRequest(req)) {
+    req.log.warn(`Not texted: the code for +${phone} is ${DEV_OTP}`);
+    phoneTries.delete(phone);
+    return null;
+  }
+  if (!(await msg91Otp("/otp", { mobile: phone }))) return "We couldn't text that number. Check it, or try again in a minute.";
+  phoneTries.delete(phone);
+  return null;
+}
+// The code texted to this number: null when it's right, else what to tell them. Counts the try first (phoneTries).
+async function textedCodeProblem(req: FastifyRequest, phone: string, code: string) {
+  const tries = (phoneTries.get(phone) ?? 0) + 1;
+  if (tries > MAX_TRIES) return 'Too many wrong codes. Tap "Send a new code".';
+  phoneTries.set(phone, tries);
+  const ok = !msg91() || localRequest(req) ? code === DEV_OTP : /^\d{4,9}$/.test(code) && (await msg91Otp("/otp/verify", { mobile: phone, otp: code }));
+  if (!ok) return WRONG_TEXT_CODE;
+  phoneTries.delete(phone);
+  return null;
+}
+
 // Each step of signing in, to see where people drop off. The key is the same for one person's tries and is never
 // their email or number. ponytail: an unsalted hash of a phone number can be guessed back; salt it if the analytics
 // ever leave our own accounts
@@ -339,14 +360,8 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
       loginEvent("login_started", phone, "phone");
-      if (!msg91() || localRequest(req)) {
-        req.log.warn(`Not texted: the sign-in code for +${phone} is ${DEV_OTP}`);
-        phoneTries.delete(phone);
-        return res;
-      }
-      if (!(await msg91Otp("/otp", { mobile: phone }))) return reply.code(400).send({ error: "We couldn't text that number. Check it, or try again in a minute." });
-      phoneTries.delete(phone);
-      return res;
+      const problem = await textCode(req, phone);
+      return problem ? reply.code(400).send({ error: problem }) : res;
     },
   );
 
@@ -360,12 +375,8 @@ export async function authRoutes(app: FastifyInstance) {
       const code = req.body.code.trim();
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
       if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
-      const tries = (phoneTries.get(phone) ?? 0) + 1;
-      if (tries > MAX_TRIES) return reply.code(401).send({ error: 'Too many wrong codes. Tap "Send a new code".' });
-      phoneTries.set(phone, tries);
-      const ok = !msg91() || localRequest(req) ? code === DEV_OTP : /^\d{4,9}$/.test(code) && (await msg91Otp("/otp/verify", { mobile: phone, otp: code }));
-      if (!ok) return (loginEvent("login_code_wrong", phone, "phone"), reply.code(401).send({ error: WRONG_TEXT_CODE }));
-      phoneTries.delete(phone);
+      const problem = await textedCodeProblem(req, phone, code);
+      if (problem) return (problem === WRONG_TEXT_CODE && loginEvent("login_code_wrong", phone, "phone"), reply.code(401).send({ error: problem }));
       clearLimit(`verify:email:${phone}`);
       loginEvent("login_done", phone, "phone");
       const user = await userByConfirmedPhone(phone);
@@ -379,6 +390,38 @@ export async function authRoutes(app: FastifyInstance) {
       verifiedPhones.set(hash(token), { phone, until: Date.now() + 30 * 60_000 });
       reply.setCookie(PHONE_OK, token, { path: "/", httpOnly: true, sameSite: "lax", secure: secure(), maxAge: 30 * 60 });
       return { ok: true, needsEmail: true } satisfies AuthPhoneVerifyResponse;
+    },
+  );
+
+  // Channels → Confirm: text a code to the number they saved, so WhatsApp and Telegram know them by it
+  app.post("/me/phone/start", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
+    if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
+    if (me.phoneVerifiedAt) return { ok: true, confirmed: true };
+    if (!phoneLogin()) return reply.code(404).send({ error: "Texting codes isn't set up on this server." });
+    if (limited(req, "text", me.phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
+    const problem = await textCode(req, me.phone);
+    return problem ? reply.code(400).send({ error: problem }) : { ok: true };
+  });
+
+  app.post<{ Body: { code: string } }>(
+    "/me/phone/verify",
+    { schema: { body: { type: "object", required: ["code"], properties: { code: { type: "string", maxLength: 12 } } } }, attachValidation: true },
+    async (req, reply) => {
+      if (req.validationError) return reply.code(400).send({ error: "Type the 6-digit code from the text." });
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
+      if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
+      if (limited(req, "verify", me.phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
+      const problem = await textedCodeProblem(req, me.phone, req.body.code.trim());
+      if (problem) return reply.code(401).send({ error: problem });
+      const other = await userByConfirmedPhone(me.phone);
+      if (other && other.id !== ctx.userId) return reply.code(409).send({ error: "That number is confirmed on another account." });
+      await claimPhone(ctx.userId, me.phone);
+      return { ok: true };
     },
   );
 

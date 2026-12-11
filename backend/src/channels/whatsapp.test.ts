@@ -154,8 +154,10 @@ test("stop disconnects", async () => {
   await until(async () => !(await theLink()));
 });
 
-test("messaging from the number saved on one account links it, no code; stop doesn't", async () => {
-  // the token link above saved this number as theirs, and stop unlinked them
+test("messaging from a number confirmed on one account links it; stop doesn't", async () => {
+  // the token link above saved this number as theirs, and stop unlinked them; here it's confirmed too
+  // (a typed, unconfirmed one reaches no one: unconfirmed.test.ts)
+  await db.update(users).set({ phoneVerifiedAt: new Date() }).where(eq(users.id, user!.id));
   sent.length = 0;
   await deliver({ type: "text", text: { body: "stop" } });
   await until(() => texts().some((t) => t.includes("Connect WhatsApp")));

@@ -9,7 +9,7 @@ import { personFor } from "../automations";
 import { freshStart, steer } from "../chat";
 import { storeFile, transcribe } from "../files";
 import { connectLink } from "../integrations";
-import { askText, converse, findLink, gather, inLine, link, mainChat, membershipsOf, normalPhone, setLink, tokenUser, userByPhone, type Channel, type Link, type Out } from ".";
+import { askText, converse, findLink, gather, inLine, link, mainChat, membershipsOf, normalPhone, setLink, tokenUser, userByConfirmedPhone, type Channel, type Link, type Out } from ".";
 
 type Json = Record<string, any>;
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -206,7 +206,8 @@ async function partsOf(msg: Json, workspaceId: string, userId: string): Promise<
   return parts.length ? parts : "I can only read text, voice notes, photos and files here for now.";
 }
 
-async function onMessage(msg: Json) {
+// exported for its test
+export async function onMessage(msg: Json) {
   const chat = String(msg.chat.id);
   let l = await findLink("telegram", chat);
   const text: string = msg.text ?? "";
@@ -215,10 +216,10 @@ async function onMessage(msg: Json) {
   const token = /^\/start\s+(\S+)/.exec(text)?.[1];
   const shared = msg.contact && msg.contact.user_id === msg.from?.id ? normalPhone(msg.contact.phone_number, false) : null;
   if (token || shared) {
-    const userId = token ? tokenUser(token) : (await userByPhone(shared!))?.id;
+    const userId = token ? tokenUser(token) : (await userByConfirmedPhone(shared!))?.id;
     const linked = userId ? await link("telegram", chat, userId) : null;
     if (!linked)
-      return say(chat, token ? "That link didn't work. Open a fresh one from Emplio." : "That number isn't on any team. Add it in Emplio → your menu → Channels, then share it again.", {
+      return say(chat, token ? "That link didn't work. Open a fresh one from Emplio." : "That number isn't confirmed on any team. Add and confirm it in Emplio → your menu → Channels, then share it again, or press Connect Telegram there.", {
         reply_markup: { remove_keyboard: true },
       });
     const ws = (await membershipsOf(linked.userId)).find((m) => m.workspaceId === linked.workspaceId);
