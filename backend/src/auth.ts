@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   AuthStartRequest,
@@ -74,13 +74,28 @@ export const loginPhone = (raw: string) => {
 };
 const BAD_PHONE = "Write your number with the country code, like +91 98765 43210.";
 // A new number, checked: the account is made once they give their name and email (/me/name). Held here till then.
-// ponytail: one server's memory, so a restart means verifying again; a table if this ever runs on several servers
+// ponytail: in this process's memory, fine while the API runs as one process (a restart means texting a code again);
+// a table the day it runs as several
 const PHONE_OK = "phone_ok";
+// Wrong tries on a number's current code. MSG91 checks codes but doesn't stop guessing, so we do: the try counts
+// before it's checked (so tries sent all at once count too), and after MAX_TRIES the code is dead until a new one
+// is texted. With the hourly limits that's 5 guesses per text and 4 texts an hour per number: 1 in 50,000 an hour.
+// ponytail: same one-process memory as verifiedPhones
+const phoneTries = new Map<string, number>();
 const verifiedPhones = new Map<string, { phone: string; until: number }>();
 const verifiedPhone = (req: FastifyRequest) => {
   const v = verifiedPhones.get(hash(req.cookies[PHONE_OK] ?? ""));
   return v && v.until > Date.now() ? v.phone : null;
 };
+// Sign-in trusts only what was confirmed with a code. A number typed in (sign-up, Channels) is just a contact number:
+// it never signs anyone in and never stops someone who confirms it from signing up.
+const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
+// a confirmed number is its owner's: off any account that only typed it
+async function claimPhone(userId: string, phone: string) {
+  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+}
+const emailConfirmed = { emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())` };
 
 export async function currentUser(req: FastifyRequest) {
   const token = tokenOf(req);
@@ -181,6 +196,23 @@ export const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])[^\\
 // by email, so many machines can't work through one person, and asking for a new code doesn't buy more guesses.
 const HOUR = 3_600_000;
 export const SLOW_DOWN = "Too many tries. Wait a while and try again.";
+// The code emailed to this address: null when it's right (and used up), else what to tell them
+async function emailCodeProblem(req: FastifyRequest, email: string, code: string) {
+  if (code === DEV_OTP && localRequest(req)) return null;
+  if (devCodes()) return code === DEV_OTP ? null : (loginEvent("login_code_wrong", email, "email"), WRONG_CODE);
+  // count the try before checking it, in one step, so guessing runs out either way, even all at once
+  const [row] = await db
+    .update(loginCodes)
+    .set({ tries: sql`${loginCodes.tries} + 1` })
+    .where(and(eq(loginCodes.email, email), gt(loginCodes.expiresAt, new Date()), lt(loginCodes.tries, MAX_TRIES)))
+    .returning();
+  if (!row) return 'That code has run out. Tap "Send a new code".';
+  if (row.tries >= MAX_TRIES) await db.delete(loginCodes).where(eq(loginCodes.email, email));
+  if (!timingSafeEqual(Buffer.from(hash(code)), Buffer.from(row.codeHash))) return (loginEvent("login_code_wrong", email, "email"), WRONG_CODE);
+  await db.delete(loginCodes).where(eq(loginCodes.email, email));
+  return null;
+}
+
 // Each step of signing in, to see where people drop off. The key is the same for one person's tries and is never
 // their email or number. ponytail: an unsalted hash of a phone number can be guessed back; salt it if the analytics
 // ever leave our own accounts
@@ -273,28 +305,13 @@ export async function authRoutes(app: FastifyInstance) {
       const email = normalizeEmail(req.body.email);
       const code = req.body.code.trim();
       if (limited(req, "verify", email, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
-      if (code === DEV_OTP && localRequest(req)) {
-        // let through
-      } else if (devCodes()) {
-        if (code !== DEV_OTP) return (loginEvent("login_code_wrong", email, "email"), reply.code(401).send({ error: WRONG_CODE }));
-      } else {
-        // count the try before checking it, in one step, so guessing runs out either way, even all at once
-        const [row] = await db
-          .update(loginCodes)
-          .set({ tries: sql`${loginCodes.tries} + 1` })
-          .where(and(eq(loginCodes.email, email), gt(loginCodes.expiresAt, new Date()), lt(loginCodes.tries, MAX_TRIES)))
-          .returning();
-        if (!row) return reply.code(401).send({ error: "That code has run out. Tap \"Send a new code\"." });
-        if (row.tries >= MAX_TRIES) await db.delete(loginCodes).where(eq(loginCodes.email, email));
-        if (!timingSafeEqual(Buffer.from(hash(code)), Buffer.from(row.codeHash)))
-          return (loginEvent("login_code_wrong", email, "email"), reply.code(401).send({ error: WRONG_CODE }));
-        await db.delete(loginCodes).where(eq(loginCodes.email, email));
-      }
+      const problem = await emailCodeProblem(req, email, code);
+      if (problem) return reply.code(401).send({ error: problem });
       clearLimit(`verify:email:${email}`);
       loginEvent("login_done", email, "email");
 
-      // onConflictDoNothing guards two verifies racing for the same new email
-      await db.insert(users).values({ email }).onConflictDoNothing();
+      // the conflict update guards two verifies racing for the same new email
+      await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
       const user = (await findUser(email))!;
 
       await startSession(reply, user.id);
@@ -319,9 +336,11 @@ export async function authRoutes(app: FastifyInstance) {
       loginEvent("login_started", phone, "phone");
       if (!msg91() || localRequest(req)) {
         req.log.warn(`Not texted: the sign-in code for +${phone} is ${DEV_OTP}`);
+        phoneTries.delete(phone);
         return res;
       }
       if (!(await msg91Otp("/otp", { mobile: phone }))) return reply.code(400).send({ error: "We couldn't text that number. Check it, or try again in a minute." });
+      phoneTries.delete(phone);
       return res;
     },
   );
@@ -336,11 +355,15 @@ export async function authRoutes(app: FastifyInstance) {
       const code = req.body.code.trim();
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
       if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
+      const tries = (phoneTries.get(phone) ?? 0) + 1;
+      if (tries > MAX_TRIES) return reply.code(401).send({ error: 'Too many wrong codes. Tap "Send a new code".' });
+      phoneTries.set(phone, tries);
       const ok = !msg91() || localRequest(req) ? code === DEV_OTP : /^\d{4,9}$/.test(code) && (await msg91Otp("/otp/verify", { mobile: phone, otp: code }));
       if (!ok) return (loginEvent("login_code_wrong", phone, "phone"), reply.code(401).send({ error: WRONG_TEXT_CODE }));
+      phoneTries.delete(phone);
       clearLimit(`verify:email:${phone}`);
       loginEvent("login_done", phone, "phone");
-      const user = await userByPhone(phone);
+      const user = await userByConfirmedPhone(phone);
       if (user) {
         await startSession(reply, user.id);
         return { ok: true } satisfies AuthPhoneVerifyResponse;
@@ -422,10 +445,9 @@ export async function authRoutes(app: FastifyInstance) {
     let user = await findUser(email);
     if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
       return fail("invite-only");
-    if (!user) {
-      await db.insert(users).values({ email }).onConflictDoNothing();
-      user = (await findUser(email))!;
-    }
+    // Google confirmed this email
+    await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
+    user = (await findUser(email))!;
     // a new person, or one the owner added without a name: Google's name, else the start of the email
     const joined = !user.name;
     const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
@@ -464,30 +486,39 @@ export async function authRoutes(app: FastifyInstance) {
       const name = req.body.name.trim();
       if (!name) return reply.code(400).send({ error: "Type your name." });
       if (!user) {
-        // signed up by phone: the account is made now, with the email they typed (not checked with a code: their call)
+        // signed up by phone: the email they give is confirmed with its own code (sent by /auth/start), so it's
+        // theirs. An account it already has (a team invite, an earlier email sign-up) takes this number.
         const phone = verifiedPhone(req);
         if (!phone) return reply.code(401).send({ error: "That took too long. Start again." });
         const email = normalizeEmail(req.body.email ?? "");
         if (!email) return reply.code(400).send({ error: "Your email is needed too." });
-        // not a way into someone's account, or a business they were added to by email
-        if (await findUser(email)) return reply.code(409).send({ error: "That email already has an account. Sign in with your email instead." });
-        const [made] = await db.insert(users).values({ email, phone }).onConflictDoNothing().returning();
-        if (!made) return reply.code(409).send({ error: "That email or number already has an account." });
+        const problem = await emailCodeProblem(req, email, (req.body.code ?? "").trim());
+        if (problem) return reply.code(401).send({ error: problem });
+        clearLimit(`verify:email:${email}`);
+        if (await userByConfirmedPhone(phone)) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
+        const existing = await findUser(email);
+        if (existing?.phoneVerifiedAt && existing.phone !== phone)
+          return reply.code(409).send({ error: "That email's account has another number. Sign in with your email instead." });
+        await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
+        const account = (await findUser(email))!;
+        await claimPhone(account.id, phone);
         verifiedPhones.delete(hash(req.cookies[PHONE_OK]!));
         reply.clearCookie(PHONE_OK, { path: "/", secure: secure() });
-        await nameAndFirstBusiness(made.id, name, visitOf(req));
-        await startSession(reply, made.id);
-        return { ok: true };
+        if (!account.name) await nameAndFirstBusiness(account.id, name, visitOf(req));
+        await startSession(reply, account.id);
+        // joined: a new account (else an email that already had one, which now has this number too)
+        return { ok: true, joined: !account.name };
       }
       // signed up by email or Google: their number too (typed, not texted a code)
       const had = await db.query.users.findFirst({ where: eq(users.id, user.id), columns: { phone: true } });
       if (phoneLogin() && !had?.phone) {
         const phone = loginPhone(req.body.phone ?? "");
         if (!phone) return reply.code(400).send({ error: BAD_PHONE });
-        const taken = { error: "That number already has an account. Sign in with it instead." };
-        if (await userByPhone(phone)) return reply.code(409).send(taken);
-        // the unique index settles two at once
-        if (!(await db.update(users).set({ phone }).where(eq(users.id, user.id)).then(() => true, () => false))) return reply.code(409).send(taken);
+        const holder = await userByPhone(phone);
+        if (holder?.phoneVerifiedAt) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
+        // ponytail: kept as their contact number only when no one else typed it first (never taken off them: it may be
+        // how Channels knows them); otherwise none is saved and they can add it under Channels
+        if (!holder) await db.update(users).set({ phone, phoneVerifiedAt: null }).where(eq(users.id, user.id)).catch(() => {});
       }
       await nameAndFirstBusiness(user.id, name, visitOf(req));
       return { ok: true };

@@ -16,6 +16,10 @@ export const users = pgTable("users", {
   name: text(),
   // mobile number, digits only with the country code (919876543210): how channels recognise them
   phone: text().unique(),
+  // when the email was confirmed (an emailed code, or Google); null: typed by someone else (a team invite), never confirmed
+  emailVerifiedAt: timestamp({ withTimezone: true }),
+  // when the number was confirmed with a texted code; null: only a contact number, which never signs anyone in
+  phoneVerifiedAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   // when they last sent a message, within 5 minutes. Kept by a database trigger on activity, for the console's list.
   lastActiveAt: timestamp({ withTimezone: true }),
