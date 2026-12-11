@@ -4,6 +4,7 @@ import cookie from "@fastify/cookie";
 import { eq, inArray } from "drizzle-orm";
 import Fastify from "fastify";
 import { authRoutes } from "./auth";
+import { addMember } from "./team";
 import { db } from "./db";
 import { users, workspaceMembers, workspaces } from "./db/schema";
 
@@ -105,13 +106,31 @@ test("Google doesn't open an account a phone sign-up made", async () => {
   }
 });
 
-test("a phone sign-up giving an email already on an account is asked for another", async () => {
+test("a phone sign-up giving an email already on an account signs in to it with that email, and the number joins it", async () => {
+  // their older account, with the same number only typed in (as before numbers were confirmed)
   const taken = await person({ emailVerifiedAt: new Date() });
-  const { done, go } = await phoneSignUp(taken.email);
+  const { done, go, phone } = await phoneSignUp(taken.email);
   expect(done.status).toBe(409);
-  expect(done.body.error).toBe("That email is already on another account. Use a different email.");
+  expect(done.body.error).toBe("That email already has an Emplio account. Sign in with it to add this number.");
   expect(done.signedIn).toBe(false);
-  // another email goes through
+  // no second account
+  expect((await db.select().from(users).where(eq(users.email, taken.email))).length).toBe(1);
+  // the login page emails that address a code; signing in with it adds the confirmed number
+  await go("/auth/start", { email: taken.email });
+  const signed = await go("/auth/verify", { email: taken.email, code: "123456" });
+  expect(signed.signedIn).toBe(true);
+  const after = (await db.query.users.findFirst({ where: eq(users.id, taken.id) }))!;
+  expect(after.phone).toBe(phone);
+  expect(after.phoneVerifiedAt).not.toBeNull();
+  // and the number now signs in to it
+  const again = browser();
+  expect((await again("/auth/phone/verify", { phone: `+${phone}`, code: "123456" })).body).toEqual({ ok: true });
+});
+
+test("a typed email never joins a number: without its own sign-in the old account keeps no number", async () => {
+  const taken = await person({ emailVerifiedAt: new Date() });
+  const { go } = await phoneSignUp(taken.email);
+  // another email goes through instead
   const email = `phone-test-${uid()}@example.com`;
   expect((await go("/me/name", { name: "Owner", email })).body).toEqual({ ok: true, joined: true });
   made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);
@@ -147,4 +166,38 @@ test("a confirmed number signs in, and blocks a typed copy of it", async () => {
   const typed = number();
   await person({ phone: typed });
   expect((await other("/me/name", { name: "New", phone: `+${typed}` })).body).toEqual({ ok: true });
+});
+
+test("Confirm under Channels proves a number another account only typed in, and takes it off them", async () => {
+  const phone = number();
+  const squatter = await person({ phone });
+  const go = browser();
+  const email = `phone-test-${uid()}@example.com`;
+  await go("/auth/verify", { email, code: "123456" });
+  made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);
+  await go("/me/name", { name: "Owner", phone: `+${number()}` });
+  expect((await go("/me/phone/start", { phone: `+${phone}` })).body).toEqual({ ok: true });
+  expect((await go("/me/phone/verify", { phone: `+${phone}`, code: "123456" })).body).toEqual({ ok: true });
+  const me = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  expect(me.phone).toBe(phone);
+  expect(me.phoneVerifiedAt).not.toBeNull();
+  expect((await db.query.users.findFirst({ where: eq(users.id, squatter.id) }))!.phone).toBeNull();
+  // a number confirmed elsewhere can't be taken
+  const owned = number();
+  await person({ phone: owned, phoneVerifiedAt: new Date() });
+  expect((await go("/me/phone/start", { phone: `+${owned}` })).status).toBe(409);
+});
+
+test("an invite never goes to an account whose email was only typed in at a phone sign-up", async () => {
+  const typedEmail = `phone-test-${uid()}@example.com`;
+  const { done } = await phoneSignUp(typedEmail);
+  expect(done.body).toEqual({ ok: true, joined: true });
+  const holder = (await db.query.users.findFirst({ where: eq(users.email, typedEmail) }))!;
+  made.push(holder.id);
+  const boss = await person({ emailVerifiedAt: new Date() });
+  const [w] = await db.insert(workspaces).values({ name: "invite-test" }).returning();
+  await db.insert(workspaceMembers).values({ workspaceId: w!.id, userId: boss.id, role: "owner" });
+  const r = await addMember({ workspaceId: w!.id, workspaceName: "invite-test", userId: boss.id, userName: "Boss", role: "owner" }, { email: typedEmail });
+  expect(r.ok).toBe(false);
+  expect((await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, w!.id))).length).toBe(1);
 });

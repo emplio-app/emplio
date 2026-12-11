@@ -91,6 +91,7 @@ const verifiedPhone = (req: FastifyRequest) => {
 // it never signs anyone in and never stops someone who confirms it from signing up.
 // made by a phone sign-up, its email never confirmed: email and Google sign-in don't open it
 const phoneMade = (u: { emailVerifiedAt: Date | null; phoneVerifiedAt: Date | null } | undefined) => !!u && !u.emailVerifiedAt && !!u.phoneVerifiedAt;
+const EMAIL_HAS_ACCOUNT = "That email already has an Emplio account. Sign in with it to add this number.";
 const PHONE_MADE = "This email is on an account made with a phone number. Sign in with that number.";
 const emailConfirmed = { emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())` };
 
@@ -115,6 +116,20 @@ async function workspacesOf(user: { id: string; workspaceId: string | null }) {
     .orderBy(asc(workspaceMembers.createdAt));
   const open = ws.findIndex((w) => w.id === user.workspaceId);
   return open > 0 ? [ws[open]!, ...ws.filter((_, i) => i !== open)] : ws;
+}
+
+// A number just confirmed by its code whose email turned out to be on an account already (phone sign-up → "sign in
+// with that email"): it joins the account they then sign in to by email code or Google, unless another account has it
+// confirmed. Both proven by a code, so it's the same person. True when it joined.
+async function joinVerifiedPhone(req: FastifyRequest, reply: FastifyReply, userId: string) {
+  const phone = verifiedPhone(req);
+  if (!phone) return false;
+  verifiedPhones.delete(hash(req.cookies[PHONE_OK]!));
+  reply.clearCookie(PHONE_OK, { path: "/", secure: secure() });
+  const holder = await userByConfirmedPhone(phone);
+  if (holder && holder.id !== userId) return false;
+  await claimPhone(userId, phone);
+  return true;
 }
 
 async function startSession(reply: FastifyReply, userId: string) {
@@ -334,6 +349,7 @@ export async function authRoutes(app: FastifyInstance) {
       // the conflict update guards two verifies racing for the same new email
       await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
       const user = (await findUser(email))!;
+      await joinVerifiedPhone(req, reply, user.id);
 
       await startSession(reply, user.id);
       return reply.send({ ok: true });
@@ -350,7 +366,8 @@ export async function authRoutes(app: FastifyInstance) {
       if (!phone) return reply.code(400).send({ error: BAD_PHONE });
       // each text costs money: fewer than emails
       if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
-      const user = await userByPhone(phone);
+      // only a confirmed number is anyone's account: a typed one says nothing
+      const user = await userByConfirmedPhone(phone);
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
@@ -389,33 +406,38 @@ export async function authRoutes(app: FastifyInstance) {
   );
 
   // Channels → Confirm: text a code to the number they saved, so WhatsApp and Telegram know them by it
-  app.post("/me/phone/start", async (req, reply) => {
+  // phone: a number typed here that another account only typed in too (Channels can't save it until it's proven)
+  app.post<{ Body: { phone?: string } }>("/me/phone/start", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
-    if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
-    if (me.phoneVerifiedAt) return { ok: true, confirmed: true };
+    const phone = req.body?.phone ? normalPhone(req.body.phone) : me?.phone;
+    if (!phone) return reply.code(400).send({ error: req.body?.phone ? "Write it with the country code, like +91 98765 43210." : "Save your number first." });
+    if (phone === me?.phone && me.phoneVerifiedAt) return { ok: true, confirmed: true };
+    const other = await userByConfirmedPhone(phone);
+    if (other && other.id !== ctx.userId) return reply.code(409).send({ error: "That number is confirmed on another account." });
     if (!phoneLogin()) return reply.code(404).send({ error: "Texting codes isn't set up on this server." });
-    if (limited(req, "text", me.phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
-    const problem = await textCode(req, me.phone);
+    if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
+    const problem = await textCode(req, phone);
     return problem ? reply.code(400).send({ error: problem }) : { ok: true };
   });
 
-  app.post<{ Body: { code: string } }>(
+  app.post<{ Body: { code: string; phone?: string } }>(
     "/me/phone/verify",
-    { schema: { body: { type: "object", required: ["code"], properties: { code: { type: "string", maxLength: 12 } } } }, attachValidation: true },
+    { schema: { body: { type: "object", required: ["code"], properties: { code: { type: "string", maxLength: 12 }, phone: { type: "string", maxLength: 30 } } } }, attachValidation: true },
     async (req, reply) => {
       if (req.validationError) return reply.code(400).send({ error: "Type the 6-digit code from the text." });
       const ctx = await context(req, reply);
       if (!ctx) return;
       const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
-      if (!me?.phone) return reply.code(400).send({ error: "Save your number first." });
-      if (limited(req, "verify", me.phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
-      const problem = await textedCodeProblem(req, me.phone, req.body.code.trim());
+      const phone = req.body.phone ? normalPhone(req.body.phone) : me?.phone;
+      if (!phone) return reply.code(400).send({ error: "Save your number first." });
+      if (limited(req, "verify", phone, 60, 15)) return reply.code(429).send({ error: SLOW_DOWN });
+      const problem = await textedCodeProblem(req, phone, req.body.code.trim());
       if (problem) return reply.code(401).send({ error: problem });
-      const other = await userByConfirmedPhone(me.phone);
+      const other = await userByConfirmedPhone(phone);
       if (other && other.id !== ctx.userId) return reply.code(409).send({ error: "That number is confirmed on another account." });
-      await claimPhone(ctx.userId, me.phone);
+      await claimPhone(ctx.userId, phone);
       return { ok: true };
     },
   );
@@ -496,7 +518,7 @@ export async function authRoutes(app: FastifyInstance) {
     const joined = !user.name;
     const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
     // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
-    const asks = joined && phoneLogin() && !user.phone;
+    const asks = !(await joinVerifiedPhone(req, reply, user.id)) && joined && phoneLogin() && !user.phone;
     if (joined && !asks) await nameAndFirstBusiness(user.id, googleName, visitOf(req));
     await startSession(reply, user.id);
     loginEvent("login_done", saved.state, "google");
@@ -538,7 +560,9 @@ export async function authRoutes(app: FastifyInstance) {
         if (!email) return reply.code(400).send({ error: "Your email is needed too." });
         if (await userByConfirmedPhone(phone)) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
         // someone else's (or an invite to a team): never joined to this number without its own sign-in
-        if (await findUser(email)) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
+        // An email already on an account: they're probably its owner (an older account, or one their team made).
+        // Never joined on a typed email: the login page sends that email a code, and signing in with it adds the number.
+        if (await findUser(email)) return reply.code(409).send({ error: EMAIL_HAS_ACCOUNT });
         const [made] = await db.insert(users).values({ email }).onConflictDoNothing().returning();
         if (!made) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
         await claimPhone(made.id, phone);
