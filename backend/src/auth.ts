@@ -91,6 +91,7 @@ const verifiedPhone = (req: FastifyRequest) => {
 // it never signs anyone in and never stops someone who confirms it from signing up.
 // made by a phone sign-up, its email never confirmed: email and Google sign-in don't open it
 const phoneMade = (u: { emailVerifiedAt: Date | null; phoneVerifiedAt: Date | null } | undefined) => !!u && !u.emailVerifiedAt && !!u.phoneVerifiedAt;
+const EMAIL_HAS_ACCOUNT = "That email already has an Emplio account. Sign in with it to add this number.";
 const PHONE_MADE = "This email is on an account made with a phone number. Sign in with that number.";
 const emailConfirmed = { emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())` };
 
@@ -115,6 +116,20 @@ async function workspacesOf(user: { id: string; workspaceId: string | null }) {
     .orderBy(asc(workspaceMembers.createdAt));
   const open = ws.findIndex((w) => w.id === user.workspaceId);
   return open > 0 ? [ws[open]!, ...ws.filter((_, i) => i !== open)] : ws;
+}
+
+// A number just confirmed by its code whose email turned out to be on an account already (phone sign-up → "sign in
+// with that email"): it joins the account they then sign in to by email code or Google, unless another account has it
+// confirmed. Both proven by a code, so it's the same person. True when it joined.
+async function joinVerifiedPhone(req: FastifyRequest, reply: FastifyReply, userId: string) {
+  const phone = verifiedPhone(req);
+  if (!phone) return false;
+  verifiedPhones.delete(hash(req.cookies[PHONE_OK]!));
+  reply.clearCookie(PHONE_OK, { path: "/", secure: secure() });
+  const holder = await userByConfirmedPhone(phone);
+  if (holder && holder.id !== userId) return false;
+  await claimPhone(userId, phone);
+  return true;
 }
 
 async function startSession(reply: FastifyReply, userId: string) {
@@ -334,6 +349,7 @@ export async function authRoutes(app: FastifyInstance) {
       // the conflict update guards two verifies racing for the same new email
       await db.insert(users).values({ email, emailVerifiedAt: new Date() }).onConflictDoUpdate({ target: users.email, set: emailConfirmed });
       const user = (await findUser(email))!;
+      await joinVerifiedPhone(req, reply, user.id);
 
       await startSession(reply, user.id);
       return reply.send({ ok: true });
@@ -496,7 +512,7 @@ export async function authRoutes(app: FastifyInstance) {
     const joined = !user.name;
     const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
     // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
-    const asks = joined && phoneLogin() && !user.phone;
+    const asks = !(await joinVerifiedPhone(req, reply, user.id)) && joined && phoneLogin() && !user.phone;
     if (joined && !asks) await nameAndFirstBusiness(user.id, googleName, visitOf(req));
     await startSession(reply, user.id);
     loginEvent("login_done", saved.state, "google");
@@ -538,7 +554,9 @@ export async function authRoutes(app: FastifyInstance) {
         if (!email) return reply.code(400).send({ error: "Your email is needed too." });
         if (await userByConfirmedPhone(phone)) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
         // someone else's (or an invite to a team): never joined to this number without its own sign-in
-        if (await findUser(email)) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
+        // An email already on an account: they're probably its owner (an older account, or one their team made).
+        // Never joined on a typed email: the login page sends that email a code, and signing in with it adds the number.
+        if (await findUser(email)) return reply.code(409).send({ error: EMAIL_HAS_ACCOUNT });
         const [made] = await db.insert(users).values({ email }).onConflictDoNothing().returning();
         if (!made) return reply.code(409).send({ error: "That email is already on another account. Use a different email." });
         await claimPhone(made.id, phone);

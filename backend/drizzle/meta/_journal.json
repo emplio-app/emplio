@@ -218,6 +218,13 @@
       "when": 1796954976832,
       "tag": "20261211020936_verified_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796957068105,
+      "tag": "20261211024428_whatsapp_numbers_confirmed",
+      "breakpoints": true
     }
   ]
 }

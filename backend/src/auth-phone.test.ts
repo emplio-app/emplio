@@ -105,13 +105,31 @@ test("Google doesn't open an account a phone sign-up made", async () => {
   }
 });
 
-test("a phone sign-up giving an email already on an account is asked for another", async () => {
+test("a phone sign-up giving an email already on an account signs in to it with that email, and the number joins it", async () => {
+  // their older account, with the same number only typed in (as before numbers were confirmed)
   const taken = await person({ emailVerifiedAt: new Date() });
-  const { done, go } = await phoneSignUp(taken.email);
+  const { done, go, phone } = await phoneSignUp(taken.email);
   expect(done.status).toBe(409);
-  expect(done.body.error).toBe("That email is already on another account. Use a different email.");
+  expect(done.body.error).toBe("That email already has an Emplio account. Sign in with it to add this number.");
   expect(done.signedIn).toBe(false);
-  // another email goes through
+  // no second account
+  expect((await db.select().from(users).where(eq(users.email, taken.email))).length).toBe(1);
+  // the login page emails that address a code; signing in with it adds the confirmed number
+  await go("/auth/start", { email: taken.email });
+  const signed = await go("/auth/verify", { email: taken.email, code: "123456" });
+  expect(signed.signedIn).toBe(true);
+  const after = (await db.query.users.findFirst({ where: eq(users.id, taken.id) }))!;
+  expect(after.phone).toBe(phone);
+  expect(after.phoneVerifiedAt).not.toBeNull();
+  // and the number now signs in to it
+  const again = browser();
+  expect((await again("/auth/phone/verify", { phone: `+${phone}`, code: "123456" })).body).toEqual({ ok: true });
+});
+
+test("a typed email never joins a number: without its own sign-in the old account keeps no number", async () => {
+  const taken = await person({ emailVerifiedAt: new Date() });
+  const { go } = await phoneSignUp(taken.email);
+  // another email goes through instead
   const email = `phone-test-${uid()}@example.com`;
   expect((await go("/me/name", { name: "Owner", email })).body).toEqual({ ok: true, joined: true });
   made.push((await db.query.users.findFirst({ where: eq(users.email, email) }))!.id);

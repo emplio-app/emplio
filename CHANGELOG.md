@@ -2,6 +2,19 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.69 (2026-12-11)
+
+### What's new
+
+- Signing in with your phone when you already have an account by email no longer dead-ends: type that email and we send it a code, sign in, and your number is added to your account.
+- If your number already messages Emplio on WhatsApp, it now signs you straight in by phone.
+
+### For developers
+
+- Phone-first `/me/name` with an email already on an account answers 409 "That email already has an Emplio account…"; the login page then sends that email a code. Email-code and Google sign-in add the cookie's code-confirmed number to the account (`joinVerifiedPhone`) unless another account has it confirmed. A typed email alone still never joins a number.
+- Migration `whatsapp_numbers_confirmed`: numbers matching the account's own WhatsApp link are marked confirmed.
+- Tests in `auth-phone.test.ts`.
+
 ## 1.4.68 (2026-12-11)
 
 ### What's new
