@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { record } from "./activity";
 import { context } from "./auth";
 import { db } from "./db";
-import { conversations, madeFiles } from "./db/schema";
+import { conversations, madeFileVersions, madeFiles } from "./db/schema";
 import { isOwnFile, removeStored, storedLink, storedSize } from "./files";
 import { toQuery } from "./search";
 import { listTeam } from "./team";
@@ -88,13 +88,38 @@ export async function recordMade(w: Who, conversationId: string, f: Saved, size:
   const same = await db.query.madeFiles.findFirst({
     where: and(eq(madeFiles.workspaceId, w.workspaceId), eq(madeFiles.conversationId, conversationId), eq(madeFiles.name, f.filename), eq(madeFiles.source, "made")),
   });
+  const version = (fileId: string, n: number) =>
+    db.insert(madeFileVersions).values({ fileId, version: n, url: f.url, previewUrl: values.previewUrl, size }).onConflictDoNothing();
   if (same) {
     await db.update(madeFiles).set({ ...values, version: same.version + 1 }).where(eq(madeFiles.id, same.id));
+    await version(same.id, same.version + 1);
     return same.id;
   }
   const [row] = await db.insert(madeFiles).values({ ...values, workspaceId: w.workspaceId, userId: w.userId, conversationId, name: f.filename }).returning({ id: madeFiles.id });
+  await version(row!.id, 1);
   cloud.onWork(w.workspaceId, w.userId, "file");
   return row!.id;
+}
+
+// The cleanup (index.ts, hourly): an older version goes once it's past both limits, not one of its file's newest
+// `keep` and made before `before`. A removed file's versions go on the date alone. The newest is never one: Files shows it.
+// Marked first, so two servers never both take one; bytes a failed delete leaves behind are only space, never a lost file.
+export async function removeOldVersions(keep: number, before: Date) {
+  const { rows } = await db.execute<{ url: string; preview_url: string | null }>(sql`
+    UPDATE made_file_versions SET removed_at = now()
+    WHERE removed_at IS NULL AND id IN (
+      SELECT v.id FROM (
+        SELECT id, file_id, url, created_at, row_number() OVER (PARTITION BY file_id ORDER BY version DESC) AS n
+        FROM made_file_versions WHERE removed_at IS NULL
+      ) v LEFT JOIN made_files f ON f.id = v.file_id
+      WHERE v.created_at < ${before.toISOString()} AND (v.file_id IS NULL OR (v.n > ${keep} AND v.url <> f.url))
+    )
+    RETURNING url, preview_url`);
+  for (const r of rows) {
+    await removeStored(r.url).catch(() => {});
+    if (r.preview_url) await removeStored(r.preview_url).catch(() => {});
+  }
+  return rows.length;
 }
 
 // Files attached to a message, as they're sent: each one its own file (same name twice is two files), seen by
@@ -137,7 +162,8 @@ export async function removeMade(w: Who, id: string, conversationId?: string) {
   const row = await find(w, id);
   if (!row) return `no file ${id}`;
   await db.delete(madeFiles).where(eq(madeFiles.id, row.id));
-  // ponytail: only the newest version's bytes go; older ones stay where earlier chat messages show them
+  // only the newest version's bytes go now; older ones stay where earlier chat messages show them, until the cleanup
+  await db.update(madeFileVersions).set({ removedAt: new Date() }).where(eq(madeFileVersions.url, row.url));
   await removeStored(row.url).catch(() => {});
   if (row.previewUrl) await removeStored(row.previewUrl).catch(() => {});
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "files", summary: `Removed file ${row.name}` });
