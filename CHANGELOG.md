@@ -8,11 +8,13 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 - Signing in with your phone when you already have an account by email no longer dead-ends: type that email and we send it a code, sign in, and your number is added to your account.
 - If your number already messages Emplio on WhatsApp, it now signs you straight in by phone.
+- If someone else typed your number into their account, you can still add it under Channels: press Confirm and type the code we text you, and it's yours.
 
 ### For developers
 
 - Phone-first `/me/name` with an email already on an account answers 409 "That email already has an Emplio account…"; the login page then sends that email a code. Email-code and Google sign-in add the cookie's code-confirmed number to the account (`joinVerifiedPhone`) unless another account has it confirmed. A typed email alone still never joins a number.
 - Migration `whatsapp_numbers_confirmed`: numbers matching the account's own WhatsApp link are marked confirmed.
+- `/me/phone/start` and `/me/phone/verify` take an optional `phone`: Channels proves a number another account only typed in (`PUT /channels/phone` points there instead of refusing). `/auth/phone/start`'s `isNewUser` looks at confirmed numbers only. `addMember` refuses an email only typed in at a phone sign-up. Console edits of a person's phone clear its confirmation (cloud).
 - Tests in `auth-phone.test.ts`.
 
 ## 1.4.68 (2026-12-11)

@@ -399,7 +399,11 @@ export async function channelRoutes(app: FastifyInstance) {
       const phone = req.body.phone?.trim() ? normalPhone(req.body.phone) : null;
       if (req.body.phone?.trim() && !phone) return reply.code(400).send({ error: "Write it with the country code, like +91 98765 43210." });
       const taken = phone && (await userByPhone(phone));
-      if (taken && taken.id !== ctx.userId) return reply.code(409).send({ error: "That number is already someone else's." });
+      if (taken && taken.id !== ctx.userId)
+        return reply.code(409).send({
+          // only typed in over there: whoever proves it with a texted code gets it (Confirm, /me/phone/start)
+          error: taken.phoneVerifiedAt ? "That number is already someone else's." : "That number is on another account, not confirmed there. Press Confirm to prove it's yours.",
+        });
       // a different number isn't confirmed (sign-in by phone ignores it until it's texted a code)
       await db.update(users).set({ phone, phoneVerifiedAt: sql`case when ${users.phone} = ${phone} then ${users.phoneVerifiedAt} end` }).where(eq(users.id, ctx.userId));
       return { phone: phone ? `+${phone}` : null };
