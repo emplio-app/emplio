@@ -61,7 +61,7 @@ test("a typed, unconfirmed number messaging WhatsApp reaches no account", async 
   await whatsappFrom(address, "hi");
   expect(await until(async () => said.some((s) => s.includes("Connect WhatsApp")))).toBe(true);
   // someone new gets where to sign up
-  expect(said.some((s) => s.includes("/login"))).toBe(true);
+  expect(said.some((s) => s.includes("/chat"))).toBe(true);
   expect(await findLink("whatsapp", address)).toBeUndefined();
 
   // the same number once confirmed is recognised
