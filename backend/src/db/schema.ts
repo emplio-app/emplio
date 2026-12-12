@@ -20,6 +20,8 @@ export const users = pgTable("users", {
   emailVerifiedAt: timestamp({ withTimezone: true }),
   // when the number was confirmed with a texted code; null: only a contact number, which never signs anyone in
   phoneVerifiedAt: timestamp({ withTimezone: true }),
+  // the business they last opened: a new sign-in, on any device, opens it (auth.ts startSession)
+  lastWorkspaceId: uuid().references((): AnyPgColumn => workspaces.id, { onDelete: "set null" }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   // when they last sent a message, within 5 minutes. Kept by a database trigger on activity, for the console's list.
   lastActiveAt: timestamp({ withTimezone: true }),
