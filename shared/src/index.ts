@@ -18,6 +18,8 @@ export type AuthVerifyRequest = { email: string; code: string };
 
 // email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
 export type SetNameRequest = { name: string; email?: string; phone?: string };
+// a team invite's link, for the sign-up chat's greeting
+export type InviteInfo = { email: string; business: string; inviter: string | null };
 // needsEmail: a new number, checked; the account is made once they give their name and email
 export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 

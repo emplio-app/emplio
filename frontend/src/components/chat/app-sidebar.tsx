@@ -610,8 +610,9 @@ function UserMenu() {
   });
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", {}),
+    // to the chat's sign-in step, in the apps too
     onSuccess: () => {
-      router.replace("/");
+      router.replace("/chat?signin");
       queryClient.clear();
     },
   });

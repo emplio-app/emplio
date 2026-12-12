@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { AppSidebar } from "@/components/chat/app-sidebar";
 import { BottomTabs, ON_TOP } from "@/components/chat/bottom-tabs";
+import { SignUpChat } from "@/components/chat/sign-up-chat";
 import { JustUpdated, NewVersionBar } from "@/components/chat/new-version";
 import { DraftProvider } from "@/components/chat/draft";
 import { CallOverlay, CallPill } from "@/components/chat/voice-call";
@@ -23,11 +24,21 @@ import { hideSplash } from "@/lib/splash";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { data: me, isPending } = useMe();
+  const pathname = usePathname();
+  // a new chat, not signed in (or onboarding unfinished): signing up happens in the chat itself (sign-up-chat.tsx)
+  const signUp = pathname === "/chat" && !isPending && !me?.user.name;
 
   useEffect(() => {
-    // not logged in (or onboarding unfinished, which lives on /login): back here afterwards
-    if (!isPending && !me?.user.name) router.replace(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
-  }, [isPending, me, router]);
+    // not logged in (or onboarding unfinished): signing in is in the chat, and back here afterwards
+    if (!isPending && !me?.user.name && !signUp) router.replace(`/chat?next=${encodeURIComponent(location.pathname + location.search)}`);
+  }, [isPending, me, router, signUp]);
+  // signed in from a link to somewhere else (?next): on there
+  useEffect(() => {
+    if (!me?.user.name || pathname !== "/chat") return;
+    const next = new URLSearchParams(location.search).get("next");
+    // only a page of this app: no "//", "/\\" or tabs and spaces a browser would turn into another site
+    if (next && /^\/(?![/\\])[^\\\s]*$/.test(next)) router.replace(next);
+  }, [me, pathname, router]);
 
   // the iPhone app: no arrows-and-Done bar above the keyboard (#282). Mobile Safari keeps it, a web page can't hide it
   useEffect(() => {
@@ -43,7 +54,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useDesktopLink(me?.user.name ? me.user.id : undefined, router.push);
   const notifyBar = useWebNotifications(!!me?.user.name, router.push);
 
-  if (!me?.user.name) return null;
+  if (!me?.user.name) return signUp ? <SignUpChat /> : null;
 
   return (
     <DraftProvider>

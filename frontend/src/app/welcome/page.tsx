@@ -11,7 +11,7 @@ export default function Page() {
   const router = useRouter();
   const { data: me, isPending } = useMe();
   useEffect(() => {
-    if (!isPending && !me?.user.name) router.replace("/login?next=/welcome");
+    if (!isPending && !me?.user.name) router.replace("/chat?next=/welcome");
   }, [isPending, me, router]);
   if (!me?.user.name) return null;
   return (
