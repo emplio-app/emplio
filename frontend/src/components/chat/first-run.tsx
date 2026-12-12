@@ -230,7 +230,7 @@ export function takeTour(mainChat: string, pathname: string, go: (path: string) 
 }
 
 // a burst of confetti for someone who has just signed up; a few lines of canvas rather than a library
-function confetti() {
+export function confetti() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const c = document.createElement("canvas");
   c.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:100";

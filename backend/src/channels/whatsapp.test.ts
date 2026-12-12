@@ -77,7 +77,7 @@ test("someone new is told how to connect; the web app's message links them and p
   await deliver({ type: "text", text: { body: "hello" } });
   await until(() => texts().some((t) => t.includes("Connect WhatsApp")));
   // and where to sign up, if they're new
-  expect(texts().some((t) => t.includes("/login"))).toBe(true);
+  expect(texts().some((t) => t.includes("/chat"))).toBe(true);
   expect(await theLink()).toBeUndefined();
 
   expect(whatsapp.url(linkToken(user!.id))).toBe(`https://wa.me/15550100?text=Connect%20${linkToken(user!.id)}`);

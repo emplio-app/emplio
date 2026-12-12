@@ -363,7 +363,7 @@ export const command = (text: string) => /^\/?(new|switch|stop)\s*$/i.exec(text.
 
 // someone new: where to sign up; someone on a team: how to connect
 const unlinkedHelp = () =>
-  `Hi! I'm Emplio, an AI employee for your whole team.\n\nNew here? Sign up free: ${process.env.FRONTEND_URL ?? "https://emplio.app"}/login\n\nAlready on Emplio? Press Connect WhatsApp in your menu → Channels, or sign in with this number there and message me again.`;
+  `Hi! I'm Emplio, an AI employee for your whole team.\n\nNew here? Sign up free: ${process.env.FRONTEND_URL ?? "https://emplio.app"}/chat\n\nAlready on Emplio? Press Connect WhatsApp in your menu → Channels, or sign in with this number there and message me again.`;
 
 // Their number confirmed (texted a code) on exactly one account: messaging us from it links them. A number only typed
 // in reaches no one, or typing someone else's would let them into your chat.

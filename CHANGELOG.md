@@ -2,6 +2,25 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.71 (2026-12-13)
+
+### What's new
+
+- "Start free" on every page now opens Emplio's chat straight away. Emplio says hi in the words of the page you came from, lists three things it does for your kind of business, and offers two jobs to start on.
+- Signing up happens right in the chat: your number, the code, your name and email, then your business's name. The job you picked starts as soon as you're in. Already have an account? You go straight to your chat.
+- Every new business gets 100 free credits.
+- A team invite email now has a "Join" link: tap it, sign in with your number or email, and you're on the team with one code.
+- Signing out, old sign-in links and the apps all go to the chat's sign-in now. Coming back while signed in opens a new chat, in the business you last used.
+- Google sign-in is hidden inside Instagram and Facebook's in-app browsers, where Google blocks it.
+
+### For developers
+
+- Signed out, `/chat` renders `SignUpChat` (`frontend/src/components/chat/sign-up-chat.tsx`): fixed steps, no model. Landing pages leave `sessionStorage["emplio-start"]` ({who, starts, does}). `/login` only redirects to `/chat` with its query; Google's callback and errors land on `/chat`.
+- Migration `last_workspace`: `users.last_workspace_id`, set on create/open, used by `startSession`.
+- Team invites carry a signed token (`inviteToken`, 7 days, until the account first signs in); `GET /auth/invite` and `/auth/phone/verify` with `invite` join a new number to the invited account.
+- New Google accounts name themselves in the chat (no auto-named business). `safeNext` falls back to `/chat`.
+- Cloud: the free trial is per business (ref `trial:<workspaceId>`); `FREE_CREDITS` from `@cloud/client`.
+
 ## 1.4.70 (2026-12-12)
 
 ### What's new

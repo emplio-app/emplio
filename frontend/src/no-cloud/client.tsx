@@ -9,4 +9,5 @@ export const useCreditStatus = () => ({ data: undefined as { paused: boolean } |
 // where a new business goes once it's set up, instead of its chat; null for the chat
 export const afterWelcome = async (_country: string, _chat: string): Promise<string | null> => null;
 export const DangerZone = () => null;
+export const FREE_CREDITS = 0;
 export const pausedNote = (message: string) => message;
