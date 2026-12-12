@@ -1883,7 +1883,10 @@ export async function businessInstructions(s: Session) {
 
 // The skills in company/skillset/ and me/skillset/ (see sandboxPrompt), one line each, for the end of the prompt.
 export async function skillsList(s: Session) {
-  const all = (await syncSkills({ workspaceId: s.workspaceId, userId: s.user.id })).map((k) => `- ${k.scope}/skillset/${k.name}: ${k.description}`);
+  const skills = await syncSkills({ workspaceId: s.workspaceId, userId: s.user.id });
+  // Emplio's own first: a business with many skills of its own (one had 107) pushed them past the cut below, so
+  // decks, documents and sheets were made without them
+  const all = [...skills.filter((k) => k.scope === "emplio"), ...skills.filter((k) => k.scope !== "emplio")].map((k) => `- ${k.scope}/skillset/${k.name}: ${k.description}`);
   // ponytail: the first ones as listed; rank by use or by the request if the rest matter more often
   return all.length <= MAX_PROMPT_LINES
     ? all
