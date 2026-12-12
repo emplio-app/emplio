@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { AppSidebar } from "@/components/chat/app-sidebar";
 import { BottomTabs, ON_TOP } from "@/components/chat/bottom-tabs";
 import { SignUpChat } from "@/components/chat/sign-up-chat";
@@ -24,21 +24,13 @@ import { hideSplash } from "@/lib/splash";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { data: me, isPending } = useMe();
-  const pathname = usePathname();
-  // a new chat, not signed in (or onboarding unfinished): signing up happens in the chat itself (sign-up-chat.tsx)
-  const signUp = pathname === "/chat" && !isPending && !me?.user.name;
-
-  useEffect(() => {
-    // not logged in (or onboarding unfinished): signing in is in the chat, and back here afterwards
-    if (!isPending && !me?.user.name && !signUp) router.replace(`/chat?next=${encodeURIComponent(location.pathname + location.search)}`);
-  }, [isPending, me, router, signUp]);
   // signed in from a link to somewhere else (?next): on there
   useEffect(() => {
-    if (!me?.user.name || pathname !== "/chat") return;
+    if (!me?.user.name || location.pathname !== "/chat") return;
     const next = new URLSearchParams(location.search).get("next");
     // only a page of this app: no "//", "/\\" or tabs and spaces a browser would turn into another site
     if (next && /^\/(?![/\\])[^\\\s]*$/.test(next)) router.replace(next);
-  }, [me, pathname, router]);
+  }, [me, router]);
 
   // the iPhone app: no arrows-and-Done bar above the keyboard (#282). Mobile Safari keeps it, a web page can't hide it
   useEffect(() => {
@@ -54,7 +46,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useDesktopLink(me?.user.name ? me.user.id : undefined, router.push);
   const notifyBar = useWebNotifications(!!me?.user.name, router.push);
 
-  if (!me?.user.name) return signUp ? <SignUpChat /> : null;
+  // its own boundary: it reads the address, which the build's static shell leaves to the browser
+  if (!me?.user.name)
+    return (
+      <Suspense>
+        <SignedOut pending={isPending} />
+      </Suspense>
+    );
 
   return (
     <DraftProvider>
@@ -202,4 +200,16 @@ function PullToRefresh() {
       <RefreshCwIcon className="size-5" />
     </div>
   );
+}
+
+// Not signed in (or onboarding unfinished): a new chat is where signing up happens (sign-up-chat.tsx); anywhere else
+// goes there, and back afterwards
+function SignedOut({ pending }: { pending: boolean }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const here = pathname === "/chat";
+  useEffect(() => {
+    if (!pending && !here) router.replace(`/chat?next=${encodeURIComponent(location.pathname + location.search)}`);
+  }, [pending, here, router]);
+  return !pending && here ? <SignUpChat /> : null;
 }
