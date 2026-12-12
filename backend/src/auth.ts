@@ -132,10 +132,20 @@ async function joinVerifiedPhone(req: FastifyRequest, reply: FastifyReply, userI
   return true;
 }
 
+// The business last opened on this device, kept past sign-out so the next sign-in here opens it too.
+// Each device its own: a laptop for one business and a phone for another each come back to theirs.
+const LAST_BUSINESS = "last_business";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A new sign-in opens this device's last business, if they're still on it (else workspacesOf gives the first they joined)
 async function startSession(reply: FastifyReply, userId: string) {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await db.insert(sessions).values({ tokenHash: hash(token), userId, expiresAt });
+  const last = reply.request.cookies[LAST_BUSINESS];
+  const [open] = last && UUID.test(last)
+    ? await db.select({ id: workspaceMembers.workspaceId }).from(workspaceMembers).where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.workspaceId, last)))
+    : [];
+  await db.insert(sessions).values({ tokenHash: hash(token), userId, expiresAt, workspaceId: open?.id });
   reply.setCookie(COOKIE(), token, {
     path: "/",
     httpOnly: true,
@@ -143,6 +153,12 @@ async function startSession(reply: FastifyReply, userId: string) {
     secure: secure(),
     expires: expiresAt,
   });
+}
+
+// Open a business in this sign-in, and remember it on this device for the next one
+async function openBusiness(reply: FastifyReply, user: { tokenHash: string }, workspaceId: string) {
+  await db.update(sessions).set({ workspaceId }).where(eq(sessions.tokenHash, user.tokenHash));
+  reply.setCookie(LAST_BUSINESS, workspaceId, { path: "/", httpOnly: true, sameSite: "lax", secure: secure(), maxAge: 365 * 86_400 });
 }
 
 export type Ctx = {
@@ -601,9 +617,9 @@ export async function authRoutes(app: FastifyInstance) {
       const w = await db.transaction(async (tx) => {
         const [w] = await tx.insert(workspaces).values({ name }).returning();
         await tx.insert(workspaceMembers).values({ workspaceId: w!.id, userId: user.id, role: "owner" });
-        await tx.update(sessions).set({ workspaceId: w!.id }).where(eq(sessions.tokenHash, user.tokenHash));
         return w!;
       });
+      await openBusiness(reply, user, w.id);
       await cloud.onBusinessCreated(w.id, user.id, visitOf(req)).catch((error) => console.error("free trial failed", w.id, error));
       return { id: w.id };
     },
@@ -633,7 +649,7 @@ export async function authRoutes(app: FastifyInstance) {
     const user = await currentUser(req);
     if (!user) return reply.code(401).send({ error: "Not logged in" });
     if (!(await workspacesOf(user)).some((w) => w.id === req.params.id)) return reply.code(404).send({ error: "Not found" });
-    await db.update(sessions).set({ workspaceId: req.params.id }).where(eq(sessions.tokenHash, user.tokenHash));
+    await openBusiness(reply, user, req.params.id);
     return { ok: true };
   });
 

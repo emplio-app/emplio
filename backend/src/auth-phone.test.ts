@@ -201,3 +201,50 @@ test("an invite never goes to an account whose email was only typed in at a phon
   expect(r.ok).toBe(false);
   expect((await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, w!.id))).length).toBe(1);
 });
+
+test("signing in again on a device opens the business last opened there, else the first they joined", async () => {
+  const me = await person({ emailVerifiedAt: new Date() });
+  const [first, second] = await db.insert(workspaces).values([{ name: "first-test" }, { name: "second-test" }]).returning();
+  await db.insert(workspaceMembers).values([
+    { workspaceId: first!.id, userId: me.id, role: "owner", createdAt: new Date(Date.now() - 60_000) },
+    { workspaceId: second!.id, userId: me.id, role: "member" },
+  ]);
+  // one device: keeps every cookie the server sets, and drops the ones it clears
+  const device = () => {
+    const jar: Record<string, string> = {};
+    const send = async (method: "GET" | "POST", url: string, payload?: object) => {
+      const res = await app.inject({ method, url, payload, cookies: jar });
+      for (const c of res.cookies) c.value ? (jar[c.name] = c.value) : delete jar[c.name];
+      return res;
+    };
+    return {
+      send,
+      signIn: async () => {
+        await send("POST", "/auth/start", { email: me.email });
+        expect((await send("POST", "/auth/verify", { email: me.email, code: "123456" })).statusCode).toBe(200);
+      },
+      opened: async () => (await send("GET", "/auth/me")).json().workspaces[0].id,
+    };
+  };
+
+  const laptop = device();
+  await laptop.signIn();
+  expect(await laptop.opened()).toBe(first!.id);
+  expect((await laptop.send("POST", `/workspaces/${second!.id}/open`, {})).statusCode).toBe(200);
+  expect(await laptop.opened()).toBe(second!.id);
+  await laptop.send("POST", "/auth/logout", {});
+  await laptop.signIn();
+  expect(await laptop.opened()).toBe(second!.id);
+
+  // another device keeps its own: a new one opens the first they joined
+  const phone = device();
+  await phone.signIn();
+  expect(await phone.opened()).toBe(first!.id);
+
+  // no longer on it: back to the first they joined
+  await db.delete(workspaceMembers).where(eq(workspaceMembers.workspaceId, second!.id));
+  await laptop.send("POST", "/auth/logout", {});
+  await laptop.signIn();
+  expect(await laptop.opened()).toBe(first!.id);
+  await db.delete(workspaces).where(eq(workspaces.id, second!.id));
+});
