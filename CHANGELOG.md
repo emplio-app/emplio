@@ -2,6 +2,17 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.70 (2026-12-12)
+
+### What's new
+
+- Usage now counts in credits: 1 credit is 1 US cent (₹1 in India). Your plan, top-ups, billing page and activity log all show credits.
+- Growth now comes with 5,000 credits a month and Pro with 10,000.
+
+### For developers
+
+- Cloud PR 82: plan cards, pricing page, billing, sidebar meter, top-ups, activity log, emails and pause messages speak in credits (`shared/billing.ts` `credits()`). `PLANS.credit` grants 5,000 / 10,000 credits on renewals, upgrades and console free plans.
+
 ## 1.4.69 (2026-12-11)
 
 ### What's new
