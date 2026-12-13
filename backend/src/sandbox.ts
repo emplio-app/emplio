@@ -429,7 +429,9 @@ export async function liveRoutes(app: FastifyInstance) {
     return reply.code(r.status).type("text/plain").send(r.text);
   });
   const runner = process.env.COMPUTER_RUNNER_URL;
-  if (runner && process.env.RUNNER_RELAY !== "0") relayLink(runner);
+  // only the production server has RELAY_TOKEN: the runner keeps one line, and a second server (a developer's Mac)
+  // would knock production's off and take its computers' requests
+  if (runner && process.env.RELAY_TOKEN) relayLink(runner, process.env.RELAY_TOKEN);
 }
 
 // Emplio requests from cloud computers come through one line their server keeps open to us, so each costs one trip
@@ -441,7 +443,10 @@ export type Relayed = { id: number; computer: string; token: string; tag: string
 // fromHere: whether the request came from the computer this box is
 export async function answerRelayed(m: Relayed, fromHere = (boxId: string) => boxId === m.computer) {
   const l = lives.get(m.token);
-  if (l && !fromHere(l.box.id)) return { id: m.id, status: 403, text: "" };
+  // not a run of this server's (another server's computer on the same runner): 421, so the computer sends it straight
+  // to its own server instead of hearing that its run has ended
+  if (!l) return { id: m.id, status: 421, text: "" };
+  if (!fromHere(l.box.id)) return { id: m.id, status: 403, text: "" };
   const r = await answerLive(m.token, m.tag, m.query ?? {}, m.body ?? "").catch((error) => (console.error("relayed request failed", m.tag, error), { status: 500, text: "" }));
   return { id: m.id, ...r };
 }
@@ -452,7 +457,7 @@ whenLive((conn, m) =>
   ),
 );
 
-export function relayLink(base: string, token = process.env.RUNNER_TOKEN ?? "") {
+export function relayLink(base: string, token: string) {
   let wait = 1000;
   let closed = false;
   let ws: WebSocket;
