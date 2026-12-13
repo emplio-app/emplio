@@ -1555,7 +1555,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             </>
           )}
         </div>
-        {!job && <WelcomeDialog />}
+        {!job && <WelcomeDialog settled={status === "ready" && messages.some((m) => m.role === "assistant")} />}
         <BrowserPanel tabs={agentBrowsers} active={shownTab} onPick={pickTab} />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>

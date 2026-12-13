@@ -17,7 +17,6 @@ import {
   GlobeIcon,
   MailIcon,
   MegaphoneIcon,
-  MonitorIcon,
   SearchIcon,
   ShieldCheckIcon,
   ShuffleIcon,
@@ -213,7 +212,7 @@ export function JobCards({ onPick, paused }: { onPick: (job: string) => void; pa
   );
 }
 
-// The login page sets this when someone has just signed up (or joined a team), for the chat they land on.
+// The sign-up chat sets this when someone has just signed up (or joined a team), for the chat they land on.
 export const JUST_JOINED = "emplio-just-joined";
 const TOUR = "emplio-tour";
 
@@ -268,37 +267,42 @@ export function confetti() {
 }
 
 // what Emplio is, in a few words each
+// three things the sign-up chat's greeting doesn't already say
 const POINTS: [LucideIcon, string, string][] = [
-  [MonitorIcon, "Its own computer and browser", "Opens sites, fills in forms and makes files."],
-  [MailIcon, "Works in your apps", "Email, WhatsApp, Drive, Sheets and more."],
-  [CalendarClockIcon, "Follows up for you", "Chases clients and the team, on time."],
-  [UsersIcon, "For the whole team", "Anyone on the team can give it work."],
   [ShieldCheckIcon, "Asks before it acts", "Nothing goes out without your OK."],
-  [SparklesIcon, "Learns your business", "Remembers your clients and how you work."],
+  [MailIcon, "Works in your apps", "Email, WhatsApp, Drive and more."],
+  [UsersIcon, "For your whole team", "Anyone can give it work."],
 ];
 
-export function WelcomeDialog() {
+// settled: the chat's first reply has finished (a job picked at sign-up runs first, uncovered)
+export function WelcomeDialog({ settled }: { settled: boolean }) {
   const { data: me } = useMe();
   const credit = useCreditStatus().data;
-  // "1": just signed up (confetti); "tour": the tour again from the account menu
+  // "1": just signed up, no job; "after": just signed up with a job, once its reply is done; "tour": from the account menu
   const [from] = useState(() => {
     try {
-      const v = sessionStorage.getItem(JUST_JOINED);
-      if (!v) return null;
-      sessionStorage.removeItem(JUST_JOINED);
-      track("welcome_seen");
-      return v;
+      return sessionStorage.getItem(JUST_JOINED);
     } catch {
       return null;
     }
   });
-  const [open, setOpen] = useState(!!from);
+  const [open, setOpen] = useState(false);
+  const due = from === "1" || from === "tour" || (from === "after" && settled);
   useEffect(() => {
-    if (from === "1") confetti();
+    if (!due) return;
+    try {
+      sessionStorage.removeItem(JUST_JOINED);
+    } catch {}
+    track("welcome_seen");
+    setOpen(true);
+    // the celebration is here only, with the dialog
+    if (from !== "tour") confetti();
+  }, [due, from]);
+  useEffect(() => {
     const again = () => setOpen(true);
     addEventListener(TOUR, again);
     return () => removeEventListener(TOUR, again);
-  }, [from]);
+  }, []);
   const business = me?.workspaces[0];
   if (!business) return null;
   const owner = business.role === "owner";
@@ -323,7 +327,7 @@ export function WelcomeDialog() {
             {inApp() ? "Emplio is paused for this business right now." : owner ? "Free trials are paused right now. Pick a plan and Emplio starts work straight away." : "Emplio is paused until the owner picks a plan."}
           </div>
         )}
-        <ul className="grid grid-cols-1 gap-x-5 gap-y-4 py-2 sm:grid-cols-2">
+        <ul className="grid gap-4 py-2">
           {POINTS.map(([Icon, title, what]) => (
             <li key={title} className="flex items-start gap-3">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -336,7 +340,20 @@ export function WelcomeDialog() {
             </li>
           ))}
         </ul>
-        <DialogFooter>{paused && owner ? <SeePlans /> : <Button className="w-full" size="lg" onClick={close}>Show me around</Button>}</DialogFooter>
+        <DialogFooter className="flex-col gap-1 sm:flex-col">
+          {paused && owner ? (
+            <SeePlans />
+          ) : (
+            <>
+              <Button className="w-full" size="lg" onClick={close}>
+                Show me around
+              </Button>
+              <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => (track("welcome_skipped"), skipTour(), setOpen(false))}>
+                Skip
+              </Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -424,7 +441,7 @@ export function TelegramOffer({ messages }: { messages: UIMessage[] }) {
     <>
       <div className="mb-2 flex items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-sm">
         <img src="/logos/whatsapp.svg" className="size-4 shrink-0" alt="" />
-        <span className="min-w-0 flex-1 text-muted-foreground">Get Emplio on your phone: chat on WhatsApp or Telegram and get its reports there.</span>
+        <span className="min-w-0 flex-1 text-muted-foreground">Chat with Emplio on WhatsApp or Telegram.</span>
         <Button size="sm" className="shrink-0" onClick={() => (track("telegram_offer_clicked"), close(), setOpen(true))}>
           Connect
         </Button>

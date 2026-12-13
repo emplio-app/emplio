@@ -2,6 +2,21 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.72 (2026-12-13)
+
+### What's new
+
+- Signed in with your email, then found your number already has an account? A "Sign in with this number" button now takes you into that account, and your email comes with it.
+- New sign-ups meet a shorter "Meet Emplio" welcome, with confetti. If you picked a job, it waits until Emplio's first reply is done.
+- Tidier on small phones: the WhatsApp offer is one short line, keyboard shortcuts no longer show on buttons, and "Pick a plan" no longer squeezes its top line.
+- Plans now say about how many tasks a working day they cover.
+
+### For developers
+
+- `/auth/phone/verify` moves a verified email from a nameless sign-in to the phone's account when that account's email was never confirmed (`takeEmailOf`), and deletes the empty one.
+- `WelcomeDialog` takes `settled`; `sessionStorage["emplio-just-joined"]` is `"1"` (no job) or `"after"` (once the first reply is done).
+- Cloud: Meta's `CompleteRegistration` is sent at the sign-up's last step (`POST /signup/done`, from `afterWelcome`), once per business, not when the account is made.
+
 ## 1.4.71 (2026-12-13)
 
 ### What's new

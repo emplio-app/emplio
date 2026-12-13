@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import { SAY_TEXT } from "@/components/chat/attachments";
-import { confetti } from "@/components/chat/first-run";
+import { JUST_JOINED } from "@/components/chat/first-run";
 import { toast } from "sonner";
 import { Logo } from "@/components/logo";
 import { PhoneInput, phoneProblem, plain } from "@/components/phone-input";
@@ -49,6 +49,7 @@ const GOOGLE_ERRORS: Record<string, string> = {
   "phone-account": "This email is on an account made with a phone number. Sign in with that number.",
 };
 const EMAIL_HAS_ACCOUNT = /already has an Emplio account/;
+const NUMBER_HAS_ACCOUNT = /That number already has an account/;
 
 const read = <T,>(get: () => T, fallback: T) => {
   try {
@@ -111,8 +112,10 @@ export function SignUpChat() {
   const [checked, setChecked] = useState<string | null>(null);
   // named, and the owner of a new business: its id, for the last step (its name)
   const [ownerWs, setOwnerWs] = useState<string | null>(null);
+  // signed in with Google or email, and the number they gave has an account: signing in with it (a texted code) instead
+  const [takeover, setTakeover] = useState(false);
 
-  const step = ownerWs ? "business" : me || needsEmail ? "details" : codeSent ? "code" : job || signingIn ? "contact" : "hello";
+  const step = ownerWs ? "business" : takeover ? "code" : me || needsEmail ? "details" : codeSent ? "code" : job || signingIn ? "contact" : "hello";
   const askEmail = !me && needsEmail;
   // not when they just signed in with their number
   const askPhone = !!me && phoneOn && !(codeSent && byPhone);
@@ -166,7 +169,8 @@ export function SignUpChat() {
   const welcome = async () => {
     track("signed_up", { via: "chat", phone: byPhone });
     toast.success(`Welcome to Emplio, ${name.trim().split(" ")[0]}!`, { description: job ? "Starting on your first job now." : "Let's set things up." });
-    confetti();
+    // the welcome dialog (and its confetti): straight away, or once the job's first reply is done
+    read(() => sessionStorage.setItem(JUST_JOINED, job ? "after" : "1"), undefined);
     await refreshMe();
   };
   const saveName = useMutation({
@@ -254,6 +258,10 @@ export function SignUpChat() {
   }
   if (step === "details" || step === "business")
     say("assistant", askEmail ? "You're in. What's your name and email?" : askPhone ? "You're in. What's your name and mobile number?" : "You're in. What should I call you?");
+  if (takeover) {
+    say("user", contact);
+    say("assistant", "That number already has an account. I texted it a 6-digit code: type it to sign in there.");
+  }
   if (step === "business") {
     say("user", name.trim());
     say("assistant", `Nice to meet you, ${name.trim().split(" ")[0]}.\n\nLast step: what's your business called?`);
@@ -273,6 +281,19 @@ export function SignUpChat() {
     flushSync(() => setJob({ label, text }));
     document.getElementById("contact")?.focus();
   };
+  // the number they typed has an account: a texted code signs them in there instead (backend /auth/phone/verify)
+  const signInWithNumber = () => {
+    track("signup_chat_number_taken");
+    flushSync(() => {
+      setUseEmail(false);
+      setPhone(other);
+      setCode("");
+      setCodeSent(true);
+      setTakeover(true);
+      saveName.reset();
+    });
+    send.mutate(undefined, { onError: () => setTakeover(false) });
+  };
   const signInNow = () => {
     track("signup_chat_sign_in");
     flushSync(() => setSigningIn(true));
@@ -280,6 +301,7 @@ export function SignUpChat() {
   };
   const back = () => {
     flushSync(() => {
+      setTakeover(false);
       setJoining(false);
       setCodeSent(false);
       setCode("");
@@ -504,6 +526,11 @@ export function SignUpChat() {
                     {saveName.isPending && <Spinner />}
                     Start
                   </Button>
+                  {askPhone && NUMBER_HAS_ACCOUNT.test(saveName.error?.message ?? "") && (
+                    <Button type="button" variant="outline" size="lg" className="h-12 text-base" onClick={signInWithNumber}>
+                      Sign in with this number
+                    </Button>
+                  )}
                 </>
               )}
 

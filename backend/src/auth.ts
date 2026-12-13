@@ -211,6 +211,24 @@ async function readInvite(token: string | undefined) {
   return { user, info: { email: user.email, business: business?.name ?? "their team", inviter: inviter?.name ?? null } satisfies InviteInfo };
 }
 
+// Signed in with Google or an emailed code, not set up yet (no name), and now proving a number another account has: that
+// account is theirs. When its own email was never confirmed, it takes the one they just proved and the empty sign-in goes,
+// so Google opens it from now on instead of asking for the number again.
+async function takeEmailOf(half: { id: string; name: string | null } | null, to: string) {
+  if (!half || half.id === to || half.name) return;
+  const [from, into] = await Promise.all([
+    db.query.users.findFirst({ where: eq(users.id, half.id), columns: { email: true, emailVerifiedAt: true } }),
+    db.query.users.findFirst({ where: eq(users.id, to), columns: { emailVerifiedAt: true } }),
+  ]);
+  if (!from?.emailVerifiedAt || !into || into.emailVerifiedAt) return;
+  await db.transaction(async (tx) => {
+    if ((await tx.select({ id: workspaceMembers.userId }).from(workspaceMembers).where(eq(workspaceMembers.userId, half.id)).limit(1)).length) return;
+    await tx.delete(sessions).where(eq(sessions.userId, half.id));
+    await tx.delete(users).where(eq(users.id, half.id));
+    await tx.update(users).set({ email: from.email, emailVerifiedAt: new Date() }).where(eq(users.id, to));
+  });
+}
+
 async function nameAndFirstBusiness(userId: string, name: string, visit: Visit) {
   const made = await db.transaction(async (tx) => {
     await tx.update(users).set({ name }).where(eq(users.id, userId));
@@ -428,6 +446,7 @@ export async function authRoutes(app: FastifyInstance) {
       loginEvent("login_done", phone, "phone");
       const user = await userByConfirmedPhone(phone);
       if (user) {
+        await takeEmailOf(await currentUser(req), user.id).catch((error) => console.error("moving a sign-in's email failed", user.id, error));
         await startSession(reply, user.id);
         return { ok: true } satisfies AuthPhoneVerifyResponse;
       }
