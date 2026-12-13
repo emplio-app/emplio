@@ -7,7 +7,7 @@
 import { afterWelcome, FREE_CREDITS, track } from "@cloud/client";
 import { kindOf, type AuthPhoneVerifyResponse, type AuthStartResponse, type InviteInfo, type MeResponse } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, ArrowUpRightIcon, CheckIcon } from "lucide-react";
+import { ArrowUpIcon, ArrowUpRightIcon, CheckIcon, PlayIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { Logo } from "@/components/logo";
 import { PhoneInput, phoneProblem, plain } from "@/components/phone-input";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,7 +33,7 @@ import { cn } from "@/lib/utils";
 
 // what the page they came from left (cloud landing.tsx): who it's for ("CA firms") and its starting jobs, [label, job]
 export const SIGN_UP_START = "emplio-start";
-type Start = { who?: string; starts: [string, string][]; does?: string[]; page?: string };
+type Start = { who?: string; starts: [string, string][]; does?: string[]; page?: string; film?: string };
 // the third option, the same on every page
 const ANYONE: [string, string] = ["Find my pending work", "Show me all my pending work and tell me what you can do for me"];
 const ANY: Start = {
@@ -65,8 +66,8 @@ const keep = (text: string) => void read(() => sessionStorage.setItem(SAY_TEXT, 
 
 // does: the greeting's short list of what it does, under its first line
 // bold: a part of text shown in bold (the greeting's "AI employee for CA firms")
-// more: a "Learn more" link back to the page they came from
-type Turn = { from: "user" | "assistant"; text: string; bold?: string; does?: string[]; after?: string; more?: string };
+// more: a "Learn more" link back to the page they came from; film: its 1-minute film, in a popup
+type Turn = { from: "user" | "assistant"; text: string; bold?: string; does?: string[]; after?: string; more?: string; film?: string };
 
 // Emplio's lines write themselves in a word at a time, a little slower than a streamed reply (25ms a word) so a
 // first-time visitor can follow along
@@ -97,6 +98,24 @@ function boldWords(text: string, bold: string | undefined, from: number) {
 const count = (text: string) => text.split(/\s+/).filter(Boolean).length * WORD_MS;
 // when a turn has finished writing itself in
 const writtenBy = (turn: Turn, wait: number) => wait + count(turn.text) + (turn.does ?? []).reduce((n, d) => n + count(d), 0) + count(turn.after ?? "");
+// the film only loads once it's opened; its still sits next to it (film.mp4 → film-poster.jpg)
+function Film({ src }: { src: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => (setOpen(true), track("signup_chat_film", { film: src }))} className="inline-flex items-center gap-1.5 text-primary underline-offset-4 hover:underline">
+        <PlayIcon className="size-3.5 fill-current" />
+        Watch the 1-minute video
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="dark overflow-hidden bg-black p-0 text-foreground sm:max-w-4xl">
+          <DialogTitle className="sr-only">Emplio in one minute</DialogTitle>
+          {open && <video src={src} poster={src.replace(/\.mp4$/, "-poster.jpg")} controls autoPlay playsInline className="aspect-video w-full" />}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 function Written({ turn, wait }: { turn: Turn; wait: number }) {
   let at = wait + count(turn.text);
   const list = (turn.does ?? []).map((d) => {
@@ -118,16 +137,23 @@ function Written({ turn, wait }: { turn: Turn; wait: number }) {
         </ul>
       )}
       {turn.after && <p>{words(turn.after, at)}</p>}
-      {turn.more && (
-        <Link
-          href={turn.more}
-          onClick={() => track("signup_chat_learn_more", { page: turn.more })}
-          className="inline-flex w-fit animate-in items-center gap-1 text-sm font-medium text-primary fill-mode-both fade-in underline-offset-4 duration-500 hover:underline motion-reduce:animate-none"
+      {(turn.more || turn.film) && (
+        <div
+          className="flex animate-in flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium fill-mode-both fade-in duration-500 motion-reduce:animate-none"
           style={{ animationDelay: `${at + count(turn.after ?? "")}ms` }}
         >
-          Learn more about Emplio
-          <ArrowUpRightIcon className="size-3.5" />
-        </Link>
+          {turn.film && <Film src={turn.film} />}
+          {turn.more && (
+            <Link
+              href={turn.more}
+              onClick={() => track("signup_chat_learn_more", { page: turn.more })}
+              className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+            >
+              Learn more about Emplio
+              <ArrowUpRightIcon className="size-3.5" />
+            </Link>
+          )}
+        </div>
       )}
     </>
   );
@@ -306,6 +332,7 @@ export function SignUpChat() {
               after: "Give me a task you're working on today.",
               // no page (straight to /chat): the homepage, on Emplio's own site only (FREE_CREDITS: the cloud)
               more: start.page ?? (FREE_CREDITS ? "/" : undefined),
+              film: start.film ?? (FREE_CREDITS ? "/cloud/film.mp4" : undefined),
             }),
     },
   ];
