@@ -279,7 +279,7 @@ export function WelcomeDialog({ settled }: { settled: boolean }) {
   const { data: me } = useMe();
   const credit = useCreditStatus().data;
   // "1": just signed up, no job; "after": just signed up with a job, once its reply is done; "tour": from the account menu
-  const [from] = useState(() => {
+  const [from, setFrom] = useState(() => {
     try {
       return sessionStorage.getItem(JUST_JOINED);
     } catch {
@@ -293,6 +293,8 @@ export function WelcomeDialog({ settled }: { settled: boolean }) {
     try {
       sessionStorage.removeItem(JUST_JOINED);
     } catch {}
+    // once: "after" would otherwise open it again after every later reply
+    setFrom(null);
     track("welcome_seen");
     setOpen(true);
     // the celebration is here only, with the dialog
