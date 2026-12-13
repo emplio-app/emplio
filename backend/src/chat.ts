@@ -26,7 +26,7 @@ import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
-import { channelLinks, conversations, messages } from "./db/schema";
+import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
@@ -720,7 +720,9 @@ const keepStep = (messageId: string, card: NextStep | null) => db.update(message
 export async function noteCard(workspaceId: string, userId: string, conversationId: string, messageId: string, text: string) {
   const settings = await settingsFor(workspaceId);
   const fork = { model: modelForJob(settings, "backgroundModel", { workspaceId, userId, conversationId }), tools: {}, providerOptions: {} };
-  const { card } = await writeNextStep(fork, "You are Emplio, this business's AI employee. You just sent the message below on your own; nobody asked for it.", [
+  // the card is read by the chat's owner: without their name it may talk about them ("remind Ashish?") to them
+  const reader = (await db.query.users.findFirst({ where: eq(users.id, userId), columns: { name: true } }))?.name ?? "them";
+  const { card } = await writeNextStep(fork, `You are Emplio, this business's AI employee. You just sent the message below on your own; nobody asked for it. It is for ${reader}: speak to them as you, never by their name, and never offer to remind them.`, [
     { role: "assistant", content: text },
   ]);
   await keepStep(messageId, card);
