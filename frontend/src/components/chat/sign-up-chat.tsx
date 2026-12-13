@@ -33,6 +33,8 @@ import { cn } from "@/lib/utils";
 // what the page they came from left (cloud landing.tsx): who it's for ("CA firms") and its starting jobs, [label, job]
 export const SIGN_UP_START = "emplio-start";
 type Start = { who?: string; starts: [string, string][]; does?: string[]; page?: string };
+// the third option, the same on every page
+const ANYONE: [string, string] = ["Find my pending work", "Show me all my pending work and tell me what you can do for me"];
 const ANY: Start = {
   does: ["Chases clients for what they owe you", "Does the paperwork", "Follows up with your team"],
   starts: [
@@ -350,9 +352,8 @@ export function SignUpChat() {
   const pick = (label: string, text: string) => {
     // kept for the real chat only once they're in (verify, finish, Google): a refresh before that starts over
     track("signup_chat_job", { label: label.slice(0, 60), typed: label === text });
-    // the number box opens during the tap: a phone only brings up its keyboard for a field focused in one
-    flushSync(() => setJob({ label, text }));
-    document.getElementById("contact")?.focus();
+    // the number box isn't focused: no keyboard over Emplio's question on a phone
+    setJob({ label, text });
   };
   // the number they typed has an account: a texted code signs them in there instead (backend /auth/phone/verify)
   const signInWithNumber = () => {
@@ -369,8 +370,7 @@ export function SignUpChat() {
   };
   const signInNow = () => {
     track("signup_chat_sign_in");
-    flushSync(() => setSigningIn(true));
-    document.getElementById("contact")?.focus();
+    setSigningIn(true);
   };
   const back = () => {
     flushSync(() => {
@@ -432,7 +432,7 @@ export function SignUpChat() {
           {step === "hello" && (
             <div className="flex flex-col gap-3">
               <div className="overflow-hidden rounded-xl border bg-card">
-                {start.starts.slice(0, 2).map(([label, text]) => (
+                {[...start.starts.slice(0, 2), ANYONE].map(([label, text]) => (
                   <button
                     key={label}
                     type="button"
@@ -488,12 +488,11 @@ export function SignUpChat() {
                   <div className="flex flex-col gap-2 sm:flex-row">
                     {byPhone ? (
                       <div className="min-w-0 flex-1">
-                        <PhoneInput id="contact" country={country} setCountry={setCountry} value={phone} setValue={(v) => (setPhone(v), setChecked(null))} autoFocus />
+                        <PhoneInput id="contact" country={country} setCountry={setCountry} value={phone} setValue={(v) => (setPhone(v), setChecked(null))} />
                       </div>
                     ) : (
                       <Input
                         id="contact"
-                        autoFocus
                         className="h-12 text-base md:text-base"
                         type="email"
                         autoComplete="email"
