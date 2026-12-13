@@ -2,6 +2,20 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.73 (2026-12-13)
+
+### What's new
+
+- The "Meet Emplio" welcome now shows once. New sign-ups who picked a job saw it again after every reply.
+- Emplio's first message before sign-up has a "Watch the 1-minute video" link that plays the film in a popup.
+- People coming from the CA firms ad go straight into the chat; "Learn more about Emplio" opens the page.
+
+### For developers
+
+- `WelcomeDialog` clears its `from` once shown, so a later `settled` doesn't open it again.
+- Sign-up chat: `emplio-start` carries `film` (the popup's video, its poster beside it as `-poster.jpg`); on the cloud it defaults to `/cloud/film.mp4`.
+- Cloud: `/for/in/ca-firms/start` hides itself and replaces to `/chat` (keeping the query, so `fbclid` reaches the pixel) unless the address has `?more`.
+
 ## 1.4.72 (2026-12-13)
 
 ### What's new
