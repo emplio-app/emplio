@@ -74,14 +74,18 @@ export async function listFolder(workspaceId: string, repo: string, path: string
   return ((await res.json()) as { type: string; name: string; sha: string }[]).filter((f) => f.type === "file");
 }
 
-// Every file path on main (recursive). ponytail: one page of Gitea's tree listing; page it if repos outgrow that
+// Every file path on main (recursive). Gitea gives at most 1000 entries a page, folders included, and says truncated while more follow (Dec 13: a company
+// repo of 1376 lost everything past the first page, its toolset files among them)
 export async function listPaths(workspaceId: string, repo: string): Promise<{ path: string; sha: string; size: number }[]> {
-  const res = await gitea(`/repos/${orgFor(workspaceId)}/${repo}/git/trees/main?recursive=true&per_page=10000`);
-  if (res.status === 404) return [];
-  if (!res.ok) throw new Error(`gitea: list ${repo} failed (${res.status})`);
-  return ((await res.json()) as { tree: { path: string; type: string; sha: string; size: number }[] }).tree
-    .filter((t) => t.type === "blob")
-    .map((t) => ({ path: t.path, sha: t.sha, size: t.size }));
+  const all: { path: string; sha: string; size: number }[] = [];
+  for (let page = 1; ; page++) {
+    const res = await gitea(`/repos/${orgFor(workspaceId)}/${repo}/git/trees/main?recursive=true&per_page=10000&page=${page}`);
+    if (res.status === 404) return all;
+    if (!res.ok) throw new Error(`gitea: list ${repo} failed (${res.status})`);
+    const body = (await res.json()) as { tree?: { path: string; type: string; sha: string; size: number }[]; truncated?: boolean };
+    for (const t of body.tree ?? []) if (t.type === "blob") all.push({ path: t.path, sha: t.sha, size: t.size });
+    if (!body.truncated || !body.tree?.length) return all;
+  }
 }
 
 // A file's blob sha on main, or null when it isn't there.
