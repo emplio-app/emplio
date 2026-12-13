@@ -8,6 +8,7 @@ import { afterWelcome, FREE_CREDITS, track } from "@cloud/client";
 import { kindOf, type AuthPhoneVerifyResponse, type AuthStartResponse, type InviteInfo, type MeResponse } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, ArrowUpRightIcon, CheckIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -31,7 +32,7 @@ import { cn } from "@/lib/utils";
 
 // what the page they came from left (cloud landing.tsx): who it's for ("CA firms") and its starting jobs, [label, job]
 export const SIGN_UP_START = "emplio-start";
-type Start = { who?: string; starts: [string, string][]; does?: string[] };
+type Start = { who?: string; starts: [string, string][]; does?: string[]; page?: string };
 const ANY: Start = {
   does: ["Chases clients for what they owe you", "Does the paperwork", "Follows up with your team"],
   starts: [
@@ -61,7 +62,74 @@ const read = <T,>(get: () => T, fallback: T) => {
 const keep = (text: string) => void read(() => sessionStorage.setItem(SAY_TEXT, text), undefined);
 
 // does: the greeting's short list of what it does, under its first line
-type Turn = { from: "user" | "assistant"; text: string; does?: string[]; after?: string };
+// bold: a part of text shown in bold (the greeting's "AI employee for CA firms")
+// more: a "Learn more" link back to the page they came from
+type Turn = { from: "user" | "assistant"; text: string; bold?: string; does?: string[]; after?: string; more?: string };
+
+// Emplio's lines write themselves in a word at a time, a little slower than a streamed reply (25ms a word) so a
+// first-time visitor can follow along
+const WORD_MS = 60;
+function words(text: string, from: number) {
+  return text.split(/(\s+)/).map((w, i) =>
+    /^\s*$/.test(w) ? (
+      w
+    ) : (
+      <span key={i} className="animate-in fade-in fill-mode-both duration-500 motion-reduce:animate-none" style={{ animationDelay: `${from + (i / 2) * WORD_MS}ms` }}>
+        {w}
+      </span>
+    ),
+  );
+}
+function boldWords(text: string, bold: string | undefined, from: number) {
+  const at = bold ? text.indexOf(bold) : -1;
+  if (at < 0) return words(text, from);
+  const before = text.slice(0, at);
+  return (
+    <>
+      {words(before, from)}
+      <strong className="font-semibold">{words(bold!, from + count(before))}</strong>
+      {words(text.slice(at + bold!.length), from + count(before) + count(bold!))}
+    </>
+  );
+}
+const count = (text: string) => text.split(/\s+/).filter(Boolean).length * WORD_MS;
+// when a turn has finished writing itself in
+const writtenBy = (turn: Turn, wait: number) => wait + count(turn.text) + (turn.does ?? []).reduce((n, d) => n + count(d), 0) + count(turn.after ?? "");
+function Written({ turn, wait }: { turn: Turn; wait: number }) {
+  let at = wait + count(turn.text);
+  const list = (turn.does ?? []).map((d) => {
+    const start = at;
+    at += count(d);
+    return [d, start] as const;
+  });
+  return (
+    <>
+      <p className="whitespace-pre-line">{boldWords(turn.text, turn.bold, wait)}</p>
+      {!!list.length && (
+        <ul className="flex flex-col gap-1.5">
+          {list.map(([d, start]) => (
+            <li key={d} className="flex items-start gap-2">
+              <CheckIcon className="mt-1 size-4 shrink-0 animate-in fade-in fill-mode-both text-primary duration-300 motion-reduce:animate-none" style={{ animationDelay: `${start}ms` }} />
+              <span>{words(d, start)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {turn.after && <p>{words(turn.after, at)}</p>}
+      {turn.more && (
+        <Link
+          href={turn.more}
+          onClick={() => track("signup_chat_learn_more", { page: turn.more })}
+          className="inline-flex w-fit animate-in items-center gap-1 text-sm font-medium text-primary fill-mode-both fade-in underline-offset-4 duration-500 hover:underline motion-reduce:animate-none"
+          style={{ animationDelay: `${at + count(turn.after ?? "")}ms` }}
+        >
+          Learn more about Emplio
+          <ArrowUpRightIcon className="size-3.5" />
+        </Link>
+      )}
+    </>
+  );
+}
 
 export function SignUpChat() {
   const router = useRouter();
@@ -230,8 +298,12 @@ export function SignUpChat() {
           ? { text: "That invite link has run out, or was already used.", after: "Sign in to get to your team." }
           : {
               text: start.who ? `Hi, I'm Emplio, an AI employee for ${start.who}.` : "Hi, I'm Emplio, your AI employee.",
-              does: start.does?.slice(0, 3),
-              after: "What should I start on?",
+              bold: start.who ? `AI employee for ${start.who}` : "AI employee",
+              // the page's three, then the same last one for every page
+              does: [...(start.does?.slice(0, 3) ?? []), "Available 24/7 to help you work 10x faster"],
+              after: "Give me a task you're working on today.",
+              // no page (straight to /chat): the homepage, on Emplio's own site only (FREE_CREDITS: the cloud)
+              more: start.page ?? (FREE_CREDITS ? "/" : undefined),
             }),
     },
   ];
@@ -267,6 +339,7 @@ export function SignUpChat() {
     say("assistant", `Nice to meet you, ${name.trim().split(" ")[0]}.\n\nLast step: what's your business called?`);
   }
 
+  const last = turns.at(-1);
   // the newest line in view, gliding
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -338,18 +411,11 @@ export function SignUpChat() {
               style={t.from === "assistant" && i > 0 ? { animationDelay: "250ms" } : undefined}
             >
               <MessageContent className="text-[0.9rem] leading-relaxed group-[.is-user]:rounded-2xl group-[.is-user]:px-4 group-[.is-user]:py-2.5">
-                <p className="whitespace-pre-line">{t.text}</p>
-                {!!t.does?.length && (
-                  <ul className="flex flex-col gap-1.5">
-                    {t.does.map((d) => (
-                      <li key={d} className="flex items-start gap-2">
-                        <CheckIcon className="mt-1 size-4 shrink-0 text-primary" />
-                        {d}
-                      </li>
-                    ))}
-                  </ul>
+                {t.from === "user" ? (
+                  <p className="whitespace-pre-line">{t.text}</p>
+                ) : (
+                  <Written turn={t} wait={i > 0 ? 250 : 0} />
                 )}
-                {t.after && <p>{t.after}</p>}
               </MessageContent>
             </Message>
           ))}
@@ -357,7 +423,12 @@ export function SignUpChat() {
       </div>
 
       <div className="shrink-0 px-4 pt-2 pb-[max(0.75rem,var(--safe-bottom))]">
-        <div key={step + (useEmail ? "-email" : "")} className="mx-auto w-full max-w-3xl animate-in fade-in slide-in-from-bottom-3 fill-mode-both duration-300 ease-out motion-reduce:animate-none">
+        <div
+          key={step + (useEmail ? "-email" : "")}
+          className="mx-auto w-full max-w-3xl animate-in fade-in slide-in-from-bottom-3 fill-mode-both duration-300 ease-out motion-reduce:animate-none"
+          // the answers come once Emplio's line is nearly written, as in a conversation
+          style={{ animationDelay: `${last?.from === "assistant" ? Math.max(0, writtenBy(last, turns.length > 1 ? 250 : 0) - 300) : 0}ms` }}
+        >
           {step === "hello" && (
             <div className="flex flex-col gap-3">
               <div className="overflow-hidden rounded-xl border bg-card">
