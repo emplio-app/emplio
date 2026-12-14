@@ -981,7 +981,7 @@ usage() {
   echo "       emplio hand <pick>                             hand work to an agent, an earlier thread or a copy of yourself: emplio hand help"
   echo "       emplio threads                                 the threads you handed off: emplio threads help"
   echo "       emplio agents                                  your saved specialists: emplio agents help"
-  echo "       emplio report <one line>                       tell Emplio's makers about a fault in Emplio itself; details on stdin"
+  echo "       emplio report <one line>                       tell Emplio's makers about a fault in Emplio itself that any business would hit (not status, not this business's own tools); details on stdin"
   echo "       emplio web                                     search the web and read pages: emplio web help"
   echo "       emplio image <description> [--from <img>]      make or edit a picture, saved in /work/out/: emplio image help"
 }
@@ -2781,7 +2781,9 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     }
     else if (line.startsWith(`REPORT:${key}\t`)) {
       const [summary, details] = Buffer.from(line.slice(`REPORT:${key}\t`.length), "base64").toString().split("\0");
-      if (!summary?.trim() || !details?.trim()) lines.push(`usage: emplio report "<one line: what's broken>" <<'EOF'\n<what you were doing, the exact command, the error, what you expected>\nEOF`);
+      // a job's own report ("Status: Done…") isn't a fault in Emplio: it goes in the reply, not to its makers
+      if (/^\s*status:/i.test(details ?? "")) lines.push("not reported: that's how the work went, not a fault in Emplio. Put it in your reply.");
+      else if (!summary?.trim() || !details?.trim()) lines.push(`usage: emplio report "<one line: what's broken>" <<'EOF'\n<what you were doing, the exact command, the error, what you expected>\nEOF`);
       else {
         reportProblem(reporter(s), summary, details);
         lines.push("reported");
