@@ -19,7 +19,6 @@ import { toast } from "sonner";
 import { Logo } from "@/components/logo";
 import { PhoneInput, phoneProblem, plain } from "@/components/phone-input";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Spinner } from "@/components/ui/spinner";
@@ -66,54 +65,52 @@ const keep = (text: string) => void read(() => sessionStorage.setItem(SAY_TEXT, 
 
 // does: the greeting's short list of what it does, under its first line
 // bold: a part of text shown in bold (the greeting's "AI employee for CA firms")
-// more: a "Learn more" link back to the page they came from; film: its 1-minute film, in a popup
-type Turn = { from: "user" | "assistant"; text: string; bold?: string; does?: string[]; after?: string; more?: string; film?: string };
+// more: a "Learn more" link back to the page they came from
+type Turn = { from: "user" | "assistant"; text: string; bold?: string; does?: string[]; after?: string; more?: string };
 
-// Emplio's lines write themselves in a word at a time, a little slower than a streamed reply (25ms a word) so a
-// first-time visitor can follow along
-const WORD_MS = 60;
+// Emplio's lines come in one line at a time (was a word at a time, 60ms a word: too slow to wait through, Dec 14),
+// quick enough not to keep a first-time visitor waiting, slow enough to follow. Only here, before signing in.
+const LINE_MS = 250;
+const fade = "animate-in fade-in slide-in-from-bottom-1 fill-mode-both duration-300 motion-reduce:animate-none";
 function words(text: string, from: number) {
-  return text.split(/(\s+)/).map((w, i) =>
-    /^\s*$/.test(w) ? (
-      w
-    ) : (
-      <span key={i} className="animate-in fade-in fill-mode-both duration-500 motion-reduce:animate-none" style={{ animationDelay: `${from + (i / 2) * WORD_MS}ms` }}>
-        {w}
-      </span>
-    ),
-  );
+  return text.trim() ? <span className={fade} style={{ animationDelay: `${from}ms` }}>{text}</span> : text;
 }
 function boldWords(text: string, bold: string | undefined, from: number) {
   const at = bold ? text.indexOf(bold) : -1;
   if (at < 0) return words(text, from);
-  const before = text.slice(0, at);
   return (
-    <>
-      {words(before, from)}
-      <strong className="font-semibold">{words(bold!, from + count(before))}</strong>
-      {words(text.slice(at + bold!.length), from + count(before) + count(bold!))}
-    </>
+    <span className={fade} style={{ animationDelay: `${from}ms` }}>
+      {text.slice(0, at)}
+      <strong className="font-semibold">{bold}</strong>
+      {text.slice(at + bold!.length)}
+    </span>
   );
 }
-const count = (text: string) => text.split(/\s+/).filter(Boolean).length * WORD_MS;
+const count = (text: string) => (text.trim() ? LINE_MS : 0);
 // when a turn has finished writing itself in
 const writtenBy = (turn: Turn, wait: number) => wait + count(turn.text) + (turn.does ?? []).reduce((n, d) => n + count(d), 0) + count(turn.after ?? "");
-// the film only loads once it's opened; its still sits next to it (film.mp4 → film-poster.jpg)
+// the 1-minute film above the greeting: only its still loads with the chat; the film streams once tapped, in place
+// (as on the CA page, cloud landing.tsx CaFilm)
 function Film({ src }: { src: string }) {
-  const [open, setOpen] = useState(false);
+  const [on, setOn] = useState(false);
   return (
-    <>
-      <button type="button" onClick={() => (setOpen(true), track("signup_chat_film", { film: src }))} className="inline-flex items-center gap-1.5 text-primary underline-offset-4 hover:underline">
-        <PlayIcon className="size-3.5 fill-current" />
-        Watch the 1-minute video
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="dark overflow-hidden bg-black p-0 text-foreground sm:max-w-4xl">
-          <DialogTitle className="sr-only">Emplio in one minute</DialogTitle>
-          {open && <video src={src} poster={src.replace(/\.mp4$/, "-poster.jpg")} controls autoPlay playsInline className="aspect-video w-full" />}
-        </DialogContent>
-      </Dialog>
-    </>
+    <div className="relative aspect-video w-full shrink-0 animate-in overflow-hidden rounded-2xl border bg-muted fill-mode-both fade-in duration-500 motion-reduce:animate-none">
+      {on ? (
+        <video src={src} poster={src.replace(/\.mp4$/, "-poster.jpg")} controls autoPlay playsInline className="size-full" />
+      ) : (
+        <button type="button" onClick={() => (setOn(true), track("signup_chat_film", { film: src }))} className="group absolute inset-0 grid place-items-center" aria-label="Play the 1-minute video">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a plain still, sized by its box */}
+          <img src={src.replace(/\.mp4$/, "-poster.jpg")} alt="" className="absolute inset-0 size-full object-cover" />
+          <span className="absolute inset-0 bg-black/35 transition-colors group-hover:bg-black/25" />
+          <span className="relative flex flex-col items-center gap-3 text-white">
+            <span className="grid size-14 place-items-center rounded-full bg-primary shadow-lg ring-8 ring-white/20 transition-transform group-hover:scale-105 group-active:scale-95">
+              <PlayIcon className="ml-1 size-6 fill-current" />
+            </span>
+            <span className="rounded-full bg-black/40 px-3 py-1 text-sm font-medium backdrop-blur">See Emplio work · 1 min</span>
+          </span>
+        </button>
+      )}
+    </div>
   );
 }
 function Written({ turn, wait }: { turn: Turn; wait: number }) {
@@ -137,12 +134,11 @@ function Written({ turn, wait }: { turn: Turn; wait: number }) {
         </ul>
       )}
       {turn.after && <p>{words(turn.after, at)}</p>}
-      {(turn.more || turn.film) && (
+      {turn.more && (
         <div
           className="flex animate-in flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium fill-mode-both fade-in duration-500 motion-reduce:animate-none"
           style={{ animationDelay: `${at + count(turn.after ?? "")}ms` }}
         >
-          {turn.film && <Film src={turn.film} />}
           {turn.more && (
             <Link
               href={turn.more}
@@ -332,10 +328,11 @@ export function SignUpChat() {
               after: "Give me a task you're working on today.",
               // no page (straight to /chat): the homepage, on Emplio's own site only (FREE_CREDITS: the cloud)
               more: start.page ?? (FREE_CREDITS ? "/" : undefined),
-              film: start.film ?? (FREE_CREDITS ? "/cloud/film.mp4" : undefined),
             }),
     },
   ];
+  // the page's film, above the greeting (not for a team invite)
+  const film = inviteToken ? undefined : (start.film ?? (FREE_CREDITS ? "/cloud/film.mp4" : undefined));
   const say = (from: Turn["from"], text: string) => turns.push({ from, text });
   if (job) say("user", job.label);
   if (step !== "hello" && !me) {
@@ -419,7 +416,8 @@ export function SignUpChat() {
   return (
     <main className="flex h-dvh flex-col bg-background pt-(--safe-top)">
       <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-        <Logo />
+        {/* back to the page they came from, like "Learn more" (the CA ad page's own logo then goes home) */}
+        <Logo href={start.page ?? "/"} />
         {step === "hello" && (
           <Button variant="outline" className="h-9 rounded-full px-4 font-medium shadow-xs" onClick={signInNow}>
             Sign in
@@ -429,6 +427,7 @@ export function SignUpChat() {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-end gap-6 px-4 py-8">
+          {film && <Film src={film} />}
           {turns.map((t, i) => (
             <Message
               key={`${i}-${t.text}`}
