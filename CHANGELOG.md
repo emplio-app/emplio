@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.74 (2026-12-14)
+
+### What's new
+
+- A file that only looks like a PDF or picture (a tax-portal download named ".pdf", say) no longer breaks the chat. Emplio opens it on its computer instead, and replies work again in chats where one was already attached.
+
+### For developers
+
+- `resolveFiles` checks a model-read attachment's first bytes (`MAGIC`, moved from sandbox.ts to files.ts) and sends a mismatch as a "/work/in" note, so the provider's "first four bytes must be %PDF" 400 can't fail every later reply.
+
 ## 1.4.73 (2026-12-13)
 
 ### What's new
