@@ -50,7 +50,7 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { JobCards, Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { RenameInput } from "@/components/chat/app-sidebar";
-import { AssistantParts, doing, isStep } from "@/components/chat/tool-calls";
+import { AssistantParts, doing, isStep, ThinkingLine } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
 import { InBarContext, ReplyContext } from "@/components/chat/ask-card";
 import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
@@ -981,16 +981,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- as messages come in (and a short start fills the screen)
   useEffect(checkBottom, [messages]);
 
-  // same slot the reply text renders in, so it doesn't jump when the first words arrive
-  // keyed by the words, so each new step writes itself in (globals.css .type-in)
+  // same slot the reply text renders in, so it doesn't jump when the first words arrive. A step's label is keyed
+  // by its words, so a new step writes itself in (globals.css .type-in); "Thinking…" just appears, as it moves
+  // between the waiting line and the reply without changing
   const thinking = (message?: UIMessage) => {
     const now = summarizing ? "Summarizing the conversation…" : doing(message);
+    if (!now) return null;
+    if (now === "Thinking…") return <ThinkingLine text={now} />;
     return (
-      now && (
-        <div key={now} className="type-in" style={{ "--type-len": now.length } as React.CSSProperties}>
-          <Shimmer className="text-[0.9rem] leading-relaxed">{now}</Shimmer>
-        </div>
-      )
+      <div key={now} className="type-in" style={{ "--type-len": now.length } as React.CSSProperties}>
+        <ThinkingLine text={now} />
+      </div>
     );
   };
 

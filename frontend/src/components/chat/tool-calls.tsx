@@ -169,7 +169,27 @@ const tookFor = (ms?: number) => {
 function Thought({ thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
   return (
     <div className="py-1 text-sm text-muted-foreground">
-      {thinking ? <Shimmer as="span">Thinking…</Shimmer> : <span>{tookFor(ms)}</span>}
+      {thinking ? <Sweep text="Thinking…" /> : <span>{tookFor(ms)}</span>}
+    </div>
+  );
+}
+
+// The sweep runs on the clock, not from when it was drawn: "Thinking…" moves between the waiting line, the empty
+// reply and the model's own thinking, each a new element, and a sweep restarting each time read as flicker.
+function Sweep({ text }: { text: string }) {
+  const [delay] = useState(() => `-${Date.now() % 2000}ms`);
+  return (
+    <span className="thinking-sweep" style={{ animationDelay: delay }}>
+      {text}
+    </span>
+  );
+}
+
+// Every "Thinking…" and step label below a reply in progress: one look, the same as the model's own thinking line
+export function ThinkingLine({ text }: { text: string }) {
+  return (
+    <div className="py-1 text-sm text-muted-foreground">
+      <Sweep text={text} />
     </div>
   );
 }
