@@ -5,7 +5,7 @@
 // browser; Composer draws it.
 import type { Mention, SentFrom } from "@emplio/shared";
 import type { ChatStatus, FileUIPart } from "ai";
-import { ArrowUpIcon, AtSignIcon, FileIcon, FolderIcon, PaperclipIcon, PhoneIcon, PlusIcon, SquareSlashIcon, UploadIcon } from "lucide-react";
+import { ArrowUpIcon, AtSignIcon, FileIcon, FolderIcon, MessageCircleIcon, PaperclipIcon, PhoneIcon, PlusIcon, SquareSlashIcon, UploadIcon } from "lucide-react";
 import { startCall, useCall } from "@/components/chat/voice-call";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -360,6 +360,9 @@ export function AskFloat({ className }: { className?: string }) {
     () => null,
   );
   const ref = useRef<HTMLDivElement>(null);
+  // on a phone the box waits behind a round button, so the page keeps its height; tapping outside puts it away again
+  const [opened, setOpened] = useState(false);
+  useEffect(() => void (opened && ref.current?.querySelector("textarea")?.focus()), [opened]);
   // its height as --ask-h: a page's lists (.under-tabs, globals.css) end above it, so nothing stays hidden under it
   useEffect(() => {
     const el = ref.current;
@@ -371,11 +374,33 @@ export function AskFloat({ className }: { className?: string }) {
   }, []);
   // floating over the page's foot on a soft fade, so what scrolls under it doesn't show through: the page keeps its whole height; on a phone, above the tabs
   return (
-    <div ref={ref} className={cn("page-ask pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-background from-55% via-background/80 via-75% to-transparent pt-8 pb-[max(0.75rem,var(--safe-bottom))] max-md:pb-[calc(var(--tabs-h)+0.75rem)]", className)}>
-      <div id="ask-slot">
-        <PageAsk open={open} />
+    <>
+      {opened && <div aria-hidden className="fixed inset-0 z-20 bg-black/20 md:hidden" onClick={() => setOpened(false)} />}
+      <div
+        ref={ref}
+        className={cn(
+          "page-ask pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-background from-55% via-background/80 via-75% to-transparent pt-8 pb-[max(0.75rem,var(--safe-bottom))] max-md:pb-[calc(var(--tabs-h)+0.75rem)]",
+          !opened && "max-md:bg-none max-md:pt-0",
+          className,
+        )}
+      >
+        <div id="ask-slot" className={cn(!opened && "max-md:hidden")}>
+          <PageAsk open={open} />
+        </div>
+        {!opened && (
+          <div className="flex justify-end px-4 md:hidden">
+            <button
+              type="button"
+              aria-label="Ask Emplio"
+              onClick={() => setOpened(true)}
+              className="pointer-events-auto grid size-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
+            >
+              <MessageCircleIcon className="size-6" />
+            </button>
+          </div>
+        )}
       </div>
-    </div>
+    </>
   );
 }
 

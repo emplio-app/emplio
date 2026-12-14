@@ -32,7 +32,7 @@ import { BriefcaseIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDraft } from "@/components/chat/draft";
 import { takeTour } from "@/components/chat/first-run";
 import { ChannelNudge, ChannelsDialog } from "@/components/chat/channels-dialog";
@@ -93,6 +93,8 @@ import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 export function AppSidebar() {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
+  // on a phone, any page opened from here (or by a link elsewhere) closes the sidebar, not just the items that ask to
+  useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
   const { data: conversations } = useConversations();
   const { data: me } = useMe();
   const { data: tasks } = useTasks();
@@ -109,7 +111,7 @@ export function AppSidebar() {
   // the AI's tasks that stopped for a look from whoever asked (backend tasks.ts): waiting on me
   const waitingOnMe = tasks?.filter((t) => t.status === "waiting" && !t.assigneeId && t.requesterId === me?.user.id).length;
   useLiveEvents();
-  // jobs opened as their own chat, nested under the chat they came from until closed (their line there still opens them)
+  // jobs, only for the done chime (they're listed on Tasks, not here)
   const { data: jobs } = useQuery({
     queryKey: ["jobs"],
     queryFn: () => api<JobSummary[]>("/jobs"),
@@ -118,22 +120,7 @@ export function AppSidebar() {
   // a chime when a reply or a job finishes while they're away from Emplio
   useDoneSound(conversations);
   useDoneSound(jobs?.map((j) => ({ id: j.id, running: j.status === "working" })));
-  // chats whose jobs are folded away
-  const [folded, setFolded] = useState<Set<string>>(new Set());
-  const toggleFold = (id: string) =>
-    setFolded((old) => {
-      const next = new Set(old);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
   const { newDraft } = useDraft();
-  const closeJob = useMutation({
-    mutationFn: (id: string) => api(`/jobs/${id}/close`, {}),
-    onSuccess: (_, id) => {
-      if (pathname === `/chat/${jobs?.find((j) => j.id === id)?.chatId}`) router.push("/home");
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["jobs"] }),
-  });
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
   const closeSearch = () => {
@@ -150,10 +137,6 @@ export function AppSidebar() {
   const [shown, setShown] = useState(10);
   const [showArchived, setShowArchived] = useState(false);
   const listed = [...others.slice(0, shown), ...(showArchived ? archived : [])];
-  // a job nests under its chat, and is out of sight with it (done, or further down until Show more) (#393); one from a
-  // chat that's never in this list (an automation's run, a check-in) under the main chat
-  const jobsUnder = (id: string) => jobs?.filter((j) => j.startedIn === id) ?? [];
-  const mainJobs = jobs?.filter((j) => j.startedIn === main?.id || !conversations?.some((c) => c.id === j.startedIn)) ?? [];
   const [confirmDialog, confirm] = useConfirm();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // right-clicking a chat opens its menu, like the ⋯ button
@@ -170,9 +153,6 @@ export function AppSidebar() {
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
-  const jobRows = (list: JobSummary[]) => (
-    <JobRows jobs={list} pathname={pathname} onOpen={() => setOpenMobile(false)} onClose={(id) => closeJob.mutate(id)} />
-  );
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -204,18 +184,8 @@ export function AppSidebar() {
                 <img src="/logos/whatsapp.svg" className="size-3.5 shrink-0" alt="Also on WhatsApp" />
               )}
             </SidebarMenuButton>
-            {!!main && !!mainJobs.length && (
-              <SidebarMenuAction
-                onClick={() => toggleFold(main.id)}
-                aria-expanded={!folded.has(main.id)}
-                aria-label={folded.has(main.id) ? "Show opened work" : "Hide opened work"}
-                className="text-muted-foreground peer-data-[size=default]/menu-button:top-2"
-              >
-                <ChevronDownIcon className={cn("transition-transform", folded.has(main.id) && "-rotate-90")} />
-              </SidebarMenuAction>
-            )}
             {main && (main.running || (main.unread && pathname !== `/chat/${main.id}`)) && (
-              <SidebarMenuBadge className={cn("peer-data-[size=default]/menu-button:top-2", !!mainJobs.length && "right-7")}>
+              <SidebarMenuBadge className={"peer-data-[size=default]/menu-button:top-2"}>
                 {main.running ? (
                   <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" />
                 ) : (
@@ -223,7 +193,6 @@ export function AppSidebar() {
                 )}
               </SidebarMenuBadge>
             )}
-            {!!main && !!mainJobs.length && <Collapsible open={!folded.has(main.id)}><CollapsibleContent>{jobRows(mainJobs)}</CollapsibleContent></Collapsible>}
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -341,7 +310,6 @@ export function AppSidebar() {
           <SidebarGroup className="pt-0">
             <SidebarMenu>
               {listed.map((c) => {
-                const under = jobsUnder(c.id);
                 return (
                   <SidebarMenuItem key={c.id}>
                     {renamingId === c.id ? (
@@ -363,13 +331,13 @@ export function AppSidebar() {
                           isActive={pathname === `/chat/${c.id}`}
                           render={<Link href={`/chat/${c.id}`} onClick={() => setOpenMobile(false)} />}
                           // relative: the spinner centres on this row, not on the row plus its jobs below
-                          // room for the hover buttons (tick, ⋯) and the jobs chevron
-                          className={cn("relative", c.archived ? "pr-8 text-muted-foreground" : "pr-14", !!under.length && "pr-20")}
+                          // room for the hover buttons (tick, ⋯)
+                          className={cn("relative", c.archived ? "pr-8 text-muted-foreground" : "pr-14")}
                         >
                           <span className="truncate">{c.title}</span>
                           {/* in the options button's spot (hidden until hover) */}
                           {(c.running || (c.unread && pathname !== `/chat/${c.id}`)) && (
-                            <span className="absolute top-1/2 right-1 grid w-5 -translate-y-1/2 place-items-center group-hover/menu-item:invisible">
+                            <span className={"absolute top-1/2 right-1 grid w-5 -translate-y-1/2 place-items-center group-hover/menu-item:invisible max-md:right-7"}>
                               {c.running ? (
                                 <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" />
                               ) : (
@@ -378,16 +346,6 @@ export function AppSidebar() {
                             </span>
                           )}
                         </SidebarMenuButton>
-                        {!!under.length && (
-                          <SidebarMenuAction
-                            onClick={() => toggleFold(c.id)}
-                            aria-expanded={!folded.has(c.id)}
-                            aria-label={folded.has(c.id) ? "Show opened work" : "Hide opened work"}
-                            className={cn("text-muted-foreground", c.archived ? "right-7" : "right-13")}
-                          >
-                            <ChevronDownIcon className={cn("transition-transform", folded.has(c.id) && "-rotate-90")} />
-                          </SidebarMenuAction>
-                        )}
                         {/* one tap to clear a finished chat: it moves to Done, and comes back by itself if anything new happens in it */}
                         {!c.archived && (
                           <SidebarMenuAction
@@ -395,7 +353,8 @@ export function AppSidebar() {
                             onClick={() => archive.mutate({ id: c.id, archived: true })}
                             aria-label="Mark done"
                             title="Mark done"
-                            className="right-7"
+                            // on a phone the ⋯ menu has Mark done; its spot shows the new-reply dot
+                            className="right-7 max-md:hidden"
                           >
                             <CheckIcon />
                           </SidebarMenuAction>
@@ -429,7 +388,6 @@ export function AppSidebar() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                        {!!under.length && <Collapsible open={!folded.has(c.id)}><CollapsibleContent>{jobRows(under)}</CollapsibleContent></Collapsible>}
                       </>
                     )}
                   </SidebarMenuItem>
@@ -514,45 +472,6 @@ function MoreItems({ pathname, onOpen }: { pathname: string; onOpen: () => void 
         </SidebarMenuSub>
       </CollapsibleContent></Collapsible>
     </SidebarMenuItem>
-  );
-}
-
-// A chat's opened jobs: a tree line down to each with a tick into it, the last one curving in
-function JobRows({ jobs, pathname, onOpen, onClose }: { jobs: JobSummary[]; pathname: string; onOpen: () => void; onClose: (id: string) => void }) {
-  return (
-    <SidebarMenuSub className="mt-0.5 mr-0 gap-0.5 border-l-0 pr-0">
-      {jobs.map((j) => (
-        <SidebarMenuSubItem
-          key={j.id}
-          className="group/job relative before:absolute before:top-0 before:-left-2.5 before:h-[calc(100%+2px)] before:w-px before:bg-sidebar-border last:before:h-1/2 last:before:w-2 last:before:rounded-bl-md last:before:border-b last:before:border-l last:before:border-sidebar-border last:before:bg-transparent not-last:after:absolute not-last:after:top-1/2 not-last:after:-left-2.5 not-last:after:h-px not-last:after:w-2 not-last:after:bg-sidebar-border"
-        >
-          <SidebarMenuSubButton
-            isActive={pathname === `/chat/${j.chatId}`}
-            render={<Link href={`/chat/${j.chatId}`} onClick={onOpen} />}
-            title={j.agent ? `${j.agent}: ${j.name}` : j.name}
-            className="w-full"
-          >
-            <span className="truncate">{j.name}</span>
-            {j.status === "working" ? (
-              <Spinner className="ml-auto size-3 shrink-0 text-muted-foreground" aria-label="Working" />
-            ) : j.status === "asking" ? (
-              <CircleHelpIcon className="ml-auto size-3 shrink-0 text-warning" aria-label="Has a question" />
-            ) : j.status === "failed" ? (
-              <XIcon className="ml-auto size-3 shrink-0 text-destructive" aria-label="Failed" />
-            ) : null}
-          </SidebarMenuSubButton>
-          <button
-            type="button"
-            aria-label={`Close ${j.name}`}
-            title="Close"
-            onClick={() => onClose(j.id)}
-            className="absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center rounded-md bg-sidebar-accent text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover/job:opacity-100 pointer-coarse:opacity-100"
-          >
-            <XIcon className="size-3" />
-          </button>
-        </SidebarMenuSubItem>
-      ))}
-    </SidebarMenuSub>
   );
 }
 

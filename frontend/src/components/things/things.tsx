@@ -89,13 +89,14 @@ function Page({ title, summary, action, children }: { title: string; summary: st
       <AskFloat />
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         <SidebarTrigger />
-        <span className="px-2 font-sans text-sm font-medium tracking-normal">{title}</span>
+        <span className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{title}</span>
       </header>
       <div className="under-tabs flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 py-5 sm:gap-6 sm:py-8">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="grid gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">{title}</h1>
+              {/* on a phone the bar above already says it */}
+              <h1 className="font-heading text-xl font-semibold tracking-tight max-md:sr-only">{title}</h1>
               <p className="text-sm text-muted-foreground">{summary}</p>
             </div>
             {action}

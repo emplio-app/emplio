@@ -52,7 +52,7 @@ export function LoginsPage() {
       {keyDialog}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         <SidebarTrigger />
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal">Passwords & keys</h1>
+        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Passwords & keys</h1>
         <Button size="sm" className="ml-auto gap-1.5" onClick={() => setAdding(true)}>
           <PlusIcon className="size-3.5" /> Add
         </Button>
