@@ -33,8 +33,10 @@ import {
   TriangleAlertIcon,
   Undo2Icon,  XIcon,
   ArrowLeftIcon,
+  SquareIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { useConfirm } from "@/components/confirm";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -154,6 +156,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const router = useRouter();
   const { data: me } = useMe();
   const { data: conversations } = useConversations();
+  // Stop on a job line asks first (Dec 14): one tap shouldn't end work that's half done
+  const [stopDialog, confirmStop] = useConfirm();
   // what's typed and not sent yet, kept per chat in this browser (one slot for the new-chat screen; composer.tsx)
   // after the first send the new chat is a real one, still on screen: its slot moves to its own id then (dispatch)
   const [draftKey, setDraftKey] = useState(`chat_draft:${isNew ? "new" : id}`);
@@ -1267,6 +1271,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : "Ask Emplio anything…")}
       above={
         <>
+          {stopDialog}
           {/* what's still going, however far up it was asked: each opens its chat */}
           {busyJobs.length > 0 && (
             <div className="mb-2 flex flex-col gap-1">
@@ -1282,24 +1287,29 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                         <span className="min-w-0 flex-1 truncate">· waiting for your answer</span>
                       )}
                     </Link>
-                    {/* a question they won't answer: stop it waiting, and the line goes */}
-                    {w.status === "asking" && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Stop ${w.agent} waiting`}
-                        title="Stop waiting"
-                        onClick={() =>
-                          void api(`/jobs/${w.id}/close`, {}).then(() => {
-                            void queryClient.invalidateQueries({ queryKey: ["working", id] });
-                            void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-                          })
-                        }
-                        className="mr-1"
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    )}
+                    {/* a question they won't answer: stop it waiting, and the line goes. Still working: stop it (the
+                        work it started stops too), Dec 14: there was no way to stop one from here */}
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={w.status === "asking" ? `Stop ${w.agent} waiting` : `Stop ${w.agent}`}
+                      title={w.status === "asking" ? "Stop waiting" : "Stop"}
+                      onClick={() =>
+                        confirmStop({
+                          title: w.status === "asking" ? `Stop ${w.agent} waiting?` : `Stop ${w.agent}?`,
+                          description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now, along with anything it started. Work it already finished stays.",
+                          action: "Stop",
+                          onConfirm: () =>
+                            void api(`/jobs/${w.id}/${w.status === "asking" ? "close" : "stop"}`, {}).then(() => {
+                              void queryClient.invalidateQueries({ queryKey: ["working", id] });
+                              void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+                            }),
+                        })
+                      }
+                      className="mr-1"
+                    >
+                      {w.status === "asking" ? <XIcon className="size-3.5" /> : <SquareIcon className="size-3 fill-current" />}
+                    </Button>
                   </div>
                 </Fragment>
               ))}

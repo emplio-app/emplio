@@ -927,6 +927,12 @@ req() {
       echo "error: this run has ended (it ran out of time), so this wasn't done. Do big jobs in fewer calls (many rows in one SQL), or with background: true." >&2
       return 1
     fi
+    # anything but "left for after the command" (202) or "never reached us" (000: no connection): it may have been done,
+    # so it isn't done again after the step. Doing it again sent WhatsApp messages twice (Swaranjali, 17 times).
+    case "\${r##*$'\\n'}" in
+      202|000) ;;
+      *) rm -f "$f"; echo "error: no clear answer from Emplio, so this may have gone through: check (the chat, the sent mail, the record) before doing it again." >&2; return 1 ;;
+    esac
   fi
   printf '%s:%s\\t@%s\\n' "$t" "$EZ_KEY" "$f"
 }
@@ -3112,7 +3118,7 @@ export async function runBash(s: Session, command: string, background = false, s
   const { jobCalls, key, ...result } = ran;
   const maker = { admin: isAdmin(s), author: { name: s.user.name, email: s.user.email } };
   for (const [i, args] of (jobCalls ?? []).entries()) {
-    const reply = await jobsCommand({ workspaceId: s.workspaceId, userId: s.user.id }, s.conversationId, args, caller, s.watched, maker).catch((error) => {
+    const reply = await jobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, caller, s.watched, maker).catch((error) => {
       if (signal?.aborted) throw error;
       return { text: `error: this emplio request failed, and may or may not have gone through, so check before repeating it. ${failedAfter(s, "a hand-off", error)}`, started: undefined };
     });

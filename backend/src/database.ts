@@ -39,10 +39,13 @@ export function connect(url: string) {
   return client;
 }
 
-// The business's database, made on first use.
-async function dbFor(workspaceId: string) {
+// The business's database, made the first time something is written to it. Looking (listing tables, the @ menu,
+// a select) never makes one: it reads an empty in-memory one instead. Opening the @ menu used to make a database
+// for every business, and the account's 100-database limit filled up with empty ones.
+async function dbFor(workspaceId: string, make = true) {
   const [row] = await db.select({ url: workspaces.dataDb }).from(workspaces).where(eq(workspaces.id, workspaceId));
   if (row?.url) return connect(row.url);
+  if (!make) return connect(":memory:");
   let url = (await cloud.records.create?.(dbName(workspaceId))) ?? "";
   if (!url) {
     await mkdir(LOCAL_DIR, { recursive: true });
@@ -181,7 +184,7 @@ function permit(who: Who, kind: ReturnType<typeof classify>): asserts kind is Ex
 export async function runSql(who: Who, sql: string, args: InValue[] | Record<string, InValue> = [], conversationId: string | null = null) {
   const kind = classify(sql);
   permit(who, kind);
-  const client = await dbFor(who.workspaceId);
+  const client = await dbFor(who.workspaceId, kind !== "read");
   return logged(
     who,
     conversationId,
@@ -199,7 +202,7 @@ export async function runSql(who: Who, sql: string, args: InValue[] | Record<str
 export async function runScript(who: Who, script: string, conversationId: string | null = null) {
   const kind = classify(script);
   permit(who, kind);
-  const client = await dbFor(who.workspaceId);
+  const client = await dbFor(who.workspaceId, kind !== "read");
   return logged(
     who,
     conversationId,
@@ -248,7 +251,7 @@ export async function importRows(who: Who, table: string, rows: Record<string, u
 
 // Tables, views and their row counts.
 export async function listTables(who: Who) {
-  const client = await dbFor(who.workspaceId);
+  const client = await dbFor(who.workspaceId, false);
   const [{ rows }, hidden] = await Promise.all([client.execute(`select name, type from sqlite_schema where ${VISIBLE} order by type, name`), hiddenFrom(client, who.workspaceId)]);
   return Promise.all(
     rows
@@ -264,7 +267,7 @@ export async function listTables(who: Who) {
 // Rows in any table that have every word (any case) somewhere in their text, up to 5 a table.
 // ponytail: a LIKE scan of every table; fine for a business's records, full-text tables if one grows huge
 export async function searchRows(who: Who, words: string[]) {
-  const client = await dbFor(who.workspaceId);
+  const client = await dbFor(who.workspaceId, false);
   const out: string[] = [];
   for (const { name, type } of await listTables(who)) {
     if (type !== "table") continue;
@@ -284,7 +287,7 @@ export async function searchRows(who: Who, words: string[]) {
 
 // How a table (or everything) is defined: the CREATE statements, indexes and triggers included.
 export async function schemaOf(who: Who, table?: string) {
-  const client = await dbFor(who.workspaceId);
+  const client = await dbFor(who.workspaceId, false);
   const { rows } = await client.execute({
     sql: "select sql, type, tbl_name from sqlite_schema where sql is not null and name not like 'sqlite_%' and name not like 'libsql_%' and (?1 is null or tbl_name = ?1) order by tbl_name, type desc, name",
     args: [table ?? null],
