@@ -4,7 +4,7 @@ import { BACKGROUND_MAX_S, FOREGROUND_MAX_S, type Box } from "./computer";
 export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
 import { basename } from "node:path";
-import { MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
+import { MAGIC, MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
 import { addMember, changeMember, listTeam, setManager, setTitle } from "./team";
 import { BOX_EMAIL, bundleFor, createFile, ensureRepo, listPaths, pushBundle, readFile, writeFiles } from "./gitea";
 import { sharedWith, writableRegex } from "./private";
@@ -1455,15 +1455,6 @@ const VIEW_TYPES: Record<string, string> = {
   gif: "image/gif",
   webp: "image/webp",
   pdf: "application/pdf",
-};
-// What each type's bytes start with. A file that doesn't (a screenshot saved wrong, text named .png) is
-// refused: the model's provider rejects it and every later reply in the chat would fail on it.
-const MAGIC: Record<string, (b: Uint8Array) => boolean> = {
-  "image/png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
-  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8,
-  "image/gif": (b) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46,
-  "image/webp": (b) => String.fromCharCode(...b.slice(8, 12)) === "WEBP",
-  "application/pdf": (b) => String.fromCharCode(...b.slice(0, 4)) === "%PDF",
 };
 
 // Which computer a reply's commands run on: the person's own (the desktop app, devices.ts) whenever it's connected,
