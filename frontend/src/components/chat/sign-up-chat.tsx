@@ -636,7 +636,7 @@ export function SignUpChat() {
                   <Input className="h-12 text-base md:text-base" aria-label="Business name" autoComplete="organization" autoFocus maxLength={100} value={business} onChange={(e) => setBusiness(e.target.value)} placeholder="Business name" />
                   <Button type="submit" size="lg" className="h-12 text-base" disabled={finish.isPending || !business.trim()}>
                     {finish.isPending && <Spinner />}
-                    {FREE_CREDITS ? `Claim ${FREE_CREDITS} free credits` : job ? "Start" : "Meet Emplio"}
+                    {FREE_CREDITS ? "Start free" : job ? "Start" : "Meet Emplio"}
                   </Button>
                   <Button type="button" variant="ghost" size="sm" className="self-center text-muted-foreground" disabled={finish.isPending} onClick={() => finish.mutate(true)}>
                     Skip for now
