@@ -190,7 +190,8 @@ export function SettingsDialog({
         <DialogHeader className="border-b p-4 sm:px-6">
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
-            For everyone in the business. Changes apply from the next message.
+            {/* on a phone each tab's own line says who it's for; this one would be wrong on You and Appearance */}
+            <span className="max-md:hidden">For everyone in the business. Changes apply from the next message.</span>
             {data && !data.canEdit &&
               " Only the owner or an admin can change these."}
           </DialogDescription>

@@ -264,14 +264,14 @@ export function ClientsPage() {
       <AskFloat />
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         <SidebarTrigger />
-        <span className="px-2 font-sans text-sm font-medium tracking-normal">Clients</span>
+        <span className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Clients</span>
       </header>
 
       <div className="under-tabs flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 py-5 sm:gap-6 sm:py-8">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="grid gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">Clients</h1>
+              <h1 className="font-heading text-xl font-semibold tracking-tight max-md:sr-only">Clients</h1>
               <p className="text-sm text-muted-foreground">
                 {clients.isPending
                   ? "Loading…"
@@ -598,7 +598,7 @@ export function ClientPage({ slug }: { slug: string }) {
           Clients
         </Link>
         <ChevronRightIcon className="size-3.5 text-muted-foreground" />
-        <span className="truncate px-2 font-sans text-sm font-medium tracking-normal">{c?.name ?? ""}</span>
+        <span className="truncate px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{c?.name ?? ""}</span>
       </header>
       <div className="under-tabs flex min-h-0 flex-1 flex-col overflow-y-auto">
         {!page.data ? (

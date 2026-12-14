@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2Icon, ClipboardListIcon, MessageCircleIcon } from "lucide-react";
+import { Building2Icon, ClipboardListIcon, MenuIcon, MessageCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -52,12 +52,12 @@ function useNativeVisible(bar: TabBar | undefined) {
   return visible;
 }
 
-// A phone's way around the app. The side menu (search, usage, the account) opens from the button top left on
-// every page (ui/sidebar.tsx SidebarTrigger), or a swipe in from the edge. Hidden while typing: globals.css .bottom-tabs. It floats
+// A phone's way around the app. The side menu (search, usage, the account, every other page) opens from More,
+// or a swipe in from the edge. Hidden while typing: globals.css .bottom-tabs. It floats
 // over the page as frosted glass: lists scroll on underneath it (globals.css .under-tabs).
 export function BottomTabs() {
   const pathname = usePathname();
-  const { setOpenMobile } = useSidebar();
+  const { openMobile, setOpenMobile } = useSidebar();
   const { data: conversations } = useConversations();
   const { data: me } = useMe();
   const { data: tasks } = useTasks();
@@ -95,6 +95,8 @@ export function BottomTabs() {
   useEffect(() => {
     if (!bar) return;
     const listening = bar.addListener("select", ({ id }) => {
+      // More opens the side menu: everything not on a tab (Projects, Memory, Team, chats, settings)
+      if (id === "more") return setOpenMobile(true);
       setPending(id);
       setOpenMobile(false);
       if (hrefs.current[id]) router.push(hrefs.current[id]);
@@ -123,6 +125,7 @@ export function BottomTabs() {
           { id: "chat", title: "Chat", icon: "message", badge: chatBadge },
           { id: "work", title: "Tasks", icon: "checklist", badge: needsMe ? String(needsMe) : undefined },
           { id: "clients", title: "Clients", icon: "building.2", badge: undefined },
+          { id: "more", title: "More", icon: "line.3.horizontal", badge: undefined },
         ],
         selected,
         visible,
@@ -154,7 +157,7 @@ export function BottomTabs() {
 
   return (
     <nav aria-label="Main" className="bottom-tabs material absolute inset-x-0 bottom-0 z-20 border-t pb-(--safe-bottom) md:hidden">
-      <div className="grid h-14 grid-cols-3">
+      <div className="grid h-14 grid-cols-4">
         {tab(
           chatHref,
           "Chat",
@@ -177,8 +180,18 @@ export function BottomTabs() {
           ) : undefined,
           "work",
         )}
-        {/* the rest (Projects, Memory, Team…) is under More in the side menu */}
         {tab("/clients", "Clients", <Building2Icon />, pathname.startsWith("/clients"))}
+        {/* the rest (Projects, Memory, Team, chats, settings) is in the side menu */}
+        <button
+          type="button"
+          onClick={() => (haptic(), setOpenMobile(true))}
+          aria-expanded={openMobile}
+          data-tip="menu"
+          className={cn(TAB, openMobile ? "text-primary" : "text-muted-foreground")}
+        >
+          <MenuIcon />
+          More
+        </button>
       </div>
     </nav>
   );

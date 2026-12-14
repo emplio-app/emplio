@@ -1348,7 +1348,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 </div>
               </>
             ) : empty || !liveTitle ? (
-              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal">{task ? "Task" : "New chat"}</h1>
+              <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{task ? "Task" : "New chat"}</h1>
             ) : (
               <>
                 {params.get("from") === "tasks" && <BackToTasks />}

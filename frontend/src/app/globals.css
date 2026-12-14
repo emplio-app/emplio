@@ -230,6 +230,14 @@
   [data-slot="tabs-trigger"] {
     min-height: 2.5rem;
   }
+  /* a row's own buttons (tick, ⋯, chevron) sit on its middle: the row grew taller above, they stayed at its top */
+  [data-sidebar="menu-action"] {
+    top: calc(50% - 0.625rem) !important;
+  }
+  /* the list grows round its taller tabs, or the picked one stuck out of it */
+  [data-slot="tabs-list"] {
+    height: auto;
+  }
   [data-slot="input-otp-slot"] {
     width: 2.6rem;
     height: 3rem;
@@ -260,6 +268,11 @@ input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], 
   padding: 0;
 }
 @media (pointer: coarse) {
+  /* touch has no hover: a quick press-in shows the tap landed */
+  [data-slot="button"]:active:not(:disabled) {
+    transform: scale(0.97);
+    transition: transform 100ms ease-out;
+  }
   input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]) {
     height: 2.75rem;
   }
@@ -329,9 +342,16 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
   :root {
     --tabs-h: calc(3.5rem + var(--safe-bottom));
   }
-  .page-in:not(:has(.under-tabs)),
   .under-tabs {
     padding-bottom: max(var(--tabs-h), var(--ask-h));
+  }
+  /* a page without such lists (the Brain map) just ends above the tabs: Emplio's box floats over it, so counting
+     the box too lifted the page's end, and the box with it, to mid-screen */
+  .page-in:not(:has(.under-tabs)) {
+    padding-bottom: var(--tabs-h);
+  }
+  .page-in:not(:has(.under-tabs)) .page-ask {
+    padding-bottom: 0.75rem;
   }
 }
 
