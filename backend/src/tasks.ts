@@ -23,7 +23,7 @@ import { heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
 import { clients, conversations, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
-import { findClient, labelChat, listClients } from "./clients";
+import { findClient, labelChat, listClients, oneClientChat } from "./clients";
 import { findProject } from "./projects";
 import { handles, stale, visibleProject } from "./records";
 import { stepFinished, stepInfo } from "./processes";
@@ -241,14 +241,16 @@ async function ownChat(row: Row, by?: string) {
   return id;
 }
 
-export async function addTask(w: Who, input: TaskInput, conversationId?: string): Promise<Result> {
+// guessed: the client came from a word in the title, not from the person; the task gets it, the chat isn't labelled
+export async function addTask(w: Who, input: TaskInput, conversationId?: string, guessed = false): Promise<Result> {
   const error = (await check(w, input)) ?? (input.title === undefined ? "a task needs a title" : null);
   if (error) return { ok: false, error };
   const links = await linksOf(w, input);
   if (typeof links === "string") return { ok: false, error: links };
-  // one added in a client's chat is for them, unless said otherwise
+  // one added in a client's chat is for them, unless said otherwise (labelChat says which chats can be one client's)
+  const explicit = links.clientId !== undefined && !guessed;
   if (links.clientId === undefined && conversationId) {
-    const [c] = await db.select({ clientId: conversations.clientId }).from(conversations).where(eq(conversations.id, conversationId));
+    const [c] = await db.select({ clientId: conversations.clientId }).from(conversations).where(and(eq(conversations.id, conversationId), oneClientChat));
     links.clientId = c?.clientId ?? null;
   }
   const status = input.status ?? "todo";
@@ -269,7 +271,7 @@ export async function addTask(w: Who, input: TaskInput, conversationId?: string)
       doneAt: status === "done" ? new Date() : null,
   });
   const task = await one(row!);
-  await labelChat(conversationId, row!.clientId);
+  if (explicit) await labelChat(conversationId, row!.clientId);
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "task", summary: `Added task "${task.title}" for ${task.assigneeName}` });
   return { ok: true, task };
 }
@@ -830,13 +832,13 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
   // the client named in --client: its slug, null for "none", undefined when not given, or "error: ..."
   const client = async (): Promise<string | null | undefined> => {
     if (opts.client === undefined) return undefined;
-    if (opts.client.trim().toLowerCase() === "none") return null;
+    if (!opts.client.trim() || opts.client.trim().toLowerCase() === "none") return null;
     const c = await findClient(w, opts.client);
     return typeof c === "string" ? `error: ${c}` : c.slug;
   };
   const project = async (): Promise<string | null | undefined> => {
     if (opts.project === undefined) return undefined;
-    if (opts.project.trim().toLowerCase() === "none") return null;
+    if (!opts.project.trim() || opts.project.trim().toLowerCase() === "none") return null;
     const p = await findProject(w, opts.project);
     return typeof p === "string" ? `error: ${p}` : p.slug;
   };
@@ -956,12 +958,13 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (typeof i === "string") return i;
     // no --client: a title naming one client (its name or first word) is theirs
     // ponytail: word match on names; a client called "Call" would catch every call, match on more if that bites
-    if (i.client === undefined && i.project === undefined) {
+    const guessed = i.client === undefined && i.project === undefined;
+    if (guessed) {
       const t = words.join(" ").toLowerCase();
       const hits = (await listClients(w)).filter((c) => c.stageCategory !== "past" && [c.name, c.name.split(/\s+/)[0]!].some((n) => n.length >= 4 && new RegExp(`(^|[^a-z0-9])${n.toLowerCase().replace(/[^a-z0-9 ]/g, "")}([^a-z0-9]|$)`).test(t)));
       if (hits.length === 1) i.client = hits[0]!.slug;
     }
-    const r = await addTask(w, { assigneeId: null, ...i, title: words.join(" ") }, conversationId);
+    const r = await addTask(w, { assigneeId: null, ...i, title: words.join(" ") }, conversationId, guessed);
     return r.ok ? `added ${show(r.task)}` : `error: ${r.error}`;
   }
   if (sub === "update" && words[0]) {
