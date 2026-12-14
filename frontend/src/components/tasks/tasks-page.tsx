@@ -89,6 +89,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Repeating } from "@/components/tasks/repeating";
 import { NeedsYou } from "@/components/tasks/needs-you";
+import { WorkingNow } from "@/components/tasks/working-now";
 import { RecordSheet } from "@/components/things/things";
 import { daysAway, dayText } from "@/lib/when";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -669,6 +670,7 @@ export function TasksPage() {
             </div>
           ) : (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+              <WorkingNow />
               <NeedsYou
                 items={deck}
                 onDone={(t) => (t.status === "review" ? resolve(t) : update.mutate({ id: t.id, status: "done" }))}
