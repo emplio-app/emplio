@@ -2,7 +2,7 @@
 
 import type { KnowledgeFolder } from "@emplio/shared";
 import { useQuery } from "@tanstack/react-query";
-import { BriefcaseIcon, Building2Icon, ChevronLeftIcon, ChevronRightIcon, FileTextIcon, FolderIcon, FolderKanbanIcon, PencilIcon, SearchIcon, UserIcon, UsersIcon } from "lucide-react";
+import { BriefcaseIcon, Building2Icon, ChevronLeftIcon, ChevronRightIcon, FileCodeIcon, FileTextIcon, FolderIcon, FolderKanbanIcon, PencilIcon, SearchIcon, UserIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useState } from "react";
@@ -55,6 +55,9 @@ export function KnowledgePage() {
   const router = useRouter();
   const folders = useQuery({ queryKey: KEY, queryFn: () => api<KnowledgeFolder[]>("/knowledge") });
   const [open, setOpen] = useState<Open | null>(null);
+  // code (tools, scripts, pages) stays behind a notice until asked for: owners read notes, not Python
+  const [codeShown, setCodeShown] = useState<string | null>(null);
+  const isCode = !!open && !/\.(md|txt)$/i.test(open.path);
   const file = useQuery({
     queryKey: [...KEY, open?.repo, open?.path],
     queryFn: () => api<{ text: string }>(`/knowledge/file?${new URLSearchParams(open!)}`),
@@ -180,8 +183,17 @@ export function KnowledgePage() {
             <Skeleton className="m-6 h-64 rounded-xl" />
           ) : file.error ? (
             <p className="p-6 text-sm text-destructive">{file.error.message}</p>
+          ) : isCode && codeShown !== `${open.repo}/${open.path}` ? (
+            <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+              <FileCodeIcon className="size-8 text-muted-foreground opacity-60" />
+              <p className="text-sm font-medium">This is code Emplio wrote to do its work better.</p>
+              <p className="max-w-sm text-sm text-muted-foreground">You don&apos;t need to read it. Emplio uses it behind the scenes. Want to see it anyway?</p>
+              <Button size="sm" variant="outline" onClick={() => setCodeShown(`${open.repo}/${open.path}`)}>
+                Show the code
+              </Button>
+            </div>
           ) : (
-            <article className="mx-auto max-w-3xl px-6 py-6">
+            <article className={`mx-auto px-6 py-6 ${isCode ? "code-full min-h-[calc(100%-2.75rem)] max-w-5xl pb-36" : "max-w-3xl"}`}>
               {!!note!.fields.length && (
                 <dl className="mb-6 grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-2 rounded-lg border bg-muted p-4 text-sm">
                   {note!.fields.map(([k, v]) => (
@@ -195,7 +207,7 @@ export function KnowledgePage() {
                 </dl>
               )}
               {/* a tool, script or list: shown as the code it is */}
-              <MessageResponse>{open.path.endsWith(".md") ? note!.body.replace(LINK, (_, p: string) => `[${linkName(p, titles)}](${linkTo(p)})`) : "````" + open.path.split(".").pop() + "\n" + file.data!.text.slice(0, 100_000) + (file.data!.text.length > 100_000 ? "\n… (the rest is too long to show here)" : "") + "\n````"}</MessageResponse>
+              <MessageResponse codeBlockMaxHeight={0}>{open.path.endsWith(".md") ? note!.body.replace(LINK, (_, p: string) => `[${linkName(p, titles)}](${linkTo(p)})`) : "````" + open.path.split(".").pop() + "\n" + file.data!.text.slice(0, 100_000) + (file.data!.text.length > 100_000 ? "\n… (the rest is too long to show here)" : "") + "\n````"}</MessageResponse>
               {!!backlinks.data?.length && (
                 <div className="mt-8 border-t pt-4 text-sm">
                   <p className="mb-2 text-muted-foreground">Linked from</p>
