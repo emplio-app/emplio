@@ -17,7 +17,7 @@ test("a computer gets only what changed, and loses what's gone", () => {
 
 test("every skill has a name and a description, and the kit isn't one", () => {
   const all = builtinSkills();
-  expect(all.map((s) => s.name).sort()).toEqual(["agent-roles", "brand", "charts", "client-work", "documents", "google-files", "pdfs", "pictures", "skill-writing", "slides", "spreadsheets"]);
+  expect(all.map((s) => s.name).sort()).toEqual(["agent-roles", "brand", "charts", "client-work", "documents", "emplio-help", "google-files", "pdfs", "pictures", "skill-writing", "slides", "spreadsheets"]);
   for (const s of all) {
     expect(s.scope).toBe("emplio");
     expect(s.description.length).toBeGreaterThan(40);
