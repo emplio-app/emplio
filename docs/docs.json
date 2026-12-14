@@ -29,7 +29,7 @@
           {
             "group": "Using Emplio",
             "pages": [
-              "guide/chat", "guide/work", "guide/memory", "guide/files", "guide/records", "guide/team",
+              "guide/chat", "guide/work", "guide/clients", "guide/memory", "guide/files", "guide/records", "guide/team",
               "guide/agents", "guide/skills", "guide/automations", "guide/integrations", "guide/channels",
               "guide/logins", "guide/import", "guide/settings", "guide/businesses"
             ]
