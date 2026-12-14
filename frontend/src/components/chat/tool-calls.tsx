@@ -451,20 +451,20 @@ function Job({ id, run }: { id: string; run?: string }) {
 }
 
 // True while the agent is between a finished command and its next words.
-// What a reply in progress is doing below its last line: the command running now (its label), or thinking.
-// Null while it's writing text.
+// What a reply in progress is doing below its last line: the latest command's label, kept up until the next one
+// starts (commands finish in a blink, and a label that flashed by read as flicker), even while it thinks in between;
+// "Thinking…" before any command. Null while it's writing text.
 export const doing = (message?: UIMessage) => {
-  // the thinking line says it already
-  const end = message?.parts.at(-1);
-  if (end?.type === "reasoning" && end.state === "streaming") return null;
   const last = message?.parts.filter((p) => p.type === "text" || isStep(p.type)).at(-1) as
     | BashPart
     | { type: "text" }
     | undefined;
   if (last?.type === "text") return null;
+  // no command yet: the model's own thinking line says it already
+  const end = message?.parts.at(-1);
+  if (!last && end?.type === "reasoning" && end.state === "streaming") return null;
   if (last?.preliminary && last.output?.approvals?.some((a) => !a.decision)) return "Waiting for your OK…";
-  const running = last && isPending(last);
-  return running && label(last) !== "…" ? label(last) : "Thinking…";
+  return last && label(last) !== "…" ? label(last) : "Thinking…";
 };
 
 // A search or check that ended the command and found nothing (grep, test) exits 1: not a failure.
