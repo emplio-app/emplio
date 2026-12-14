@@ -11,7 +11,7 @@ import { record } from "../activity";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { APP_CATEGORIES, type ActionRun, type AppCategory, type AppInfo, type ConnectCard, type Connection } from "@emplio/shared";
 import { CATALOG, catalogApp } from "./catalog";
-import { context, currentUser, type Ctx } from "../auth";
+import { context, contextOf, type Ctx } from "../auth";
 import { db } from "../db";
 import { actionRuns, connections } from "../db/schema";
 import { composio } from "./composio";
@@ -315,7 +315,9 @@ async function ownConnection(who: Who, id: string, app?: string) {
         where: and(eq(connections.id, id), eq(connections.workspaceId, who.workspaceId), eq(connections.userId, who.userId)),
       })
     : undefined;
-  if (!row || (app && row.app !== app)) throw new AppsError("no such connection");
+  // also a reconnect opened in a browser signed in to another Emplio account (the Mac/PC app's Connect)
+  if (!row || (app && row.app !== app))
+    throw new AppsError("That account isn't in the Emplio account signed in here. Sign in to the Emplio account you started from, or connect again from the chat.");
   return row;
 }
 
@@ -921,19 +923,24 @@ export async function integrationRoutes(app: FastifyInstance) {
       const next = new URLSearchParams({ ...req.query, agreed: "1" } as Record<string, string>);
       return reply.type("text/html").send(googlePage(appId as keyof typeof GOOGLE_SCOPES, info?.name ?? "Google", info?.logo, `/connect/${encodeURIComponent(appId)}?${next}`));
     }
-    const linked = link ? await offered(req.params.app.toLowerCase()).catch(() => null) : null;
+    const name = req.params.app.toLowerCase();
+    const linked = link ? await offered(name).catch(() => null) : null;
     // an app that takes both: the page offers both, and its button comes back here with signin=1
-    if (linked?.keyField && !(linked.signIn && req.query.signin === "1")) return reply.type("text/html").send(await keyPage(req.params.app.toLowerCase(), null, undefined, req.query.t));
-    if (link)
-      return handle(reply, async () =>
-        toSignIn(reply, await connect({ workspaceId: link.w, userId: link.u }, req.params.app.toLowerCase(), undefined, true, link.c, process.env.WEBHOOK_URL)),
-      );
-    if (!(await currentUser(req))) return reply.redirect(`${FRONTEND_URL()}/login`);
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? req.query.chat : undefined;
-    const popup = req.query.popup === "1";
-    return handle(reply, async () => toSignIn(reply, await connect(ctx, req.params.app.toLowerCase(), chat, popup, req.query.connection, returnBase(req))));
+    if (linked?.keyField && !(linked.signIn && req.query.signin === "1")) return reply.type("text/html").send(await keyPage(name, null, undefined, req.query.t));
+    // a page in the browser (the Mac/PC app opens it in whichever account that browser is signed in to): a
+    // readable page when it can't start, never the API's JSON
+    try {
+      if (link) return toSignIn(reply, await connect({ workspaceId: link.w, userId: link.u }, name, undefined, true, link.c, process.env.WEBHOOK_URL));
+      const ctx = await contextOf(req);
+      if (ctx === "Not logged in") return reply.redirect(`${FRONTEND_URL()}/login`);
+      if (ctx === "No workspace") throw new AppsError("This Emplio account isn't set up yet. Open Emplio and finish setting it up, then connect again from the chat.");
+      const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? req.query.chat : undefined;
+      return toSignIn(reply, await connect(ctx, name, chat, req.query.popup === "1", req.query.connection, returnBase(req)));
+    } catch (error) {
+      if (!(error instanceof AppsError)) req.log.error(error);
+      const why = esc(error instanceof AppsError ? error.message : SOMETHING_WRONG);
+      return reply.type("text/html").send(await keyPage(name, null, `${why}<a class="b" href="${esc(`${FRONTEND_URL()}/chat`)}">Back to the chat</a>`));
+    }
   });
 
   // The key form above, sent: the app checks the key before it's kept, and a wrong one shows the form again
