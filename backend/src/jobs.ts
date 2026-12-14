@@ -17,7 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
-import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, lastWords, loadMessages, postMessage, queue, quiet, replyFromNotification, replyUntil, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks, users } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
@@ -521,6 +521,9 @@ async function send(w: Row, text: string, run = generateId(), hidden = false, up
       // a job from their main chat, their phone thread too, asks on their phone as well as on its line in the app
       const onPhone = (await startedIn(w.conversationId)) === (await mainChat(w.workspaceId, w.userId));
       const shown = new Set<string>();
+      // a reply running in its chat ends at its next step, and so does any that starts before this goes in (chat.ts
+      // queue), however it got there: the job works from the latest word, not to the end of an older one
+      queue(w.chatId, run);
       for await (const chunk of (await generateReply(person, w.chatId, message, log)) ?? []) {
         if (chunk.type === "error") error = chunk.errorText;
         if (!onPhone) continue;
@@ -839,8 +842,7 @@ async function carryOn(who: Who, conversationId: string, w: Row, brief: string):
   // what it's given now is work, not the tool-saving run it may be in the middle of
   saving.delete(w.id);
   const busy = live.has(w.id);
-  if (busy) steer(w.chatId);
-  else {
+  if (!busy) {
     // finished, it takes the new work's name (as a fresh job would), so its line and report say what it's on now
     w.name = brief.split("\n")[0]!.trim().slice(0, 80) || w.name;
     // working from now, not from when its run begins (began): in between, the chat's reply can end and the
@@ -865,8 +867,7 @@ export async function cardAnswered(chatId: string, text: string) {
   const w = await db.query.jobs.findFirst({ where: eq(jobs.chatId, chatId) });
   if (!w) return false;
   const busy = live.has(w.id);
-  if (busy) steer(w.chatId!);
-  else await db.update(jobs).set({ status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
+  if (!busy) await db.update(jobs).set({ status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
   track(w.id);
   void send(w, text, generateId(), false, busy);
   return true;
