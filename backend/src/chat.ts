@@ -455,7 +455,7 @@ const GONE: Record<string, string> = {
   unfinished: "The checklist is finished or cleared: nothing is unfinished now.",
 };
 // sent on every message while it holds, however often it's been said: it has to outlast a long side topic
-const EVERY_TIME = new Set(["unfinished", "card"]);
+const EVERY_TIME = new Set(["unfinished", "card", "files"]);
 export function contextNote(current: Record<string, string>, earlier: UIMessage[]): ContextData | null {
   const noteOf = (m: UIMessage) => (m.parts.find((p) => p.type === NOTE_PART) as { data?: ContextData } | undefined)?.data;
   const lastFull = earlier.map((m) => !!noteOf(m)?.full).lastIndexOf(true);
@@ -987,6 +987,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     // and ahead of the chat it made the provider re-read all of it each time
     ...(job && { card: await job.card().catch((error) => (log.error(error, "reading the job card failed"), "")) }),
     ...(!automation && !job && { unfinished: unfinishedNote(chat.plan) }),
+    // Dec 11: "add this event" came with no picture, so it took the newest file in /work/in (from another chat)
+    ...(!automation && !job && { files: message.parts.some((p) => p.type === "file") ? "" : "No files attached to this message: anything in /work/in came with earlier messages or other chats." }),
   };
   // the message being answered, as saved: a regenerate's old note and extras are worked out again
   const asked = sent.at(-1)!;
