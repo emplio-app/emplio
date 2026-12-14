@@ -14,12 +14,14 @@ cd ~/emplio && docker compose up -d
 | Feature | What it unlocks | Add to `.env` |
 |---|---|---|
 | Email sign-in codes | Codes and team invites arrive by email instead of in the log. Uses [Resend](https://resend.com). | `RESEND_API_KEY`, `RESEND_FROM` |
+| Phone sign-in | Sign in with a mobile number and a texted code. Uses [MSG91](https://msg91.com). | `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID` |
 | Telegram | Your team talks to Emplio on Telegram. | `TELEGRAM_BOT_TOKEN` |
+| WhatsApp chat | Your team talks to Emplio on WhatsApp, through your own WhatsApp Business API number on Meta's Cloud API. | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_NUMBER`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` |
 | Web search | Emplio searches the web and reads pages. Uses [Exa](https://exa.ai). | `EXA_API_KEY` |
 | App connections | People sign in to Gmail, Calendar, Drive, Sheets, Zoho Books and more. Uses [Composio](https://composio.dev). | `COMPOSIO_API_KEY` |
 | Voice notes | Voice messages are turned into text. Uses [Sarvam AI](https://www.sarvam.ai). | `SARVAM_API_KEY` |
 | Webhooks | Automations that start when something happens in an app. | `WEBHOOK_URL` |
-| WhatsApp | People link their own WhatsApp, and Emplio reads and answers their chats. | `WHATSAPP_TOKEN` (made by the installer) |
+| Linked WhatsApp | People link their own WhatsApp, and Emplio reads and answers their chats. | `WHATSAPP_TOKEN` (made by the installer) |
 
 ## Notes on each
 
