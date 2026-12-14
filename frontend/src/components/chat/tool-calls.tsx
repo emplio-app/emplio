@@ -460,9 +460,10 @@ export const doing = (message?: UIMessage) => {
     | { type: "text" }
     | undefined;
   if (last?.type === "text") return null;
-  // no command yet: the model's own thinking line says it already
+  // no command yet: the model's own thinking line says it already, once it has words (it isn't drawn before, and
+  // nothing here meanwhile dropped the line for a moment: the chat jumped)
   const end = message?.parts.at(-1);
-  if (!last && end?.type === "reasoning" && end.state === "streaming") return null;
+  if (!last && end?.type === "reasoning" && end.state === "streaming" && end.text.trim()) return null;
   if (last?.preliminary && last.output?.approvals?.some((a) => !a.decision)) return "Waiting for your OK…";
   return last && label(last) !== "…" ? label(last) : "Thinking…";
 };
