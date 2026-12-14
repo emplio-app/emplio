@@ -18,7 +18,7 @@
   <a href="LICENSE">AGPL-3.0</a>
 </p>
 
-Emplio is one agent for a whole client-servicing business: an agency, an accounting or law firm, a consultancy, a studio. Everyone on the team talks to it, on the web, on Telegram or in the desktop app. It knows every client, hands out the work and chases it until it's done, on its own computer and browser and in your apps, and it writes what it learns about the business into git repos you can read.
+Emplio is one agent for a whole client-servicing business: an agency, an accounting or law firm, a consultancy, a studio. Everyone on the team talks to it, on the web, on WhatsApp or Telegram, or in the desktop app. It knows every client, hands out the work and chases it until it's done, on its own computer and browser and in your apps, and it writes what it learns about the business into git repos you can read.
 
 <p align="center">
   <img src="docs/images/real-session.gif" alt="A real session: Emplio opens Hacker News, hands the job to a Web Researcher agent it sets up, returns a spreadsheet of the top 10 stories, then saves a rule to leave out crypto stories in its memory">
@@ -44,7 +44,7 @@ A few Docker services on one machine. The app does the thinking and holds the ru
 
 ```mermaid
 flowchart LR
-  team["Your team: web, Telegram, desktop app"] --> caddy["Caddy (HTTPS, servers only)"]
+  team["Your team: web, WhatsApp, Telegram, desktop app"] --> caddy["Caddy (HTTPS, servers only)"]
   caddy --> app["app: Next.js web + Bun API"]
   app --> pg[("Postgres")]
   app --> gitea[("Gitea: memory in git")]
@@ -104,7 +104,8 @@ A skill is a folder with a `SKILL.md` and any scripts it needs, in `company/skil
 ### Approvals, records, background work
 
 - **Approvals.** App actions that send, change or delete show **Allow**, **Always allow** or **Deny**; lookups don't ask. Automations declare in their file which actions they may take.
-- **Records.** Each business has its own SQLite database for leads, orders and stock, queried with `emplio db`.
+- **Clients and processes.** Clients, contacts, projects, services and meetings are records with fields, history and privacy, kept in the main prompt so every reply knows them. Processes in `company/processes/` turn repeat work into a task per step for the right person, started by hand, for each new client or on a schedule.
+- **Records.** Each business also has its own SQLite database for anything else, like leads, queried with `emplio db`.
 - **Background work.** Morning briefs, check-ins and reminders ([`heartbeat.ts`](backend/src/heartbeat.ts)), Emplio's own due tasks, and automations on a cron or an app event ([`automations.ts`](backend/src/automations.ts)), each as a Markdown file in `company/automations/`.
 
 File formats for skills, agents and automations are in [Extend Emplio](https://docs.emplio.app/developers/extend). Where everything lives is in the [project map](https://docs.emplio.app/developers/project-map).
@@ -115,12 +116,12 @@ Most agents work for one person. Emplio works for a company, and that shows up i
 
 - **Roles.** Owner, admin and staff. Staff can't see `restricted`, can't make agents or automations, and their changes to company notes and skills go to the owner as proposals.
 - **One memory.** Teach it a rule in one chat and it applies in everyone's.
-- **Work for people, too.** Tasks go to Emplio or to people. It does its own, reminds people of theirs, and knows who reports to whom.
+- **Work for people, too.** One task list for Emplio and for people. Every task Emplio works on has its own chat; it does its own, reminds people of theirs once, suggests work nobody asked for (Start or Hide), and knows who reports to whom.
 - **Goals.** The owner's goals live in `company/goals.md`. Every job sees them, and the background agent keeps track of progress.
 
 ## What it works with
 
-- **Talk to it:** the web app, a Telegram bot, desktop apps for Mac, Windows and Linux, and an iPhone app for [Emplio Cloud](https://emplio.app). Voice notes are turned into text.
+- **Talk to it:** the web app, WhatsApp, a Telegram bot, voice calls in the app, desktop apps for Mac, Windows and Linux, and an iPhone app for [Emplio Cloud](https://emplio.app). Voice notes are turned into text.
 - **Apps:** our own integrations for GitHub, Slack, Zoom, Notion, HubSpot, Stripe, Razorpay, Google Calendar, Docs, Sheets, Meet, Search Console, Analytics and Business Profile, Zoho Mail, Books and Invoice, and more in [`integrations/own`](backend/src/integrations/own). WhatsApp links the person's own number like WhatsApp Web, through Emplio's WhatsApp server in [`whatsapp`](whatsapp). Gmail, Outlook, Google Drive, OneDrive, Teams, the WhatsApp Business API and LinkedIn still go through [Composio](https://composio.dev).
 - **MCP:** any remote MCP server over Streamable HTTP or SSE. A header like `{{ACME_KEY}}` is filled from each person's own saved key on the server, so the token never enters the computer.
 - **Models:** anything on OpenRouter. Settings has three presets (Standard, Smarter, Best), or you pick a model for chat, for agents and for background work yourself.
@@ -132,7 +133,7 @@ Emplio runs commands and opens websites for you. Treat it like a member of staff
 - **The runner** ([`runner.ts`](runner/runner.ts)) is the only process with the Docker socket. It starts containers from Emplio's two images only, with fixed memory, CPU and process limits, never privileged, never with a folder from the machine, never with Docker inside. It has no public port and every request needs `RUNNER_TOKEN`. Don't give Docker access to anything else.
 - **Networks.** Each person's computer and browsers sit on their own network, which can't reach Postgres, Gitea, the runner or the cloud metadata address.
 - **Secrets.** Saved passwords and app keys are encrypted with `ENCRYPTION_KEY`. Emplio sees their names, never their values; the server uses them itself. A saved password is filled in only on the site it was saved for.
-- **Sign-in.** No passwords for Emplio itself: a code by email, with limits on tries per code and per address.
+- **Sign-in.** No passwords for Emplio itself: a code by email or text message, or Google, with limits on tries per code and per address. WhatsApp and Telegram trust a number only once it's confirmed with a code.
 - **HTTPS.** Never put it on the internet without it. On a server with a web address, the installer sets up Caddy for you.
 
 Found a problem? See [SECURITY.md](SECURITY.md) and report it privately.
@@ -165,7 +166,7 @@ We've used Emplio every day at Kulp Labs, our software agency, since May 2026. O
 - **Links to apps the agent starts on its computer** don't work self-hosted yet; you get files and screenshots instead.
 - **iPhone notifications** need the App Store app's Apple key, so they only work on Emplio Cloud. Browser notifications work self-hosted.
 - **The desktop apps are young.** The Windows app is new and hasn't been tested on a real PC yet, and the Linux app only shows notifications. They connect to emplio.app unless you start them with `EMPLIO_URL` set to your own server.
-- **Telegram is the only chat app.** It works in private chats, not groups.
+- **WhatsApp and Telegram work in private chats, not groups.** The WhatsApp channel needs your own WhatsApp Business API number.
 
 It isn't a personal assistant for one person's inbox, a coding agent, or a framework for building agents. It's one employee for one business.
 
