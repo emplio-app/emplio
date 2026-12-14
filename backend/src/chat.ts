@@ -797,20 +797,26 @@ async function connectedNow(ctx: Ctx) {
 
 // `via`: where the person wrote this message (a main chat is on the web and their channels at once); none: not from them
 export async function generateReply(ctx: Ctx, id: string, message: UIMessage, log: Log, automation?: string, via?: "web" | ChannelName) {
-  // paused (pausedReason): no reply; background work (check-ins, tasks, automations) sees why as an error
-  const paused = await cloud.credit.pausedReason(ctx.workspaceId);
-  if (paused)
-    return new ReadableStream<UIMessageChunk>({
-      start(c) {
-        c.enqueue({ type: "error", errorText: paused });
-        c.close();
-      },
-    });
-  // their new message answers any OK card still open in this chat: skipped (approvals.ts). Only the person's own
-  // (`via`): an agent's report, a restart or a message to a job waits for the card like anything else
-  if (via) moveOn(id);
-  // after the reply running here, if there is one; let go once this one is saved (onEnd), or if it never starts
-  const release = await holdChat(id);
+  let release: () => void;
+  try {
+    // paused (pausedReason): no reply; background work (check-ins, tasks, automations) sees why as an error
+    const paused = await cloud.credit.pausedReason(ctx.workspaceId);
+    if (paused)
+      return new ReadableStream<UIMessageChunk>({
+        start(c) {
+          c.enqueue({ type: "error", errorText: paused });
+          c.close();
+        },
+      });
+    // their new message answers any OK card still open in this chat: skipped (approvals.ts). Only the person's own
+    // (`via`): an agent's report, a restart or a message to a job waits for the card like anything else
+    if (via) moveOn(id);
+    // after the reply running here, if there is one; let go once this one is saved (onEnd), or if it never starts
+    release = await holdChat(id);
+  } finally {
+    // queued (below): it's going in now, or never will, so it stops no more replies
+    wentIn(id, message.id);
+  }
   try {
     const stream = await runReply(ctx, id, message, log, automation, release, via);
     if (!stream) release();
@@ -1301,7 +1307,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     tools,
     // browser work (emplio browser) takes many small steps. A message they sent meanwhile ends the reply after the
     // command running now, so it goes in as their own message and the next reply carries on from there
-    stopWhen: [stepCountIs(maxSteps), () => !!steering.get(id)?.size],
+    stopWhen: [stepCountIs(maxSteps), () => steered(id)],
     // one git save per reply (stopped or not), not per command
     onFinish: async ({ steps }) => {
       // the next message is measured from here. After a fold mid-reply, the steps before it go out again
@@ -1463,8 +1469,19 @@ export const replyUntil = (conversationId: string) => untils.get(conversationId)
 const steering = new Map<string, Set<string>>();
 const holdFor = (conversationId: string, messageId: string) => steering.set(conversationId, (steering.get(conversationId) ?? new Set()).add(messageId));
 
+// Messages from Emplio to a job, waiting their turn in the job's chat (jobs.ts send), by conversation. Each ends the
+// reply running there at its next step, and any reply that starts before it goes in, until it does: a reply ending
+// doesn't clear them as it does `steering`. Dec 2026: a 40% correction waited behind a 50% one, a reply ending wiped
+// its mark, the 50% run went to the end, and Emplio passed on its report as done.
+const queued = new Map<string, Set<string>>();
+export const queue = (conversationId: string, messageId: string) => queued.set(conversationId, (queued.get(conversationId) ?? new Set()).add(messageId));
+export function wentIn(conversationId: string, messageId: string) {
+  const ids = queued.get(conversationId);
+  if (ids?.delete(messageId) && !ids.size) queued.delete(conversationId);
+}
+
 // a message is waiting for this chat's reply to end
-export const steered = (conversationId: string) => !!steering.get(conversationId)?.size;
+export const steered = (conversationId: string) => !!steering.get(conversationId)?.size || !!queued.get(conversationId)?.size;
 
 // A message from elsewhere (Telegram) while a reply runs: it wraps up after its current command; false if none is running.
 export function steer(conversationId: string) {
