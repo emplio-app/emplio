@@ -192,7 +192,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // the server is first summarising a long chat into notes (backend compact.ts), which takes a while
   const [summarizing, setSummarizing] = useState(false);
   // out of usage: the server's reply is why (credit.ts pausedReason), not a failure to retry
-  const paused = useCreditStatus().data?.paused;
+  const creditPaused = useCreditStatus().data?.paused;
   const { messages, setMessages, sendMessage, status, stop, regenerate, error, clearError, resumeStream } = useChat({
     id,
     messages: initialMessages,
@@ -212,6 +212,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         setTimeout(() => queryClient.invalidateQueries({ queryKey: conversationsQueryKey }), 2500);
     },
   });
+  // the credit status may be from before the credit ran out: the server's refusal says so itself (credit.ts pausedReason)
+  const paused = creditPaused || !!error?.message.includes("sort it out in Billing:");
   // a long chat comes in pages, latest first: `older` is what to ask for when scrolling reaches the top (null: all here)
   const [older, setOlder] = useState(initialOlder ?? null);
   const loadingOlder = useRef(false);
