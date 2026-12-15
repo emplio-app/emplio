@@ -2,6 +2,20 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.75 (2026-12-15)
+
+### What's new
+
+- When a business runs out of usage mid-chat, the chat says Emplio is paused and shows "See plans", instead of "Something went wrong". The usage bar updates at once too, so it no longer shows 99% beside the paused note.
+- Stop work that's running from Tasks ("Working now") or from its line in the chat. Both ask before stopping, and owners and admins can stop any work in the business.
+- On phones: a More tab in the bottom bar, a round button to open the chat from other pages, a slimmer notification ask, and no jobs listed under each chat in the side menu.
+- The "Thinking" line no longer flickers away and back while Emplio is thinking.
+
+### For developers
+
+- chat-view.tsx treats a refusal carrying credit.ts `pausedReason` text as paused even when `/billing/status` is stale, and refetches it.
+- Live emplio requests aren't re-sent after an unclear answer; WhatsApp sends have a 60-second duplicate guard. Read paths in the business database no longer create one.
+
 ## 1.4.74 (2026-12-14)
 
 ### What's new
