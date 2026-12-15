@@ -214,6 +214,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   });
   // the credit status may be from before the credit ran out: the server's refusal says so itself (credit.ts pausedReason)
   const paused = creditPaused || !!error?.message.includes("sort it out in Billing:");
+  // and the sidebar's "% used" (checked once a minute) catches up now, not showing 99% beside the paused note
+  useEffect(() => {
+    if (paused && !creditPaused) queryClient.invalidateQueries({ queryKey: ["billing", "status"] });
+  }, [paused, creditPaused, queryClient]);
   // a long chat comes in pages, latest first: `older` is what to ask for when scrolling reaches the top (null: all here)
   const [older, setOlder] = useState(initialOlder ?? null);
   const loadingOlder = useRef(false);
