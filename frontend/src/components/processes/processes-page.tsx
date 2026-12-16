@@ -23,7 +23,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, processesQueryKey, processRunsQueryKey, tasksQueryKey, useClients, useMe, useProcesses, useProcessRuns } from "@/lib/api";
+import { api, processesQueryKey, processRunsQueryKey, recordsQueryKey, tasksQueryKey, useClients, useMe, useProcesses, useProcessRuns } from "@/lib/api";
 import { runDetails, runName } from "@/lib/process-inputs";
 import { cn } from "@/lib/utils";
 
@@ -193,6 +193,7 @@ function Board({ p, all, setAll, admin, onOpenTask }: { p: Process; all: boolean
       void queryClient.invalidateQueries({ queryKey: processRunsQueryKey });
       void queryClient.invalidateQueries({ queryKey: processesQueryKey });
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+      void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
     },
   });
   const rows = runs.data ?? [];
@@ -464,6 +465,7 @@ export function StartForm({ p, clientId, onDone }: { p: Process; clientId?: stri
       void queryClient.invalidateQueries({ queryKey: processRunsQueryKey });
       void queryClient.invalidateQueries({ queryKey: processesQueryKey });
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+      void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
     },
   });
   // a process for other things with no inputs is named by hand; with some, by its first

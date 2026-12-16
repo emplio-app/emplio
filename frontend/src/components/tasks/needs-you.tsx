@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api, tasksQueryKey } from "@/lib/api";
+import { api, recordsQueryKey, tasksQueryKey } from "@/lib/api";
 import { daysAway } from "@/lib/when";
 import { cn } from "@/lib/utils";
 
@@ -82,7 +82,7 @@ function DecisionCard({ t, onLeave, onSkip, onDone, onTomorrow, onDetails }: { t
     onMutate: onLeave,
     onSuccess: () => toast("Sent. Emplio is on it", { description: t.title }),
     onError: (e) => toast.error("Couldn't send it", { description: String((e as Error).message ?? e) }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: tasksQueryKey }), queryClient.invalidateQueries({ queryKey: recordsQueryKey })]),
   });
   // its own chat; an older one gets one now
   const open = async () => {
