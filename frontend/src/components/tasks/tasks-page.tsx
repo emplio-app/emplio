@@ -83,7 +83,7 @@ import { useConfirm } from "@/components/confirm";
 import { Textarea } from "@/components/ui/textarea";
 import { ClientPicker } from "@/components/clients/client-picker";
 import { PrivateSwitch } from "@/components/clients/clients-page";
-import { api, processRunsQueryKey, TASKS_URL, tasksQueryKey, useClients, useMe, useProjects, useTasks } from "@/lib/api";
+import { api, processRunsQueryKey, recordsQueryKey, TASKS_URL, tasksQueryKey, useClients, useMe, useProjects, useTasks } from "@/lib/api";
 import { inputText } from "@/lib/process-inputs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -270,6 +270,8 @@ function useTaskActions(onRemoved?: () => void) {
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       // a step done moves its process on
       void queryClient.invalidateQueries({ queryKey: processRunsQueryKey });
+      // a client's or project's page lists its open tasks (and their history)
+      void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
     },
   });
   const start = useMutation({
@@ -282,7 +284,7 @@ function useTaskActions(onRemoved?: () => void) {
         ...(t.workConversationId && { action: { label: "Open chat", onClick: () => router.push(`/chat/${t.workConversationId}`) } }),
       });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: tasksQueryKey }), queryClient.invalidateQueries({ queryKey: recordsQueryKey })]),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api(`/tasks/${id}`, undefined, "DELETE"),
@@ -292,7 +294,7 @@ function useTaskActions(onRemoved?: () => void) {
         old?.filter((t) => t.id !== id),
       );
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: tasksQueryKey }), queryClient.invalidateQueries({ queryKey: recordsQueryKey })]),
   });
 
   const people = [
@@ -846,9 +848,10 @@ export function TaskPanel({ id, onRemoved, back }: { id: string; onRemoved: () =
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       void queryClient.invalidateQueries({ queryKey: processRunsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
     },
   });
-  const current = tasks.data?.find((t) => t.id === id) ?? null;
+  const current =tasks.data?.find((t) => t.id === id) ?? null;
   return (
     <>
       {back && (
@@ -1018,6 +1021,7 @@ function QuickAdd({ people, clientId }: { people: People; clientId: string | nul
         task,
       ]);
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+      void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
     },
   });
   return (
