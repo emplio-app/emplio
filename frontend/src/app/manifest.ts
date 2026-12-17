@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Emplio",
     short_name: "Emplio",
     description: "An AI employee who never clocks out.",
-    start_url: "/home",
+    start_url: "/chat",
     scope: "/",
     display: "standalone",
     background_color: "#fbfaf8",

@@ -60,6 +60,22 @@ export const KINDS: Record<string, string[]> = {
 };
 
 type Msg = { chat: string; chat_name: string; is_group: boolean; from_me: boolean; from: string; from_name: string | null; text: string };
+// The same text to the same chat within a minute of it going out is refused: a retry after an unclear answer sent
+// WhatsApp messages twice (Swaranjali, 17 times). Only a send that went through counts.
+// ponytail: in this process's memory; a restart forgets the last minute, a shared store if that ever matters
+const SAME_GAP = 60_000;
+const lastSent = new Map<string, number>();
+export async function sendOnce<T>(acct: string, to: string, text: string, send: () => Promise<T>, now = Date.now): Promise<T> {
+  const key = `${acct}\0${to.trim().toLowerCase()}\0${text.trim()}`;
+  const at = lastSent.get(key);
+  if (at && now() - at < SAME_GAP)
+    throw new AppsError(`not sent: this exact text went to ${to} ${Math.round((now() - at) / 1000)} seconds ago. If they really should get it twice, wait a minute.`);
+  const r = await send();
+  lastSent.set(key, now());
+  for (const [k, t] of lastSent) if (now() - t > SAME_GAP) lastSent.delete(k);
+  return r;
+}
+
 const contains = (hay: unknown, needle: unknown) => String(hay ?? "").toLowerCase().includes(String(needle).toLowerCase());
 
 // whether this automation's settings want the message
@@ -215,7 +231,7 @@ export const whatsapp_linked: OwnApp = {
         reply_to: message.optional().describe("Reply to this message (it's quoted above yours)"),
         mention: z.array(z.string()).max(50).optional().describe("People to tag (they get notified), by phone number with country code. Write @ and their number in the text where the tag goes, e.g. \"@15551234567 can you check?\"; anyone not written in is tagged at the start"),
       }),
-      run: async (i: { to: string; text: string; reply_to?: string; mention?: string[] }, key) => wa("POST", `/accounts/${account(key)}/send`, i),
+      run: async (i: { to: string; text: string; reply_to?: string; mention?: string[] }, key) => sendOnce(account(key), i.to, i.text, () => wa("POST", `/accounts/${account(key)}/send`, i)),
     },
     send_file: {
       description: "Send a file from the computer on WhatsApp: photos and videos show as such, audio as audio (.ogg as a voice note), a .webp image as a sticker if asked, anything else as a document. Same rules as send_message.",
@@ -237,7 +253,7 @@ export const whatsapp_linked: OwnApp = {
         message: message.describe("The id of the message to reply to"),
         text: z.string().min(1).max(65_000).describe("Your reply. WhatsApp formatting: *bold*, _italic_"),
       }),
-      run: async (i: { chat: string; message: string; text: string }, key) => wa("POST", `/accounts/${account(key)}/reply`, i),
+      run: async (i: { chat: string; message: string; text: string }, key) => sendOnce(account(key), i.chat, i.text, () => wa("POST", `/accounts/${account(key)}/reply`, i)),
     },
     get_message: {
       description: "One message with its reactions, whether it was edited or deleted, its ticks (sent, delivered, read, played) if this WhatsApp sent it, and the votes if it's a poll.",

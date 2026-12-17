@@ -42,7 +42,7 @@ export function NeedsYou({ items, onDone, onTomorrow, onDetails }: { items: Task
   return (
     <section aria-label="Needs you" className="grid gap-2">
       <div className="flex items-center justify-between">
-        <h2 className="px-2 font-sans text-sm font-medium tracking-normal">Needs you · {deck.length}</h2>
+        <h2 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Needs you · {deck.length}</h2>
         {deck.length > 1 && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Button variant="ghost" size="icon-xs" aria-label="Previous" onClick={back}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { BellIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -63,13 +64,15 @@ export function useWebNotifications(signedIn: boolean, open: (path: string) => v
     if (yes && key && (await Notification.requestPermission()) === "granted") await subscribe(key).catch(() => {});
   };
   return ask ? (
-    <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-b bg-muted px-4 py-1.5 text-sm">
-      Want a notification when Emplio has something for you while you&apos;re away?
+    // one slim line, so it doesn't push every page down on a phone
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-muted pr-1 pl-4 text-sm">
+      <BellIcon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate">Get notified when Emplio needs you</span>
       <Button size="sm" onClick={() => void answer(true)}>
         Turn on
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => void answer(false)}>
-        Not now
+      <Button size="icon-sm" variant="ghost" aria-label="Not now" onClick={() => void answer(false)}>
+        <XIcon />
       </Button>
     </div>
   ) : null;

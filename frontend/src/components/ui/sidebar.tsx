@@ -289,8 +289,8 @@ function SidebarTrigger({
       data-tip-side="bottom"
       variant="ghost"
       size="icon-sm"
-      // on a phone: the menu (search, usage, the account), top left on every page, a bigger target for a thumb
-      className={cn("max-md:size-9 max-md:[&_svg]:size-5", className)}
+      // not on a phone: there the bottom bar's More opens the menu (chat/bottom-tabs.tsx)
+      className={cn("max-md:hidden", className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar()

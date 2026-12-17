@@ -4,7 +4,7 @@ import { BACKGROUND_MAX_S, FOREGROUND_MAX_S, type Box } from "./computer";
 export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
 import { basename } from "node:path";
-import { MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
+import { MAGIC, MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
 import { addMember, changeMember, listTeam, setManager, setTitle } from "./team";
 import { BOX_EMAIL, bundleFor, createFile, ensureRepo, listPaths, pushBundle, readFile, writeFiles } from "./gitea";
 import { sharedWith, writableRegex } from "./private";
@@ -429,7 +429,9 @@ export async function liveRoutes(app: FastifyInstance) {
     return reply.code(r.status).type("text/plain").send(r.text);
   });
   const runner = process.env.COMPUTER_RUNNER_URL;
-  if (runner && process.env.RUNNER_RELAY !== "0") relayLink(runner);
+  // only the production server has RELAY_TOKEN: the runner keeps one line, and a second server (a developer's Mac)
+  // would knock production's off and take its computers' requests
+  if (runner && process.env.RELAY_TOKEN) relayLink(runner, process.env.RELAY_TOKEN);
 }
 
 // Emplio requests from cloud computers come through one line their server keeps open to us, so each costs one trip
@@ -441,7 +443,10 @@ export type Relayed = { id: number; computer: string; token: string; tag: string
 // fromHere: whether the request came from the computer this box is
 export async function answerRelayed(m: Relayed, fromHere = (boxId: string) => boxId === m.computer) {
   const l = lives.get(m.token);
-  if (l && !fromHere(l.box.id)) return { id: m.id, status: 403, text: "" };
+  // not a run of this server's (another server's computer on the same runner): 421, so the computer sends it straight
+  // to its own server instead of hearing that its run has ended
+  if (!l) return { id: m.id, status: 421, text: "" };
+  if (!fromHere(l.box.id)) return { id: m.id, status: 403, text: "" };
   const r = await answerLive(m.token, m.tag, m.query ?? {}, m.body ?? "").catch((error) => (console.error("relayed request failed", m.tag, error), { status: 500, text: "" }));
   return { id: m.id, ...r };
 }
@@ -452,7 +457,7 @@ whenLive((conn, m) =>
   ),
 );
 
-export function relayLink(base: string, token = process.env.RUNNER_TOKEN ?? "") {
+export function relayLink(base: string, token: string) {
   let wait = 1000;
   let closed = false;
   let ws: WebSocket;
@@ -922,6 +927,12 @@ req() {
       echo "error: this run has ended (it ran out of time), so this wasn't done. Do big jobs in fewer calls (many rows in one SQL), or with background: true." >&2
       return 1
     fi
+    # anything but "left for after the command" (202) or "never reached us" (000: no connection): it may have been done,
+    # so it isn't done again after the step. Doing it again sent WhatsApp messages twice (Swaranjali, 17 times).
+    case "\${r##*$'\\n'}" in
+      202|000) ;;
+      *) rm -f "$f"; echo "error: no clear answer from Emplio, so this may have gone through: check (the chat, the sent mail, the record) before doing it again." >&2; return 1 ;;
+    esac
   fi
   printf '%s:%s\\t@%s\\n' "$t" "$EZ_KEY" "$f"
 }
@@ -976,7 +987,7 @@ usage() {
   echo "       emplio hand <pick>                             hand work to an agent, an earlier thread or a copy of yourself: emplio hand help"
   echo "       emplio threads                                 the threads you handed off: emplio threads help"
   echo "       emplio agents                                  your saved specialists: emplio agents help"
-  echo "       emplio report <one line>                       tell Emplio's makers about a fault in Emplio itself; details on stdin"
+  echo "       emplio report <one line>                       tell Emplio's makers about a fault in Emplio itself that any business would hit (not status, not this business's own tools); details on stdin"
   echo "       emplio web                                     search the web and read pages: emplio web help"
   echo "       emplio image <description> [--from <img>]      make or edit a picture, saved in /work/out/: emplio image help"
 }
@@ -1445,15 +1456,6 @@ const VIEW_TYPES: Record<string, string> = {
   webp: "image/webp",
   pdf: "application/pdf",
 };
-// What each type's bytes start with. A file that doesn't (a screenshot saved wrong, text named .png) is
-// refused: the model's provider rejects it and every later reply in the chat would fail on it.
-const MAGIC: Record<string, (b: Uint8Array) => boolean> = {
-  "image/png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
-  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8,
-  "image/gif": (b) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46,
-  "image/webp": (b) => String.fromCharCode(...b.slice(8, 12)) === "WEBP",
-  "application/pdf": (b) => String.fromCharCode(...b.slice(0, 4)) === "%PDF",
-};
 
 // Which computer a reply's commands run on: the person's own (the desktop app, devices.ts) whenever it's connected,
 // else the cloud's. Said in the note on each message (chat.ts), not the cached instructions, and again in a command's
@@ -1883,7 +1885,10 @@ export async function businessInstructions(s: Session) {
 
 // The skills in company/skillset/ and me/skillset/ (see sandboxPrompt), one line each, for the end of the prompt.
 export async function skillsList(s: Session) {
-  const all = (await syncSkills({ workspaceId: s.workspaceId, userId: s.user.id })).map((k) => `- ${k.scope}/skillset/${k.name}: ${k.description}`);
+  const skills = await syncSkills({ workspaceId: s.workspaceId, userId: s.user.id });
+  // Emplio's own first: a business with many skills of its own (one had 107) pushed them past the cut below, so
+  // decks, documents and sheets were made without them
+  const all = [...skills.filter((k) => k.scope === "emplio"), ...skills.filter((k) => k.scope !== "emplio")].map((k) => `- ${k.scope}/skillset/${k.name}: ${k.description}`);
   // ponytail: the first ones as listed; rank by use or by the request if the rest matter more often
   return all.length <= MAX_PROMPT_LINES
     ? all
@@ -2773,7 +2778,9 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     }
     else if (line.startsWith(`REPORT:${key}\t`)) {
       const [summary, details] = Buffer.from(line.slice(`REPORT:${key}\t`.length), "base64").toString().split("\0");
-      if (!summary?.trim() || !details?.trim()) lines.push(`usage: emplio report "<one line: what's broken>" <<'EOF'\n<what you were doing, the exact command, the error, what you expected>\nEOF`);
+      // a job's own report ("Status: Done…") isn't a fault in Emplio: it goes in the reply, not to its makers
+      if (/^\s*status:/i.test(details ?? "")) lines.push("not reported: that's how the work went, not a fault in Emplio. Put it in your reply.");
+      else if (!summary?.trim() || !details?.trim()) lines.push(`usage: emplio report "<one line: what's broken>" <<'EOF'\n<what you were doing, the exact command, the error, what you expected>\nEOF`);
       else {
         reportProblem(reporter(s), summary, details);
         lines.push("reported");
@@ -3102,7 +3109,7 @@ export async function runBash(s: Session, command: string, background = false, s
   const { jobCalls, key, ...result } = ran;
   const maker = { admin: isAdmin(s), author: { name: s.user.name, email: s.user.email } };
   for (const [i, args] of (jobCalls ?? []).entries()) {
-    const reply = await jobsCommand({ workspaceId: s.workspaceId, userId: s.user.id }, s.conversationId, args, caller, s.watched, maker).catch((error) => {
+    const reply = await jobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, caller, s.watched, maker).catch((error) => {
       if (signal?.aborted) throw error;
       return { text: `error: this emplio request failed, and may or may not have gone through, so check before repeating it. ${failedAfter(s, "a hand-off", error)}`, started: undefined };
     });

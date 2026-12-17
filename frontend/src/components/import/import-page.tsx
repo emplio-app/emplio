@@ -139,7 +139,7 @@ export function ImportPage() {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         <SidebarTrigger />
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal">Bring your memory</h1>
+        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Bring your memory</h1>
       </header>
       <div className="under-tabs min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6">

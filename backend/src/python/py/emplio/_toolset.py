@@ -420,16 +420,19 @@ def _default_bucket():
     return "company" if os.path.isdir(os.path.join(W, "restricted")) else "me"
 
 
-def _check(path, target, kind):
-    """Load a toolset file in a fresh Python (with the tools folders, as the session has them)."""
+def _check(path, target=None):
+    """Load a toolset file in a fresh Python (with the tools folders and libraries, as the session has them)."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # libraries installed for a person's own computer (kernel.py): without them a Mac's pandas looked missing
+    site = os.path.join(W, "tmp", ".emplio", "site")
     prog = (
         "import sys, types\n"
         f"sys.path.insert(0, {here!r})\n"
+        f"sys.path.append({site!r})\n"
         "import emplio\n"
         "mod = types.ModuleType('tools_check')\n"
         f"exec(compile(emplio._toolset._source({path!r}), {path!r}, 'exec'), mod.__dict__)\n"
-        f"assert callable(getattr(mod, {target!r}, None)), 'it does not define {target}'\n"
+        + (f"assert callable(getattr(mod, {target!r}, None)), 'it does not define {target}'\n" if target else "")
     )
     try:
         done = subprocess.run([sys.executable, "-c", prog], capture_output=True, text=True, timeout=60, env={**os.environ, "EMPLIO_WORK": W})
@@ -603,7 +606,10 @@ def save(fn, area, risk=None, bucket=None, replace=False):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
-        problem = _check(tmp, name, kind)
+        problem = _check(tmp, name)
+        # the file was broken before this save: say so, not that the new function broke it
+        if problem and existing and _check(path) == problem:
+            raise ToolError(f"not saved: {bucket}/toolset/{area}.py already doesn't load, before adding {name} ({problem}). Fix that file first (it isn't {name}), then save again")
         if problem:
             raise ToolError(f"not saved: {bucket}/toolset/{area}.py wouldn't load with it ({problem}). Fix {name} or what it uses, then save again")
         os.replace(tmp, path)

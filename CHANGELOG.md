@@ -2,6 +2,89 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.75 (2026-12-15)
+
+### What's new
+
+- When a business runs out of usage mid-chat, the chat says Emplio is paused and shows "See plans", instead of "Something went wrong". The usage bar updates at once too, so it no longer shows 99% beside the paused note.
+- Stop work that's running from Tasks ("Working now") or from its line in the chat. Both ask before stopping, and owners and admins can stop any work in the business.
+- On phones: a More tab in the bottom bar, a round button to open the chat from other pages, a slimmer notification ask, and no jobs listed under each chat in the side menu.
+- The "Thinking" line no longer flickers away and back while Emplio is thinking.
+
+### For developers
+
+- chat-view.tsx treats a refusal carrying credit.ts `pausedReason` text as paused even when `/billing/status` is stale, and refetches it.
+- Live emplio requests aren't re-sent after an unclear answer; WhatsApp sends have a 60-second duplicate guard. Read paths in the business database no longer create one.
+
+## 1.4.74 (2026-12-14)
+
+### What's new
+
+- A file that only looks like a PDF or picture (a tax-portal download named ".pdf", say) no longer breaks the chat. Emplio opens it on its computer instead, and replies work again in chats where one was already attached.
+
+### For developers
+
+- `resolveFiles` checks a model-read attachment's first bytes (`MAGIC`, moved from sandbox.ts to files.ts) and sends a mismatch as a "/work/in" note, so the provider's "first four bytes must be %PDF" 400 can't fail every later reply.
+
+## 1.4.73 (2026-12-13)
+
+### What's new
+
+- The "Meet Emplio" welcome now shows once. New sign-ups who picked a job saw it again after every reply.
+- Emplio's first message before sign-up has a "Watch the 1-minute video" link that plays the film in a popup.
+- People coming from the CA firms ad go straight into the chat; "Learn more about Emplio" opens the page.
+
+### For developers
+
+- `WelcomeDialog` clears its `from` once shown, so a later `settled` doesn't open it again.
+- Sign-up chat: `emplio-start` carries `film` (the popup's video, its poster beside it as `-poster.jpg`); on the cloud it defaults to `/cloud/film.mp4`.
+- Cloud: `/for/in/ca-firms/start` hides itself and replaces to `/chat` (keeping the query, so `fbclid` reaches the pixel) unless the address has `?more`.
+
+## 1.4.72 (2026-12-13)
+
+### What's new
+
+- Signed in with your email, then found your number already has an account? A "Sign in with this number" button now takes you into that account, and your email comes with it.
+- New sign-ups meet a shorter "Meet Emplio" welcome, with confetti. If you picked a job, it waits until Emplio's first reply is done.
+- Tidier on small phones: the WhatsApp offer is one short line, keyboard shortcuts no longer show on buttons, and "Pick a plan" no longer squeezes its top line.
+- Plans now say about how many tasks a working day they cover.
+
+### For developers
+
+- `/auth/phone/verify` moves a verified email from a nameless sign-in to the phone's account when that account's email was never confirmed (`takeEmailOf`), and deletes the empty one.
+- `WelcomeDialog` takes `settled`; `sessionStorage["emplio-just-joined"]` is `"1"` (no job) or `"after"` (once the first reply is done).
+- Cloud: Meta's `CompleteRegistration` is sent at the sign-up's last step (`POST /signup/done`, from `afterWelcome`), once per business, not when the account is made.
+
+## 1.4.71 (2026-12-13)
+
+### What's new
+
+- "Start free" on every page now opens Emplio's chat straight away. Emplio says hi in the words of the page you came from, lists three things it does for your kind of business, and offers two jobs to start on.
+- Signing up happens right in the chat: your number, the code, your name and email, then your business's name. The job you picked starts as soon as you're in. Already have an account? You go straight to your chat.
+- Every new business gets 100 free credits.
+- A team invite email now has a "Join" link: tap it, sign in with your number or email, and you're on the team with one code.
+- Signing out, old sign-in links and the apps all go to the chat's sign-in now. Coming back while signed in opens a new chat, in the business you last used.
+- Google sign-in is hidden inside Instagram and Facebook's in-app browsers, where Google blocks it.
+
+### For developers
+
+- Signed out, `/chat` renders `SignUpChat` (`frontend/src/components/chat/sign-up-chat.tsx`): fixed steps, no model. Landing pages leave `sessionStorage["emplio-start"]` ({who, starts, does}). `/login` only redirects to `/chat` with its query; Google's callback and errors land on `/chat`.
+- Migration `last_workspace`: `users.last_workspace_id`, set on create/open, used by `startSession`.
+- Team invites carry a signed token (`inviteToken`, 7 days, until the account first signs in); `GET /auth/invite` and `/auth/phone/verify` with `invite` join a new number to the invited account.
+- New Google accounts name themselves in the chat (no auto-named business). `safeNext` falls back to `/chat`.
+- Cloud: the free trial is per business (ref `trial:<workspaceId>`); `FREE_CREDITS` from `@cloud/client`.
+
+## 1.4.70 (2026-12-12)
+
+### What's new
+
+- Usage now counts in credits: 1 credit is 1 US cent (₹1 in India). Your plan, top-ups, billing page and activity log all show credits.
+- Growth now comes with 5,000 credits a month and Pro with 10,000.
+
+### For developers
+
+- Cloud PR 82: plan cards, pricing page, billing, sidebar meter, top-ups, activity log, emails and pause messages speak in credits (`shared/billing.ts` `credits()`). `PLANS.credit` grants 5,000 / 10,000 credits on renewals, upgrades and console free plans.
+
 ## 1.4.69 (2026-12-11)
 
 ### What's new

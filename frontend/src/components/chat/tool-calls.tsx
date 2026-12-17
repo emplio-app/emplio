@@ -169,7 +169,27 @@ const tookFor = (ms?: number) => {
 function Thought({ thinking, ms }: { text: string; thinking: boolean; ms?: number }) {
   return (
     <div className="py-1 text-sm text-muted-foreground">
-      {thinking ? <Shimmer as="span">Thinking…</Shimmer> : <span>{tookFor(ms)}</span>}
+      {thinking ? <Sweep text="Thinking…" /> : <span>{tookFor(ms)}</span>}
+    </div>
+  );
+}
+
+// The sweep runs on the clock, not from when it was drawn: "Thinking…" moves between the waiting line, the empty
+// reply and the model's own thinking, each a new element, and a sweep restarting each time read as flicker.
+function Sweep({ text }: { text: string }) {
+  const [delay] = useState(() => `-${Date.now() % 2000}ms`);
+  return (
+    <span className="thinking-sweep" style={{ animationDelay: delay }}>
+      {text}
+    </span>
+  );
+}
+
+// Every "Thinking…" and step label below a reply in progress: one look, the same as the model's own thinking line
+export function ThinkingLine({ text }: { text: string }) {
+  return (
+    <div className="py-1 text-sm text-muted-foreground">
+      <Sweep text={text} />
     </div>
   );
 }
@@ -431,20 +451,21 @@ function Job({ id, run }: { id: string; run?: string }) {
 }
 
 // True while the agent is between a finished command and its next words.
-// What a reply in progress is doing below its last line: the command running now (its label), or thinking.
-// Null while it's writing text.
+// What a reply in progress is doing below its last line: the latest command's label, kept up until the next one
+// starts (commands finish in a blink, and a label that flashed by read as flicker), even while it thinks in between;
+// "Thinking…" before any command. Null while it's writing text.
 export const doing = (message?: UIMessage) => {
-  // the thinking line says it already
-  const end = message?.parts.at(-1);
-  if (end?.type === "reasoning" && end.state === "streaming") return null;
   const last = message?.parts.filter((p) => p.type === "text" || isStep(p.type)).at(-1) as
     | BashPart
     | { type: "text" }
     | undefined;
   if (last?.type === "text") return null;
+  // no command yet: the model's own thinking line says it already, once it has words (it isn't drawn before, and
+  // nothing here meanwhile dropped the line for a moment: the chat jumped)
+  const end = message?.parts.at(-1);
+  if (!last && end?.type === "reasoning" && end.state === "streaming" && end.text.trim()) return null;
   if (last?.preliminary && last.output?.approvals?.some((a) => !a.decision)) return "Waiting for your OK…";
-  const running = last && isPending(last);
-  return running && label(last) !== "…" ? label(last) : "Thinking…";
+  return last && label(last) !== "…" ? label(last) : "Thinking…";
 };
 
 // A search or check that ended the command and found nothing (grep, test) exits 1: not a failure.
