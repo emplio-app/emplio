@@ -2,6 +2,7 @@
 
 import { MicIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { MIC_WORKLET } from "@/components/chat/voice-call";
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import { Spinner } from "@/components/ui/spinner";
@@ -46,26 +47,20 @@ const join = (parts: string[]) => parts.map((p, i) => (i < parts.length - 1 ? p.
 
 // onLive: the words so far, as they're said ("" when it starts); onText: all of it, once it's done
 // what the voice part is showing, for the composer to lay out (composer.tsx)
-export type VoiceLine = "recording" | "error" | null;
+export type VoiceLine = "recording" | null;
 
 export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: string) => void; onLive?: (text: string) => void; onVoiceLine?: (line: VoiceLine) => void }) {
   const [state, setState] = useState<State>("idle");
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
-  const [error, setError] = useState<string | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
   const props = useRef({ onText, onLive, onVoiceLine });
   props.current = { onText, onLive, onVoiceLine };
 
-  // the composer gives this its own line, under the text, while it shows its bar or an error (composer.tsx)
+  // the composer gives this its own line, under the text, while it shows its bar (composer.tsx); errors pop up as warnings
   const active = state === "recording" || state === "finishing";
-  useEffect(() => props.current.onVoiceLine?.(active ? "recording" : error ? "error" : null), [active, error]);
-  useEffect(() => {
-    if (!error) return;
-    const t = setTimeout(() => setError(null), 4000);
-    return () => clearTimeout(t);
-  }, [error]);
+  useEffect(() => props.current.onVoiceLine?.(active ? "recording" : null), [active]);
 
   useEffect(() => {
     if (state !== "recording") return;
@@ -82,10 +77,9 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
   useEffect(() => () => cancelRef.current?.(), []);
 
   async function start() {
-    setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       // browsers hide the mic on plain http pages (a phone on the wifi); otherwise the browser or app has no mic access
-      setError(
+      toast.warning(
         window.isSecureContext
           ? "Voice can't start here. Update the Emplio app, or try Chrome or Safari"
           : "Voice needs a secure (https) page. Open Emplio from its https address",
@@ -98,7 +92,7 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch {
       setState("idle");
-      setError("Microphone access was blocked");
+      toast.warning("Microphone access was blocked");
       return;
     }
     const note = noteInFocus();
@@ -109,6 +103,8 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
     const finals: string[] = [];
     let partial = "";
     let closed = false;
+    // the server already said what went wrong: no second warning when nothing comes
+    let failed = false;
     const show = () => live?.(join([...finals, partial]));
 
     const end = (keep: boolean) => {
@@ -126,7 +122,7 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
       else if (text) props.current.onText(text);
       else {
         live?.("");
-        setError((e) => e ?? "Didn't catch anything, try again");
+        if (!failed) toast.warning("Didn't catch anything, try again");
       }
     };
     ws.onmessage = (m) => {
@@ -135,7 +131,10 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
       else if (msg.type === "final") {
         finals.push(msg.text ?? "");
         partial = "";
-      } else if (msg.type === "error") setError(msg.message ?? "Couldn't hear that, try again");
+      } else if (msg.type === "error") {
+        failed = true;
+        toast.warning(msg.message ?? "Couldn't hear that, try again");
+      }
       else if (msg.type === "done") return end(true);
       show();
     };
@@ -158,7 +157,7 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
       };
     } catch {
       end(false);
-      setError("The microphone didn't start");
+      toast.warning("The microphone didn't start");
       return;
     }
     // stop: the last words come back, then it's done (or the server's gone: what came is kept)
@@ -205,17 +204,14 @@ export function VoiceInput({ onText, onLive, onVoiceLine }: { onText: (text: str
     );
 
   return (
-    <>
-      <PromptInputButton
-        tooltip="Speak your message"
-        aria-label="Record voice message"
-        aria-disabled={state === "starting"}
-        onClick={() => state === "idle" && start()}
-        className="rounded-full text-muted-foreground"
-      >
-        {state === "starting" ? <Spinner className="size-4" /> : <MicIcon className="size-4" />}
-      </PromptInputButton>
-      {error && <span className="pl-1 text-xs text-destructive">{error}</span>}
-    </>
+    <PromptInputButton
+      tooltip="Speak your message"
+      aria-label="Record voice message"
+      aria-disabled={state === "starting"}
+      onClick={() => state === "idle" && start()}
+      className="rounded-full text-muted-foreground"
+    >
+      {state === "starting" ? <Spinner className="size-4" /> : <MicIcon className="size-4" />}
+    </PromptInputButton>
   );
 }
