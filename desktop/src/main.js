@@ -282,6 +282,8 @@ function openWindow(path = "/login") {
     minWidth: 420,
     minHeight: 600,
     title: "Emplio",
+    // Windows/Linux: the window and taskbar show this (a Mac's Dock uses the app's .icns); without it a run from source shows Electron's atom
+    ...(process.platform === "darwin" ? {} : { icon: join(import.meta.dirname, "logo.png") }),
     backgroundColor: "#ffffff",
     // no title bar: the page draws a thin strip to drag the window by (the traffic lights sit in it)
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22 } } : { titleBarStyle: "hidden", titleBarOverlay: { height: 56 } }),
