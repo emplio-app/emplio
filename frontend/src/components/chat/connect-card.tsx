@@ -30,6 +30,15 @@ export function useConnect() {
   const queryClient = useQueryClient();
   const [connecting, setConnecting] = useState<string | null>(null);
   const [asking, setAsking] = useState<Target | null>(null);
+  const stopWatching = useRef<() => void>(undefined);
+  useEffect(() => () => stopWatching.current?.(), []);
+  // what's signed in now for this app: an account added or signed in again changes it (a new sign-in's pending row
+  // doesn't). Only this app's: another one's login being renewed meanwhile mustn't end the wait.
+  const signedIn = (app: string) =>
+    JSON.stringify([
+      queryClient.getQueryData<Connection[]>(connectionsQueryKey)?.flatMap((c) => (c.app === app && c.status === "active" ? [c.id + c.updatedAt] : [])),
+      queryClient.getQueryData<{ servers: McpServer[] }>(["mcp"])?.servers.flatMap((s) => (s.name === app && s.signedIn ? [s.name] : [])),
+    ]);
   const signIn = ({ app, connection, path = `/connect/${app}${connection ? `?connection=${connection}` : ""}` }: Target) => {
     const url = new URL(API_URL + path);
     url.searchParams.set("popup", "1");
@@ -43,20 +52,30 @@ export function useConnect() {
       return;
     }
     setConnecting(connection ?? app);
-    // not win.closed: sign-in pages cut the link to their opener, so it reads closed at once
-    setTimeout(
-      () =>
-        window.addEventListener(
-          "focus",
-          () => {
-            setConnecting(null);
-            void queryClient.invalidateQueries({ queryKey: connectionsQueryKey });
-            void queryClient.invalidateQueries({ queryKey: ["mcp"] });
-          },
-          { once: true },
-        ),
-      300,
-    );
+    stopWatching.current?.();
+    const before = signedIn(app);
+    // cancelRefetch: false, so a slow answer is waited for, not thrown away by the next check
+    const refetch = () =>
+      Promise.all([queryClient.invalidateQueries({ queryKey: connectionsQueryKey }, { cancelRefetch: false }), queryClient.invalidateQueries({ queryKey: ["mcp"] }, { cancelRefetch: false })]);
+    // Back in focus is the quick way to see it done (and a sign-in given up on). Not the only one: a look back
+    // here half-way used that up, or a sign-in tab never took focus from this one, and the card sat on
+    // "Waiting…" or "Connect" until a reload. So also check every few seconds until something new is signed
+    // in, for 5 minutes at most. Not win.closed: sign-in pages cut the link to their opener, so it reads closed at once.
+    const onFocus = () => {
+      setConnecting(null);
+      void refetch();
+    };
+    const poll = setInterval(() => void refetch().then(() => signedIn(app) !== before && stop()), 5000);
+    const arm = setTimeout(() => window.addEventListener("focus", onFocus, { once: true }), 300);
+    const end = setTimeout(() => stop(), 5 * 60_000);
+    const stop = () => {
+      clearInterval(poll);
+      clearTimeout(arm);
+      clearTimeout(end);
+      window.removeEventListener("focus", onFocus);
+      setConnecting(null);
+    };
+    stopWatching.current = stop;
   };
   const connect = (target: Target) => (target.keyField ? setAsking(target) : signIn(target));
   const keyDialog = asking && (
