@@ -89,6 +89,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Repeating } from "@/components/tasks/repeating";
 import { NeedsYou } from "@/components/tasks/needs-you";
+import { WorkingNow } from "@/components/tasks/working-now";
 import { RecordSheet } from "@/components/things/things";
 import { daysAway, dayText } from "@/lib/when";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -565,8 +566,7 @@ export function TasksPage() {
         data-tip-side="bottom"
       >
         <SidebarTrigger />
-        {/* on a phone the bottom tabs say Tasks: the filters get the room */}
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-sm:sr-only">
+        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">
           Tasks
         </h1>
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -670,6 +670,7 @@ export function TasksPage() {
             </div>
           ) : (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+              <WorkingNow />
               <NeedsYou
                 items={deck}
                 onDone={(t) => (t.status === "review" ? resolve(t) : update.mutate({ id: t.id, status: "done" }))}
@@ -1035,7 +1036,7 @@ function QuickAdd({ people, clientId }: { people: People; clientId: string | nul
           placeholder="Add a task, e.g. Send Acme the revised quote"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          className="h-8 min-w-0 flex-1 bg-transparent text-sm text-ellipsis outline-none placeholder:text-muted-foreground"
         />
       </div>
       {/* who and when only once there is something to add */}

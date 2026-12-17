@@ -1,7 +1,7 @@
 ---
 title: "Chat with Emplio: ask, attach, approve and watch"
 sidebarTitle: "Chat"
-description: "Ask Emplio for work in a chat, attach files, speak, pick skills, approve what it sends, watch its browser, and follow work it hands off."
+description: "Ask Emplio for work in a chat, attach files, speak or call, answer with a tap, approve and edit what it sends, watch its browser, and follow work it hands to agents."
 icon: "message-circle"
 ---
 
@@ -16,7 +16,8 @@ Ask Emplio for something the way you'd ask a colleague. It shows each step as it
 
 - **Type** in **Ask Emplio anything…** and press **Enter**. **Shift + Enter** adds a new line. Send more while it works and it goes in next.
 - **Attach** images, PDFs or text files with the paperclip, or drop them on the chat. Up to 100 MB each.
-- **Speak** with the microphone button. Your words appear in the box to check before sending.
+- **Speak** with the microphone button. Your words appear in the box as you say them, to check before sending.
+- **Call** with the button in an empty message box, and just talk. Emplio answers out loud in a few short sentences, in English or Hindi, and everything said is saved in the chat. You can tap **Allow** or **Deny** without leaving the call.
 - **Type `/`** to pick a skill, an automation to run now, or an app to use.
 - **Type `@`** to point at a person, client or supplier, task, file, chat, app or table.
 
@@ -27,7 +28,9 @@ Ask Emplio for something the way you'd ask a colleague. It shows each step as it
 
 ## While it works
 
-For a long job, Emplio keeps a checklist that ticks off as it goes. When it needs to know something, it asks with tap-to-answer questions.
+For a long job, Emplio keeps a checklist that ticks off as it goes. Everything waiting on you sits in one bar above the message box: its questions, its agents' questions and OKs, one at a time, answered with a tap. Most replies end with a small question and buttons for the likely next step.
+
+A draft Emplio shows you, like a client email, is a card with **Send this**, **Change** and **Copy**.
 
 <Frame caption="Emplio asking a question">
   <img className="block dark:hidden" src="/images/app/chat-ask-light.png" alt="A question card with answers to tap and a box to type your own" />
@@ -38,7 +41,7 @@ When Emplio uses its browser, press **Live browser** to watch. Press **Take cont
 
 ## Approve what it sends or changes
 
-Emplio asks only before the risky things: sending an email or message to people, deleting something for good, moving money, or sharing a file or giving access. It shows a card: press **Allow**, **Always allow** or **Deny**. Everyday changes, like uploading a file, making a folder or editing a draft, just happen. A card expires after 24 hours.
+Emplio asks only before the risky things: sending an email or message to people, deleting something for good, moving money, or sharing a file or giving access. It shows a card: press **Allow**, **Always allow** or **Deny**. Press **Edit** first to change the wording, the To or the Subject; Emplio is told exactly what you changed. Everyday changes, like uploading a file, making a folder or editing a draft, just happen. A card expires after 24 hours.
 
 <Frame caption="An approval card">
   <img className="block dark:hidden" src="/images/app/chat-approval-light.png" alt="A card showing the email Emplio wants to send, with Allow, Always allow and Deny" />
@@ -47,13 +50,13 @@ Emplio asks only before the risky things: sending an email or message to people,
 
 ## Work in the background
 
-Emplio can hand longer work to one of its [agents](/guide/agents). Each piece shows in the sidebar under the chat it came from: a spinner while working, a question mark when it has a question. Open it to watch or write to it. Press **X** to close it.
+Emplio hands longer work to its [agents](/guide/agents), and you keep talking to it meanwhile. Each agent at work is one card in the chat: its name, what it's doing now, and once done, what it found, with **Open** for the full report. Emplio checks each report and sends unfinished work back. Work Emplio does later shows on [Tasks](/guide/work), each with its own chat.
 
 <Tip>Press **New chat** in the sidebar for a fresh topic. Use the search button beside it to find old chats.</Tip>
 
 <Columns cols={2}>
-  <Card title="Work" icon="clipboard-list" href="/guide/work">
-    Tasks for people and for Emplio.
+  <Card title="Tasks" icon="clipboard-list" href="/guide/work">
+    One list for your team's work and Emplio's.
   </Card>
   <Card title="Skills" icon="graduation-cap" href="/guide/skills">
     Teach Emplio a task once.

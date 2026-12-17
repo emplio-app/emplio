@@ -594,11 +594,12 @@ function Big({ children, onClick, variant = "default", keys }: { children: React
     >
       {children}
       {keys && (
-        <KbdGroup className="hidden pointer-fine:inline-flex">
-          <Kbd className="size-5 rounded border border-primary-foreground/20 bg-transparent text-primary-foreground">
+        // keyboards only: a phone that reports a fine pointer (a stylus, a mouse) still gets none under sm
+        <KbdGroup className="hidden sm:pointer-fine:inline-flex">
+          <Kbd className="h-5 min-w-5 rounded border border-primary-foreground/20 bg-transparent px-1 text-primary-foreground">
             {typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? <CommandIcon className="size-3" /> : "Ctrl"}
           </Kbd>
-          <Kbd className="size-5 rounded border border-primary-foreground/20 bg-transparent text-primary-foreground">
+          <Kbd className="h-5 min-w-5 rounded border border-primary-foreground/20 bg-transparent px-1 text-primary-foreground">
             <CornerDownLeftIcon className="size-3" />
           </Kbd>
         </KbdGroup>

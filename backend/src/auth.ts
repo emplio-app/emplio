@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { and, asc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
@@ -6,6 +6,7 @@ import type {
   AuthPhoneVerifyResponse,
   AuthStartResponse,
   AuthVerifyRequest,
+  InviteInfo,
   MeResponse,
   SetNameRequest,
 } from "@emplio/shared";
@@ -135,7 +136,9 @@ async function joinVerifiedPhone(req: FastifyRequest, reply: FastifyReply, userI
 async function startSession(reply: FastifyReply, userId: string) {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await db.insert(sessions).values({ tokenHash: hash(token), userId, expiresAt });
+  // back in the business they were last working in (one they've since left falls back to their first: workspacesOf)
+  const last = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { lastWorkspaceId: true } });
+  await db.insert(sessions).values({ tokenHash: hash(token), userId, expiresAt, workspaceId: last?.lastWorkspaceId ?? null });
   reply.setCookie(COOKIE(), token, {
     path: "/",
     httpOnly: true,
@@ -182,6 +185,50 @@ export async function contextOf(req: FastifyRequest): Promise<Ctx | "Not logged 
 
 // A new person's name, once, which also makes their first business, unless someone already added them to one.
 // The cloud then gives that business its free trial.
+// A team invite's link: opening it proves they got that email, so signing in with a number (texted code) joins them
+// to the invited account with no emailed code too. Signed, 7 days, and only until that account is first signed in to.
+const INVITE_DAYS = 7;
+const inviteSig = (p: string) => createHmac("sha256", process.env.ENCRYPTION_KEY!).update(`invite:${p}`).digest("base64url");
+export const inviteToken = (userId: string, workspaceId: string, by: string) => {
+  const p = Buffer.from(JSON.stringify({ u: userId, w: workspaceId, by, exp: Date.now() + INVITE_DAYS * 86_400_000 })).toString("base64url");
+  return `${p}.${inviteSig(p)}`;
+};
+async function readInvite(token: string | undefined) {
+  const [p = "", sig = ""] = (token ?? "").split(".");
+  const want = Buffer.from(inviteSig(p));
+  if (!p || want.length !== Buffer.from(sig).length || !timingSafeEqual(want, Buffer.from(sig))) return null;
+  const { u, w, by, exp } = JSON.parse(Buffer.from(p, "base64url").toString()) as { u: string; w: string; by: string; exp: number };
+  if (exp < Date.now()) return null;
+  const user = await db.query.users.findFirst({ where: eq(users.id, u) });
+  // used: they've signed in since, with a confirmed email or number
+  if (!user || user.emailVerifiedAt || user.phoneVerifiedAt) return null;
+  const member = await db.query.workspaceMembers.findFirst({ where: and(eq(workspaceMembers.workspaceId, w), eq(workspaceMembers.userId, u)), columns: { userId: true } });
+  if (!member) return null;
+  const [business, inviter] = await Promise.all([
+    db.query.workspaces.findFirst({ where: eq(workspaces.id, w), columns: { name: true } }),
+    db.query.users.findFirst({ where: eq(users.id, by), columns: { name: true } }),
+  ]);
+  return { user, info: { email: user.email, business: business?.name ?? "their team", inviter: inviter?.name ?? null } satisfies InviteInfo };
+}
+
+// Signed in with Google or an emailed code, not set up yet (no name), and now proving a number another account has: that
+// account is theirs. When its own email was never confirmed, it takes the one they just proved and the empty sign-in goes,
+// so Google opens it from now on instead of asking for the number again.
+async function takeEmailOf(half: { id: string; name: string | null } | null, to: string) {
+  if (!half || half.id === to || half.name) return;
+  const [from, into] = await Promise.all([
+    db.query.users.findFirst({ where: eq(users.id, half.id), columns: { email: true, emailVerifiedAt: true } }),
+    db.query.users.findFirst({ where: eq(users.id, to), columns: { emailVerifiedAt: true } }),
+  ]);
+  if (!from?.emailVerifiedAt || !into || into.emailVerifiedAt) return;
+  await db.transaction(async (tx) => {
+    if ((await tx.select({ id: workspaceMembers.userId }).from(workspaceMembers).where(eq(workspaceMembers.userId, half.id)).limit(1)).length) return;
+    await tx.delete(sessions).where(eq(sessions.userId, half.id));
+    await tx.delete(users).where(eq(users.id, half.id));
+    await tx.update(users).set({ email: from.email, emailVerifiedAt: new Date() }).where(eq(users.id, to));
+  });
+}
+
 async function nameAndFirstBusiness(userId: string, name: string, visit: Visit) {
   const made = await db.transaction(async (tx) => {
     await tx.update(users).set({ name }).where(eq(users.id, userId));
@@ -202,7 +249,7 @@ const googleSignIn = () => (process.env.GOOGLE_SIGN_IN === "1" && process.env.GO
 const googleCallback = () => `${process.env.PUBLIC_API_URL ?? process.env.WEBHOOK_URL ?? `http://localhost:${process.env.PORT ?? 4000}`}/auth/google/callback`;
 const GOOGLE_STATE = "google_state";
 // where to go after: only a page of this app (no "//", "/\\" or tabs and spaces a browser would turn into another site)
-export const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : "/home");
+export const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : "/chat");
 
 // Sign-in limits, on top of the tries each code gets. By address, so one machine can't work through many people;
 // by email, so many machines can't work through one person, and asking for a new code doesn't buy more guesses.
@@ -377,9 +424,15 @@ export async function authRoutes(app: FastifyInstance) {
     },
   );
 
-  app.post<{ Body: { phone: string; code: string } }>(
+  // the sign-up chat's greeting for someone opening a team invite's link
+  app.get<{ Querystring: { token?: string } }>("/auth/invite", async (req, reply) => {
+    const invite = await readInvite(req.query.token).catch(() => null);
+    return invite ? invite.info : reply.code(404).send({ error: "That invite link has run out or was already used." });
+  });
+
+  app.post<{ Body: { phone: string; code: string; invite?: string } }>(
     "/auth/phone/verify",
-    { schema: { body: { type: "object", required: ["phone", "code"], properties: { phone: { type: "string", maxLength: 30 }, code: { type: "string", maxLength: 12 } } } }, attachValidation: true },
+    { schema: { body: { type: "object", required: ["phone", "code"], properties: { phone: { type: "string", maxLength: 30 }, code: { type: "string", maxLength: 12 }, invite: { type: "string", maxLength: 1000 } } } }, attachValidation: true },
     async (req, reply) => {
       if (req.validationError) return reply.code(400).send({ error: "Type the 6-digit code from the text." });
       if (!phoneLogin()) return reply.code(404).send({ error: "Sign in with your email." });
@@ -393,7 +446,16 @@ export async function authRoutes(app: FastifyInstance) {
       loginEvent("login_done", phone, "phone");
       const user = await userByConfirmedPhone(phone);
       if (user) {
+        await takeEmailOf(await currentUser(req), user.id).catch((error) => console.error("moving a sign-in's email failed", user.id, error));
         await startSession(reply, user.id);
+        return { ok: true } satisfies AuthPhoneVerifyResponse;
+      }
+      // a new number from a team invite's link: it's the invited account's now, and the link proved its email
+      const invite = await readInvite(req.body.invite).catch(() => null);
+      if (invite) {
+        await claimPhone(invite.user.id, phone);
+        await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, invite.user.id));
+        await startSession(reply, invite.user.id);
         return { ok: true } satisfies AuthPhoneVerifyResponse;
       }
       // new: name and email next, then the account
@@ -487,7 +549,7 @@ export async function authRoutes(app: FastifyInstance) {
     reply.clearCookie(GOOGLE_STATE, { path: "/" });
     // a code the login page turns into words; next kept, so a job typed on the homepage still goes after an email sign-in
     const fail = (error: "cancelled" | "failed" | "no-email" | "invite-only" | "phone-account") =>
-      reply.redirect(`${frontend}/login?${new URLSearchParams({ error, next: safeNext(saved.next) })}`);
+      reply.redirect(`${frontend}/chat?${new URLSearchParams({ error, next: safeNext(saved.next) })}`);
     if (req.query.error) return fail("cancelled");
     if (!g || !req.query.code || !saved.state || saved.state !== req.query.state) return fail("failed");
 
@@ -518,12 +580,12 @@ export async function authRoutes(app: FastifyInstance) {
     const joined = !user.name;
     const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
     // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
-    const asks = !(await joinVerifiedPhone(req, reply, user.id)) && joined && phoneLogin() && !user.phone;
-    if (joined && !asks) await nameAndFirstBusiness(user.id, googleName, visitOf(req));
+    await joinVerifiedPhone(req, reply, user.id);
     await startSession(reply, user.id);
     loginEvent("login_done", saved.state, "google");
     const next = safeNext(saved.next);
-    return reply.redirect(`${frontend}/login?${new URLSearchParams({ next, ...(joined ? { joined: "1" } : {}), ...(asks ? { name: googleName } : {}) })}`);
+    // a new person gives their name (Google's filled in) and number in the sign-up chat, which makes their business
+    return reply.redirect(`${frontend}/chat?${new URLSearchParams({ next, ...(joined ? { name: googleName } : {}) })}`);
   });
 
   app.get("/auth/me", async (req, reply) => {
@@ -602,6 +664,7 @@ export async function authRoutes(app: FastifyInstance) {
         const [w] = await tx.insert(workspaces).values({ name }).returning();
         await tx.insert(workspaceMembers).values({ workspaceId: w!.id, userId: user.id, role: "owner" });
         await tx.update(sessions).set({ workspaceId: w!.id }).where(eq(sessions.tokenHash, user.tokenHash));
+        await tx.update(users).set({ lastWorkspaceId: w!.id }).where(eq(users.id, user.id));
         return w!;
       });
       await cloud.onBusinessCreated(w.id, user.id, visitOf(req)).catch((error) => console.error("free trial failed", w.id, error));
@@ -634,6 +697,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: "Not logged in" });
     if (!(await workspacesOf(user)).some((w) => w.id === req.params.id)) return reply.code(404).send({ error: "Not found" });
     await db.update(sessions).set({ workspaceId: req.params.id }).where(eq(sessions.tokenHash, user.tokenHash));
+    await db.update(users).set({ lastWorkspaceId: req.params.id }).where(eq(users.id, user.id));
     return { ok: true };
   });
 

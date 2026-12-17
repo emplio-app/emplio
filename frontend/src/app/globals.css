@@ -230,6 +230,14 @@
   [data-slot="tabs-trigger"] {
     min-height: 2.5rem;
   }
+  /* a row's own buttons (tick, ⋯, chevron) sit on its middle: the row grew taller above, they stayed at its top */
+  [data-sidebar="menu-action"] {
+    top: calc(50% - 0.625rem) !important;
+  }
+  /* the list grows round its taller tabs, or the picked one stuck out of it */
+  [data-slot="tabs-list"] {
+    height: auto;
+  }
   [data-slot="input-otp-slot"] {
     width: 2.6rem;
     height: 3rem;
@@ -260,6 +268,11 @@ input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], 
   padding: 0;
 }
 @media (pointer: coarse) {
+  /* touch has no hover: a quick press-in shows the tap landed */
+  [data-slot="button"]:active:not(:disabled) {
+    transform: scale(0.97);
+    transition: transform 100ms ease-out;
+  }
   input:is([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]) {
     height: 2.75rem;
   }
@@ -329,9 +342,16 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
   :root {
     --tabs-h: calc(3.5rem + var(--safe-bottom));
   }
-  .page-in:not(:has(.under-tabs)),
   .under-tabs {
     padding-bottom: max(var(--tabs-h), var(--ask-h));
+  }
+  /* a page without such lists (the Brain map) just ends above the tabs: Emplio's box floats over it, so counting
+     the box too lifted the page's end, and the box with it, to mid-screen */
+  .page-in:not(:has(.under-tabs)) {
+    padding-bottom: var(--tabs-h);
+  }
+  .page-in:not(:has(.under-tabs)) .page-ask {
+    padding-bottom: 0.75rem;
   }
 }
 
@@ -777,4 +797,40 @@ html[data-desktop]:not([data-desktop="darwin"]) [data-slot="sidebar-inset"] head
 }
 [data-streamdown="table-cell"] {
   @apply min-w-24 px-3 py-2 align-top leading-relaxed;
+}
+
+/* "Thinking…" below a reply in progress (chat/tool-calls.tsx ThinkingLine): the same light sweep as the Shimmer, as
+   CSS so its place in the sweep can come from the clock (a negative delay) and survive the line being redrawn */
+.thinking-sweep {
+  background-image:
+    linear-gradient(90deg, #0000 calc(50% - 18px), var(--color-background), #0000 calc(50% + 18px)),
+    linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground));
+  background-size: 250% 100%, auto;
+  background-repeat: no-repeat, padding-box;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinking-sweep 2s linear infinite;
+}
+@keyframes thinking-sweep {
+  from { background-position: 100% center; }
+  to { background-position: 0% center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-sweep { animation: none; }
+}
+
+/* A tool or script opened in Memory (knowledge-page.tsx): the box stretches to the page's bottom (the article keeps
+   room for the message box floating there), however short the file, and long lines wrap instead of running off */
+.code-full,
+.code-full :has([data-streamdown="code-block-body"]),
+.code-full [data-streamdown="code-block-body"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.code-full [data-streamdown="code-block-body"] pre,
+.code-full [data-streamdown="code-block-body"] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

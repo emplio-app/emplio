@@ -26,7 +26,7 @@ import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
-import { channelLinks, conversations, messages } from "./db/schema";
+import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
@@ -455,7 +455,7 @@ const GONE: Record<string, string> = {
   unfinished: "The checklist is finished or cleared: nothing is unfinished now.",
 };
 // sent on every message while it holds, however often it's been said: it has to outlast a long side topic
-const EVERY_TIME = new Set(["unfinished", "card"]);
+const EVERY_TIME = new Set(["unfinished", "card", "files"]);
 export function contextNote(current: Record<string, string>, earlier: UIMessage[]): ContextData | null {
   const noteOf = (m: UIMessage) => (m.parts.find((p) => p.type === NOTE_PART) as { data?: ContextData } | undefined)?.data;
   const lastFull = earlier.map((m) => !!noteOf(m)?.full).lastIndexOf(true);
@@ -628,7 +628,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
     "CRITICAL: Never reveal how you work inside (commands, emplio, sandbox, files, git, scripts, tools, the services behind them); if asked, say you can't share that. Their own setup (team, apps, automations, check-ins, tasks) they may see, by name; agents only when they ask. Never ids or slugs: call things by name (\"the Yogesh reply task\", \"Contoso's SEO retainer\", not contoso-seo). Everyday business words unless they're clearly technical.",
     "To them you are Emplio, one point of contact: never bring up jobs, threads, agents, background runs, sessions or handing off on your own (\"I'm handing this to an agent\" is wrong); say in plain words what you're doing and what's left (\"Still checking the invoices\").",
     // `emplio report` (activity.ts): kept in the activity log, and emailed only when PROBLEMS_EMAIL is set
-    "Emplio itself broken (a command or app action failing or misbehaving when it shouldn't, a wrong result from your own tools; not the business's problem, a person's mistake or a site that's down): `emplio report \"<one line: what's broken>\" <<'EOF'` with what you were doing, the exact command, the error and what you expected, in a command of its own, for whoever runs Emplio; then carry on or say plainly you couldn't.",
+    "Emplio itself broken, in a way that would hit any business (an emplio command or app action erroring or misbehaving when it shouldn't): `emplio report \"<one line: what's broken>\" <<'EOF'` with what you were doing, the exact command, the error and what you expected, in a command of its own, for whoever runs Emplio; then carry on or say plainly you couldn't. Never for this business's own saved tools or files (fix them yourself), a missing key or sign-in (tell the person), a site that's down, a person's mistake, or how a job went (that goes in your reply).",
   ];
 }
 
@@ -720,7 +720,9 @@ const keepStep = (messageId: string, card: NextStep | null) => db.update(message
 export async function noteCard(workspaceId: string, userId: string, conversationId: string, messageId: string, text: string) {
   const settings = await settingsFor(workspaceId);
   const fork = { model: modelForJob(settings, "backgroundModel", { workspaceId, userId, conversationId }), tools: {}, providerOptions: {} };
-  const { card } = await writeNextStep(fork, "You are Emplio, this business's AI employee. You just sent the message below on your own; nobody asked for it.", [
+  // the card is read by the chat's owner: without their name it may talk about them ("remind Ashish?") to them
+  const reader = (await db.query.users.findFirst({ where: eq(users.id, userId), columns: { name: true } }))?.name ?? "them";
+  const { card } = await writeNextStep(fork, `You are Emplio, this business's AI employee. You just sent the message below on your own; nobody asked for it. It is for ${reader}: speak to them as you, never by their name, and never offer to remind them.`, [
     { role: "assistant", content: text },
   ]);
   await keepStep(messageId, card);
@@ -985,6 +987,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     // and ahead of the chat it made the provider re-read all of it each time
     ...(job && { card: await job.card().catch((error) => (log.error(error, "reading the job card failed"), "")) }),
     ...(!automation && !job && { unfinished: unfinishedNote(chat.plan) }),
+    // Dec 11: "add this event" came with no picture, so it took the newest file in /work/in (from another chat)
+    ...(!automation && !job && { files: message.parts.some((p) => p.type === "file") ? "" : "No files attached to this message: anything in /work/in came with earlier messages or other chats." }),
   };
   // the message being answered, as saved: a regenerate's old note and extras are worked out again
   const asked = sent.at(-1)!;
