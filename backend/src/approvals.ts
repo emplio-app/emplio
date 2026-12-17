@@ -7,9 +7,9 @@
 // allowed (automations.ts); anything else is refused.
 // Each ask is a row (the approvals table): the card, their answer and how the action went. The screens read that;
 // Emplio reads only what its command returned (chat.ts toModelOutput), so to it an allowed action just ran.
-import { actionTitle, isRisky, type Approval } from "@emplio/shared";
+import { actionTitle, isRisky, type AllowedAction, type Approval } from "@emplio/shared";
 import { generateId } from "ai";
-import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import { db } from "./db";
@@ -349,13 +349,36 @@ export async function approvalRoutes(app: FastifyInstance) {
   app.get("/approvals/always", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    return alwaysAllowed(ctx.workspaceId, ctx.userId);
+    return alwaysAllowedNamed(ctx.workspaceId, ctx.userId);
   });
 
   app.delete<{ Params: { action: string } }>("/approvals/always/:action", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     await setAllowed(ctx.workspaceId, ctx.userId, sql`array_remove(${workspaceMembers.alwaysAllowed}, ${req.params.action})`);
-    return alwaysAllowed(ctx.workspaceId, ctx.userId);
+    return alwaysAllowedNamed(ctx.workspaceId, ctx.userId);
+  });
+}
+
+// The "Always allow" list as Settings shows it: each action named as its card was (the last "always" answer's), or,
+// when that card is gone (its chat deleted), from the code name and the app's catalog name
+export async function alwaysAllowedNamed(workspaceId: string, userId: string): Promise<AllowedAction[]> {
+  const list = await alwaysAllowed(workspaceId, userId);
+  if (!list.length) return [];
+  const actionOf = sql<string>`${approvals.card}->>'action'`;
+  const rows = await db
+    .selectDistinctOn([actionOf], { card: approvals.card })
+    .from(approvals)
+    .where(and(eq(approvals.workspaceId, workspaceId), eq(approvals.userId, userId), eq(approvals.decision, "always"), inArray(actionOf, list)))
+    .orderBy(actionOf, desc(approvals.createdAt));
+  const cards = new Map(rows.map(({ card }) => [card.action, card]));
+  // the app part of the code name: "github" in github.send_email, "posthog" in an MCP server's mcp.posthog.exec
+  const appOf = (action: string) => action.slice(0, action.lastIndexOf(".")).replace(/^mcp\./, "");
+  const missing = [...new Set(list.filter((a) => !cards.has(a)).map(appOf))];
+  const names = new Map(await Promise.all(missing.map(async (app) => [app, (await connectCard(app).catch(() => null))?.name ?? app] as const)));
+  return list.map((action) => {
+    const card = cards.get(action);
+    if (card) return { action, title: card.title === action ? actionTitle(action) : card.title, appName: card.appName };
+    return { action, title: actionTitle(action), appName: names.get(appOf(action))! };
   });
 }

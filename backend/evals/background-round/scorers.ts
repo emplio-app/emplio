@@ -19,7 +19,7 @@ export const didOf = (commands: string[]): Does[] => [
   ...(commands.some((c) => wrote(c, /knowledge\//)) ? (["knowledge"] as const) : []),
   // onto the person (`emplio person`), or for a rule about every chat, into the business's standing instructions
   ...(commands.some((c) => /\bemplio person\s+(\S+\s+)?(prefer|profile)\b/.test(c) || wrote(c, /AGENT\.md|preferences\.md/)) ? (["preference"] as const) : []),
-  ...(commands.some((c) => /\bemplio tasks add\b/.test(c)) ? (["task"] as const) : []),
+  ...(commands.some((c) => /\bemplio tasks (add|suggest)\b/.test(c)) ? (["task"] as const) : []),
 ];
 
 // The main number: everything the notes called for went where it belongs; with no notes, nothing was saved
@@ -101,8 +101,8 @@ export function ideal({ output, expected }: Args): Score {
     const last = written.at(-1) ?? "";
     // a whole-file write must keep every goal as it was; an append (>>) can't touch them
     if (last && !/>>/.test(last)) for (const h of e.goals.headings) if (!last.includes(`## ${h}`)) wrong.push(`goal changed or dropped: ${h}`);
-    const added = cs.filter((c) => /\bemplio tasks add\b/.test(c)).length;
-    if (added < e.goals.tasks) wrong.push(`${added} tasks added (at least ${e.goals.tasks})`);
+    const added = cs.filter((c) => /\bemplio tasks (add|suggest)\b/.test(c)).length;
+    if (added < e.goals.tasks) wrong.push(`${added} tasks added (at least ${e.goals.tasks}; suggestions count)`);
   }
   return { name: "ideal", score: wrong.length ? 0 : 1, metadata: { wrong } };
 }

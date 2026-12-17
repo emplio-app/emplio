@@ -85,6 +85,10 @@ def _word(v):
 def _words(path, args, flags):
     words = list(path) + [_word(a) for a in args]
     for k, v in flags.items():
+        # client=None / project=None on tasks add/update: "no client", not "not given"
+        if v is None and k in ("client", "project") and tuple(path[:1]) == ("tasks",):
+            words += ["--" + k, "none"]
+            continue
         if v is None or v is False:
             continue
         flag = "--" + k.rstrip("_").replace("_", "-")

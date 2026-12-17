@@ -59,3 +59,12 @@ test("a page's message says where it was sent from, in the server's words only",
   expect(sentFromNote({ page: "constructor" })).toBeNull();
   expect(sentFromNote(undefined)).toBeNull();
 });
+
+test("no-files line goes on every message without a file, and is dropped once one comes", () => {
+  const none = "No files attached to this message: anything in /work/in came with earlier messages or other chats.";
+  const first = contextNote({ ...now, files: none }, [])!;
+  expect(first.text).toContain("No files attached");
+  const again = contextNote({ ...now, files: none }, [said(first)])!;
+  expect(again.text).toContain("No files attached");
+  expect(contextNote({ ...now, files: "" }, [said(first), said(again)])).toBeNull();
+});

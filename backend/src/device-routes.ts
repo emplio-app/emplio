@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import { db } from "./db";
 import { devices } from "./db/schema";
-import { attach, cdpTokenOk, deviceById, isOnline, notify, rpc, wsBase, type Socket } from "./devices";
+import { attach, cdpTokenOk, deviceById, deviceFor, isOnline, notify, rpc, wsBase, type Socket } from "./devices";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
@@ -37,6 +37,13 @@ export async function deviceRoutes(app: FastifyInstance) {
     if (!ctx) return;
     const rows = await db.select().from(devices).where(eq(devices.userId, ctx.userId)).orderBy(devices.createdAt);
     return rows.map((d) => ({ id: d.id, name: d.name, platform: d.platform, online: isOnline(d.id), lastSeenAt: d.lastSeenAt }));
+  });
+
+  // where Emplio's commands run for this person now: their Mac or PC when its app is on, else the cloud (the chat header shows it)
+  app.get("/devices/working", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    return { platform: deviceFor(ctx.userId, true)?.platform ?? null };
   });
 
   app.patch<{ Params: { id: string }; Body: { name: string } }>(

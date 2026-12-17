@@ -1,7 +1,7 @@
 import { and, asc, eq, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AddMemberRequest, TeamMember, UpdateMemberRequest } from "@emplio/shared";
-import { context, normalizeEmail, type Ctx } from "./auth";
+import { context, inviteToken, normalizeEmail, type Ctx } from "./auth";
 import { db } from "./db";
 import { record } from "./activity";
 import { users, workspaceMembers } from "./db/schema";
@@ -32,6 +32,9 @@ export async function addMember(
 
   await db.insert(users).values({ email, name }).onConflictDoNothing();
   const user = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  // an email only typed in at a phone sign-up isn't proven theirs: never handed someone else's invite
+  if (!user.emailVerifiedAt && user.phoneVerifiedAt)
+    return { ok: false, error: `${email} is on an account that hasn't confirmed it. Ask them which email to use, or to sign in with it first.` };
   const memberships = await db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, user.id));
   if (memberships.some((m) => m.workspaceId === ctx.workspaceId)) return { ok: false, error: `${email} is already on the team.` };
   // ponytail: one business per person until there's a workspace switcher
@@ -45,14 +48,15 @@ export async function addMember(
   // an invited person without a name yet gets the one the inviter gave
   if (name && !user.name) await db.update(users).set({ name }).where(eq(users.id, user.id));
 
-  const login = `${process.env.FRONTEND_URL ?? "http://localhost:3000"}/login`;
+  // opens the sign-up chat, which greets them with the business and lets them in with their email or number
+  const login = `${process.env.FRONTEND_URL ?? "http://localhost:3000"}/chat?${new URLSearchParams({ invite: inviteToken(user.id, ctx.workspaceId, ctx.userId) })}`;
   const hi = `Hi${name ? ` ${name.split(" ")[0]}` : ""},`;
   const said = `${ctx.userName} added you to ${ctx.workspaceName} on Emplio. Emplio works for the whole team: give it a job and it gets it done.`;
-  const emailed = await sendEmail(email, `${ctx.userName} added you to ${ctx.workspaceName} on Emplio`, [hi, "", said, `Open Emplio and sign in with ${email}: ${login}`].join("\n"), {
+  const emailed = await sendEmail(email, `${ctx.userName} added you to ${ctx.workspaceName} on Emplio`, [hi, "", said, `Join them on Emplio: ${login}`, "", "The link works for 7 days."].join("\n"), {
     html: `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#262521;max-width:480px">
 <p>${esc(hi)}</p><p>${esc(said)}</p>
-<p style="margin:24px 0"><a href="${esc(login)}" style="background:#1f6b4e;color:#fff;text-decoration:none;padding:11px 20px;border-radius:10px;font-weight:600;display:inline-block">Open Emplio</a></p>
-<p style="color:#77756f;font-size:13px">Sign in with this email address, ${esc(email)}.</p></div>`,
+<p style="margin:24px 0"><a href="${esc(login)}" style="background:#1f6b4e;color:#fff;text-decoration:none;padding:11px 20px;border-radius:10px;font-weight:600;display:inline-block">Join ${esc(ctx.workspaceName)}</a></p>
+<p style="color:#77756f;font-size:13px">The link works for 7 days.</p></div>`,
   });
 
   record({ workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "team", summary: `Added ${name ?? user.name ?? email} <${email}> as ${role}` });

@@ -27,7 +27,7 @@ const isMeta = (c: Call) => c.url.pathname === "/v4/spreadsheets/s1" && c.method
 
 test("reads run unasked (the read-only POSTs too), writes ask, every input is a usable schema", async () => {
   for (const r of ["values_get", "batch_get", "get_spreadsheet_info", "get_spreadsheet_by_data_filter", "spreadsheets_values_batch_get_by_data_filter", "search_developer_metadata", "read_rows", "lookup_spreadsheet_row", "query_table", "aggregate_column_data", "get_sheet_names", "search_spreadsheets"]) expect((await own.getAction(`googlesheets.${r}`))?.readOnly, r).toBe(true);
-  for (const w of ["spreadsheets_values_append", "values_update", "clear_values", "spreadsheets_batch_update", "append_rows", "upsert_rows", "add_sheet", "delete_sheet", "sheet_from_json", "format_cell"]) expect((await own.getAction(`googlesheets.${w}`))?.readOnly, w).toBeFalsy();
+  for (const w of ["spreadsheets_values_append", "values_update", "clear_values", "spreadsheets_batch_update", "append_rows", "upsert_rows", "add_sheet", "delete_sheet", "sheet_from_json", "format_cell", "upload_drive_file"]) expect((await own.getAction(`googlesheets.${w}`))?.readOnly, w).toBeFalsy();
   for (const a of Object.values(googlesheets.actions)) z.toJSONSchema(a.input, { io: "input" });
 });
 

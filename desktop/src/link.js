@@ -115,10 +115,12 @@ export class Link {
     this.timer = setTimeout(() => this.#open(), Math.min(30_000, 1000 * 2 ** Math.min(this.try, 5)));
   }
 
+  // whether it went out
   send(message) {
     try {
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
+      if (this.ws?.readyState === WebSocket.OPEN) return this.ws.send(JSON.stringify(message)), true;
     } catch {}
+    return false;
   }
 
   async #message(ws, raw) {

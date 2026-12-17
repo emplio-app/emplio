@@ -1,53 +1,72 @@
 ---
-title: "Work: tasks for your team and for Emplio"
-sidebarTitle: "Work"
-description: "See what needs you, what Emplio is doing, what is coming up and what repeats. Add tasks for people or for Emplio, and mark them done."
+title: "Tasks: one list for your team's work and Emplio's"
+sidebarTitle: "Tasks"
+description: "See what needs you today, open any task's chat, answer questions, review finished work, start or hide Emplio's suggestions, and add tasks for people or for Emplio."
 icon: "clipboard-list"
 ---
 
-**Work** in the sidebar is the business's to-do list, for people and for Emplio. Emplio adds and updates tasks from chats too.
+**Tasks** in the sidebar is one list for everything: what you asked Emplio to do, work that repeats, and your team's own to-dos. Emplio adds and updates tasks from chats too.
 
-<Frame caption="The Work page">
-  <img className="block dark:hidden" src="/images/app/work-light.png" alt="The Work page with tasks grouped under Needs you, Emplio is on it and Coming up" />
-  <img className="hidden dark:block" src="/images/app/work-dark.png" alt="The Work page with tasks grouped under Needs you, Emplio is on it and Coming up" />
+<Frame caption="The Tasks page">
+  <img className="block dark:hidden" src="/images/app/work-light.png" alt="The Tasks page on Today, with a Needs you card, suggested tasks and tasks due today" />
+  <img className="hidden dark:block" src="/images/app/work-dark.png" alt="The Tasks page on Today, with a Needs you card, suggested tasks and tasks due today" />
 </Frame>
 
-## What you see
+## Today and All
 
-| Section | What's in it |
+Switch between them at the top.
+
+| View | What's in it |
 |---|---|
-| **Needs you** | Your tasks due today or late, and Emplio's tasks waiting for your look. |
-| **Emplio is on it** | Tasks Emplio is doing. |
-| **Coming up** | Everyone else's open tasks, soonest first. |
-| **Repeats** | Work that runs on a schedule or when something happens. See [Automations](/guide/automations). |
-| **Done this week** | What got finished. Press it to open the list. |
+| **Today** | What needs a look now. First a **Needs you** card, then **Suggested**, **Late**, **Due today**, **Waiting on others**, **This week**, and projects due within a week. |
+| **All** | Every open task, latest first, grouped by day, then what repeats and what got done this week. |
 
-Use the menu at the top to show **Everyone**, **Mine** or **Emplio**, or search tasks. Owners and admins see every task. Staff see the ones they asked for or have to do.
+Pick **Everyone**, **Mine** or **Emplio**, pick a client, or search. The list stays that way when you come back.
+
+## Needs you
+
+The card at the top of **Today** shows one thing at a time: a question with answers to tap, work to check, or an action waiting for your OK. **Reply**, **Change**, or move to the next one. Your own tasks due today or late show here too.
+
+## Every task has a chat
+
+Tap a task Emplio is working on to open its chat. Watch the work, write to it, or answer it there. Emplio stays the manager in every task: it hands the doing to its [agents](/guide/agents) and checks what they did. Their work shows as cards in the task's chat.
+
+| Status | What it means |
+|---|---|
+| **Idle** | Not started yet. Press **Start now** to start it early. |
+| **Working** | Emplio is on it. |
+| **Needs input** | Open it, answer the question or tap **Allow**, and Emplio carries on. |
+| **Ready for review** | Done and waiting for your look. Tap **Resolve**, or it resolves itself after 3 days. |
+| **Resolved** | Finished. |
+
+## Suggested tasks
+
+When Emplio spots work it could do that nobody asked for, like a reply to draft or a monthly report, it suggests it instead of just starting. Tap **Start** and it gets to work, or **Hide** and it won't suggest that again. Suggestions also show on a new chat and in the morning brief, and go away by themselves after three days.
 
 ## Add a task
 
 <Steps>
   <Step title="Type it">
-    In **Add a task**, write what's to be done, like "Send Acme the revised quote".
+    In the box at the top, write what's to be done, like "Send Northwind the revised proposal".
   </Step>
   <Step title="Pick who and when">
-    Choose a person, **Emplio**, or one of Emplio's agents (like Inbox Triage), and a due date if there is one. Then press **Enter**.
+    Choose a person, **Emplio**, or one of Emplio's agents, and a due date if there is one. Then press **Enter**.
   </Step>
 </Steps>
 
-Emplio starts its own tasks at their due time, or straight away without one. A task given to an agent is handed to that agent when it starts. When a person's task is due, Emplio reminds them. Two days late, it tells whoever asked.
+Emplio starts its own tasks at their due time, or straight away without one. When a person's task is due, Emplio reminds them once, and mentions it once more in the next brief. The owner hears a task is late only when one person gave it to another.
 
 ## Open a task
 
-Click a task to change its **Status**, **Who**, **Due** and **How to do it**. For Emplio's tasks, press **Start now**, or open its work on it. Press **Mark done** when it's finished.
+Click a task to change its **Status**, who does it, when it's due, its client and project, and its notes. **Mark done** finishes it. The rest is under **More**, with **Open chat** at the bottom.
 
-<Tip>You don't need this page to add work. Tell Emplio in a chat: "remind Raj to send the quote by Friday".</Tip>
+<Tip>Owners and admins see every task. Staff see the ones they asked for or have to do.</Tip>
 
 <Columns cols={2}>
-  <Card title="Give work to staff" icon="user-check" href="/recipes/give-work-to-staff">
-    A worked example.
+  <Card title="Clients and processes" icon="building-2" href="/guide/clients">
+    Repeat work for every client.
   </Card>
-  <Card title="Automations" icon="zap" href="/guide/automations">
-    Work that repeats.
+  <Card title="Give work to staff" icon="user-check" href="/recipes/give-work-to-staff">
+    Hand tasks to your team.
   </Card>
 </Columns>

@@ -2,6 +2,215 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.75 (2026-12-15)
+
+### What's new
+
+- When a business runs out of usage mid-chat, the chat says Emplio is paused and shows "See plans", instead of "Something went wrong". The usage bar updates at once too, so it no longer shows 99% beside the paused note.
+- Stop work that's running from Tasks ("Working now") or from its line in the chat. Both ask before stopping, and owners and admins can stop any work in the business.
+- On phones: a More tab in the bottom bar, a round button to open the chat from other pages, a slimmer notification ask, and no jobs listed under each chat in the side menu.
+- The "Thinking" line no longer flickers away and back while Emplio is thinking.
+
+### For developers
+
+- chat-view.tsx treats a refusal carrying credit.ts `pausedReason` text as paused even when `/billing/status` is stale, and refetches it.
+- Live emplio requests aren't re-sent after an unclear answer; WhatsApp sends have a 60-second duplicate guard. Read paths in the business database no longer create one.
+
+## 1.4.74 (2026-12-14)
+
+### What's new
+
+- A file that only looks like a PDF or picture (a tax-portal download named ".pdf", say) no longer breaks the chat. Emplio opens it on its computer instead, and replies work again in chats where one was already attached.
+
+### For developers
+
+- `resolveFiles` checks a model-read attachment's first bytes (`MAGIC`, moved from sandbox.ts to files.ts) and sends a mismatch as a "/work/in" note, so the provider's "first four bytes must be %PDF" 400 can't fail every later reply.
+
+## 1.4.73 (2026-12-13)
+
+### What's new
+
+- The "Meet Emplio" welcome now shows once. New sign-ups who picked a job saw it again after every reply.
+- Emplio's first message before sign-up has a "Watch the 1-minute video" link that plays the film in a popup.
+- People coming from the CA firms ad go straight into the chat; "Learn more about Emplio" opens the page.
+
+### For developers
+
+- `WelcomeDialog` clears its `from` once shown, so a later `settled` doesn't open it again.
+- Sign-up chat: `emplio-start` carries `film` (the popup's video, its poster beside it as `-poster.jpg`); on the cloud it defaults to `/cloud/film.mp4`.
+- Cloud: `/for/in/ca-firms/start` hides itself and replaces to `/chat` (keeping the query, so `fbclid` reaches the pixel) unless the address has `?more`.
+
+## 1.4.72 (2026-12-13)
+
+### What's new
+
+- Signed in with your email, then found your number already has an account? A "Sign in with this number" button now takes you into that account, and your email comes with it.
+- New sign-ups meet a shorter "Meet Emplio" welcome, with confetti. If you picked a job, it waits until Emplio's first reply is done.
+- Tidier on small phones: the WhatsApp offer is one short line, keyboard shortcuts no longer show on buttons, and "Pick a plan" no longer squeezes its top line.
+- Plans now say about how many tasks a working day they cover.
+
+### For developers
+
+- `/auth/phone/verify` moves a verified email from a nameless sign-in to the phone's account when that account's email was never confirmed (`takeEmailOf`), and deletes the empty one.
+- `WelcomeDialog` takes `settled`; `sessionStorage["emplio-just-joined"]` is `"1"` (no job) or `"after"` (once the first reply is done).
+- Cloud: Meta's `CompleteRegistration` is sent at the sign-up's last step (`POST /signup/done`, from `afterWelcome`), once per business, not when the account is made.
+
+## 1.4.71 (2026-12-13)
+
+### What's new
+
+- "Start free" on every page now opens Emplio's chat straight away. Emplio says hi in the words of the page you came from, lists three things it does for your kind of business, and offers two jobs to start on.
+- Signing up happens right in the chat: your number, the code, your name and email, then your business's name. The job you picked starts as soon as you're in. Already have an account? You go straight to your chat.
+- Every new business gets 100 free credits.
+- A team invite email now has a "Join" link: tap it, sign in with your number or email, and you're on the team with one code.
+- Signing out, old sign-in links and the apps all go to the chat's sign-in now. Coming back while signed in opens a new chat, in the business you last used.
+- Google sign-in is hidden inside Instagram and Facebook's in-app browsers, where Google blocks it.
+
+### For developers
+
+- Signed out, `/chat` renders `SignUpChat` (`frontend/src/components/chat/sign-up-chat.tsx`): fixed steps, no model. Landing pages leave `sessionStorage["emplio-start"]` ({who, starts, does}). `/login` only redirects to `/chat` with its query; Google's callback and errors land on `/chat`.
+- Migration `last_workspace`: `users.last_workspace_id`, set on create/open, used by `startSession`.
+- Team invites carry a signed token (`inviteToken`, 7 days, until the account first signs in); `GET /auth/invite` and `/auth/phone/verify` with `invite` join a new number to the invited account.
+- New Google accounts name themselves in the chat (no auto-named business). `safeNext` falls back to `/chat`.
+- Cloud: the free trial is per business (ref `trial:<workspaceId>`); `FREE_CREDITS` from `@cloud/client`.
+
+## 1.4.70 (2026-12-12)
+
+### What's new
+
+- Usage now counts in credits: 1 credit is 1 US cent (₹1 in India). Your plan, top-ups, billing page and activity log all show credits.
+- Growth now comes with 5,000 credits a month and Pro with 10,000.
+
+### For developers
+
+- Cloud PR 82: plan cards, pricing page, billing, sidebar meter, top-ups, activity log, emails and pause messages speak in credits (`shared/billing.ts` `credits()`). `PLANS.credit` grants 5,000 / 10,000 credits on renewals, upgrades and console free plans.
+
+## 1.4.69 (2026-12-11)
+
+### What's new
+
+- Signing in with your phone when you already have an account by email no longer dead-ends: type that email and we send it a code, sign in, and your number is added to your account.
+- If your number already messages Emplio on WhatsApp, it now signs you straight in by phone.
+- If someone else typed your number into their account, you can still add it under Channels: press Confirm and type the code we text you, and it's yours.
+
+### For developers
+
+- Phone-first `/me/name` with an email already on an account answers 409 "That email already has an Emplio account…"; the login page then sends that email a code. Email-code and Google sign-in add the cookie's code-confirmed number to the account (`joinVerifiedPhone`) unless another account has it confirmed. A typed email alone still never joins a number.
+- Migration `whatsapp_numbers_confirmed`: numbers matching the account's own WhatsApp link are marked confirmed.
+- `/me/phone/start` and `/me/phone/verify` take an optional `phone`: Channels proves a number another account only typed in (`PUT /channels/phone` points there instead of refusing). `/auth/phone/start`'s `isNewUser` looks at confirmed numbers only. `addMember` refuses an email only typed in at a phone sign-up. Console edits of a person's phone clear its confirmation (cloud).
+- Tests in `auth-phone.test.ts`.
+
+## 1.4.68 (2026-12-11)
+
+### What's new
+
+- Sign in with your mobile number: we text you a code. India is picked for you, and a flag button lets you search for any other country. Bigger boxes, easier to tap.
+- New accounts give both a phone number and an email: whichever you didn't sign in with, you add with your name.
+- "Continue with Google" sits at the top of the sign-in page when it's turned on, and a Google sign-up asks for your phone number too.
+- The code screen says where the code is (your email or a text), Gmail users get an "Open Gmail" button, and "Send a new code" comes back after a minute.
+- The code signs you in as soon as all six digits are in.
+- The chat box on a new chat just says "Ask Emplio anything…".
+- WhatsApp and Telegram recognise you by your number only once it's confirmed: press Confirm under Channels and type the code we text you (signing in with your phone confirms it too). Until then, connect with the Connect WhatsApp or Connect Telegram button. Connecting WhatsApp that way confirms your number too.
+- Someone new who messages Emplio on WhatsApp gets a link to sign up.
+- A mistyped email gets a "Did you mean name@gmail.com?" you can tap, and every error is in plain words, never "Bad Request".
+
+### For developers
+
+- `POST /auth/phone/start` and `POST /auth/phone/verify`: MSG91 sends and checks the code (`MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`; off without them, 123456 on a laptop). A new number gets a 30-minute `phone_ok` cookie, held in memory; `POST /me/name` then makes the account with `email`. Email and Google sign-ups send `phone` to `/me/name` when phone sign-in is on. `GET /auth/options` adds `phone`.
+- New `users.email_verified_at` and `users.phone_verified_at` (migration `verified_contacts`): every existing email is counted as confirmed, and no existing phone is. Phone sign-in only matches a confirmed number. A typed number is a contact number only: it never signs anyone in, never blocks a sign-up, and is taken off that account when someone confirms it. A phone sign-up's email is saved unconfirmed (no code); until it's confirmed, emailed-code and Google sign-in refuse that account ("made with a phone number", 403 / `?error=phone-account`). A phone sign-up giving an email already on any account is asked for another. Google emails count as confirmed. `PUT /channels/phone` clears the confirmation when the number changes.
+- A texted code dies after 5 wrong tries until a new one is sent (`phoneTries`, in memory like `verifiedPhones`; fine while the API is one process). Emailed codes already stop at 5.
+- `frontend/src/lib/countries.ts`: every country's calling code, with flags and names from the browser, for the country picker (shadcn Popover + Command).
+- WhatsApp (`ownerOf`) and Telegram (shared contact) match only `phone_verified_at` numbers (`userByConfirmedPhone`). `POST /me/phone/start` and `/me/phone/verify` confirm the saved number (same texting, limits and wrong-try cap as sign-in); `GET /channels` adds `phoneConfirmed`. Test: `channels/unconfirmed.test.ts`. The WhatsApp Connect message confirms the sender's number (`claimPhone`, now in `channels/index.ts`) unless they have another confirmed one or it's confirmed elsewhere; the unlinked reply links to `FRONTEND_URL/login`.
+- `backend/src/auth-phone.test.ts`: trust rules and the wrong-try limit, run against the local database.
+- `POST /auth/start`, the phone routes and `/me/name` use `attachValidation` and answer bad input with a plain `error`. Wrong-code messages say where the code is.
+- The emailed code box sets `autoComplete="off"` on Android, where keyboards suggest SMS codes. The texted one keeps `one-time-code`.
+- New `cloud.onLogin` hook: `login_started`, `login_code_wrong` and `login_done` with `method` (google, email, phone). The id is a hash, never the email or number.
+- `frontend/src/lib/email-typo.ts` (with a test) offers fixes for common email typos.
+
+## 1.4.67 (2026-12-11)
+
+### What's new
+
+- Suggested tasks. When Emplio spots work it could do for you that nobody asked for, like drafting a reply or a monthly report, it suggests it instead of just starting. Tap Start and it gets to work, or Hide and it won't suggest that again.
+- Your suggestions show on the new chat page in place of the starting ideas, in the morning brief, and under Suggested on the Tasks page. Ones you don't take up go away by themselves after three days.
+
+### For developers
+
+- Task statuses `suggested` and `hidden`, neither counted as open. `emplio tasks suggest "<title>" --for <email> --notes ...` (refuses a title already a task, suggested or hidden); `POST /tasks/:id/start` takes a suggestion; `chase` cancels ones older than `SUGGEST_DAYS` or past due; `listTasks` leaves hidden ones out.
+- `heartbeat.ts`: background rounds suggest new work (`tasks suggest`) instead of adding tasks nobody asked for, and see what's suggested or hidden; the morning brief ends with the person's top three as links.
+
+## 1.4.66 (2026-12-10)
+
+### What's new
+
+- Behind the scenes: when someone signs up from one of our ads, the ad network can now tell which ad brought them, so our ads reach more people like them. Nothing changes in the app.
+
+### For developers
+
+- `cloud.onBusinessCreated(workspaceId, userId, visit?)`: `auth.ts` passes the request's `Visit` (the site's `_fbp`/`_fbc` cookies, IP, user agent) from all three places a business is made.
+
+## 1.4.65 (2026-12-10)
+
+### What's new
+
+- When Emplio uses the browser on your Mac, you always watch the browser it's working in. Before, after a restart, it could open a second one for the same chat while the app kept showing the first, so its clicks didn't seem to happen.
+
+### For developers
+
+- `browser.ts` `startOn`: after starting a computer's browser, stops any other browser for that chat on the computers (an older one left when its listing failed, e.g. just after a server restart).
+- Desktop apps 0.2.8: `pane.js` draws the chat's newest browser, as the server uses.
+
+## 1.4.64 (2026-12-10)
+
+### What's new
+
+- When Emplio works in a browser, you see its pointer move to each button and field it uses, with a short word on what it's doing, like "Reading the page" or "Typing". It stays above pop-ups and clears its words once a step is done.
+- The top of each chat shows where Emplio is working: on your Mac or PC, or in the cloud. Tap it to see more, with a link to download the app.
+- Fewer "the Python session didn't start" errors when Emplio runs two steps at once.
+- On a phone, the text box keeps its shape while you record a voice message.
+- During a call, approval cards show Always allow and Edit too, and the card and call buttons fit on screen.
+
+### For developers
+
+- #502 `browser-pointer.js` rewritten (Fitts-timed curved flight, overshoot, lean, click ring, labels, Popover API top layer, resting spot); `sandbox.ts` `emplio browser` moves it after actions and labels other steps; session name carries a pointer hash so a new pointer gets a fresh daemon.
+- #500 `GET /devices/working` and `where-working.tsx` in the chat header.
+- #501 `kernel.py` per-session `.starting` lock and own temp file in `serve()`.
+- #476 composer grid layout while recording; #489 call-screen approval card dialogs above the call (z-[70]).
+- #498 desktop apps 0.2.7.
+
+## 1.4.63 (2026-12-10)
+
+### What's new
+
+- Emplio's steps run faster. Each step no longer re-sends Emplio's own files to its computer, one chat's step no longer waits while another chat sets up, checks or saves its files, and what a step asks Emplio while it runs (looking up tasks, clients and the like) takes about a third of the time it did.
+
+### For developers
+
+- `sandbox.ts` `installEmplio`: the emplio command, pointer and Python files go to a computer only when it lacks this version (a hash, kept in `/work/tmp/.emplio/version` once the libraries are in too); the server remembers it per computer, and a command that finds them gone (`missingEmplio`) puts them back before the next one.
+- The per-computer line now holds only finding the computer and a reply's catch-up; the rest of a step's setup, the checks after it (their own line) and pushing a save (`pushRepos`) run outside it, counted as running so no catch-up or save starts under them. Committing a save still waits for a quiet moment.
+- `answerLive`: one answer for `/live` and for relayed requests. `relayLink` keeps one websocket open to the computer runner's `/relay` (when `COMPUTER_RUNNER_URL` is set; `RUNNER_RELAY=0` turns it off); a runner that has the relay sets `EMPLIO_RELAY` in each command, and `emplio` sends requests there first (measured 0.14 s instead of 0.45–0.52 s per request), straight to `/live` when the relay can't take one, and never again after one cut off mid-way. A key only works from its own computer.
+- Desktop (next app release): `local-live.js` carries a command's requests over the app's own link; the server marks local runs `EMPLIO_APP_RELAY` so a new app only does this with a server that answers.
+
+## 1.4.62 (2026-12-10)
+
+### What's new
+
+- Emplio has its own ways of making decks, documents, spreadsheets, PDFs and charts, so they come out polished and on-brand every time, in your colours and fonts.
+- Ask for a Google Doc, Sheet or Slides and Emplio makes it and puts it in your Google Drive, ready to open.
+- Emplio is steadier at keeping clients, meetings and processes up to date, and at setting up its agents and pictures well.
+- A file or artifact can be opened full screen.
+- The call pill can be dragged anywhere and remembers where you put it.
+- Check-ins, reminders and approval cards come on the app you last used, not on both Telegram and WhatsApp.
+- Settings > Always allowed has a search box and shows each action by its everyday name.
+
+### For developers
+
+- `backend/skillset/`: Emplio's own skills (slides, documents, spreadsheets, pdfs, brand, charts, google-files, client-work, agent-roles, skill-writing, pictures) and a shared Python kit with fonts; `builtin-skills.ts` syncs them read-only to `/work/emplio/skillset/` on the first command of each reply.
+- Prompt: the step-by-step for records, processes and notes, agent sizing, SKILL.md shape and picture-making moved into skills; the prompt keeps when to act (about 900 tokens shorter for the main chat, 780 for jobs). Evals on Haiku held or rose (client-work 95 → 99%, client-records 90 → 92%, hand-off 93 → 96%).
+- `google-drive.ts`: `upload_drive_file` takes `convert: true` to turn .docx/.xlsx/.csv/.pptx into Google files; also on googlesheets.
+- `docker/computer.Dockerfile`: matplotlib for charts.
+- #443 file viewer full screen, #466 draggable call pill, #475 one channel per message (`reachHere`), #483 searchable Always allowed.
+
 ## 1.4.61 (2026-12-09)
 
 ### What's new

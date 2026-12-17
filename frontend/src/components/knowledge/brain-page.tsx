@@ -772,7 +772,7 @@ export function BrainPage() {
   const empty = data && !data.nodes.length;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-1 flex-col">
       <AskFloat />
       {/* the icons the map draws inside its dots (Brain.readColors reads them) */}
       <div hidden aria-hidden>

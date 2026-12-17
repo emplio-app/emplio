@@ -120,7 +120,7 @@ export function TeamPage() {
       <AskFloat />
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3" data-tip="team-page" data-tip-side="bottom">
         <SidebarTrigger />
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal">Team</h1>
+        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Team</h1>
         <div className="ml-auto flex items-center gap-2">
           {canManage && (
             <Button size="sm" className="gap-1.5" onClick={() => setAdding(true)} aria-label="Add person" data-tip="team-add" data-tip-side="bottom">

@@ -103,18 +103,44 @@ export const createFile: OwnAction = {
   run: (i, key) => call(API, key, send("POST", FILES, ["fields"], "name", "mimeType", "parents"), { ...i, fields: META }),
 };
 
+// what an Office file becomes in Google, by its extension
+const GOOGLE_KIND: Record<string, string> = {
+  docx: "application/vnd.google-apps.document",
+  doc: "application/vnd.google-apps.document",
+  xlsx: "application/vnd.google-apps.spreadsheet",
+  xls: "application/vnd.google-apps.spreadsheet",
+  csv: "application/vnd.google-apps.spreadsheet",
+  pptx: "application/vnd.google-apps.presentation",
+  ppt: "application/vnd.google-apps.presentation",
+};
+
 export const uploadFile: OwnAction = {
-  description: "Upload a file from the computer to Drive. Up to 5 MB.",
+  description: "Upload a file from the computer to Drive. Up to 5 MB. convert: true turns a Word, Excel, CSV or PowerPoint file into a Google Doc, Sheet or Slides file people can edit in Google.",
   input: z.object({
     file: z.any().describe('The file: {"file": "/work/..."}'),
-    name: z.string().optional().describe("Its name in Drive (default: the file's name)"),
+    name: z.string().optional().describe("Its name in Drive (default: the file's name, without .docx/.xlsx/.pptx when converted)"),
     folderId: z.string().optional().describe("The folder to put it in (one Emplio made)"),
+    convert: z.boolean().default(false).describe("true: make it a Google Doc / Sheet / Slides file (from .docx, .xlsx, .csv, .pptx)"),
   }),
   async run(i, key) {
     if (!(i.file instanceof AppFile)) throw new AppsError('file: give the file as {"file": "/work/..."}');
     if (i.file.bytes.length > 5 * 1024 * 1024) throw new AppsError("file: over 5 MB");
+    const ext = i.file.name.split(".").pop()?.toLowerCase() ?? "";
+    const kind = i.convert ? GOOGLE_KIND[ext] : undefined;
+    if (i.convert && !kind) throw new AppsError(`convert: only .docx, .xlsx, .csv and .pptx files turn into Google files, not .${ext}`);
     const made = (await call(UPLOADS, key, { ...get("/upload/drive/v3/files", "uploadType"), method: "POST", body: { kind: "file", field: "file" } }, { file: i.file, uploadType: "media" })) as { id: string };
-    return call(API, key, send("PATCH", `${FILES}/{fileId}`, ["addParents", "fields"], "name"), { fileId: made.id, name: i.name ?? i.file.name, addParents: i.folderId, fields: META });
+    if (!kind) return call(API, key, send("PATCH", `${FILES}/{fileId}`, ["addParents", "fields"], "name"), { fileId: made.id, name: i.name ?? i.file.name, addParents: i.folderId, fields: META });
+    // Drive converts on copy: the Google copy is kept, the uploaded Office file goes
+    const name = i.name ?? i.file.name.replace(/\.[^.]+$/, "");
+    const converted = await call(API, key, send("POST", `${FILES}/{fileId}/copy`, ["fields"], "name", "mimeType", "parents"), {
+      fileId: made.id,
+      name,
+      mimeType: kind,
+      parents: i.folderId ? [i.folderId] : undefined,
+      fields: META,
+    });
+    await call(API, key, { method: "DELETE", path: `${FILES}/{fileId}`, query: [], headers: [] }, { fileId: made.id }).catch(() => {});
+    return converted;
   },
 };
 

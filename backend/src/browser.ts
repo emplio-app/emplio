@@ -284,7 +284,14 @@ async function startOn(conversationId: string, owner: Owner, size?: Size) {
   const mine = deviceBrowserFor(owner.userId);
   if (mine) {
     try {
-      return await mine.startHosted(conversationId, owner);
+      const started = await mine.startHosted(conversationId, owner);
+      // one browser per chat on the computer: an older one left running (its listing timed out, as when the server had
+      // just restarted) would be the one the app draws, while the commands go to this one
+      void mine
+        .listHosted(conversationId)
+        .then((all) => all.filter((b) => b.id !== started.id).forEach((b) => void mine.stopHosted(b.id).catch(() => {})))
+        .catch(() => {});
+      return started;
     } catch (error) {
       console.error("the computer's browser didn't start; using the cloud's:", error);
     }
