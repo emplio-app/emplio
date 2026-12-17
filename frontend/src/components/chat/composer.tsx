@@ -131,6 +131,8 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
   const voiceBase = useRef<string | null>(null);
   // while recording, or showing a voice error, the voice part gets its own line under the text
   const [voiceLine, setVoiceLine] = useState<VoiceLine>(null);
+  // bumped on send: the old VoiceInput unmounts, which ends any dictation (mic off, socket closed)
+  const [voiceKey, setVoiceKey] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   return (
@@ -139,7 +141,11 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
       {above}
     <PromptInput
       data-tip={tip}
-      onSubmit={({ text }) => onSend(text)}
+      onSubmit={({ text }) => {
+        // sending while dictating ends it; the words said so far are already in the box
+        if (canSend) setVoiceKey((k) => k + 1);
+        onSend(text);
+      }}
       className="rounded-3xl shadow-sm transition-shadow focus-within:shadow-md [&_[data-slot=input-group]]:h-auto [&_[data-slot=input-group]]:flex-col [&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:bg-card [&_[data-slot=input-group]]:ring-0! [&_[data-slot=input-group]]:focus-within:border-foreground/25"
     >
       {(attachments.items.length > 0 || quotes.length > 0) && (
@@ -208,6 +214,7 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
         <div className={cn("flex", voiceLine && "min-w-0 pointer-coarse:flex-1")}>
           {/* what's said shows in the box as it's said, after whatever was typed before the mic started */}
           <VoiceInput
+            key={voiceKey}
             onVoiceLine={setVoiceLine}
             onLive={(text) => {
               if (!text) voiceBase.current = input.trim();
