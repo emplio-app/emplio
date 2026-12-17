@@ -221,6 +221,8 @@ export function useLiveEvents() {
       clearTimeout(soon);
       soon = setTimeout(() => {
         for (const w of due) void queryClient.invalidateQueries({ queryKey: keys[w] });
+        // a client's or project's page lists its open tasks
+        if (due.has("tasks")) void queryClient.invalidateQueries({ queryKey: recordsQueryKey });
         due.clear();
       }, 100);
     };
