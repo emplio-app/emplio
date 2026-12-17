@@ -1,19 +1,12 @@
 "use client";
 
 import { actionTitle, type Approval } from "@emplio/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, ChevronRightIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { ReplyContext } from "@/components/chat/ask-card";
 import { AppLogo } from "@/components/chat/connect-card";
-import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { InputEditor, type Json } from "./input-editor";
-import { api, approvalsQueryKey } from "@/lib/api";
-import { haptic } from "@/lib/haptics";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
 const DONE: Record<NonNullable<Approval["decision"]>, string> = {
@@ -119,97 +112,6 @@ export function Fields({ approval }: { approval: Approval }) {
         </CollapsibleContent>
       </Collapsible>
     </>
-  );
-}
-
-// An app action Emplio wants to run that sends or changes something, waiting for the person's tap. It sits just
-// above the chat box (chat-view.tsx), not in the scroll, so it's in view whatever was written after it.
-// inCall: on the call screen, which covers the page's dialogs, so only Allow and Deny (no Always allow or Edit)
-export function ApprovalAsk({ approval, inCall }: { approval: Approval; inCall?: boolean }) {
-  const queryClient = useQueryClient();
-  // null: not editing; otherwise the whole input as it's being changed, in a dialog, sent with Allow
-  const [draft, setDraft] = useState<Json | null>(null);
-  const input = approval.input;
-  const canEdit = !!approval.editable && !!input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length > 0;
-  const answer = useMutation({
-    mutationFn: ({ decision, edited }: { decision: "once" | "always" | "deny"; edited?: Json }) =>
-      api(`/approvals/${approval.id}`, { decision, ...(edited !== undefined && decision !== "deny" && { input: edited }) }),
-    onMutate: ({ decision }) => (setDraft(null), haptic(decision === "deny" ? "tap" : "success")),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: approvalsQueryKey }),
-  });
-  // "Always allow" turns this card off for good, so a misclick could let an email or payment go out unchecked (#209)
-  const [confirmDialog, confirm] = useConfirm();
-  return (
-    <Card size="sm" className="gap-3 px-3 shadow-lg animate-in fade-in duration-200">
-      <div className="flex shrink-0 items-center gap-3">
-        <AppLogo src={approval.logo} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{titleOf(approval)}</div>
-          <div className="truncate text-xs text-muted-foreground">{approval.appName} · wants your OK</div>
-        </div>
-      </div>
-      {/* the card shrinks to the room above the chat box: what it'll do scrolls, the buttons stay in view */}
-      <div className="-mx-3 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3">
-        <Fields approval={approval} />
-      </div>
-      {answer.isPending || answer.isSuccess ? (
-        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Spinner className="size-3" /> {answer.variables?.decision === "deny" ? "Denying…" : "Running…"}
-        </div>
-      ) : (
-        <div className="flex shrink-0 flex-wrap items-center gap-2" data-tip="approve">
-          <Button size="sm" onClick={() => answer.mutate({ decision: "once" })}>
-            Allow
-          </Button>
-          {!approval.oneOff && !inCall && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                confirm({
-                  title: "Always allow this?",
-                  description: `${titleOf(approval)} in ${approval.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
-                  action: "Confirm",
-                  safe: true,
-                  onConfirm: () => answer.mutate({ decision: "always" }),
-                })
-              }
-            >
-              Always allow
-            </Button>
-          )}
-          {canEdit && !inCall && (
-            <Button size="sm" variant="ghost" onClick={() => setDraft(structuredClone(input) as Json)}>
-              Edit
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => answer.mutate({ decision: "deny" })}>
-            Deny
-          </Button>
-          {answer.error && <span className="w-full text-xs text-destructive">{answer.error.message}</span>}
-        </div>
-      )}
-      {confirmDialog}
-      <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
-        <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Edit before allowing</DialogTitle>
-            <DialogDescription>
-              {titleOf(approval)} in {approval.appName} runs with what you leave here.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
-            {draft !== null && <InputEditor value={draft} onChange={setDraft} />}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
-            <Button onClick={() => answer.mutate({ decision: "once", edited: draft! })}>Allow with changes</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </Card>
   );
 }
 

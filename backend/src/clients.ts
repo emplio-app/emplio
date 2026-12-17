@@ -344,9 +344,12 @@ export async function purgeClient(w: Who, slug: string) {
 // --- chats ---
 
 // A chat is about the first client it's tied to (a task for them added in it, or them @mentioned); kept after that.
+// Only a plain chat or a task's own: the main chat and Check-ins carry every kind of work, never one client's (a
+// stray label on Check-ins once tagged 54 later tasks to one client)
+export const oneClientChat = sql`(${conversations.kind} = 'chat' or exists (select 1 from ${tasks} t where t.work_conversation_id = ${conversations.id}))`;
 export async function labelChat(conversationId: string | null | undefined, clientId: string | null | undefined) {
   if (!conversationId || !clientId) return;
-  await db.update(conversations).set({ clientId }).where(and(eq(conversations.id, conversationId), isNull(conversations.clientId)));
+  await db.update(conversations).set({ clientId }).where(and(eq(conversations.id, conversationId), oneClientChat, isNull(conversations.clientId)));
 }
 
 // @mentioned clients (their notes' path, mentions.ts) in a message: the first one labels the chat

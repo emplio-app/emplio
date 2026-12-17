@@ -523,6 +523,18 @@ check("show: the tool in full without its code", out.getvalue().splitlines()[0],
 
 check("a string answer comes back unquoted (#243)", repr([emplio._parse(x) for x in ('""', '"abc"', '"a" b')]), "['', 'abc', '\"a\" b']")
 
+reset()
+os.makedirs(os.path.join(WORK, "company", "toolset"))
+with open(os.path.join(WORK, "company", "toolset", "bni.py"), "w") as f:
+    f.write('"""Bni tools."""\nimport not_installed_lib\n')
+ns = session()
+run(ns, '''
+    def count_rows(rows):
+        """How many rows. Returns an int."""
+        return len(rows)
+    ''')
+check("a file already broken is named, not the new tool", save("count_rows", area="bni")[:100], "REFUSED not saved: company/toolset/bni.py already doesn't load, before adding count_rows")
+
 print(f"\n{'all passed' if not FAILED else f'{len(FAILED)} failed'}")
 for f in FAILED:
     print("  ", f)

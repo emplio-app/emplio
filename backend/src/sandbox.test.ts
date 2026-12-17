@@ -230,6 +230,33 @@ test("code that doesn't say emplio browser (a saved tool) gets the chat's browse
   rmSync(home, { recursive: true });
 });
 
+test("a request with no clear answer isn't done again after the step: it may already have gone out", async () => {
+  const home = mkdtempSync(join(tmpdir(), "emplio-"));
+  writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
+  let status = 500;
+  const server = Bun.serve({ port: 0, fetch: () => new Response("", { status }) });
+  const run = async (key: string) => {
+    const p = Bun.spawn(["bash", "-c", "./emplio apps run whatsapp_linked.send_message '{}'" + requestsTrailer(key)], {
+      env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: key, EMPLIO_LIVE: `http://localhost:${server.port}/live/t` },
+      cwd: home,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text(), code: await p.exited };
+  };
+  const cut = await run(`c1${Date.now()}`);
+  expect(cut.code).toBe(1);
+  expect(cut.err).toContain("may have gone through");
+  expect(withRequests(cut.out, "x")).not.toContain("APPS:");
+  expect(cut.out).not.toMatch(/APPS:c1/);
+  // left for after the command (it needs the person's OK): still done after the step
+  status = 202;
+  const later = await run(`c2${Date.now()}`);
+  expect(later.out).toMatch(/APPS:c2/);
+  server.stop();
+  rmSync(home, { recursive: true });
+});
+
 test("the page's calls show once, without secrets, and send repeats them with the login", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
@@ -466,7 +493,8 @@ test("a browser size Emplio set is put back before each later command, for that 
     const p = Bun.spawn(["bash", "-c", command], { env: { HOME: home, PATH: process.env.PATH!, EZ_KEY: "k", BROWSER_CDP_URL: "x", BROWSER_SESSION: session, BROWSER_POINTER: "p" }, cwd: home, stdout: "pipe", stderr: "pipe" });
     await p.exited;
   };
-  const calls = async () => (await Bun.file(join(home, "calls")).text()).trim().split("\n").map((l) => l.replace(/^--cdp x --session \S+ /, ""));
+  // the live browser's pointer calls run beside the steps: left out
+  const calls = async () => (await Bun.file(join(home, "calls")).text()).trim().split("\n").map((l) => l.replace(/^--cdp x --session \S+ /, "")).filter((l) => !l.includes("__ezPointer"));
   await run("./emplio browser open https://a.example");
   await run("./emplio browser set viewport 390 844");
   await run("./emplio browser snapshot -i");

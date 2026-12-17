@@ -11,7 +11,7 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
@@ -100,6 +100,14 @@ export const setLink = (l: Link, set: Partial<Pick<Link, "workspaceId" | "conver
   db.update(channelLinks).set(set).where(and(eq(channelLinks.channel, l.channel), eq(channelLinks.address, l.address)));
 
 export const userByPhone = (phone: string) => db.query.users.findFirst({ where: eq(users.phone, phone) });
+// Who a number belongs to for signing in and for WhatsApp and Telegram: only a number confirmed with a texted code.
+// One only typed in is a contact number and reaches no account (they connect with the web app's link instead).
+// a confirmed number is its owner's: off any account that only typed it
+export async function claimPhone(userId: string, phone: string) {
+  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+}
+export const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 
 // A "Connect Telegram" or "Connect WhatsApp" link from the web app carries this, so the channel knows who opened it.
 // ponytail: never expires; a leaked link links that chat to the person until they disconnect it
@@ -138,7 +146,17 @@ export async function mainChat(workspaceId: string, userId: string): Promise<str
 
 // Where to reach this person on their phone for this business: their channels now pointed at it.
 async function linksHere(workspaceId: string, userId: string) {
-  return db.query.channelLinks.findMany({ where: and(eq(channelLinks.userId, userId), eq(channelLinks.workspaceId, workspaceId)) });
+  return db.query.channelLinks.findMany({ where: and(eq(channelLinks.userId, userId), eq(channelLinks.workspaceId, workspaceId)), orderBy: desc(channelLinks.createdAt) });
+}
+
+// The one of those a note goes to, so someone on both Telegram and WhatsApp gets it once: `channel` when one is asked
+// for, else the one they last wrote from (their main chat's wroteFrom), else (they last wrote in the web app) the newest connected.
+export async function reachHere(workspaceId: string, userId: string, channel?: ChannelName) {
+  const links = await linksHere(workspaceId, userId);
+  if (links.length < 2) return links;
+  const main = await db.query.conversations.findFirst({ where: eq(conversations.id, await mainChat(workspaceId, userId)), columns: { wroteFrom: true } });
+  const want = channel ?? main?.wroteFrom;
+  return [links.find((l) => l.channel === want) ?? links[0]!];
 }
 
 // A chat in the web app, as a link that also works from a phone.
@@ -151,8 +169,8 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise.
 // `files`: what the reply showed (lastShown), sent after its words, as a reply the person was waiting on would be
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; files?: Saved[] } = {}) {
-  const links = await linksHere(workspaceId, userId);
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; files?: Saved[] } = {}) {
+  const links = await reachHere(workspaceId, userId, o.channel);
   const id = await mainChat(workspaceId, userId);
   // a phone or an inbox gets the first lines only; the rest waits in the chat
   const brief = shortNote(markdown, chatLink(id));
@@ -234,7 +252,7 @@ export async function heldBack(workspaceId: string) {
 // A job's OK on the person's phone, so it doesn't sit unanswered when they aren't in the web app.
 export async function askOnPhone(workspaceId: string, userId: string, card: Approval) {
   void pushTo(userId, `Needs your OK: ${card.title}`, await mainChat(workspaceId, userId));
-  for (const l of await linksHere(workspaceId, userId)) await CHANNELS()[l.channel].approval(l.address, card).catch((error) => console.error(`asking on ${l.channel} failed`, error));
+  for (const l of await reachHere(workspaceId, userId)) await CHANNELS()[l.channel].approval(l.address, card).catch((error) => console.error(`asking on ${l.channel} failed`, error));
 }
 export async function closeOnPhone(workspaceId: string, userId: string, card: Approval) {
   for (const l of await linksHere(workspaceId, userId)) CHANNELS()[l.channel].closeApproval(l.address, card.id, card.decision!);
@@ -328,7 +346,7 @@ export async function sendTo(workspaceId: string, userId: string, markdown: stri
   const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, userId) });
   const l = links.find((x) => !channel || x.channel === channel);
   if (l && l.workspaceId !== workspaceId) await setLink(l, { workspaceId });
-  return post(workspaceId, userId, markdown, { notice });
+  return post(workspaceId, userId, markdown, { notice, channel });
 }
 
 const CHANNELS_USAGE = `usage: emplio channels list                      teammates and where you can message them (Telegram, WhatsApp)
@@ -371,11 +389,13 @@ export async function channelRoutes(app: FastifyInstance) {
   app.get("/channels", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true } });
+    const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { phone: true, phoneVerifiedAt: true } });
     const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, ctx.userId) });
     const bot = await telegram.username();
     return {
       phone: me?.phone ? `+${me.phone}` : null,
+      // confirmed with a texted code: only then do WhatsApp and Telegram know them by it
+      phoneConfirmed: !!me?.phoneVerifiedAt,
       telegram: {
         connected: links.some((l) => l.channel === "telegram"),
         url: bot ? `https://t.me/${bot}?start=${linkToken(ctx.userId)}` : null,
@@ -393,8 +413,13 @@ export async function channelRoutes(app: FastifyInstance) {
       const phone = req.body.phone?.trim() ? normalPhone(req.body.phone) : null;
       if (req.body.phone?.trim() && !phone) return reply.code(400).send({ error: "Write it with the country code, like +91 98765 43210." });
       const taken = phone && (await userByPhone(phone));
-      if (taken && taken.id !== ctx.userId) return reply.code(409).send({ error: "That number is already someone else's." });
-      await db.update(users).set({ phone }).where(eq(users.id, ctx.userId));
+      if (taken && taken.id !== ctx.userId)
+        return reply.code(409).send({
+          // only typed in over there: whoever proves it with a texted code gets it (Confirm, /me/phone/start)
+          error: taken.phoneVerifiedAt ? "That number is already someone else's." : "That number is on another account, not confirmed there. Press Confirm to prove it's yours.",
+        });
+      // a different number isn't confirmed (sign-in by phone ignores it until it's texted a code)
+      await db.update(users).set({ phone, phoneVerifiedAt: sql`case when ${users.phone} = ${phone} then ${users.phoneVerifiedAt} end` }).where(eq(users.id, ctx.userId));
       return { phone: phone ? `+${phone}` : null };
     },
   );

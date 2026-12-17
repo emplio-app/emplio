@@ -16,7 +16,12 @@ export type AuthStartResponse = { isNewUser: boolean; notEmailed?: boolean };
 
 export type AuthVerifyRequest = { email: string; code: string };
 
-export type SetNameRequest = { name: string };
+// email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
+export type SetNameRequest = { name: string; email?: string; phone?: string };
+// a team invite's link, for the sign-up chat's greeting
+export type InviteInfo = { email: string; business: string; inviter: string | null };
+// needsEmail: a new number, checked; the account is made once they give their name and email
+export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 
 export type MeResponse = { user: User; workspaces: Workspace[] };
 
@@ -95,9 +100,10 @@ export const DEFAULT_LOGIN_FIELDS = ["Email or username", "Password"];
 // a field typed in hidden (password, PIN, security answer), and never shown back
 export const isSecretField = (label: string) => /pass|pin\b|secret|security|answer|passcode|mpin/i.test(label);
 export type ActionInfo = { action: string; description: string };
-// "github.create_a_pull_request" as people read it, "Create a pull request": for actions whose provider has no name for them
+// "github.create_a_pull_request" as people read it, "Create a pull request": for actions whose provider has no name for them.
+// From the last dot, so an MCP server's "mcp.posthog.exec" is "Exec", not "Posthog.exec"
 export const actionTitle = (action: string) => {
-  const words = action.slice(action.indexOf(".") + 1).replaceAll("_", " ");
+  const words = action.slice(action.lastIndexOf(".") + 1).replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 // title: the provider's own name for it ("Send Email"); readOnly: only looks things up, so it runs without asking
@@ -131,12 +137,12 @@ export type SentFrom = {
 // GET /commands?q=: what the chat box's / menu offers. A skill or app is put in the message as /name; an
 // automation runs right away. Searched on the server, so a thousand apps don't all come to the page.
 export type SlashCommand =
-  | { kind: "skill"; name: string; description: string; scope: "company" | "me" }
+  | { kind: "skill"; name: string; description: string; scope: Skill["scope"] }
   | { kind: "automation"; name: string; description: string }
   | { kind: "app"; name: string; description: string; logo?: string; connected: boolean };
 
-// GET /skills: a skill the chat box offers as /name; scope "me" is the person's own
-export type Skill = { name: string; description: string; scope: "company" | "me" };
+// GET /skills: a skill the chat box offers as /name; scope "me" is the person's own, "emplio" one of Emplio's own
+export type Skill = { name: string; description: string; scope: "company" | "me" | "emplio" };
 
 // An app action waiting for the person's OK (anything that sends, changes or deletes), shown above the chat box
 // with Allow / Always allow / Deny. decision: set once answered, or "timeout" when nobody did. Kept on the server
@@ -160,6 +166,8 @@ export type Approval = {
   // how the action went once it was allowed; text: why it failed; output: what it gave back (cut at 4000 characters)
   result?: { ok: boolean; text?: string; output?: string };
 };
+// GET /approvals/always: an action the person said "Always allow" to, named as its card showed it
+export type AllowedAction = { action: string; title: string; appName: string };
 export type ActionRun = { id: string; action: string; ok: boolean; error: string | null; conversationId: string | null; createdAt: string };
 
 // An automation: company/automations/<name>.md, as the server reads it. error: why it can't run.
@@ -605,7 +613,9 @@ export type DbRows = { columns: string[]; rows: (string | number | null)[][]; to
 export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
 
 // Tasks for people and for the AI (assigneeId null).
-export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled"] as const;
+// suggested: Emplio's own idea nobody asked for, waiting for a Start (it runs then) or a Hide (hidden: never again);
+// gone by itself after SUGGEST_DAYS or its due time (tasks.ts chase). Neither counts as open anywhere.
+export const TASK_STATUSES = ["todo", "doing", "waiting", "review", "done", "cancelled", "suggested", "hidden"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Task = {
   id: string;

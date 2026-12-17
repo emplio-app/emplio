@@ -13,6 +13,7 @@ import type { AgentInfo } from "@emplio/shared";
 import type { FastifyInstance } from "fastify";
 import { context } from "./auth";
 import { listPaths, readFile, writeFile } from "./gitea";
+import { builtinSkill } from "./builtin-skills";
 import { dayIn, timezoneOf } from "./time";
 
 type Who = { workspaceId: string; userId: string };
@@ -123,30 +124,37 @@ export async function toolLines(who: { workspaceId: string } & Viewer, names: st
   return (await findTools(who, names)).map((tool) => `- tools.${tool.name.split(".")[0]}.${tool.signature}: ${tool.description} [${tool.risk}]`);
 }
 
+// toolset files by blob sha: the same content whatever the commit, so never stale
+// ponytail: dropped oldest past TOOL_FILES; an LRU if busy businesses churn it
+const toolFiles = new Map<string, string>();
+const TOOL_FILES = 2000;
+async function toolFile(workspaceId: string, repo: string, path: string, sha: string) {
+  const key = `${workspaceId}/${sha}`;
+  const kept = toolFiles.get(key);
+  if (kept !== undefined) return kept;
+  const text = (await readFile(workspaceId, repo, path).catch(() => null)) ?? "";
+  toolFiles.set(key, text);
+  if (toolFiles.size > TOOL_FILES) toolFiles.delete(toolFiles.keys().next().value!);
+  return text;
+}
+
 // The named tools as kept, the way Python finds them (following a tool a split moved); a name whose tool is gone is left out
 export async function findTools(who: { workspaceId: string } & Viewer, names: string[]) {
   const repos = reposOf(who);
-  const files = new Map<string, string>();
-  const found: ToolInfo[] = [];
-  const read = async (area: string) => {
-    if (!files.has(area)) {
-      let text = "";
-      for (const repo of repos) {
-        const got = await readFile(who.workspaceId, repo, `toolset/${area}.py`).catch(() => null);
-        if (got) {
-          text = got;
-          break;
-        }
-      }
-      files.set(area, text);
-    }
+  // each repo listed once, and only files that exist read, each kept by its blob sha: reading every area's file from
+  // every repo, one after another, took 3-10 s for an agent with 50-200 tools, before each of its jobs could start (Dec 13)
+  const trees = await Promise.all(repos.map(async (repo) => ({ repo, shas: new Map((await listPaths(who.workspaceId, repo).catch(() => [])).map((f) => [f.path, f.sha])) })));
+  const files = new Map<string, Promise<string>>();
+  const read = (area: string) => {
+    const path = `toolset/${area}.py`;
+    if (!files.has(area))
+      files.set(
+        area,
+        Promise.all(trees.flatMap(({ repo, shas }) => (shas.has(path) ? [toolFile(who.workspaceId, repo, path, shas.get(path)!)] : []))).then((got) => got.find((t) => !!t) ?? ""),
+      );
     return files.get(area)!;
   };
-  for (const name of names) {
-    const tool = await toolDefined(read, name);
-    if (tool) found.push(tool);
-  }
-  return found;
+  return (await Promise.all(names.map((name) => toolDefined(read, name)))).filter((t): t is ToolInfo => !!t);
 }
 
 export const safeTool = (t: ToolInfo) => t.risk === RISKS.safe;
@@ -200,6 +208,7 @@ export async function addTools(w: { workspaceId: string; author: Author; admin?:
   };
   const kept = async (n: string) => !!(await toolDefined(areaFile, n));
   const skillKept = async (n: string) => {
+    if (builtinSkill(n)) return true;
     for (const repo of repos) if (await read(repo, `skillset/${n}/SKILL.md`)) return true;
     return false;
   };

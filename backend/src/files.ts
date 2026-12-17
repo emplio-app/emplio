@@ -15,6 +15,15 @@ export const MODEL_MAX = 20 * 1024 * 1024;
 // everything else (Excel, PowerPoint, Word, zips, audio...) it opens on its computer, from /work/in.
 const MODEL_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
 const TEXT_TYPES = ["text/plain", "text/markdown", "text/csv", "application/json"];
+// What each type's bytes start with. A file that doesn't (a screenshot saved wrong, text named .png) is
+// never sent to the model: the model's provider rejects it and every later reply in the chat would fail on it.
+export const MAGIC: Record<string, (b: Uint8Array) => boolean> = {
+  "image/png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8,
+  "image/gif": (b) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46,
+  "image/webp": (b) => String.fromCharCode(...b.slice(8, 12)) === "WEBP",
+  "application/pdf": (b) => String.fromCharCode(...b.slice(0, 4)) === "%PDF",
+};
 
 // where an attachment lands on the agent's computer (copyAttachments in sandbox.ts)
 export const inName = (a: { url: string; filename?: string }) => (a.filename ?? a.url.split("/").pop() ?? "file").replaceAll("/", "_");
@@ -91,6 +100,9 @@ export async function resolveFiles(history: UIMessage[]): Promise<UIMessage[]> {
             return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" (${p.mediaType}): open it on your computer at /work/in/${inName(p)}` };
           const bytes = await readStored(p.url).catch(() => null);
           if (!bytes) return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" (could not be read)` };
+          // named .pdf/.png but something else inside (e.g. a tax portal download): open it on the computer instead
+          if (!MAGIC[p.mediaType]!(bytes))
+            return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" isn't really a ${p.mediaType.split("/")[1]} file inside; open it on your computer at /work/in/${inName(p)}` };
           return { ...p, url: `data:${p.mediaType};base64,${Buffer.from(await forModel(bytes, p.mediaType)).toString("base64")}` } satisfies FileUIPart;
         }),
       ),

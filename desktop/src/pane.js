@@ -218,7 +218,8 @@ export class Panes {
   }
 
   #current() {
-    return this.shown ? [...this.browsers.values()].find((b) => b.chat === this.shown.chat) : undefined;
+    // the newest, as the server uses: an older one for the same chat is on its way out
+    return this.shown ? [...this.browsers.values()].filter((b) => b.chat === this.shown.chat).at(-1) : undefined;
   }
 
   layout() {

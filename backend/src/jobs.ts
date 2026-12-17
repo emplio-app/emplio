@@ -19,7 +19,7 @@ import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
 import { generateReply, lastShown, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
-import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks } from "./db/schema";
+import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks, users } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
@@ -191,9 +191,7 @@ Before writing code for a step, look for a tool that does it \
 (your tools are listed below; others: \`emplio.tools.search("<words>")\`). None does it: write the step as a small \
 function from your first try, what changes (a name, a date, an id) as its inputs, and call it; when it breaks, fix the \
 function and run it again, not loose lines, so what works is already a tool to keep. When the task succeeds, keep what the next \
-job of this kind would call as tools before you report: \`emplio.tools.save(<function>, area="<what it's about>", \
-risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run))\` for each, modular, reusable and generic: one step each, taking what changes \
-(a name, a date, an id) as inputs, nothing fixed to this one case, so the next job just calls them; what you worked \
+job of this kind would call as tools before you report: \`emplio.tools.save\` (Tools, above, says how and which risk) for each, one step each and nothing fixed to this one case, so the next job just calls them; what you worked \
 out about one site or app (its address, the field with the answer) goes in a small tool of that site's area that calls \
 the general one with those built in. A tool that failed: fix that same tool and save it again under its name, never a \
 second one next to it. Judgment the code can't hold (when to ask first, how to word things) goes in a \
@@ -334,7 +332,9 @@ export async function markOrphanedJobs() {
   for (const r of chats.values()) void resume(r).catch((error) => console.error(`job ${r.id}: resuming the chat failed`, error));
 }
 
-type Who = { workspaceId: string; userId: string };
+// role: an owner or admin can stop work anyone in the business started (stop finds it by id)
+type Who = { workspaceId: string; userId: string; role?: "owner" | "admin" | "member" };
+const manages = (who: Who) => who.role === "owner" || who.role === "admin";
 type Row = typeof jobs.$inferSelect;
 
 // What a reply in a job's chat runs with (chat.ts): who `emplio hand` acts for there, its rules and agent on top of
@@ -691,10 +691,12 @@ const mine = (who: Who, conversationId: string, caller: Caller) =>
   );
 const short = (id: string) => id.slice(0, 8);
 
-async function find(who: Who, conversationId: string, caller: Caller, ref: string) {
+// anywhere: any job in the business (an owner or admin stopping one started in another chat)
+async function find(who: Who, conversationId: string, caller: Caller, ref: string, anywhere = false) {
   const prefix = ref.toLowerCase().replace(/[^0-9a-f-]/g, "");
   if (prefix.length < 4) return null;
-  const rows = await db.select().from(jobs).where(and(mine(who, conversationId, caller), sql`${jobs.id}::text like ${`${prefix}%`}`)).limit(2);
+  const scope = anywhere ? eq(jobs.workspaceId, who.workspaceId) : mine(who, conversationId, caller);
+  const rows = await db.select().from(jobs).where(and(scope, sql`${jobs.id}::text like ${`${prefix}%`}`)).limit(2);
   return rows.length === 1 ? rows[0]! : null;
 }
 const running = (who: Who, conversationId: string, caller: Caller) =>
@@ -791,6 +793,7 @@ Work goes to an agent. In this chat each agent keeps one job going:
 A new job sees nothing of this chat: the brief must say everything it needs.
 
        emplio threads list                      your threads
+       emplio threads list everyone             owner/admin: what's running anywhere in the business; stop <id> stops any
        emplio threads show <id>                 one thread: what it's doing, or its report
        emplio threads wait [id...]              wait for them (default: all your running ones), print their reports;
                                                 only in runs nobody watches and in threads, not in a chat with the person
@@ -801,12 +804,23 @@ A new job sees nothing of this chat: the brief must say everything it needs.
 
 export type JobsReply = { text: string; started?: string[] };
 
+// What's running or waiting on an answer anywhere in the business, top-level work only (a job's own threads stop with it)
+export const workingIn = (workspaceId: string) =>
+  db
+    .select({ id: jobs.id, name: jobs.name, agent: jobs.agent, status: jobs.status, chatId: jobs.chatId, userId: jobs.userId, by: sql<string>`coalesce(${users.name}, ${users.email})`, startedAt: jobs.createdAt })
+    .from(jobs)
+    .innerJoin(users, eq(users.id, jobs.userId))
+    .where(and(eq(jobs.workspaceId, workspaceId), isNull(jobs.parentId), inArray(jobs.status, ["working", "asking"])))
+    .orderBy(asc(jobs.createdAt));
+
 // The job stops (working) or stops waiting (on a question, or after failing)
 async function stopJob(id: string) {
   owed.delete(id);
   untold.delete(id);
-  live.get(id)?.stop();
-  await db.update(jobs).set({ status: "stopped" }).where(and(eq(jobs.id, id), inArray(jobs.status, ["asking", "failed"])));
+  const run = live.get(id);
+  run?.stop();
+  // working with no run in this server (it was cut off): nothing will end it, so it's marked stopped here
+  await db.update(jobs).set({ status: "stopped" }).where(and(eq(jobs.id, id), inArray(jobs.status, run ? ["asking", "failed"] : ["working", "asking", "failed"])));
 }
 
 // A task cancelled while Emplio works on it in its chat: what it handed off there stops too
@@ -966,6 +980,13 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
     case undefined:
     case "":
     case "list": {
+      // everyone: what's running anywhere in the business, so "stop the Drashti messages" said in one chat can stop work
+      // started in another (owner and admins only)
+      if (rest[0] === "everyone") {
+        if (!manages(who)) return { text: "error: only the owner or an admin sees everyone's threads; emplio threads list shows yours" };
+        const rows = await workingIn(who.workspaceId);
+        return { text: rows.length ? rows.map((r) => `${short(r.id)}  ${r.name}  (started by ${r.by})`).join("\n") : "Nothing is running in this business." };
+      }
       const rows = await db.select().from(jobs).where(mine(who, conversationId, caller)).orderBy(asc(jobs.createdAt));
       return { text: rows.length ? rows.map(line).join("\n") : "You haven't handed anything off yet." };
     }
@@ -1002,7 +1023,9 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
     }
     case "stop": {
       const ids =
-        rest[0] === "all" ? (await running(who, conversationId, caller)).map((w) => w.id) : [(rest[0] ? await find(who, conversationId, caller, rest[0]) : null)?.id];
+        rest[0] === "all"
+          ? (await running(who, conversationId, caller)).map((w) => w.id)
+          : [(rest[0] ? ((await find(who, conversationId, caller, rest[0])) ?? (manages(who) ? await find(who, conversationId, caller, rest[0], true) : null)) : null)?.id];
       const stopping = ids.filter((id): id is string => !!id);
       if (!stopping.length) return { text: rest[0] === "all" ? "None of your threads are running." : notFound(rest[0]) };
       for (const id of stopping) owed.delete(id), live.get(id)?.stop();
@@ -1121,21 +1144,11 @@ changes your work.
 
 ## Agents
 Your saved specialists, each with its own instructions, skills, tools and lessons (saved automatically).
-- One per kind of work, named like a job title ("Supplier Finder"), not the task ("Weekly Task Summary") or one \
-instance ("Flour suppliers Pune"). Widen the closest rather than make a near-copy; archive unused ones.
-- The right size is a role someone could be hired for, with work most weeks: one app or area of the business, \
-never one task. Too narrow → right: "Flight Fare Checker" → "Travel Desk"; "WhatsApp Chat Reader" and "WhatsApp \
-Group Poster" → "WhatsApp Assistant"; "MCA Form Filler" → "Company Filings Clerk"; "Invoice Maker" and "Payment \
-Chaser" → "Accounts Assistant". Too broad: "Assistant", "Helper", "Operations". Pick by what each agent does, not \
-its name.
-- An agent's level is set when it's made: light (default, the business's job model) for nearly every role, money, \
-books and filings included, since their steps run on saved tools. strong (the chat model, costs far more) only for a \
-role that is mostly judgment with little routine, like negotiating or tricky replies. When an agent keeps failing at \
-a step, do that step yourself and save a lesson (emplio agents learn) or fix its tool, so it gets it right next time; \
-don't raise its level for it.
-- Repeating work is a repeating task naming its agent (\`emplio tasks add "Find new flour suppliers" --every \
-"0 9 * * 1" --agent "Supplier Finder"\`); a one-off for later: \`--due\`. Runs nobody watches send or change things \
-only through the app actions in \`--actions\`; saving shows the person one card to allow them: say what it's for.
+- One per kind of work, named like a job title someone could be hired for, with work most weeks: one app or area of \
+the business, never one task ("Accounts Assistant", not "Invoice Maker" and "Payment Chaser"; never "Assistant" or \
+"Helper"). Widen the closest rather than make a near-copy. Pick by what each agent does, not its name.
+- Making one, widening or fixing one, its level, or repeating work for one: the agent-roles skill (\`emplio skills use \
+agent-roles\`, which doesn't count toward your two commands) says how.
 - The person doesn't manage agents: don't ask them to, or mention agents unless asked.
 
 ## Checklist
@@ -1262,6 +1275,23 @@ export async function jobRoutes(app: FastifyInstance) {
     return (await Promise.all(
       rows.map(async ({ conversationId, updatedAt, ...r }) => ({ ...r, agent: agentName(r.agent), startedIn: await startedIn(conversationId), updatedAt: updatedAt.toISOString(), running: isReplying(r.chatId!) })),
     )) satisfies JobSummary[];
+  });
+
+  // Working now on the Tasks page: everything running in the business for its owner and admins, a member's own for
+  // them, each with Stop (stopJob: the threads it started stop too)
+  app.get("/working", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    const rows = (await workingIn(ctx.workspaceId)).filter((r) => manages(ctx) || r.userId === ctx.userId);
+    return rows.map((r) => ({ id: r.id, name: r.name, agent: agentName(r.agent) ?? "Emplio", status: r.status, chatId: r.chatId, by: r.userId === ctx.userId ? null : r.by, startedAt: r.startedAt.toISOString() }));
+  });
+  app.post<{ Params: { id: string } }>("/jobs/:id/stop", { schema: { params } }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    const w = await db.query.jobs.findFirst({ where: and(eq(jobs.id, req.params.id), eq(jobs.workspaceId, ctx.workspaceId)) });
+    if (!w || (!manages(ctx) && w.userId !== ctx.userId)) return reply.code(404).send({ error: "Not found" });
+    await stopJob(w.id);
+    return { ok: true };
   });
 
   // out of the sidebar; its line in the chat still opens it

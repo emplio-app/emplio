@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { AppSidebar } from "@/components/chat/app-sidebar";
 import { BottomTabs, ON_TOP } from "@/components/chat/bottom-tabs";
+import { SignUpChat } from "@/components/chat/sign-up-chat";
 import { JustUpdated, NewVersionBar } from "@/components/chat/new-version";
 import { DraftProvider } from "@/components/chat/draft";
 import { CallOverlay, CallPill } from "@/components/chat/voice-call";
@@ -23,11 +24,13 @@ import { hideSplash } from "@/lib/splash";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { data: me, isPending } = useMe();
-
+  // signed in from a link to somewhere else (?next): on there
   useEffect(() => {
-    // not logged in (or onboarding unfinished, which lives on /login): back here afterwards
-    if (!isPending && !me?.user.name) router.replace(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
-  }, [isPending, me, router]);
+    if (!me?.user.name || location.pathname !== "/chat") return;
+    const next = new URLSearchParams(location.search).get("next");
+    // only a page of this app: no "//", "/\\" or tabs and spaces a browser would turn into another site
+    if (next && /^\/(?![/\\])[^\\\s]*$/.test(next)) router.replace(next);
+  }, [me, router]);
 
   // the iPhone app: no arrows-and-Done bar above the keyboard (#282). Mobile Safari keeps it, a web page can't hide it
   useEffect(() => {
@@ -43,7 +46,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useDesktopLink(me?.user.name ? me.user.id : undefined, router.push);
   const notifyBar = useWebNotifications(!!me?.user.name, router.push);
 
-  if (!me?.user.name) return null;
+  // its own boundary: it reads the address, which the build's static shell leaves to the browser
+  if (!me?.user.name)
+    return (
+      <Suspense>
+        <SignedOut pending={isPending} />
+      </Suspense>
+    );
 
   return (
     <DraftProvider>
@@ -191,4 +200,16 @@ function PullToRefresh() {
       <RefreshCwIcon className="size-5" />
     </div>
   );
+}
+
+// Not signed in (or onboarding unfinished): a new chat is where signing up happens (sign-up-chat.tsx); anywhere else
+// goes there, and back afterwards
+function SignedOut({ pending }: { pending: boolean }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const here = pathname === "/chat";
+  useEffect(() => {
+    if (!pending && !here) router.replace(`/chat?next=${encodeURIComponent(location.pathname + location.search)}`);
+  }, [pending, here, router]);
+  return !pending && here ? <SignUpChat /> : null;
 }

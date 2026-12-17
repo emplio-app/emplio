@@ -6,7 +6,8 @@ import { SeePlans, track, useCreditStatus } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
 import { kindOf } from "@emplio/shared";
 import type { UIMessage } from "ai";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   ArrowUpRightIcon,
   BriefcaseIcon,
@@ -16,7 +17,6 @@ import {
   GlobeIcon,
   MailIcon,
   MegaphoneIcon,
-  MonitorIcon,
   SearchIcon,
   ShieldCheckIcon,
   ShuffleIcon,
@@ -30,7 +30,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChannelsDialog, type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
-import { api, useMe } from "@/lib/api";
+import { api, tasksQueryKey, useMe, useTasks } from "@/lib/api";
 import { skipTour, startTour } from "@/components/tour";
 
 type Capability = { icon: LucideIcon; title: string; what: string; job: string };
@@ -95,11 +95,51 @@ const ROTATE_MS = 8000;
 // the business's own kind of work first (shared kinds.ts, picked on the welcome page)
 const OWN = "Client work";
 
+// Emplio's own ideas for this person (tasks.ts "suggest"), in place of the starting ideas once there are any: Start
+// sets it to work, Hide drops it for good. The rest are under Suggested in Tasks.
+function Suggestions({ list }: { list: { id: string; title: string; notes: string | null }[] }) {
+  const queryClient = useQueryClient();
+  const act = useMutation({
+    mutationFn: ({ id, start }: { id: string; start: boolean }) =>
+      start ? api(`/tasks/${id}/start`, {}) : api(`/tasks/${id}`, { status: "hidden" }, "PATCH"),
+    onSuccess: (_, { start }) => start && toast.success("Emplio started on it", { description: "You'll get a message when it's done or needs you." }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+  });
+  return (
+    <div className="mt-5">
+      <p className="mb-2 flex items-center gap-1.5 px-1 text-sm text-muted-foreground">
+        <SparklesIcon className="size-4 text-primary" />
+        Suggested for you
+      </p>
+      <div className="overflow-hidden rounded-xl border bg-card">
+        {list.slice(0, 3).map((t) => (
+          <div key={t.id} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
+            <span className="grid min-w-0 flex-1 gap-0.5 text-sm">
+              <span className="font-medium">{t.title}</span>
+              {t.notes && <span className="truncate text-muted-foreground">{t.notes}</span>}
+            </span>
+            <Button size="sm" variant="ghost" className="shrink-0 rounded-full text-muted-foreground" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: false })}>
+              Hide
+            </Button>
+            <Button size="sm" variant="outline" className="shrink-0 rounded-full" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: true })}>
+              Start
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function JobCards({ onPick, paused }: { onPick: (job: string) => void; paused?: boolean }) {
   const [shuffle, setShuffle] = useState(0);
   const [hover, setHover] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const kind = kindOf(useMe().data?.workspaces[0]?.kind);
+  const me = useMe().data;
+  const kind = kindOf(me?.workspaces[0]?.kind);
+  const suggested = (useTasks().data ?? [])
+    .filter((t) => t.status === "suggested" && t.requesterId === me?.user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cards = useMemo(() => {
     const hour = new Date().getHours();
     const first = BY_HOUR[hour < 12 ? 0 : hour < 18 ? 1 : 2]!;
@@ -115,6 +155,7 @@ export function JobCards({ onPick, paused }: { onPick: (job: string) => void; pa
   }, [card, shuffle, kind]);
 
   const next = () => (setPicked(cards[(cards.indexOf(card) + 1) % cards.length]!.title), setShuffle(0));
+  if (suggested.length) return <Suggestions list={suggested} />;
 
   return (
     <div className="mt-5" onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
@@ -171,7 +212,7 @@ export function JobCards({ onPick, paused }: { onPick: (job: string) => void; pa
   );
 }
 
-// The login page sets this when someone has just signed up (or joined a team), for the chat they land on.
+// The sign-up chat sets this when someone has just signed up (or joined a team), for the chat they land on.
 export const JUST_JOINED = "emplio-just-joined";
 const TOUR = "emplio-tour";
 
@@ -188,7 +229,7 @@ export function takeTour(mainChat: string, pathname: string, go: (path: string) 
 }
 
 // a burst of confetti for someone who has just signed up; a few lines of canvas rather than a library
-function confetti() {
+export function confetti() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const c = document.createElement("canvas");
   c.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:100";
@@ -226,37 +267,44 @@ function confetti() {
 }
 
 // what Emplio is, in a few words each
+// three things the sign-up chat's greeting doesn't already say
 const POINTS: [LucideIcon, string, string][] = [
-  [MonitorIcon, "Its own computer and browser", "Opens sites, fills in forms and makes files."],
-  [MailIcon, "Works in your apps", "Email, WhatsApp, Drive, Sheets and more."],
-  [CalendarClockIcon, "Follows up for you", "Chases clients and the team, on time."],
-  [UsersIcon, "For the whole team", "Anyone on the team can give it work."],
   [ShieldCheckIcon, "Asks before it acts", "Nothing goes out without your OK."],
-  [SparklesIcon, "Learns your business", "Remembers your clients and how you work."],
+  [MailIcon, "Works in your apps", "Email, WhatsApp, Drive and more."],
+  [UsersIcon, "For your whole team", "Anyone can give it work."],
 ];
 
-export function WelcomeDialog() {
+// settled: the chat's first reply has finished (a job picked at sign-up runs first, uncovered)
+export function WelcomeDialog({ settled }: { settled: boolean }) {
   const { data: me } = useMe();
   const credit = useCreditStatus().data;
-  // "1": just signed up (confetti); "tour": the tour again from the account menu
-  const [from] = useState(() => {
+  // "1": just signed up, no job; "after": just signed up with a job, once its reply is done; "tour": from the account menu
+  const [from, setFrom] = useState(() => {
     try {
-      const v = sessionStorage.getItem(JUST_JOINED);
-      if (!v) return null;
-      sessionStorage.removeItem(JUST_JOINED);
-      track("welcome_seen");
-      return v;
+      return sessionStorage.getItem(JUST_JOINED);
     } catch {
       return null;
     }
   });
-  const [open, setOpen] = useState(!!from);
+  const [open, setOpen] = useState(false);
+  const due = from === "1" || from === "tour" || (from === "after" && settled);
   useEffect(() => {
-    if (from === "1") confetti();
+    if (!due) return;
+    try {
+      sessionStorage.removeItem(JUST_JOINED);
+    } catch {}
+    // once: "after" would otherwise open it again after every later reply
+    setFrom(null);
+    track("welcome_seen");
+    setOpen(true);
+    // the celebration is here only, with the dialog
+    if (from !== "tour") confetti();
+  }, [due, from]);
+  useEffect(() => {
     const again = () => setOpen(true);
     addEventListener(TOUR, again);
     return () => removeEventListener(TOUR, again);
-  }, [from]);
+  }, []);
   const business = me?.workspaces[0];
   if (!business) return null;
   const owner = business.role === "owner";
@@ -281,7 +329,7 @@ export function WelcomeDialog() {
             {inApp() ? "Emplio is paused for this business right now." : owner ? "Free trials are paused right now. Pick a plan and Emplio starts work straight away." : "Emplio is paused until the owner picks a plan."}
           </div>
         )}
-        <ul className="grid grid-cols-1 gap-x-5 gap-y-4 py-2 sm:grid-cols-2">
+        <ul className="grid gap-4 py-2">
           {POINTS.map(([Icon, title, what]) => (
             <li key={title} className="flex items-start gap-3">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -294,7 +342,20 @@ export function WelcomeDialog() {
             </li>
           ))}
         </ul>
-        <DialogFooter>{paused && owner ? <SeePlans /> : <Button className="w-full" size="lg" onClick={close}>Show me around</Button>}</DialogFooter>
+        <DialogFooter className="flex-col gap-1 sm:flex-col">
+          {paused && owner ? (
+            <SeePlans />
+          ) : (
+            <>
+              <Button className="w-full" size="lg" onClick={close}>
+                Show me around
+              </Button>
+              <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => (track("welcome_skipped"), skipTour(), setOpen(false))}>
+                Skip
+              </Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -382,7 +443,7 @@ export function TelegramOffer({ messages }: { messages: UIMessage[] }) {
     <>
       <div className="mb-2 flex items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-sm">
         <img src="/logos/whatsapp.svg" className="size-4 shrink-0" alt="" />
-        <span className="min-w-0 flex-1 text-muted-foreground">Get Emplio on your phone: chat on WhatsApp or Telegram and get its reports there.</span>
+        <span className="min-w-0 flex-1 text-muted-foreground">Chat with Emplio on WhatsApp or Telegram.</span>
         <Button size="sm" className="shrink-0" onClick={() => (track("telegram_offer_clicked"), close(), setOpen(true))}>
           Connect
         </Button>

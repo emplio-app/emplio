@@ -4,7 +4,7 @@
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { MODEL_SETS } from "@emplio/shared";
 import { generateText, stepCountIs, tool, type ModelMessage } from "ai";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentRules, BASH_DESCRIPTION, bashInput, contextNote, emplioPrompt, mainChatNote, PYTHON_DESCRIPTION, pythonInput } from "../src/chat";
@@ -173,6 +173,9 @@ const one = (c: string): string => {
   const echo = /^\s*echo\s+(.*)$/s.exec(c);
   if (echo) return echo[1]!.replace(/^["']|["']$/g, "");
   if (/\bemplio plan\b/.test(c)) return "Checklist saved.";
+  // Emplio's own skills, as the app gives them (src/builtin-skills.ts): the real file
+  const own = /\bemplio skills (?:use|show)\s+["']?([\w-]+)/.exec(c);
+  if (own && existsSync(new URL(`../skillset/${own[1]}/SKILL.md`, import.meta.url))) return readFileSync(new URL(`../skillset/${own[1]}/SKILL.md`, import.meta.url), "utf8");
   if (/\bemplio (search|history search)\b/.test(c)) return "No matches.";
   if (/\bemplio history show\b/.test(c)) return "(nothing in it beyond what you already have)";
   // a job's own chat: nothing more than its line in the note says, until it reports
@@ -191,6 +194,7 @@ const one = (c: string): string => {
   if (/\bemplio browser\b/.test(c)) return "Page opened: 48 links, 12 buttons. Snapshot saved to /work/tmp/browser/page.txt";
   if (/tmp\/browser\/page\.txt/.test(c)) return "[1] link Home  [2] link Shop  [3] textbox Search  [4] link Offers  [5] link Account  … 43 more links, 12 buttons; the page's own content starts below the menu";
   if (/\bemplio tasks add\b/.test(c)) return "Task added.";
+  if (/\bemplio tasks suggest\b/.test(c)) return "Suggested. It runs when they tap Start.";
   if (/\bemplio tasks\b/.test(c)) return "(no tasks)";
   if (/\bemplio person\b/.test(c)) return "Saved.";
   if (/\bemplio (activity|notes)\b/.test(c)) return "(nothing since the last round)";

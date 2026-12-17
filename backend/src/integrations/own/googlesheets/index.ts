@@ -2,7 +2,7 @@
 // request inside batchUpdate as its own action the way Composio had them, and rows as rows. Drive reach is limited to files Emplio made (google-drive.ts).
 import { z } from "zod";
 import { AppsError } from "../../types";
-import { exportFile, fileMetadata, listChanges, moveFile, searchFiles } from "../google-drive";
+import { exportFile, fileMetadata, listChanges, moveFile, searchFiles, uploadFile } from "../google-drive";
 import { googleApi, googleCheck, googleOAuth } from "../google-login";
 import type { OwnAction, OwnApp } from "../index";
 import { call, type Send, specActions } from "../openapi";
@@ -307,6 +307,7 @@ const drive: Record<string, OwnAction> = {
   export_sheet_as_pdf: exportFile({ mimeType: "application/pdf", extension: "pdf" }),
   move_spreadsheet_to_folder: moveFile,
   list_drive_changes: listChanges,
+  upload_drive_file: uploadFile,
 };
 
 export const googlesheets: OwnApp = {
