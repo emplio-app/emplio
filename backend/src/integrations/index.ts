@@ -315,9 +315,7 @@ async function ownConnection(who: Who, id: string, app?: string) {
         where: and(eq(connections.id, id), eq(connections.workspaceId, who.workspaceId), eq(connections.userId, who.userId)),
       })
     : undefined;
-  // also a reconnect opened in a browser signed in to another Emplio account (the Mac/PC app's Connect)
-  if (!row || (app && row.app !== app))
-    throw new AppsError("That account isn't in the Emplio account signed in here. Sign in to the Emplio account you started from, or connect again from the chat.");
+  if (!row || (app && row.app !== app)) throw new AppsError("no such connection");
   return row;
 }
 
@@ -788,7 +786,8 @@ ${error ? `<p class="e">${esc(error)}</p>` : ""}<button onclick="this.textConten
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect</title>
 <style>body{font:15px system-ui;max-width:420px;margin:0 auto;padding:24px 16px;color:#111;background:#fff}h1{font-size:18px;display:flex;gap:10px;align-items:center}h1 img{width:28px;height:28px;object-fit:contain}
 .m{color:#666;font-size:13px}.e{color:#c00}label{display:grid;gap:6px;font-weight:500}input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px}
-button,.b{display:block;box-sizing:border-box;text-align:center;text-decoration:none;font:inherit;margin-top:12px;width:100%;padding:11px;border:0;border-radius:8px;background:#111;color:#fff}
+button,.b{display:block;box-sizing:border-box;text-align:center;text-decoration:none;font:inherit;margin-top:12px;width:100%;padding:11px;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer}
+button.o{background:none;color:inherit;border:1px solid}
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}input{background:#1c1c1c;color:#eee;border-color:#333}button,.b{background:#eee;color:#111}.m{color:#999}}</style>${body}`;
 }
 
@@ -934,6 +933,21 @@ export async function integrationRoutes(app: FastifyInstance) {
       const ctx = await contextOf(req);
       if (ctx === "Not logged in") return reply.redirect(`${FRONTEND_URL()}/login`);
       if (ctx === "No workspace") throw new AppsError("This Emplio account isn't set up yet. Open Emplio and finish setting it up, then connect again from the chat.");
+      // reconnecting an account that's in another Emplio account (or business): sign in to that one, or connect one
+      // here instead. Says nothing about whose it is.
+      if (req.query.connection && !(await ownConnection(ctx, req.query.connection, name).catch(() => null))) {
+        const here = `/connect/${encodeURIComponent(name)}${req.query.popup === "1" ? "?popup=1" : ""}`;
+        const signOut = `fetch('/auth/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).finally(()=>location.href=${JSON.stringify(`${FRONTEND_URL()}/chat?signin`)})`;
+        return reply
+          .type("text/html")
+          .send(
+            await keyPage(
+              name,
+              null,
+              `This ${esc(appName(name))} account was connected from a different Emplio account, so it can't be reconnected from here.</p><p class="m">Sign in to that Emplio account to reconnect it, or connect ${esc(appName(name))} to the account you're using now.</p><p><a class="b" href="${esc(here)}">Continue as ${esc(ctx.userName)} (${esc(ctx.workspaceName)})</a><button class="o" onclick="${esc(signOut)}">Sign in with a different account</button>`,
+            ),
+          );
+      }
       const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? req.query.chat : undefined;
       return toSignIn(reply, await connect(ctx, name, chat, req.query.popup === "1", req.query.connection, returnBase(req)));
     } catch (error) {
