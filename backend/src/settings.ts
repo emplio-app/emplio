@@ -1,6 +1,6 @@
 // A business's settings for how its AI employee behaves (the list is SETTING_FIELDS in shared). Stored on
 // the workspace as only what was changed; read once per reply, so a change applies from the next message.
-import { KEY_MASK, SETTING_FIELDS, type Settings, type SettingsResponse } from "@emplio/shared";
+import { FIXED_SETTINGS, KEY_MASK, SETTING_FIELDS, type Settings, type SettingsResponse } from "@emplio/shared";
 import { cloud } from "./cloud";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -16,6 +16,7 @@ import { decrypt, encrypt } from "./secrets";
 const env = process.env;
 export const DEFAULTS = {
   ...(Object.fromEntries(SETTING_FIELDS.map((f) => [f.key, f.default])) as Settings),
+  ...FIXED_SETTINGS,
   ...(Number(env.COMPACT_AT_TOKENS) && { compactAt: Number(env.COMPACT_AT_TOKENS) }),
   ...(env.VISUAL_REPLIES && { visualReplies: env.VISUAL_REPLIES === "true" }),
 } satisfies Settings;
@@ -29,7 +30,7 @@ const check = (key: string, value: unknown): string | null => {
       ? null
       : `${f.label}: pick a whole number from ${f.min.toLocaleString()} to ${f.max.toLocaleString()}.`;
   if (f.type === "toggle") return typeof value === "boolean" ? null : `${f.label}: must be on or off.`;
-  if (f.type === "key") return typeof value === "string" && value.length <= 500 && !value.startsWith(KEY_MASK) ? null : `${f.label}: paste the whole key.`;
+  if ((f.type as string) === "key") return typeof value === "string" && value.length <= 500 && !value.startsWith(KEY_MASK) ? null : `${f.label}: paste the whole key.`;
   // only the shape here: whether OpenRouter still offers it is checked on save (a model it drops later
   // fails that reply with OpenRouter's own error rather than silently switching brains)
   if (f.type === "imageModel") return typeof value === "string" && /^[\w.-]+\/[\w.:-]+$/.test(value) ? null : `${f.label}: not a model.`;
@@ -38,7 +39,7 @@ const check = (key: string, value: unknown): string | null => {
   return f.options.some((o) => o.value === value) || value === DEFAULTS[f.key] ? null : `${f.label}: not one of the choices.`;
 };
 
-const KEYS = new Set<string>(SETTING_FIELDS.filter((f) => f.type === "key").map((f) => f.key));
+const KEYS = new Set<string>(SETTING_FIELDS.filter((f) => (f.type as string) === "key").map((f) => f.key));
 // the per-job model picks, which a Quality choice puts back on Auto
 const MODEL_FIELD_KEYS = SETTING_FIELDS.filter((f) => f.type === "model").map((f) => f.key);
 
@@ -235,7 +236,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
   }
   const f = SETTING_FIELDS.find((f) => f.key === key);
   if (!f) return `error: there's no setting called "${key}". emplio settings lists them.`;
-  if (f.type === "key") return `error: ${f.label} is pasted in Settings by the owner, never in a chat.`;
+  if ((f.type as string) === "key") return `error: ${f.label} is pasted in Settings by the owner, never in a chat.`;
   const value = parseValue(f, raw);
   const bad = value === null ? null : check(key, value);
   if (bad) return `error: ${bad}`;

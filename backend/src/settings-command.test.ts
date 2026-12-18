@@ -36,8 +36,9 @@ test("emplio settings: every change waits for Allow; a no changes nothing; keys 
     expect(await settingsCommand(member, ["set", "briefHour", "7"], allow)).toContain("only the owner or an admin");
 
     asked.length = 0;
-    expect(await settingsCommand(owner, ["set", "maxSteps", "9999"], allow)).toContain("error");
-    expect(await settingsCommand(owner, ["set", "openrouterKey", "sk-or-x"], allow)).toContain("never in a chat");
+    // settings with no screen can't be changed from a chat either
+    for (const [k, v] of [["maxSteps", "50"], ["approvals", "auto"], ["reasoning", "low"], ["compactAt", "9000"], ["summaryModel", "auto"], ["openrouterKey", "sk-or-x"]])
+      expect(await settingsCommand(owner, ["set", k, v], allow)).toContain("no setting called");
     expect(asked).toEqual([]);
   } finally {
     await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
