@@ -15,12 +15,21 @@ async function open(url: string) {
   return app.inject({ method: "GET", url });
 }
 
-test("reconnecting an account from another Emplio account gets a page that says so, with a way back", async () => {
+test("reconnecting an account from another Emplio account: sign in to that one, or carry on as this one", async () => {
   spies.push(spyOn(auth, "contextOf").mockResolvedValue(B));
   const res = await open(`/connect/zoho_mail?popup=1&connection=${crypto.randomUUID()}`);
   expect(res.statusCode).toBe(200);
   expect(res.headers["content-type"]).toContain("text/html");
   expect(res.body).not.toContain('{"error"');
+  // carrying on adds one here: the same link without the other account's connection
+  expect(res.body).toContain('href="/connect/zoho_mail?popup=1">Continue as B (B)</a>');
+  expect(res.body).toContain("Sign in with a different account");
+});
+
+test("any other reason it can't start: a page with a way back", async () => {
+  spies.push(spyOn(auth, "contextOf").mockResolvedValue(B));
+  const res = await open("/connect/no_such_app?popup=1");
+  expect(res.headers["content-type"]).toContain("text/html");
   expect(res.body).toContain("Back to the chat");
 });
 
