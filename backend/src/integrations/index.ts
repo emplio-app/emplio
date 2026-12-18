@@ -11,7 +11,7 @@ import { record } from "../activity";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { APP_CATEGORIES, type ActionRun, type AppCategory, type AppInfo, type ConnectCard, type Connection } from "@emplio/shared";
 import { CATALOG, catalogApp } from "./catalog";
-import { context, currentUser, type Ctx } from "../auth";
+import { context, contextOf, type Ctx } from "../auth";
 import { db } from "../db";
 import { actionRuns, connections } from "../db/schema";
 import { composio } from "./composio";
@@ -786,7 +786,8 @@ ${error ? `<p class="e">${esc(error)}</p>` : ""}<button onclick="this.textConten
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect</title>
 <style>body{font:15px system-ui;max-width:420px;margin:0 auto;padding:24px 16px;color:#111;background:#fff}h1{font-size:18px;display:flex;gap:10px;align-items:center}h1 img{width:28px;height:28px;object-fit:contain}
 .m{color:#666;font-size:13px}.e{color:#c00}label{display:grid;gap:6px;font-weight:500}input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px}
-button,.b{display:block;box-sizing:border-box;text-align:center;text-decoration:none;font:inherit;margin-top:12px;width:100%;padding:11px;border:0;border-radius:8px;background:#111;color:#fff}
+button,.b{display:block;box-sizing:border-box;text-align:center;text-decoration:none;font:inherit;margin-top:12px;width:100%;padding:11px;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer}
+button.o{background:none;color:inherit;border:1px solid}
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}input{background:#1c1c1c;color:#eee;border-color:#333}button,.b{background:#eee;color:#111}.m{color:#999}}</style>${body}`;
 }
 
@@ -921,19 +922,39 @@ export async function integrationRoutes(app: FastifyInstance) {
       const next = new URLSearchParams({ ...req.query, agreed: "1" } as Record<string, string>);
       return reply.type("text/html").send(googlePage(appId as keyof typeof GOOGLE_SCOPES, info?.name ?? "Google", info?.logo, `/connect/${encodeURIComponent(appId)}?${next}`));
     }
-    const linked = link ? await offered(req.params.app.toLowerCase()).catch(() => null) : null;
+    const name = req.params.app.toLowerCase();
+    const linked = link ? await offered(name).catch(() => null) : null;
     // an app that takes both: the page offers both, and its button comes back here with signin=1
-    if (linked?.keyField && !(linked.signIn && req.query.signin === "1")) return reply.type("text/html").send(await keyPage(req.params.app.toLowerCase(), null, undefined, req.query.t));
-    if (link)
-      return handle(reply, async () =>
-        toSignIn(reply, await connect({ workspaceId: link.w, userId: link.u }, req.params.app.toLowerCase(), undefined, true, link.c, process.env.WEBHOOK_URL)),
-      );
-    if (!(await currentUser(req))) return reply.redirect(`${FRONTEND_URL()}/login`);
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? req.query.chat : undefined;
-    const popup = req.query.popup === "1";
-    return handle(reply, async () => toSignIn(reply, await connect(ctx, req.params.app.toLowerCase(), chat, popup, req.query.connection, returnBase(req))));
+    if (linked?.keyField && !(linked.signIn && req.query.signin === "1")) return reply.type("text/html").send(await keyPage(name, null, undefined, req.query.t));
+    // a page in the browser (the Mac/PC app opens it in whichever account that browser is signed in to): a
+    // readable page when it can't start, never the API's JSON
+    try {
+      if (link) return toSignIn(reply, await connect({ workspaceId: link.w, userId: link.u }, name, undefined, true, link.c, process.env.WEBHOOK_URL));
+      const ctx = await contextOf(req);
+      if (ctx === "Not logged in") return reply.redirect(`${FRONTEND_URL()}/login`);
+      if (ctx === "No workspace") throw new AppsError("This Emplio account isn't set up yet. Open Emplio and finish setting it up, then connect again from the chat.");
+      // reconnecting an account that's in another Emplio account (or business): sign in to that one, or connect one
+      // here instead. Says nothing about whose it is.
+      if (req.query.connection && !(await ownConnection(ctx, req.query.connection, name).catch(() => null))) {
+        const here = `/connect/${encodeURIComponent(name)}${req.query.popup === "1" ? "?popup=1" : ""}`;
+        const signOut = `fetch('/auth/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).finally(()=>location.href=${JSON.stringify(`${FRONTEND_URL()}/chat?signin`)})`;
+        return reply
+          .type("text/html")
+          .send(
+            await keyPage(
+              name,
+              null,
+              `This ${esc(appName(name))} account was connected from a different Emplio account, so it can't be reconnected from here.</p><p class="m">Sign in to that Emplio account to reconnect it, or connect ${esc(appName(name))} to the account you're using now.</p><p><a class="b" href="${esc(here)}">Continue as ${esc(ctx.userName)} (${esc(ctx.workspaceName)})</a><button class="o" onclick="${esc(signOut)}">Sign in with a different account</button>`,
+            ),
+          );
+      }
+      const chat = /^[0-9a-f-]{36}$/.test(req.query.chat ?? "") ? req.query.chat : undefined;
+      return toSignIn(reply, await connect(ctx, name, chat, req.query.popup === "1", req.query.connection, returnBase(req)));
+    } catch (error) {
+      if (!(error instanceof AppsError)) req.log.error(error);
+      const why = esc(error instanceof AppsError ? error.message : SOMETHING_WRONG);
+      return reply.type("text/html").send(await keyPage(name, null, `${why}<a class="b" href="${esc(`${FRONTEND_URL()}/chat`)}">Back to the chat</a>`));
+    }
   });
 
   // The key form above, sent: the app checks the key before it's kept, and a wrong one shows the form again
