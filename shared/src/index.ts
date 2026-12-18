@@ -227,8 +227,6 @@ export type RecordHit = { kind: "client" | "contact" | "project" | "service" | "
 // everything else is the default (the server's env can move a default, see backend/src/settings.ts).
 export const SETTING_SECTIONS = [
   { key: "work", label: "Agent", help: "Which models it uses and how it works." },
-  { key: "memory", label: "Context", help: "Keeping long chats cheap." },
-  { key: "computer", label: "Sandbox", help: "Limits on its computer." },
   { key: "schedule", label: "Schedule", help: "What it does on its own in the background, and when." },
 ] as const;
 
@@ -342,82 +340,15 @@ export const SETTING_FIELDS = [
     type: "imageModel",
     default: "google/gemini-nano-banana-2.1",
   },
-  {
-    key: "openrouterKey",
-    section: "work",
-    advanced: true,
-    label: "Your OpenRouter key",
-    help: "Bill AI use to your own OpenRouter account. Empty uses ours.",
-    type: "key",
-    default: "",
-    placeholder: "sk-or-…",
-  },
-  {
-    key: "reasoning",
-    section: "work",
-    advanced: true,
-    label: "Reasoning effort",
-    help: "How much Emplio thinks before replying to you. Its agents think a little before each step, whatever this says.",
-    type: "choice",
-    default: "medium",
-    options: [
-      { value: "off", label: "Off", hint: "Answers at once. Fastest, but more mistakes." },
-      { value: "low", label: "Low", hint: "A quick think. Fine for simple questions." },
-      { value: "medium", label: "Medium", hint: "A good balance." },
-      { value: "high", label: "High", hint: "Most careful. Slowest and priciest." },
-    ],
-  },
-  {
-    key: "maxSteps",
-    section: "work",
-    label: "Max steps per reply",
-    help: "Stops a reply after this many actions, so a stuck one can't run up costs. A thread that hits it carries on in a fresh run.",
-    type: "number",
-    default: 100,
-    min: 1,
-    max: 200,
-    unit: "steps",
-  },
-  {
-    key: "approvals",
-    section: "work",
-    label: "Before sending or changing things",
-    help: "Emails, messages, edits and deletes in your apps. Lookups never ask.",
-    type: "choice",
-    default: "ask",
-    options: [
-      { value: "ask", label: "Ask first", hint: "You approve each one in the chat." },
-      { value: "auto", label: "Just do it", hint: "No approval. Faster, but nobody checks." },
-    ],
-  },
-  {
-    key: "visualReplies",
-    section: "work",
-    label: "Rich replies",
-    help: "Tables, charts and buttons in replies. Makes each reply a bit pricier.",
-    type: "toggle",
-    default: false,
-  },
-  {
-    key: "compactAt",
-    section: "memory",
-    label: "Compact at",
-    help: "Past this size, older messages are summarised to keep replies cheap. Nothing is deleted.",
-    type: "number",
-    default: 100_000,
-    min: 5_000,
-    max: 1_000_000,
-    unit: "tokens",
-  },
-  {
-    key: "summaryModel",
-    section: "work",
-    advanced: true,
-    label: "Compaction model",
-    help: "Writes those summaries and reads quiet chats for the background agent. A cheap, fast one is fine.",
-    type: "model",
-    default: "auto",
-  },
+  // Rich replies: off the screen for now. To bring it back, uncomment this and delete visualReplies from FIXED_SETTINGS.
+  // {
+  //   key: "visualReplies",
+  //   section: "work",
+  //   label: "Rich replies",
+  //   help: "Tables, charts and buttons in replies. Makes each reply a bit pricier.",
+  //   type: "toggle",
+  //   default: false,
+  // },
   {
     key: "checkIns",
     section: "schedule",
@@ -483,23 +414,28 @@ export const SETTING_FIELDS = [
     max: 120,
     unit: "minutes",
   },
-  {
-    key: "commandSeconds",
-    section: "computer",
-    label: "Command timeout",
-    help: "Stops a command that runs longer than this, unless the AI asks for longer (up to 10 minutes, or an hour in the background).",
-    type: "number",
-    default: 180,
-    min: 10,
-    max: 600,
-    unit: "seconds",
-  },
 ] as const satisfies readonly SettingField[];
+
+// Settings with no screen: every business runs on these, and a value saved for one before it left is ignored
+// (backend/src/settings.ts). Read like any other setting. A server's env can still move compactAt.
+export const FIXED_SETTINGS = {
+  maxSteps: 100,
+  // a command stops after this many seconds, unless the AI asks for longer (sandbox.ts)
+  commandSeconds: 180,
+  visualReplies: false,
+  approvals: "ask",
+  reasoning: "high",
+  compactAt: 100_000,
+  // "auto": the job's own model from MODEL_SETS
+  summaryModel: "auto",
+  // empty: AI use goes through the server's own OpenRouter key (OPENROUTER_API_KEY), not one saved per business
+  openrouterKey: "",
+};
 
 type Field = (typeof SETTING_FIELDS)[number];
 export type Settings = {
   [F in Field as F["key"]]: F["type"] extends "number" ? number : F["type"] extends "toggle" ? boolean : string;
-};
+} & typeof FIXED_SETTINGS;
 // What each Quality choice (modelSet) runs, per job. A model setting left on "auto" uses its job's one here.
 // ponytail: Anthropic for the agent's own work because chat.ts's prompt caching is written for it; test others before adding them
 export const MODEL_SETS = {
