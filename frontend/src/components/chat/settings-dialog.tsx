@@ -12,7 +12,7 @@ import {
   type SettingsResponse,
   type SetupStatus,
 } from "@emplio/shared";
-import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, ChevronRightIcon, MessagesSquareIcon, MonitorIcon, SearchIcon, SunMoonIcon, UserIcon, XIcon } from "lucide-react";
+import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, ChevronRightIcon, MonitorIcon, SearchIcon, SunMoonIcon, UserIcon, XIcon } from "lucide-react";
 import { BusinessTab, YouTab } from "@/components/chat/settings-people";
 import { useRouter } from "next/navigation";
 import { SeePlans } from "@cloud/client";
@@ -64,7 +64,7 @@ import { setThemeChoice, themeChoice, type ThemeChoice } from "@/lib/theme";
 const settingsQueryKey = ["settings"];
 type Field = (typeof SETTING_FIELDS)[number];
 type Value = Settings[keyof Settings];
-const ICONS = { work: BrainIcon, memory: MessagesSquareIcon, computer: MonitorIcon, schedule: CalendarClockIcon };
+const ICONS = { work: BrainIcon, schedule: CalendarClockIcon };
 // The tabs run down the side on wide screens and across the top on a phone: there the line under the open one
 // sits just above the row's bottom border (inside its p-2, which the sideways scroll clips to), not up the tab's right edge.
 // A phone is too narrow for all seven: the row scrolls sideways.
@@ -85,8 +85,6 @@ const shown = (f: Field, v: Value, models: ModelOption[] = []) =>
     ? v ? "On" : "Off"
     : f.type === "number"
       ? `${Number(v).toLocaleString()} ${f.unit}`
-      : f.type === "key"
-        ? v ? "Your key" : "Ours"
       : f.type === "model" || f.type === "imageModel"
         ? v === "auto" ? "Auto" : (models.find((m) => m.id === v)?.name ?? String(v))
         : (optionsOf(f, v).find((o) => o.value === v)?.label ?? String(v));
@@ -161,6 +159,7 @@ export function SettingsDialog({
   // Business, You and Appearance save on their own: the Save bar is for the agent's settings only
   const [tab, setTab] = useState<string>(SETTING_SECTIONS[0].key);
   const agentTab = SETTING_SECTIONS.some((s) => s.key === tab);
+  const mac = useFullAccess();
 
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -229,6 +228,13 @@ export function SettingsDialog({
                   </TabsTrigger>
                 );
               })}
+              {/* only where the desktop app can give Emplio the whole device (the Mac app today) */}
+              {mac && (
+                <TabsTrigger value="sandbox" className={TAB}>
+                  <MonitorIcon />
+                  Sandbox
+                </TabsTrigger>
+              )}
               <TabsTrigger value="business" className={TAB}>
                 <Building2Icon />
                 Business
@@ -265,7 +271,6 @@ export function SettingsDialog({
                     {data.canEdit && <SeePlans size="sm" label="See plans" />}
                   </div>
                 )}
-                {s.key === "computer" && <MacFullAccess />}
                 {s.key === "work" && (
                   <>
                     <SetupCard canEdit={data.canEdit} onStarted={() => onOpenChange(false)} />
@@ -340,6 +345,13 @@ export function SettingsDialog({
                 {s.key === "work" && <AlwaysAllowed />}
               </TabsContent>
             ))}
+            {mac && (
+              <TabsContent value="sandbox" className="min-h-0 overflow-y-auto p-4 sm:p-6">
+                <h3 className="font-medium">Sandbox</h3>
+                <p className="mb-4 text-sm text-muted-foreground">How much of this device Emplio can reach.</p>
+                <MacFullAccess access={mac.access} on={mac.on} setOn={mac.setOn} />
+              </TabsContent>
+            )}
             <TabsContent value="business" className="min-h-0 overflow-y-auto p-4 sm:p-6">
               <BusinessTab />
             </TabsContent>
@@ -449,14 +461,18 @@ function Appearance() {
 // Only in the Mac app, just for that Mac: commands there run without the sandbox, so they can control other apps
 // (Logic Pro, Mail) but also reach everything the person can. The app asks for a yes in its own dialog (desktop/src/main.js).
 type FullAccess = { get(): Promise<boolean | null>; set(on: boolean): Promise<boolean | null> };
-function MacFullAccess() {
+// null where there's nothing to show (the web, Windows, or the app not answering): then there's no Sandbox tab
+function useFullAccess() {
   const desktop = typeof window === "undefined" ? undefined : (window as { emplioDesktop?: { platform?: string; fullAccess?: FullAccess } }).emplioDesktop;
   const access = desktop?.platform === "darwin" ? desktop.fullAccess : undefined;
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     void access?.get().then(setOn);
   }, [access]);
-  if (!access || on === null) return null;
+  return access && on !== null ? { access, on, setOn } : null;
+}
+
+function MacFullAccess({ access, on, setOn }: { access: FullAccess; on: boolean; setOn: (on: boolean) => void }) {
   return (
     <Card className="mb-4">
       <CardContent className="grid gap-3 sm:grid-cols-[1fr_18rem] sm:gap-6">
@@ -574,18 +590,6 @@ function SettingRow({
             models={models}
             disabled={disabled}
             onChange={onChange}
-          />
-        ) : f.type === "key" ? (
-          // the saved key comes back masked; typing replaces it, emptying it goes back to ours
-          <Input
-            id={id}
-            type="password"
-            autoComplete="off"
-            placeholder={f.placeholder}
-            value={String(value)}
-            disabled={disabled}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => onChange(e.target.value)}
           />
         ) : f.type === "choice" ? (
           <div className="grid w-full gap-1.5">
