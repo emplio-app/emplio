@@ -128,7 +128,7 @@ export class Panes {
   // --- tabs ---------------------------------------------------------------------------------------------------
   // popup: a page this browser opened itself ({ view, opener }), already loading; url is then unused
   async newTab(b, url = "about:blank", activate = true, popup = null) {
-    const view = popup?.view ?? new WebContentsView({ webPreferences: { session: this.#session(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+    const view = popup?.view ?? new WebContentsView({ webPreferences: { session: this.#session(), preload: join(import.meta.dirname, "history-keys.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
     const wc = view.webContents;
     const tab = { id: ++this.tabId, view, targetId: null, title: "", loading: false, favicon: "", opener: popup?.opener ?? null };
     view.setVisible(false);
