@@ -749,15 +749,17 @@ export async function savePdf(file: Shown) {
 // Download: the file itself; a .md or .txt one can also be saved as a PDF (not in the iPhone app: no print there).
 function DownloadButton({ file, label }: { file: Shown; label: string }) {
   const e = ext(file.name);
+  // an outline on hover (and while its menu is open), so it reads as a button even on the card's own hover colour
+  const outline = "hover:border-border hover:bg-background aria-expanded:border-border aria-expanded:bg-background";
   if (e !== "md" && e !== "txt")
     return (
-      <Button size="icon-sm" variant="ghost" title="Download" aria-label={label} onClick={() => download(file)}>
+      <Button size="icon-sm" variant="ghost" className={outline} title="Download" aria-label={label} onClick={() => download(file)}>
         <DownloadIcon />
       </Button>
     );
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" title="Download" aria-label={label} />}>
+      <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" className={outline} title="Download" aria-label={label} />}>
         <DownloadIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-max">
@@ -868,14 +870,17 @@ export function MadeCards({ files }: { files: { id?: string; url: string; filena
               <img src={imageHref(f.url, 256)} alt={f.name} loading="lazy" decoding="async" className="h-40 max-w-64 object-cover" />
             </button>
           ) : (
-            <div key={f.url} className="flex w-72 max-w-full items-center gap-1 rounded-lg border bg-card pr-1 hover:bg-muted" data-tip={i ? undefined : "made"} data-tip-side="bottom">
+            <div key={f.url} className="group/file flex w-72 max-w-full items-center gap-1 rounded-lg border bg-card pr-1 hover:bg-muted" data-tip={i ? undefined : "made"} data-tip-side="bottom">
               <button type="button" onClick={() => open?.(f)} className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 text-left">
                 <span className="grid size-9 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
                   <FileTypeIcon file={f} className="size-4.5" />
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{f.name}</span>
-                  <span className="block text-xs text-muted-foreground">{ext(f.name).toUpperCase() || "File"} · Open</span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {ext(f.name).toUpperCase() || "File"}
+                    <span className="relative overflow-hidden rounded-full bg-primary/10 px-2 font-medium text-primary after:absolute after:inset-y-0 after:-left-4 after:w-4 after:-skew-x-12 after:bg-linear-to-r after:from-transparent after:via-primary/40 after:to-transparent after:content-[''] after:transition-[left] after:duration-300 after:ease-out group-hover/file:after:left-full">Open</span>
+                  </span>
                 </span>
               </button>
               <DownloadButton file={f} label={`Download ${f.name}`} />
