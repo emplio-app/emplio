@@ -17,7 +17,7 @@ import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
 import { carried, forget as forgetQuick, quickRun } from "./quick";
 import { searchFiles } from "./file-index";
-import { deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
+import { computersApiBase, deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
 import { BrowserGone, browserFor, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
@@ -341,8 +341,8 @@ const lives = new Map<string, Live>();
 // a background run's token lasts as long as the longest one may run, and a little more for its last calls
 const LIVE_MS = BACKGROUND_MAX_S * 1000 + 10 * 60_000;
 export function liveFor(s: Session, box: Box, key: string, job: boolean, background: boolean) {
-  const base = process.env.WEBHOOK_URL ?? process.env.PUBLIC_API_URL;
-  if (!codeMode() || !base || /\/\/(localhost|127\.)/.test(base)) return null;
+  const base = computersApiBase();
+  if (!codeMode() || !base) return null;
   const token = crypto.randomUUID();
   lives.set(token, { s, box, key, job, bag: { connect: [], logins: [], asks: [], shown: [], showOut: [], viewed: [], skill: [] } });
   // a background run outlives its reply; a command's own ends with it (liveDone)
