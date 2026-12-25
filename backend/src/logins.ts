@@ -251,6 +251,8 @@ async function framesOnSite(cdp: Cdp, sessionId: string, loginSite: string) {
 // is a bit unusual"); the real Chrome its toolbar opens is not. Retrying only makes the site surer it's a robot.
 const MAC_SIGN_IN = ` If the sign-in still doesn't go through after 2 tries (the button does nothing, it keeps loading, or the site says the browser is unusual or there were too many attempts), stop trying and ask the person to press "Take control", then "Sign in with Chrome" at the top of the browser, sign in in the Chrome window that opens, then press "Done signing in"; their sign-in comes back to this browser.`;
 
+// what fill says when a box is left, which the code's browser steps go by (sandbox.ts)
+export const NOT_IN_YET = "Not signed in yet";
 // Fill a saved login into the chat's open tab on its site: each of its fields the page has a box for. Sites that
 // ask on two pages: fill, press Next, fill again. With `field`, only that one, typed into the box that has focus
 // (for a page whose boxes can't be told apart). A key goes into the focused box, or the page's only one.
@@ -330,7 +332,7 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
         await cdp.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" && { text: "\r" }) }, sessionId);
     await row.used();
     record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "connection", summary: `Filled ${nameOf(name)} on ${row.site}` });
-    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${left ? `. Not signed in yet: "${left}" is still empty. If it's letters in a picture or a code sent to them, ask for it on its own card (${codeMode() ? "emplio.browser.code(ref, { picture })" : "emplio ask"}); then press the sign-in button` : pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
+    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${left ? `. ${NOT_IN_YET}: "${left}" is still empty. If it's letters in a picture or a code sent to them, ask for it on its own card (${codeMode() ? "emplio.browser.code(ref, { picture })" : "emplio ask"}); then press the sign-in button` : pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
   } finally {
     cdp.close();
   }
