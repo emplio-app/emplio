@@ -5,7 +5,7 @@ import { addClient } from "./clients";
 import { cloud } from "./cloud";
 import { db } from "./db";
 import { conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
-import { addJob, briefFor, forMonth, jobsCommand, listJobs, parseFill, startJob, timing } from "./saved-jobs";
+import { addJob, briefFor, forMonth, jobsCommand, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
 
 // against the local database, with no model
 const tag = crypto.randomUUID().slice(0, 8);
@@ -90,4 +90,14 @@ test("its brief names the skills to read, and an automation can start a job", ()
   const file = (extra: string) => `---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: all\njob: Monthly report\n${extra}---\nMonthly report`;
   expect(parseAutomation(file(""), "Asia/Kolkata")).toMatchObject({ job: "Monthly report", clients: ["*"] });
   expect(parseAutomation(file("who: owner\n"), "Asia/Kolkata")).toHaveProperty("error");
+});
+
+test("starting one from a chat says who it's for, or whom to pick from", async () => {
+  const c = await addClient(boss, { name: `Orbit ${tag}`, stage: "active" });
+  if (!c.ok) throw new Error(c.error);
+  await addJob(boss, { name: "Bank letters", brief: "Write to the bank" });
+  expect(await startAsk(boss, ["start", "Bank letters", "--client", c.client.slug])).toMatchObject({ clients: [{ slug: c.client.slug }], pick: [] });
+  const open = await startAsk(boss, ["start", "Bank letters"]);
+  expect(open.clients).toEqual([]);
+  expect(open.pick.map((p) => p.slug)).toContain(c.client.slug);
 });

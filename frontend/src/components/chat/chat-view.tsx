@@ -692,9 +692,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     last?.role === "assistant" && savedLogins
       ? [...new Map(last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { logins?: SaveLoginCard[] } }).output?.logins ?? []) : [])).map((l) => [l.name, l])).values()].filter((l) => !loginSaved(l, savedLogins))
       : [];
-  // what's waiting on the person, one at a time above the chat box: OKs always; a question or next step while they
-  // aren't typing or waiting on a reply (typing is answering; a running reply may change it)
-  const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
+  // what's waiting on the person, one at a time above the chat box: OKs always; a question until their answer is sent,
+  // in sight as they type it; a next step, only an idea, till they type or wait on a reply
+  const asking = !busy && !queue.length;
+  const quiet = asking && !input && !attachments.items.length && !quotes.length;
   const barItems: BarItem[] = [
     ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
     // an agent's questions: the answer goes into the agent's own chat and it carries on
@@ -721,16 +722,16 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
           done: () => void (i === openLogins.length - 1 && !openAsks.length && handlers.current.sendText(savedWords(l))),
         }))
       : []),
-    ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
+    ...(asking && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
     ...(quiet && !openAsks.length && !openLogins.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
   // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
   // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
   const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
   const inBar = useMemo(
-    () => Object.assign(new Set([...lastAsks.map((c) => c.id), ...openLogins.map(loginKey)]), { showing: quiet && !!openAsks.length }),
+    () => Object.assign(new Set([...lastAsks.map((c) => c.id), ...openLogins.map(loginKey)]), { showing: asking && !!openAsks.length }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [quiet, openAsks.length, lastAsks.map((c) => c.id).join(), openLogins.map(loginKey).join()],
+    [asking, openAsks.length, lastAsks.map((c) => c.id).join(), openLogins.map(loginKey).join()],
   );
   useEffect(() => {
     if (hadAsks.current && !barItems.length) setCardRoom(0);

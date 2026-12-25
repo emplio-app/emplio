@@ -165,6 +165,8 @@ export type Approval = {
   oneOff?: boolean;
   // its text fields can be changed before allowing (app actions: an email's body, a message)
   editable?: boolean;
+  // starting one of their jobs: clients to pick from, when it isn't said who it's for (input.clients: who)
+  job?: { pick?: { slug: string; name: string }[] };
   // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
   // Allow. It comes back as input.code, which isn't kept. picture: what's to be read, as a data address
   box?: { label: string; picture?: string };

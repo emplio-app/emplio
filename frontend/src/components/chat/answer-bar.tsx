@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard as Ask, NextStep, SaveLoginCard } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, SendIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
@@ -25,15 +25,17 @@ import { wordDiff } from "@/lib/word-diff";
 // above the chat box (AnswerBar, below) and on Home (home/need.tsx): an app action waiting for their OK (approvals.ts),
 // a code only they can read, and its questions (emplio ask).
 
-export const wide = "h-auto min-h-13 w-full shrink-0 rounded-2xl px-4 py-2.5 text-lg font-semibold whitespace-normal";
+export const wide = "h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-left text-base font-semibold whitespace-normal";
+// the answers, side by side
+export const Row = ({ children }: { children: ReactNode }) => <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>;
 export const Small = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
-export const Quiet = (p: React.ComponentProps<typeof Button>) => <Button variant="ghost" {...p} className="h-12 w-full shrink-0 text-base text-muted-foreground" />;
-export const Round = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn("grid size-11 shrink-0 place-items-center rounded-full bg-primary/12 text-primary [&_svg]:size-5.5", className)}>{children}</span>;
+export const Quiet = (p: React.ComponentProps<typeof Button>) => <Button variant="ghost" {...p} className="h-11 shrink-0 rounded-2xl px-3 text-base text-muted-foreground" />;
+export const Round = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn("grid size-8 shrink-0 place-items-center rounded-full bg-primary/12 text-primary [&_svg]:size-4.5", className)}>{children}</span>;
 // longer than this is for reading, not for a heading
 const HEADING = 90;
 // "GSTR-1" stays in one piece
 export const Title = ({ children }: { children: string }) =>
-  children.length > HEADING ? <p className="max-h-60 overflow-y-auto text-base whitespace-pre-wrap">{children}</p> : <h2 className="font-heading text-2xl leading-7 font-bold text-balance break-words">{children.replace(/(?<=\w)-(?=\d)/g, "\u2011")}</h2>;
+  children.length > HEADING ? <p className="max-h-60 overflow-y-auto text-base whitespace-pre-wrap">{children}</p> : <h2 className="font-sans text-lg leading-snug font-semibold tracking-normal text-balance break-words">{children.replace(/(?<=\w)-(?=\d)/g, "\u2011")}</h2>;
 
 // the main answer is found by this: Cmd/Ctrl+Enter and a swipe right press it (AnswerBar)
 const MAIN = { "data-main": "" };
@@ -63,7 +65,7 @@ export function Reply({ hint, tell, main }: { hint: string; tell: (text: string)
         placeholder={hint}
         rows={1}
         maxLength={4000}
-        className="max-h-40 min-h-11 resize-none border-0 bg-transparent px-3.5 py-2.5 text-lg leading-6 shadow-none placeholder:text-base focus-visible:ring-0 md:text-lg md:leading-6 dark:bg-transparent"
+        className="max-h-40 min-h-10 resize-none border-0 bg-transparent px-3.5 py-2 text-base leading-6 shadow-none focus-visible:ring-0 md:text-base md:leading-6 dark:bg-transparent"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -73,11 +75,11 @@ export function Reply({ hint, tell, main }: { hint: string; tell: (text: string)
           e.currentTarget.form?.requestSubmit();
         }}
       />
-      <span className="flex min-h-11 items-center">
+      <span className="flex min-h-10 items-center">
         <VoiceInput onText={(t) => setText((s) => [s.trim(), t].filter(Boolean).join(" "))} />
       </span>
       {text.trim() && (
-        <Button type="submit" size="icon" className="size-11 shrink-0 rounded-full" aria-label="Send">
+        <Button type="submit" size="icon" className="size-10 shrink-0 rounded-full" aria-label="Send">
           <ArrowUpIcon className="size-5" />
         </Button>
       )}
@@ -168,6 +170,8 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
 
   if (a.box) return <CodeIn box={a.box} title={titleOf(a)} more={more} onSend={(code) => decide("once", { code })} onNew={() => decide("deny", undefined, a.box!.picture ? "I can't read it. Get a new picture." : "The code didn't come, or it's too old. Get a new one.")} />;
 
+  if (a.job) return <StartCard title={titleOf(a)} pick={a.job.pick} more={more} onStart={(clients) => decide("once", clients && { clients })} onNo={() => decide("deny", undefined, "Not now.")} />;
+
   const title = titleOf(a).replace(/[.?]$/, "");
   const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
   const edited = !!d && (words.body.trim() !== start.body.trim() || words.to !== start.to || words.subject !== start.subject);
@@ -203,6 +207,7 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
         <Small>With {a.appName}</Small>
         {d ? <Message value={words} onChange={canEdit ? setWords : undefined} chat={d.chat} was={was} /> : <Fields approval={a} />}
       </div>
+      <Row>
       <Button className={wide} disabled={!!d && !words.body.trim()} onClick={() => yes(edited ? withEdits() : undefined)} {...MAIN}>
         {VERBS.test(title) && title.length < 26 ? `Yes, ${title[0]!.toLowerCase()}${title.slice(1)}` : "Yes, go ahead"}
       </Button>
@@ -224,6 +229,7 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
         </Button>
       )}
       <Quiet onClick={() => decide("deny", undefined, "No, don't do that. Ask me what to change.")}>No, change it</Quiet>
+      </Row>
       {typed && <Reply hint="Or say what to change" tell={(t) => decide("deny", undefined, t)} />}
       <Dialog open={all !== undefined} onOpenChange={(o) => !o && setAll(undefined)}>
         <DialogContent className={cn("flex max-h-[85dvh] flex-col sm:max-w-lg", above)}>
@@ -239,6 +245,46 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+// Starting a job from a chat: their tap starts it. pick: who it's for, when they didn't say
+function StartCard({ title, pick, more, onStart, onNo }: { title: string; pick?: { slug: string; name: string }[]; more?: ReactNode; onStart: (clients?: string[]) => void; onNo: () => void }) {
+  // only one it could be for: ticked already
+  const [on, setOn] = useState<string[]>(pick?.length === 1 ? [pick[0]!.slug] : []);
+  const [q, setQ] = useState("");
+  const shown = pick?.filter((c) => on.includes(c.slug) || c.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-3">
+        <Round>
+          <PlayIcon />
+        </Round>
+        <div className="min-w-0 flex-1">
+          <Title>{`${title}?`}</Title>
+        </div>
+        {more}
+      </div>
+      {pick && (
+        <>
+          {pick.length > 8 && <Input aria-label="Search clients" placeholder="Search clients" value={q} onChange={(e) => setQ(e.target.value)} className="h-11 shrink-0 rounded-2xl px-4 text-base md:text-base" />}
+          <div className="flex max-h-44 min-h-0 flex-wrap gap-2 overflow-y-auto overscroll-contain" role="group" aria-label="Who it's for">
+            {shown.map((c) => (
+              <Button key={c.slug} variant="outline" aria-pressed={on.includes(c.slug)} className={cn("h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-base whitespace-normal", on.includes(c.slug) && "border-primary! bg-primary/12! text-primary!")} onClick={() => setOn((s) => (s.includes(c.slug) ? s.filter((x) => x !== c.slug) : [...s, c.slug]))}>
+                {on.includes(c.slug) && <CheckIcon />}
+                {c.name}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
+      <Row>
+        <Button className={wide} disabled={!!pick && !on.length} onClick={() => onStart(pick && on)} {...MAIN}>
+          {pick && on.length > 1 ? `Start for ${on.length} clients` : "Start"}
+        </Button>
+        <Quiet onClick={onNo}>Not now</Quiet>
+      </Row>
     </>
   );
 }
@@ -265,12 +311,12 @@ function CodeIn({ box, title, more, onSend, onNew }: { box: NonNullable<Approval
       </div>
       {/* a data address, not a file of ours */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {box.picture && <img src={box.picture} alt="The characters to type" className="max-h-40 w-full rounded-xl border bg-white object-contain p-2" />}
+      {box.picture && <img src={box.picture} alt="The characters to type" className="max-h-28 w-full rounded-xl border bg-white object-contain p-2" />}
       <span className="relative">
         <Input
           aria-label={box.label}
           placeholder="Type it here"
-          className="h-16 rounded-2xl bg-background px-15 text-center text-2xl font-semibold tracking-[0.2em] placeholder:text-lg placeholder:font-normal placeholder:tracking-normal md:text-2xl"
+          className="h-13 rounded-2xl bg-background px-13 text-center text-xl font-semibold tracking-[0.2em] placeholder:text-base placeholder:font-normal placeholder:tracking-normal md:text-xl"
           // a code texted to this very phone is offered above the keyboard
           autoComplete={box.picture ? "off" : "one-time-code"}
           autoCapitalize="none"
@@ -281,7 +327,7 @@ function CodeIn({ box, title, more, onSend, onNew }: { box: NonNullable<Approval
           onChange={(e) => setText(e.target.value)}
         />
         {text.trim() && (
-          <Button type="submit" size="icon" className="absolute top-2 right-2 size-12 rounded-full" aria-label="Done">
+          <Button type="submit" size="icon" className="absolute top-1.5 right-1.5 size-10 rounded-full" aria-label="Done">
             <ArrowUpIcon className="size-6" />
           </Button>
         )}
@@ -339,12 +385,16 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
             <Message value={{ body: text }} onChange={(v) => setText(v.body)} was={was} chat />
           </div>
         )}
-        <Options of={options.filter((o) => !changes.includes(o))} tell={say} green />
-        {changes.map((o) => (
-          <Quiet key={o} onClick={() => tell(o)}>
-            {o}
-          </Quiet>
-        ))}
+        {options.length > 0 && (
+          <Row>
+            <Options of={options.filter((o) => !changes.includes(o))} tell={say} green />
+            {changes.map((o) => (
+              <Quiet key={o} onClick={() => tell(o)}>
+                {o}
+              </Quiet>
+            ))}
+          </Row>
+        )}
         {typed && <Reply hint={options.length ? (one.text ? "Or say what to change" : "Or type a reply") : "Your answer"} main={!options.length} tell={tell} />}
       </>
     );
@@ -368,7 +418,7 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
           </div>
         ))}
       </div>
-      <Button type="submit" className={wide} disabled={!answers.every(Boolean)} {...MAIN}>
+      <Button type="submit" className={cn(wide, "self-start")} disabled={!answers.every(Boolean)} {...MAIN}>
         Send
       </Button>
     </form>

@@ -24,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, tasksQueryKey, useAutomations, useConversations, useMe, useSavedJobs, useTasks, useWorking, type Working } from "@/lib/api";
 import { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
+import { FilePanel, OpenFileProvider } from "@/components/files/file-viewer";
 import { stateOf, useStop } from "@/lib/recent";
 import { dayText, daysAway } from "@/lib/when";
 
@@ -46,8 +47,11 @@ export function HomePage() {
   if (!first && needs.ready) setFirst(needs.count ? "need" : "start");
   const tab = TABS.some(([t]) => t === asked) ? asked! : (first ?? "start");
   const count: Record<string, number> = { doing: doing.length, need: needs.count };
+  const [file, setFile] = useState<Parameters<typeof FilePanel>[0]["file"]>(null);
   return (
-    <div className="under-tabs min-h-0 flex-1 overflow-y-auto">
+    <OpenFileProvider value={setFile}>
+    <div className="flex min-h-0 flex-1">
+    <div className="under-tabs min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-6 pb-4 md:pt-14">
         <SidebarTrigger className="absolute top-3 left-3" />
         {/* beside the menu on a computer */}
@@ -84,6 +88,9 @@ export function HomePage() {
       {stops.dialog}
       <WelcomeDialog settled={false} />
     </div>
+    <FilePanel file={file} onClose={() => setFile(null)} />
+    </div>
+    </OpenFileProvider>
   );
 }
 

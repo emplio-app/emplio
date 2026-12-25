@@ -405,8 +405,14 @@ export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | nu
   if (asks.length || logins.length || connects.length) return { card: null, asks, logins, connects };
   if (last.nextStep) return { card: last.nextStep.card, asks, logins, connects };
   const text = (last.parts as { type: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
-  return { card: text ? await noteCard(t.workspaceId, last.userId, t.workConversationId, last.id, `Task "${t.title}": ${text}`) : null, asks, logins, connects };
+  if (!text) return none;
+  // one at a time per reply: a page asking while it's written gets the same one
+  const chat = t.workConversationId;
+  const card = writing.get(last.id) ?? noteCard(t.workspaceId, last.userId, chat, last.id, `Task "${t.title}": ${text}`).finally(() => writing.delete(last.id));
+  writing.set(last.id, card);
+  return { card: await card, asks, logins, connects };
 }
+const writing = new Map<string, Promise<NextStep | null>>();
 
 // A tap or a few words on one of those cards: the task carries on in its own chat, told what they said. Not an OK it
 // waits on (an Allow card still up): that one is only given on the card itself, in its chat
@@ -610,7 +616,9 @@ async function run(t: Row, asked: boolean, told?: string) {
 async function ended(id: string, chatId: string, left: string | null, again = false) {
   if (left) await db.update(tasks).set({ ...(again ? { status: "cancelled" as const } : { status: "waiting" as const, waitingOn: left }), updatedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.status, "doing")));
   const last = await lastWords(chatId);
-  if (last) await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, id));
+  const [t] = last ? await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, id)).returning() : [];
+  // its question and buttons are written now, so they're there when Needs you is opened
+  if (left && t?.status === "waiting" && t.requesterId) void taskAsk({ workspaceId: t.workspaceId, userId: t.requesterId, role: "member" }, id).catch((error) => console.error("writing a job's card failed", id, error));
   return last;
 }
 // The same after a reply to something they wrote in its chat, which no run of ours (work) is waiting for

@@ -271,6 +271,21 @@ The brief is said for any client and any month: never one client's name, amount 
         kinds: ${KINDS.join(", ")}; each: differs from client to client. Never a password or a code.
 To repeat one: emplio automations add, with job: <job> in its settings (emplio automations help).`;
 
+// What the card asks before one starts from a chat: the job as it's called now, who it's for, and who it could be for
+// when that wasn't said
+export async function startAsk(w: Who, args: string[]) {
+  const { words, opts } = parseArgs(args.slice(1));
+  const { job, period } = await find(w, words.join(" "));
+  const clients = [];
+  for (const c of opts.client?.split(",").map((c) => c.trim()).filter(Boolean) ?? []) {
+    const found = await findClient(w, c);
+    if (typeof found === "string") throw new JobError(found);
+    clients.push({ slug: found.slug, name: found.name });
+  }
+  const pick = job.forClient && !clients.length ? (await listClients(w)).filter((c) => !c.archivedAt).map((c) => ({ slug: c.slug, name: c.name })) : [];
+  return { name: forMonth(job.name, period), clients, pick };
+}
+
 export async function jobsCommand(w: Who, conversationId: string, args: string[], data = false): Promise<string> {
   const [sub, ...rest] = args;
   const { words, opts, pairs } = parseArgs(rest);
