@@ -376,7 +376,7 @@ function report(workspaceId: string, userId: string, line: string, from: string,
     // in the AI's own words, like a ping from a colleague: no task titles or links (the app shows an Open under it)
     const text = h.lines.join("\n\n");
     const notice: Notice = h.lines.length === 1 ? h.notice : { kind: "attention", about: `${h.lines.length} tasks` };
-    void post(workspaceId, userId, text, { from: h.from, notice }).catch((e) => console.error("task report failed", e));
+    void post(workspaceId, userId, text, { from: h.from, notice, buttons: false }).catch((e) => console.error("task report failed", e));
   };
   h.timer = setTimeout(send, Math.max(0, Math.min(QUIET_MS, h.first + MAX_HOLD_MS - Date.now())));
 }
@@ -997,9 +997,10 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
   }
   // they said it in another chat: it goes to the one that asked, which carries on there
   if (sub === "answer" && words[1]) {
-    const t = await find(w, words[0]!);
+    // by its chat's id too: what a note posted from it names (chat.ts fromNote)
+    const t = (await find(w, words[0]!)) ?? (await db.query.tasks.findFirst({ where: and(eq(tasks.workspaceId, w.workspaceId), sql`${tasks.workConversationId}::text like ${`${words[0]}%`}`) }));
     if (t?.workConversationId && t.workConversationId === conversationId) return "error: you're in its chat: carry on here";
-    const r = await answerTask(w, words[0]!, words.slice(1).join(" "));
+    const r = await answerTask(w, t?.id ?? words[0]!, words.slice(1).join(" "));
     return r.ok ? `told: "${r.task.title}" carries on in its own chat, and what comes of it is told here. Don't do it here too` : `error: ${r.error}`;
   }
   if (sub === "done" && words[0]) {

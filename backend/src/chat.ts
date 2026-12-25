@@ -498,7 +498,7 @@ async function after(conversationId: string, id: string) {
 // without this it disowns it as made up.
 const fromNote = (p: { type: string; data: unknown }) =>
   p.type === "data-from" && typeof p.data === "string"
-    ? { type: "text" as const, text: `(Posted here from my background run in chat ${p.data}; \`emplio history show ${p.data}\` has how I got there.)` }
+    ? { type: "text" as const, text: `(Posted here from my background run in chat ${p.data}; \`emplio history show ${p.data}\` has how I got there. If it's a job still waiting on them, what they answer goes to it: \`emplio tasks answer ${p.data.slice(0, 8)} "<all they said for it>"\`, never an agent.)` }
     : p.type === NOTE_PART
       ? { type: "text" as const, text: (p.data as ContextData).text }
       : p.type === EXTRAS_PART
