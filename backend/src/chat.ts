@@ -1729,7 +1729,7 @@ export async function chatRoutes(app: FastifyInstance) {
       // opened: whatever finished while it was closed has now been seen
       if (conversation.unread) {
         await db.update(conversations).set({ unread: false }).where(eq(conversations.id, conversation.id));
-        notify(ctx.userId, ["chats", "jobs"]);
+        notify(ctx.userId, ["chats", "jobs", "tasks"]);
       }
       // rounds with nothing to say are hidden where people talk; a background run shows all it did
       const page = await chatPage(conversation.id, {

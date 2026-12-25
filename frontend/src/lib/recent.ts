@@ -41,6 +41,10 @@ export function useRecent() {
   return { ready: !!chats && !!tasks, main: main && ofChat(main), items, hidden: (chats ?? []).filter((c) => c.kind !== "main" && c.archived).map(ofChat) };
 }
 
+// The short list under the menu: a finished job leaves it once they've seen how it ended, a stopped one at once (both stay
+// under Done and See all). The one that's open stays till they leave it
+export const still = (open: string) => (r: Recent) => (r.state !== "done" && r.state !== "stopped") || (r.state === "done" && !!r.task?.unread) || open === `/chat/${r.id}`;
+
 // Stop, for good, and Start again. Asked first: one tap shouldn't end work that's half done
 export const canStop = (t: Task) => !t.assigneeId && (["doing", "waiting"].includes(t.status) || (t.status === "todo" && begun(t)) || t.replying);
 export function useStop() {

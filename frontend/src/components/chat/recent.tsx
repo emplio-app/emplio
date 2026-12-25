@@ -7,7 +7,7 @@ import { useDraft } from "@/components/chat/draft";
 import { Button } from "@/components/ui/button";
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { useRecent, type Recent } from "@/lib/recent";
+import { still, useRecent, type Recent } from "@/lib/recent";
 import { cn } from "@/lib/utils";
 
 // What a row says at its end without reading: working, waiting on them, something new
@@ -41,7 +41,7 @@ export function RecentInMenu() {
         </Button>
       </SidebarGroupLabel>
       <SidebarMenu>
-        {[...(main ? [main] : []), ...items.slice(0, 12)].map((r) => (
+        {[...(main ? [main] : []), ...items.filter(still(pathname)).slice(0, 12)].map((r) => (
           <SidebarMenuItem key={r.id}>
             <SidebarMenuButton isActive={pathname === `/chat/${r.id}`} render={<Link href={`/chat/${r.id}`} />} className="h-auto min-h-9 py-1.5">
               <Lines item={r} />
@@ -65,7 +65,7 @@ export function RecentOnPhone() {
   return (
     <section className="mt-8 md:hidden" aria-label="Recent">
       <h3 className="font-sans text-sm font-medium tracking-normal text-muted-foreground">Recent</h3>
-      {[...(main ? [main] : []), ...items.slice(0, 5)].map((r) => (
+      {[...(main ? [main] : []), ...items.filter(still("")).slice(0, 5)].map((r) => (
         <Link key={r.id} href={`/chat/${r.id}`} className="flex min-h-14 items-center gap-3 border-b py-2 font-medium">
           <Lines item={r} />
           <Mark item={r} />
