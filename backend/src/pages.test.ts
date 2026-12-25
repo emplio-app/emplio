@@ -36,7 +36,7 @@ mkdirSync(join(dir, "Default"));
 mkdirSync(join(dir, "got"));
 writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: join(dir, "got"), prompt_for_download: false } }));
 // CI's Ubuntu doesn't let Chromium make its sandbox, and it won't start without one; it only opens the page above
-const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
+const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: Bun.file(join(dir, "chrome.log")) }) : null;
 test("buttons that can't be undone, and ones that only look it", () => {
   for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
   for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
@@ -51,7 +51,9 @@ afterAll(async () => {
 
 test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent again", async () => {
   const at = join(dir, "DevToolsActivePort");
-  for (let i = 0; i < 100 && !existsSync(at); i++) await Bun.sleep(100);
+  // a first start on CI can take a while
+  for (let i = 0; i < 400 && !existsSync(at) && chrome!.exitCode === null; i++) await Bun.sleep(100);
+  if (!existsSync(at)) throw new Error(`${CHROME} didn't start (${chrome!.exitCode}): ${readFileSync(join(dir, "chrome.log"), "utf8").slice(-1500)}`);
   await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "");
   const pictures: unknown[] = [];
   const asked: string[] = [];
