@@ -69,6 +69,23 @@ export async function knowledgeRoutes(app: FastifyInstance) {
     return { text };
   });
 
+  // who else sees a page of the owners' folder. null: one that goes by something else, or not theirs to say
+  app.get<{ Querystring: { path?: string } }>("/knowledge/people", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    return { people: await (await import("./private")).pagePeopleOf(ctx, req.query.path ?? "") };
+  });
+  app.put<{ Body: { path: string; people: string[] } }>(
+    "/knowledge/people",
+    { schema: { body: { type: "object", required: ["path", "people"], additionalProperties: false, properties: { path: { type: "string", maxLength: 500 }, people: { type: "array", maxItems: 200, items: { type: "string", format: "uuid" } } } } } },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      const r = await (await import("./private")).setPagePeople({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role }, req.body.path, req.body.people);
+      return "error" in r ? reply.code(400).send(r) : r;
+    },
+  );
+
   // The Brain tab: every note the person can read and the [[links]] between them, without their text
   app.get("/knowledge/graph", async (req, reply) => {
     const ctx = await context(req, reply);

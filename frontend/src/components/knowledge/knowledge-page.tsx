@@ -1,7 +1,7 @@
 "use client";
 
 import type { KnowledgeFolder } from "@emplio/shared";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BriefcaseIcon, Building2Icon, ChevronLeftIcon, ChevronRightIcon, FileCodeIcon, FileTextIcon, FolderIcon, FolderKanbanIcon, PencilIcon, SearchIcon, UserIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, useClients, useContacts, useProjects, useServices } from "@/lib/api";
-import { useTeam } from "@/components/clients/clients-page";
+import { toast } from "sonner";
+import { HandlerPicker, useTeam } from "@/components/clients/clients-page";
 import { thingHref } from "@/components/things/things";
 import { MemoryTabs } from "@/components/knowledge/memory-tabs";
 
@@ -207,6 +208,7 @@ export function KnowledgePage() {
                 </dl>
               )}
               {/* a tool, script or list: shown as the code it is */}
+              {open.repo === "restricted" && !shared && <PagePeople key={open.path} path={open.path} />}
               <MessageResponse codeBlockMaxHeight={0}>{open.path.endsWith(".md") ? note!.body.replace(LINK, (_, p: string) => `[${linkName(p, titles)}](${linkTo(p)})`) : "````" + open.path.split(".").pop() + "\n" + file.data!.text.slice(0, 100_000) + (file.data!.text.length > 100_000 ? "\n… (the rest is too long to show here)" : "") + "\n````"}</MessageResponse>
               {!!backlinks.data?.length && (
                 <div className="mt-8 border-t pt-4 text-sm">
@@ -225,6 +227,27 @@ export function KnowledgePage() {
           )}
         </main>
       </div>
+    </div>
+  );
+}
+
+// A page of the owners' folder (pay, HR): owners and admins see it, and whoever is put on it here (backend private.ts)
+function PagePeople({ path }: { path: string }) {
+  const qc = useQueryClient();
+  const key = [...KEY, "people", path];
+  const now = useQuery({ queryKey: key, queryFn: () => api<{ people: { id: string; name: string }[] | null }>(`/knowledge/people?${new URLSearchParams({ path })}`) });
+  const team = (useTeam().data ?? []).filter((m) => m.role === "member");
+  const people = now.data?.people;
+  if (!people || !team.length) return null;
+  const save = (ids: string[]) =>
+    void api<{ people: { id: string; name: string }[] }>("/knowledge/people", { path, people: ids }, "PUT").then(
+      (r) => qc.setQueryData(key, r),
+      (e: Error) => toast.error(e.message),
+    );
+  return (
+    <div className="mb-6 flex items-center gap-3 text-sm">
+      <span className="shrink-0 text-muted-foreground">Also seen by</span>
+      <HandlerPicker clientName="this page" team={team} value={people.map((p) => p.id)} disabled={false} onChange={save} />
     </div>
   );
 }
