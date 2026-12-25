@@ -11,13 +11,14 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { networkInterfaces } from "node:os";
-import { DEFAULT_LOGIN_FIELDS, isSecretField, type Login, type LoginInput, type LoginKind, type OnePasswordStatus, type SaveLoginCard } from "@emplio/shared";
+import { DEFAULT_LOGIN_FIELDS, isSecretField, type Login, type LoginInput, type LoginKind, type OnePasswordStatus, type Role, type SaveLoginCard } from "@emplio/shared";
 import { record } from "./activity";
 import { context } from "./auth";
 import { devtools, openBrowser } from "./browser";
 import { isDeviceBrowser } from "./device-browser";
 import { db } from "./db";
-import { connections, logins } from "./db/schema";
+import { codeMode } from "./sandbox";
+import { clients, connections, logins, tasks } from "./db/schema";
 import { onepassword, onePasswordItems, onePasswordValues } from "./integrations/own/onepassword";
 import { decrypt, encrypt } from "./secrets";
 
@@ -33,7 +34,7 @@ type Who = { workspaceId: string; userId: string };
 type Row = typeof logins.$inferSelect;
 
 const own = (w: Who) => and(eq(logins.workspaceId, w.workspaceId), eq(logins.userId, w.userId));
-const toLogin = (r: Row): Login => ({
+const toLogin = (r: Row, client: Login["client"] = null): Login => ({
   id: r.id,
   name: r.name,
   kind: r.kind,
@@ -42,6 +43,8 @@ const toLogin = (r: Row): Login => ({
   fields: r.fields,
   usedAt: r.usedAt?.toISOString() ?? null,
   createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+  client,
 });
 
 // "vercel password" → VERCEL_PASSWORD; "https://www.Vercel.com/login" → vercel.com
@@ -56,7 +59,8 @@ export function siteOf(s: string) {
 }
 const onSite = (host: string, site: string) => host === site || host.endsWith(`.${site}`);
 
-const savedLogins = async (w: Who) => (await db.select().from(logins).where(own(w)).orderBy(desc(logins.updatedAt))).map(toLogin);
+const savedLogins = async (w: Who) => 
+  (await db.select({ l: logins, client: { id: clients.id, slug: clients.slug, name: clients.name } }).from(logins).leftJoin(clients, eq(clients.id, logins.clientId)).where(own(w)).orderBy(desc(logins.updatedAt))).map((r) => toLogin(r.l, r.client));
 
 // The person's 1Password items as logins, named so they don't clash with saved ones or each other. Null: not connected.
 async function onePassword(w: Who, saved: Login[]) {
@@ -101,9 +105,11 @@ export async function onePasswordStatus(w: Who): Promise<OnePasswordStatus> {
 }
 
 // Saving one under a name that's taken replaces it (a changed password).
-export async function saveLogin(w: Who, input: LoginInput) {
+export async function saveLogin(w: Who & { role: Role }, input: LoginInput) {
   const name = nameOf(input.name);
   const site = siteOf(input.site);
+  const client = input.client ? await (await import("./clients")).findClient(w, input.client, true) : null;
+  if (typeof client === "string") return { ok: false as const, error: client };
   if (!name) return { ok: false as const, error: "give it a name, like VERCEL" };
   if (!site) return { ok: false as const, error: "the website should look like vercel.com" };
   // a login: whichever fields that site asks for, empty ones left out
@@ -117,16 +123,17 @@ export async function saveLogin(w: Who, input: LoginInput) {
           username: fields.find(([label]) => !isSecretField(label))?.[1].trim() ?? null,
           fields: fields.map(([label]) => label.trim()),
           value: encrypt(JSON.stringify(Object.fromEntries(fields))),
+          ...(client && { clientId: client.id }),
           updatedAt: new Date(),
         }
-      : { kind: input.kind, site, username: null, fields: [], value: encrypt(input.value!), updatedAt: new Date() };
+      : { kind: input.kind, site, username: null, fields: [], value: encrypt(input.value!), ...(client && { clientId: client.id }), updatedAt: new Date() };
   const [row] = await db
     .insert(logins)
     .values({ workspaceId: w.workspaceId, userId: w.userId, name, ...values })
     .onConflictDoUpdate({ target: [logins.workspaceId, logins.userId, logins.name], set: values })
     .returning();
   record({ workspaceId: w.workspaceId, userId: w.userId, kind: "connection", summary: `Saved ${input.kind === "login" ? "the login" : "the key"} ${name} for ${site}` });
-  return { ok: true as const, login: toLogin(row!) };
+  return { ok: true as const, login: toLogin(row!, client && { id: client.id, slug: client.slug, name: client.name }) };
 }
 
 export async function removeLogin(w: Who, idOrName: string) {
@@ -194,6 +201,18 @@ const FOCUS = (label: string | null, single: boolean) => `(() => {
   return String(name).trim().replace(/\\s+/g, " ").slice(0, 60) || "box";
 })()`;
 
+// Runs in the page after a login is typed: what else the form still wants (a picture's letters, often drawn only once the
+// user name is in), or false. Enter with it empty fails the sign-in, and some sites lock the account after a few.
+const STILL_EMPTY = `(() => {
+  const mine = [...document.querySelectorAll("[data-ez-filled]")];
+  if (!mine.length) return false;
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.disabled && !e.readOnly && getComputedStyle(e).visibility !== "hidden"; };
+  const about = (e) => [e.getAttribute("aria-label"), ...[...(e.labels ?? [])].map((l) => l.textContent), e.placeholder, e.name, e.id].filter(Boolean);
+  const forms = mine.map((e) => e.form).filter(Boolean);
+  const left = [...document.querySelectorAll("input")].find((e) => ["text", "tel", "number", "password"].includes(e.type) && !e.value && !e.dataset.ezFilled && seen(e) && (forms.includes(e.form) || /captcha|characters|letters|security code/i.test(about(e).join(" "))));
+  return left ? String(about(left)[0] ?? "another box").trim().replace(/\\s+/g, " ").slice(0, 80) : false;
+})()`;
+
 type Cdp = Awaited<ReturnType<typeof devtools>>;
 // Where a login's boxes can be: the page and the frames in it on the same site (Apple's sign-in sits in an
 // idmsa.apple.com frame on appstoreconnect.apple.com). Frames of other sites never get a saved login typed into them.
@@ -232,6 +251,8 @@ async function framesOnSite(cdp: Cdp, sessionId: string, loginSite: string) {
 // is a bit unusual"); the real Chrome its toolbar opens is not. Retrying only makes the site surer it's a robot.
 const MAC_SIGN_IN = ` If the sign-in still doesn't go through after 2 tries (the button does nothing, it keeps loading, or the site says the browser is unusual or there were too many attempts), stop trying and ask the person to press "Take control", then "Sign in with Chrome" at the top of the browser, sign in in the Chrome window that opens, then press "Done signing in"; their sign-in comes back to this browser.`;
 
+// what fill says when a box is left, which the code's browser steps go by (sandbox.ts)
+export const NOT_IN_YET = "Not signed in yet";
 // Fill a saved login into the chat's open tab on its site: each of its fields the page has a box for. Sites that
 // ask on two pages: fill, press Next, fill again. With `field`, only that one, typed into the box that has focus
 // (for a page whose boxes can't be told apart). A key goes into the focused box, or the page's only one.
@@ -267,6 +288,7 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
     let tab = here[0]!.t;
     let sessionId = here[0]!.sessionId;
     let filled: string[] = [];
+    let left: string | false = false;
     for (const x of here) {
       const frames = await framesOnSite(cdp, x.sessionId, row.site);
       const inFrames = async (expression: string) => {
@@ -292,6 +314,11 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
         filled = done;
         tab = x.t;
         sessionId = x.sessionId;
+        if (!pick) {
+          // the page gets a moment to draw it
+          await Bun.sleep(700);
+          left = (await inFrames(STILL_EMPTY)) as string | false;
+        }
         break;
       }
     }
@@ -300,12 +327,12 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
       return `error: found no box for ${row.kind === "key" || pick ? "it; the page has several boxes, so click into the right one first" : `${missed.join(", ")} on ${siteOf(tab.url)}; go to the sign-in page, or click into a box and use emplio logins fill ${nameOf(name)} "<field>"`}`;
     // the page's own Enter in the box typed last: submits the form or moves to the next step. Not with `field`,
     // where the other boxes may still be empty.
-    if (!pick)
+    if (!pick && !left)
       for (const type of ["keyDown", "keyUp"])
         await cdp.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" && { text: "\r" }) }, sessionId);
     await row.used();
     record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "connection", summary: `Filled ${nameOf(name)} on ${row.site}` });
-    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
+    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${left ? `. ${NOT_IN_YET}: "${left}" is still empty. If it's letters in a picture or a code sent to them, ask for it on its own card (${codeMode() ? "emplio.browser.code(ref, { picture })" : "emplio ask"}); then press the sign-in button` : pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
   } finally {
     cdp.close();
   }
@@ -398,20 +425,22 @@ export async function loginsCommand(w: Who, conversationId: string, channel: str
     if (!all.length) return ["Nothing saved yet.", ...notes].join("\n");
     return [
       ...all.map((l) =>
-        [l.name, l.kind, l.site, l.kind === "login" ? `${l.username ?? ""} (${l.fields.join(", ")})` : "", l.from === "1password" ? "in 1Password" : l.usedAt ? `last used ${l.usedAt.slice(0, 10)}` : "never used"].join("\t"),
+        [l.name, l.kind, l.site, l.kind === "login" ? `${l.username ?? ""} (${l.fields.join(", ")})` : "", l.from === "1password" ? "in 1Password" : l.usedAt ? `last used ${l.usedAt.slice(0, 10)}` : "never used", ...(l.client ? [`for ${l.client.name}`] : [])].join("\t"),
       ),
       ...notes,
     ].join("\n");
   }
   if (sub === "ask" && words[0] && rest.includes("--site") && site) {
     const kind: LoginKind = rest.includes("--key") ? "key" : "login";
-    const card: SaveLoginCard = { name: nameOf(words[0]), kind, site: siteOf(site), ...(kind === "login" ? { fields: fields.length ? fields : DEFAULT_LOGIN_FIELDS } : {}) };
+    const card: SaveLoginCard = { name: nameOf(words[0]), kind, site: siteOf(site), ...(kind === "login" ? { fields: fields.length ? fields : DEFAULT_LOGIN_FIELDS } : {}), askedAt: new Date().toISOString() };
     if (!card.name || !card.site) return USAGE;
     if (channel && channel !== "web") {
       const q = new URLSearchParams({ save: card.name, site: card.site, kind: card.kind, ...(card.fields ? { fields: card.fields.join(",") } : {}) });
       return `Send them this private link to save it (they sign in to the web app first): ${phoneAppUrl()}/logins?${q}. Once they say it's saved, use it.`;
     }
-    return { text: `A "Save ${card.kind === "key" ? "key" : "login"} for ${card.site}" button is now in the chat. Once they say it's saved, use it.`, card };
+    const [job] = await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(tasks).innerJoin(clients, eq(clients.id, tasks.clientId)).where(eq(tasks.workConversationId, conversationId)).limit(1);
+    if (job) card.client = job;
+    return { text: `A "Save ${card.kind === "key" ? "key" : "login"} for ${card.site}" button is now in the chat. Nothing else to do meanwhile: end your reply in a few words, without repeating it. Once they say it's saved, use it.`, card };
   }
   if (sub === "fill" && words[0]) return fill(w, conversationId, words[0], words[1]);
   if (sub === "remove" && words[0]) return (await removeLogin(w, words[0])) ? "removed" : `error: nothing saved as ${nameOf(words[0])}`;
@@ -444,6 +473,7 @@ export async function loginRoutes(app: FastifyInstance) {
             site: { type: "string", maxLength: 300 },
             fields: { type: "object", maxProperties: 6, propertyNames: { maxLength: 60 }, additionalProperties: { type: "string", maxLength: 1000 } },
             value: { type: "string", maxLength: 4000 },
+            client: { type: "string", maxLength: 100 },
           },
         },
       },

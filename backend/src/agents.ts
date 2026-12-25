@@ -66,7 +66,7 @@ export function parseAgent(slug: string, md: string): Agent {
 export const agentMd = (a: Omit<Agent, "slug">) =>
   `---\nname: ${a.name}\ndescription: ${a.description.replace(/\n/g, " ")}\nskills: [${a.skills.join(", ")}]\n${a.tools.length ? `tools: [${a.tools.join(", ")}]\n` : ""}level: ${a.level}\n${a.archived ? "archived: true\n" : ""}${a.createdBy ? `created_by: ${a.createdBy}\n` : ""}---\n${a.instructions.trim()}\n`;
 
-// ---- tools: functions kept one file per area in toolset/ folders (python/py/emplio/_toolset.py) ----
+// ---- tools: functions kept one file per area in toolset/ folders: <area>.js (saved-tools.ts), and <area>.py from before (python/py/emplio/_toolset.py) ----
 
 export const TOOL_NAME = /^[a-z][a-z0-9_]*\.[A-Za-z]\w*$/;
 // as _toolset.RISKS shows them; the old labels read as today's (_toolset.OLD_RISKS)
@@ -76,12 +76,14 @@ export type ToolInfo = { name: string; signature: string; description: string; r
 // The labelled functions in one toolset file (`# risk: <kind>` on the line above a def), as _toolset.listing reads them.
 export function toolsIn(area: string, py: string): ToolInfo[] {
   const found: ToolInfo[] = [];
+  for (const m of py.matchAll(/^\/\/ risk: (\w+)\n\/\/ (\w+)(\(.*?\)): (.+)$/gm)) found.push({ name: `${area}.${m[2]}`, signature: m[2]! + m[3]!, description: m[4]!, risk: RISKS[m[1]!] ?? m[1]! });
   const re = /^#\s*risk:\s*(\w+)[^\n]*\n(?:#[^\n]*\n)*(?:@[^\n]*\n)*(?:async\s+)?def\s+([A-Za-z]\w*)\s*\(([\s\S]*?)\)\s*(?:->\s*([^:\n]+?)\s*)?:[ \t]*\n(?:[ \t]+[rbuRBU]{0,2}(?:"""([\s\S]*?)"""|'''([\s\S]*?)'''|"([^"\n]*)"|'([^'\n]*)'))?/gm;
   for (const m of py.matchAll(re)) {
     const args = m[3]!.replace(/\s+/g, " ").replace(/,\s*$/, "").trim();
     found.push({ name: `${area}.${m[2]}`, signature: `${m[2]}(${args})`, description: described(m[5] ?? m[6] ?? m[7] ?? m[8] ?? "", m[4]), risk: RISKS[m[1]!.toLowerCase()] ?? m[1]! });
   }
-  return found;
+  // saved again in JavaScript: that one is it
+  return found.filter((t, i) => found.findIndex((x) => x.name === t.name) === i);
 }
 
 // A tool as kept: in its area's file, or, moved out by a split (the daily cleanup's or an agent's), in the file that
@@ -121,7 +123,7 @@ export function described(doc: string, annotation?: string) {
 // An agent's tools as its thread sees them: what each takes, what it's for, what calling it does. A name whose tool
 // is gone (renamed, removed) is left out. Their own toolset first, then admins', then the company's, like Python finds them.
 export async function toolLines(who: { workspaceId: string } & Viewer, names: string[]) {
-  return (await findTools(who, names)).map((tool) => `- tools.${tool.name.split(".")[0]}.${tool.signature}: ${tool.description} [${tool.risk}]`);
+  return (await findTools(who, names)).map((tool) => `- emplio.tools.${tool.name.split(".")[0]}.${tool.signature}: ${tool.description} [${tool.risk}]`);
 }
 
 // toolset files by blob sha: the same content whatever the commit, so never stale
@@ -140,21 +142,30 @@ async function toolFile(workspaceId: string, repo: string, path: string, sha: st
 
 // The named tools as kept, the way Python finds them (following a tool a split moved); a name whose tool is gone is left out
 export async function findTools(who: { workspaceId: string } & Viewer, names: string[]) {
-  const repos = reposOf(who);
-  // each repo listed once, and only files that exist read, each kept by its blob sha: reading every area's file from
-  // every repo, one after another, took 3-10 s for an agent with 50-200 tools, before each of its jobs could start (Dec 13)
-  const trees = await Promise.all(repos.map(async (repo) => ({ repo, shas: new Map((await listPaths(who.workspaceId, repo).catch(() => [])).map((f) => [f.path, f.sha])) })));
-  const files = new Map<string, Promise<string>>();
-  const read = (area: string) => {
-    const path = `toolset/${area}.py`;
-    if (!files.has(area))
+  const files = await toolsetFiles(who);
+  return (await Promise.all(names.map((name) => toolDefined((area) => files.read(area), name)))).filter((t): t is ToolInfo => !!t);
+}
+
+// Every toolset file they can use. Each repo listed once, and only files that exist read, each kept by its blob sha:
+// reading every area's file from every repo, one after another, took 3-10 s for an agent with 50-200 tools, before each of
+// its jobs could start (Dec 13). An area is its JavaScript, then its older Python; their own folder's file before the company's
+export async function toolsetFiles(who: { workspaceId: string } & Viewer) {
+  const trees = await Promise.all(reposOf(who).map(async (repo) => ({ repo, shas: new Map((await listPaths(who.workspaceId, repo).catch(() => [])).map((f) => [f.path, f.sha])) })));
+  const files = new Map<string, Promise<string | null>>();
+  const one = (area: string, ext: "js" | "py") => {
+    const path = `toolset/${area}.${ext}`;
+    if (!files.has(path))
       files.set(
-        area,
-        Promise.all(trees.flatMap(({ repo, shas }) => (shas.has(path) ? [toolFile(who.workspaceId, repo, path, shas.get(path)!)] : []))).then((got) => got.find((t) => !!t) ?? ""),
+        path,
+        Promise.all(trees.flatMap(({ repo, shas }) => (shas.has(path) ? [toolFile(who.workspaceId, repo, path, shas.get(path)!)] : []))).then((got) => got.find((t) => !!t) ?? null),
       );
-    return files.get(area)!;
+    return files.get(path)!;
   };
-  return (await Promise.all(names.map((name) => toolDefined(read, name)))).filter((t): t is ToolInfo => !!t);
+  return {
+    read: async (area: string, ext?: "js" | "py") => (ext ? one(area, ext) : (await Promise.all([one(area, "js"), one(area, "py")])).filter(Boolean).join("\n") || null),
+    areas: () => [...new Set(trees.flatMap(({ shas }) => [...shas.keys()].flatMap((p) => /^toolset\/([a-z][a-z0-9_]*)\.(?:js|py)$/.exec(p)?.[1] ?? [])))].sort(),
+    reposWith: (area: string, ext: "js" | "py") => trees.filter(({ shas }) => shas.has(`toolset/${area}.${ext}`)).map((t) => t.repo),
+  };
 }
 
 export const safeTool = (t: ToolInfo) => t.risk === RISKS.safe;
@@ -180,9 +191,9 @@ export function skillsUsed(parts: { input?: { code?: string; command?: string } 
   const names = new Set<string>();
   for (const p of parts) {
     const code = p.input?.code ?? p.input?.command ?? "";
-    for (const m of code.matchAll(/emplio\.skills\.use\(\s*["']([a-z0-9][\w-]*)["']|\b(?:emplio|ez) skills use\s+["']?([a-z0-9][\w-]*)/g))
+    for (const m of code.matchAll(/emplio\.skills\.use\(\s*["'`]([a-z0-9][\w-]*)["']|\b(?:emplio|ez) skills use\s+["']?([a-z0-9][\w-]*)/g))
       names.add((m[1] ?? m[2])!);
-    if (/write_text\(|\.write\(|open\([^)]*['"][wa]['"]|cat\s*>|\btee\b/.test(code))
+    if (/writeFile\(|write_text\(|\.write\(|open\([^)]*['"][wa]['"]|cat\s*>|\btee\b/.test(code))
       for (const m of code.matchAll(/skill(?:set|s)\/([a-z0-9][\w-]*)\/SKILL\.md/g)) names.add(m[1]!);
   }
   return [...names];
@@ -201,7 +212,7 @@ export async function addTools(w: { workspaceId: string; author: Author; admin?:
   };
   const areaFile = async (area: string) => {
     for (const repo of repos) {
-      const py = await read(repo, `toolset/${area}.py`);
+      const py = (await Promise.all([read(repo, `toolset/${area}.js`), read(repo, `toolset/${area}.py`)])).filter(Boolean).join("\n");
       if (py) return py;
     }
     return null;
@@ -291,7 +302,7 @@ export async function agentPrompt(workspaceId: string, a: Agent, who: Viewer = {
     "",
     `## ${a.name}'s tools`,
     ...(tools.length
-      ? [`Kept from earlier work: call them (\`from tools.<area> import <name>\`) instead of doing their steps again. One that fails: fix that function and save it again.`, ...tools]
+      ? [`Kept from earlier work: call them instead of doing their steps again. One that fails: fix that function and save it again.`, ...tools]
       : ["None yet."]),
     `Others kept by anyone here: \`emplio.tools.search("<words>")\`, before you write one. One in full, without its code: \`emplio.tools.show("<area>.<name>")\`.`,
     "",
@@ -354,7 +365,7 @@ export async function agentsCommand(who: Who & { admin: boolean; job: boolean; a
   const skills = (s?: string) => s?.split(",").map((x) => x.trim().replace(/^(company|me)\/skill(?:set|s)\//, "")).filter(Boolean);
   const tools = (s?: string) => s?.split(",").map((x) => x.trim().replace(/^tools\./, "")).filter(Boolean);
   const badTools = (tools(set.tools) ?? []).filter((x) => !TOOL_NAME.test(x));
-  if (badTools.length) return { text: `error: tools are named area.function (gmail.send), not ${badTools.join(", ")}; emplio.tools.list() in Python shows them` };
+  if (badTools.length) return { text: `error: tools are named area.function (gmail.send), not ${badTools.join(", ")}; emplio.tools.list() shows them` };
   const changing = ["add", "update", "archive", "restore", "remove"].includes(sub ?? "");
   if (changing && who.job) return { text: "error: only Emplio changes agents; say what you'd change in your report" };
   const viewer = { userId: who.userId, admin: who.admin };

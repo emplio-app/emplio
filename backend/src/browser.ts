@@ -28,7 +28,8 @@ export const canReopen = (usedAt: Date | null, now = Date.now()) => !!usedAt && 
 // owner: whose sign-ins it carries (unknown for one picked up after a restart until a command uses it)
 // keeper/print: a computer's browser saves its sign-ins as they change (keepSignIns)
 // saved/restored: the person's kept sign-ins as this browser started, and the sites whose saved data it has been given back
-export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string>; saved?: BrowserState | null; restored?: Set<string> };
+// restoring/switching: their cookies going back in, and the move to the paid connection, while either is still under way
+export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string>; saved?: BrowserState | null; restored?: Set<string>; restoring?: Promise<void>; switching?: Promise<boolean> };
 const open = new Map<string, Promise<LiveBrowser>>();
 
 // Whose browser: the person's own Chrome while their computer is connected (device-browser.ts), else the cloud's.
@@ -198,25 +199,32 @@ export const namedOrigins = (state: BrowserState, text: string, done: Set<string
   });
 };
 
-// Those sites' saved data, written from a tab of its own on each (robots.txt), closed after, so the page in use stays put
+// Those sites' saved data, written from a tab of its own on each, closed after, so the page in use stays put. The site isn't
+// asked for anything: the tab gets an empty page from us at its address. pages.ts leaves this tab alone, by these two addresses
+const RESTORING = "/emplio-restoring";
+export const isRestoring = (url: string) => url === `about:blank#${RESTORING}` || (URL.canParse(url) && new URL(url).pathname === RESTORING);
 async function restoreSites(cdpUrl: string, state: BrowserState, origins: string[]) {
   const cdp = await devtools(cdpUrl);
   let targetId: string | undefined;
   try {
-    targetId = (await cdp.send("Target.createTarget", { url: "about:blank", background: true })).targetId as string;
+    targetId = (await cdp.send("Target.createTarget", { url: `about:blank#${RESTORING}`, background: true })).targetId as string;
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const run = async (expression: string) => (await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
+    cdp.on((method, p, on) => {
+      if (method === "Fetch.requestPaused") void cdp.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }], body: "" }, on).catch(() => {});
+    });
+    // a site's own worker would answer before us
+    await Promise.all([cdp.send("Fetch.enable", {}, sessionId), cdp.send("Network.enable", {}, sessionId), cdp.send("Network.setBypassServiceWorker", { bypass: true }, sessionId)]);
     for (const origin of origins) {
-      await cdp.send("Page.navigate", { url: `${origin}/robots.txt` }, sessionId);
-      for (let i = 0; i < 20 && (await run("location.origin").catch(() => null)) !== origin; i++) await Bun.sleep(250);
-      const items = state.storage[origin];
-      if (items) await run(`(() => { for (const [k, v] of Object.entries(${JSON.stringify(items)})) localStorage.setItem(k, v); })()`).catch(() => {});
+      await cdp.send("Page.navigate", { url: origin + RESTORING }, sessionId);
+      const put = `location.origin === ${JSON.stringify(origin)} && (() => { for (const [k, v] of Object.entries(${JSON.stringify(state.storage[origin] ?? {})})) try { localStorage.setItem(k, v); } catch {} return true; })()`;
+      for (let i = 0; i < 20 && !(await run(put).catch(() => false)); i++) await Bun.sleep(250);
       const dbs = state.indexedDb?.[origin];
       if (dbs) await within5s(run(indexedDbJob({ dbs })));
     }
   } finally {
-    if (targetId) await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
-    cdp.close();
+    // nobody waits for it to be gone
+    void (targetId ? cdp.send("Target.closeTarget", { targetId }).catch(() => {}) : Promise.resolve()).finally(cdp.close);
   }
 }
 
@@ -239,6 +247,8 @@ export async function stopBrowser(conversationId: string) {
   clearInterval(live.keeper);
   stopping.add(live.id);
   stayInCloud.delete(live.id);
+  // saved before its cookies were back, it would lose them all
+  await live.restoring;
   // a browser that has already ended doesn't answer: don't hold the stop up for it
   const page = live.owner
     ? await Promise.race([saveState(live.owner, live.cdpUrl), Bun.sleep(20_000).then(() => Promise.reject(new Error("timed out")))]).catch((e) => {
@@ -310,7 +320,7 @@ const start = async (conversationId: string, owner: Owner, size?: Size) => {
   // Always put back, even where a browser service's own profile keeps sign-ins: the latest ones may have been made in the
   // person's own Chrome (or the cloud's, for that Chrome), and saved here only. Only Indexed DB databases the browser doesn't already have get written.
   if (saved && (saved.cookies.length || Object.keys(saved.storage).length || Object.keys(saved.indexedDb ?? {}).length))
-    await restoreState(live.cdpUrl, saved).catch((e) => console.error("browser state not restored:", e));
+    live.restoring = restoreState(live.cdpUrl, saved).catch((e) => console.error("browser state not restored:", e));
   return live;
 };
 
@@ -335,6 +345,7 @@ async function keepSignIns(live: LiveBrowser) {
   // a hand-back after the stop can start the keeper again (holdOpen): it ends here
   if (stopping.has(live.id)) return clearInterval(live.keeper);
   if (!live.owner) return;
+  await live.restoring;
   const cdp = await devtools(live.cdpUrl);
   const print = await cdp.send("Storage.getCookies").then((r) => signInPrint(r.cookies), () => undefined).finally(() => cdp.close());
   if (print === undefined || print === live.print) return;
@@ -368,20 +379,30 @@ export const browserOpen = (conversationId: string) => open.has(conversationId);
 
 // The chat's browser, found or started on first use; each call pushes the idle stop back.
 export async function browserFor(conversationId: string, owner: Owner): Promise<LiveBrowser> {
+  const live = await startedFor(conversationId, owner);
+  await live.restoring;
+  return live;
+}
+// a chat that never had a browser has none running to look for
+const hadOne = (id: string) => db.query.conversations.findFirst({ where: eq(conversations.id, id), columns: { browserUsedAt: true } }).then((c) => !!c?.browserUsedAt);
+// The same, as soon as it's there: its saved cookies may still be on their way in (live.restoring)
+export async function startedFor(conversationId: string, owner: Owner): Promise<LiveBrowser> {
   if (moving.has(conversationId)) return moving.get(conversationId)!;
   if (!open.has(conversationId)) {
-    remember(conversationId, find(conversationId).then((found) => found ?? start(conversationId, owner)));
+    const had = hadOne(conversationId);
+    remember(conversationId, had.then((had) => (had ? find(conversationId) : null)).then((found) => found ?? start(conversationId, owner)));
+    await had.catch(() => {});
     await markUsed(conversationId);
   }
   const live = await open.get(conversationId)!;
   // a live-view check that found nothing may still be settling
   if (!live) {
     open.delete(conversationId);
-    return browserFor(conversationId, owner);
+    return startedFor(conversationId, owner);
   }
   if (Date.now() > live.ends) {
     await stopBrowser(conversationId);
-    return browserFor(conversationId, owner);
+    return startedFor(conversationId, owner);
   }
   live.owner = owner;
   // the computer came back while the chat used the cloud's browser: carry on there, signed in, on the same page
@@ -399,6 +420,7 @@ function moveToComputer(conversationId: string, owner: Owner) {
     const pending = start(conversationId, owner);
     remember(conversationId, pending);
     const live = await pending;
+    await live.restoring;
     if (isDeviceBrowser(live.id) && page && /^https?:/.test(page)) await goTo(live.cdpUrl, page).catch((e) => console.error("browser page not carried over:", e));
     live.owner = owner;
     idle(conversationId, live);
@@ -429,7 +451,8 @@ export async function openBrowser(conversationId: string) {
 }
 
 // The live view link while the chat has a browser open, for the chat screen. Never starts one.
-export async function liveView(conversationId: string) {
+export const liveView = async (conversationId: string) => (await liveNow(conversationId))?.liveUrl ?? null;
+export async function liveNow(conversationId: string) {
   if (!open.has(conversationId)) {
     const found = find(conversationId);
     remember(conversationId, found);
@@ -438,7 +461,7 @@ export async function liveView(conversationId: string) {
     if (live) idle(conversationId, live);
   }
   const live = await open.get(conversationId)?.catch(() => null);
-  return live && Date.now() < live.ends ? live.liveUrl : null;
+  return live && Date.now() < live.ends ? live : null;
 }
 
 // The Live browser button: the chat's browser, started again if it stopped, on the page it was on. Sign-ins come
@@ -498,13 +521,16 @@ async function anyRemembered(workspaceId: string, sites: string[]) {
 
 // True only when this call moved it.
 async function goPaid(live: LiveBrowser, owner: Owner) {
-  if (live.paid) return false;
-  live.paid = await hostOf(live.id).useProxy(live.id, owner).catch((e) => (console.error("browser connection not switched:", e), false));
+  if (live.paid || (live.switching && (await live.switching))) return false;
+  live.switching = hostOf(live.id).useProxy(live.id, owner).catch((e) => (console.error("browser connection not switched:", e), false));
+  live.paid = await live.switching;
+  live.switching = undefined;
   return live.paid;
 }
 
 // Before a browser command: a site that's known to need it (named in the command) goes on the paid connection first.
 export async function connectionFor(live: LiveBrowser, owner: Owner, text: string) {
+  await live.switching;
   const sites = sitesIn(text);
   // asked for in this command: done first, so pages the same command opens use it
   if (ASKED.test(text)) {
@@ -527,8 +553,10 @@ export async function pageChecked(conversationId: string, workspaceId: string, e
   const live = await openBrowser(conversationId);
   if (!live?.owner) return null;
   await rememberPaid(workspaceId, siteOf(got.data.page));
-  const moved = await goPaid(live, live.owner);
-  return moved && got.data.blocked
+  const moving = goPaid(live, live.owner);
+  // a sign-in page: it moves while the AI reads it, and the next step waits for the rest (connectionFor)
+  if (!got.data.blocked) return null;
+  return (await moving)
     ? `[${got.data.page} turned this browser away, so it has moved to a local connection in the person's country. Open the page again. If it's still refused, the site refuses automated browsers: say so rather than keep trying.]`
     : null;
 }

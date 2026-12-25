@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { CATALOG } from "./catalog";
 import { afterCheck, alreadyConnected, availableApps, MISSING_SCOPE, providerFor } from "./index";
 import { own } from "./own";
@@ -10,7 +10,9 @@ const NEEDS = ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "ZOOM_CLIENT_ID", "ZOOM
 test("with no Composio account, every app with a pasted key is still offered, and no Composio app is", async () => {
   delete process.env.COMPOSIO_API_KEY;
   for (const name of NEEDS) delete process.env[name];
-  const offered = (await availableApps()).map((a) => a.app).sort();
+  // past the minute the list is kept for: another test file, with other settings, may have just asked for it
+  setSystemTime(Date.now() + 61_000);
+  const offered = (await availableApps().finally(() => setSystemTime())).map((a) => a.app).sort();
   expect(offered).toEqual(CATALOG.filter((a) => a.provider === "own" && !SIGN_IN_ONLY.includes(a.app)).map((a) => a.app).sort());
   expect(offered).toContain("razorpay");
   expect(offered).not.toContain("gmail");

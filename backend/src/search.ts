@@ -1,19 +1,20 @@
 // Searching a person's old chats: the words, the commands run and what they printed (messages.search,
 // a full-text index). People search their own chats only (what the whole business should know belongs in
-// company files), except the background agent (heartbeat.ts), which reads everyone's: `everyone`. The sidebar's search box and the agent's `emplio history` share these functions.
+// company files). The sidebar's search box and the agent's `emplio history` share these functions.
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { SearchHit } from "@emplio/shared";
 import { context } from "./auth";
+import { isCommandPart } from "./chat";
 import { db } from "./db";
 import { query as activityRows, record } from "./activity";
 import { listTasks } from "./tasks";
-import { conversations, messageText, messages, users } from "./db/schema";
+import { conversations, messageText, messages, saidText, users } from "./db/schema";
 import { dayIn, timezoneOf } from "./time";
 import { stopBrowser } from "./browser";
 
 // repos: the file repos this chat may see, for similarWords
-type Who = { workspaceId: string; userId: string; everyone?: boolean; repos?: string[] };
+type Who = { workspaceId: string; userId: string; repos?: string[] };
 
 // "invoice acme" → every word, each as a prefix (invoice:* & acme:*); null when there's nothing to search
 export const toQuery = (words: string) => {
@@ -21,15 +22,14 @@ export const toQuery = (words: string) => {
   return terms.length ? terms.map((t) => `${t}:*`).join(" & ") : null;
 };
 
-const mine = (who: Who) => and(who.everyone ? undefined : eq(conversations.userId, who.userId), eq(conversations.workspaceId, who.workspaceId));
-// whose chat it is, when it may be anyone's
-const whose = (who: Who, name: string | null) => (who.everyone && name ? ` (${name})` : "");
+const mine = (who: Who) => and(eq(conversations.userId, who.userId), eq(conversations.workspaceId, who.workspaceId));
 
 // Messages matching every word, newest first, with the matches in **bold**. `chat`: only that chat (its
-// id or the first 8 characters of it).
-export async function searchMessages(who: Who, words: string, chat?: string, limit = 20): Promise<SearchHit[]> {
+// id or the first 8 characters of it). `said`: only in what was said, not commands or what they printed.
+export async function searchMessages(who: Who, words: string, chat?: string, limit = 20, said = false): Promise<SearchHit[]> {
   const query = toQuery(words);
   if (!query) return [];
+  const text = (said ? saidText : messageText)(sql`${messages.parts}`);
   const rows = await db
     .select({
       conversationId: messages.conversationId,
@@ -37,7 +37,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
       messageId: messages.id,
       role: messages.role,
       createdAt: messages.createdAt,
-      snippet: sql<string>`ts_headline('simple', ${messageText(sql`${messages.parts}`)}, to_tsquery('simple', ${query}), 'MaxFragments=2, MaxWords=24, MinWords=8, StartSel=**, StopSel=**')`,
+      snippet: sql<string>`ts_headline('simple', ${text}, to_tsquery('simple', ${query}), 'MaxFragments=2, MaxWords=24, MinWords=8, StartSel=**, StopSel=**')`,
       // its place in the chat, for `emplio history show <chat> <n>`
       // every match, not just the ones shown
       total: sql<number>`(count(*) over ())::int`,
@@ -49,6 +49,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
       and(
         mine(who),
         sql`${messages.search} @@ to_tsquery('simple', ${query})`,
+        said ? sql`to_tsvector('simple', ${text}) @@ to_tsquery('simple', ${query})` : undefined,
         chat ? sql`${conversations.id}::text like ${`${chat.toLowerCase().replace(/[^0-9a-f-]/g, "")}%`}` : undefined,
       ),
     )
@@ -58,7 +59,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
 }
 
 // The sidebar's search box: chats whose title matches come first (no message, empty snippet), then
-// matching messages from the other chats.
+// matching messages from the other chats, the newest of each.
 export async function searchChats(who: Who, words: string): Promise<SearchHit[]> {
   const query = toQuery(words);
   if (!query) return [];
@@ -69,12 +70,12 @@ export async function searchChats(who: Who, words: string): Promise<SearchHit[]>
       .where(and(mine(who), sql`to_tsvector('simple', ${conversations.title}) @@ to_tsquery('simple', ${query})`))
       .orderBy(desc(conversations.updatedAt))
       .limit(10),
-    searchMessages(who, words),
+    searchMessages(who, words, undefined, 50, true),
   ]);
   const ids = new Set(titled.map((c) => c.conversationId));
   return [
     ...titled.map((c) => ({ conversationId: c.conversationId, title: c.title, messageId: "", role: "user" as const, createdAt: c.updatedAt.toISOString(), snippet: "", n: 0 })),
-    ...found.filter((h) => !ids.has(h.conversationId)),
+    ...found.filter((h) => !ids.has(h.conversationId) && ids.add(h.conversationId)).slice(0, 20),
   ];
 }
 
@@ -88,7 +89,7 @@ export async function similarWords(who: Who, repos: string[], words: string) {
   if (!terms.length) return [];
   // ts_stat takes its query as text; only ids we made (uuids) and our repo names go into it
   const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-  const chats = `select m.search from messages m join conversations c on c.id = m.conversation_id where m.role = 'user' and c.workspace_id = ${q(who.workspaceId)}${who.everyone ? "" : ` and c.user_id = ${q(who.userId)}`}`;
+  const chats = `select m.search from messages m join conversations c on c.id = m.conversation_id where m.role = 'user' and c.workspace_id = ${q(who.workspaceId)} and c.user_id = ${q(who.userId)}`;
   const files = `select search from file_index where workspace_id = ${q(who.workspaceId)} and repo in (${repos.map(q).join(",") || "''"})`;
   const rows = await db.execute<{ term: string; word: string }>(sql`
     with w as materialized (select word from ts_stat(${chats}) union select word from ts_stat(${files}))
@@ -120,7 +121,7 @@ function plain(parts: Record<string, any>[]) {
     .flatMap((p): string[] => {
       if (p.type === "text") return [p.text];
       if (p.type === "file") return [`[attached: ${p.filename ?? "file"}]`];
-      if (p.type === "tool-bash" || p.type === "tool-python")
+      if (isCommandPart(p.type))
         return [`$ ${p.input?.command ?? p.input?.code ?? ""}`, clip(String(p.output?.output ?? p.errorText ?? ""), 800)];
       return [];
     })
@@ -157,7 +158,6 @@ const SHOW = 6;
 async function showChat(who: Who, chat: string, n?: number) {
   const c = await findChat(who, chat);
   if (!c) return `error: no chat of yours starts with ${chat}; find it with emplio history list or search`;
-  const owner = who.everyone ? await db.query.users.findFirst({ where: eq(users.id, c.userId), columns: { name: true } }) : null;
   const rows = await db
     .select({ role: messages.role, parts: messages.parts, createdAt: messages.createdAt })
     .from(messages)
@@ -168,7 +168,7 @@ async function showChat(who: Who, chat: string, n?: number) {
     const when = m.createdAt.toISOString().slice(0, 16).replace("T", " ");
     return `#${from + i + 1} ${m.role} ${when}\n${plain(m.parts as Record<string, any>[]) || "(nothing written)"}`;
   });
-  return [`"${c.title}" (${c.id.slice(0, 8)})${whose(who, owner?.name ?? null)}, messages ${from + 1}-${from + shown.length} of ${rows.length}:`, "", shown.join("\n\n")].join("\n");
+  return [`"${c.title}" (${c.id.slice(0, 8)}), messages ${from + 1}-${from + shown.length} of ${rows.length}:`, "", shown.join("\n\n")].join("\n");
 }
 
 const HISTORY_USAGE = `usage: emplio history list                          your recent chats
@@ -190,10 +190,10 @@ export async function historyCommand(who: Who, conversationId: string, args: str
         .innerJoin(users, eq(users.id, conversations.userId))
         .where(mine(who))
         .orderBy(desc(conversations.updatedAt))
-        .limit(who.everyone ? 100 : 30);
+        .limit(30);
       const tz = await timezoneOf(who.userId);
       return rows
-        .map((r) => `${r.id.slice(0, 8)}\t${dayIn(r.updatedAt, tz)}\t${r.title}${whose(who, r.name)}${r.id === conversationId ? " (this chat)" : ""}`)
+        .map((r) => `${r.id.slice(0, 8)}\t${dayIn(r.updatedAt, tz)}\t${r.title}${r.id === conversationId ? " (this chat)" : ""}`)
         .join("\n");
     }
     case "search": {
@@ -222,7 +222,7 @@ export async function historyCommand(who: Who, conversationId: string, args: str
       if (!rest[0]) break;
       return showChat(who, rest[0], Number(rest[1]?.replace("#", "")) || undefined);
     case "rename": {
-      const c = rest[0] ? await findChat({ ...who, everyone: false }, rest[0]) : null;
+      const c = rest[0] ? await findChat(who, rest[0]) : null;
       const title = rest.slice(1).join(" ").trim().slice(0, 80);
       if (!c || !title) break;
       await db.update(conversations).set({ title }).where(eq(conversations.id, c.id));
@@ -230,7 +230,7 @@ export async function historyCommand(who: Who, conversationId: string, args: str
       return `Renamed ${c.id.slice(0, 8)} to "${title}".`;
     }
     case "remove": {
-      const c = rest[0] ? await findChat({ ...who, everyone: false }, rest[0]) : null;
+      const c = rest[0] ? await findChat(who, rest[0]) : null;
       if (!c) break;
       if (c.id === conversationId) return "error: that's this chat; delete it from the chat list instead.";
       await stopBrowser(c.id);

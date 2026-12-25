@@ -106,7 +106,7 @@ A skill is a folder with a `SKILL.md` and any scripts it needs, in `company/skil
 - **Approvals.** App actions that send, change or delete show **Allow**, **Always allow** or **Deny**; lookups don't ask. Automations declare in their file which actions they may take.
 - **Clients and processes.** Clients, contacts, projects, services and meetings are records with fields, history and privacy, kept in the main prompt so every reply knows them. Processes in `company/processes/` turn repeat work into a task per step for the right person, started by hand, for each new client or on a schedule.
 - **Records.** Each business also has its own SQLite database for anything else, like leads, queried with `emplio db`.
-- **Background work.** Morning briefs, check-ins and reminders ([`heartbeat.ts`](backend/src/heartbeat.ts)), Emplio's own due tasks, and automations on a cron or an app event ([`automations.ts`](backend/src/automations.ts)), each as a Markdown file in `company/automations/`.
+- **Background work.** Morning briefs, end-of-day reports and reminders ([`heartbeat.ts`](backend/src/heartbeat.ts)), Emplio's own due tasks, and automations on a cron or an app event ([`automations.ts`](backend/src/automations.ts)), each as a Markdown file in `company/automations/`.
 
 File formats for skills, agents and automations are in [Extend Emplio](https://docs.emplio.app/developers/extend). Where everything lives is in the [project map](https://docs.emplio.app/developers/project-map).
 
@@ -117,7 +117,7 @@ Most agents work for one person. Emplio works for a company, and that shows up i
 - **Roles.** Owner, admin and staff. Staff can't see `restricted`, can't make agents or automations, and their changes to company notes and skills go to the owner as proposals.
 - **One memory.** Teach it a rule in one chat and it applies in everyone's.
 - **Work for people, too.** One task list for Emplio and for people. Every task Emplio works on has its own chat; it does its own, reminds people of theirs once, suggests work nobody asked for (Start or Hide), and knows who reports to whom.
-- **Goals.** The owner's goals live in `company/goals.md`. Every job sees them, and the background agent keeps track of progress.
+- **Goals.** The owner's goals live in `company/goals.md`. Every job can see them.
 
 ## What it works with
 
@@ -145,7 +145,7 @@ Emplio thinks with a model through [OpenRouter](https://openrouter.ai), so the m
 - what people send it in chat, files included
 - the notes it opens for a job (staff never get the restricted ones)
 - what its commands print, the text of pages it reads, and what it pulls from connected apps
-- new messages in a quiet chat, which a smaller model reads so the background agent knows what's going on
+- an agent's finished thread, which a smaller model reads for what that agent should remember
 
 The model never gets:
 

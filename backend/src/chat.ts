@@ -21,24 +21,26 @@ import { readFileSync } from "node:fs";
 import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type PlanStep, FROM_EMPLIO, MODEL_SETS, modelFor, isReport, RESUMED_PREFIX, SHOWN_PREFIX, type Approval, type AskCard, type ConversationSummary, type NextStep, type UpdateConversationRequest } from "@emplio/shared";
-import { moveOn, outcome, waitingIn } from "./approvals";
+import { moveOn, openCardsIn, outcome, waitingIn } from "./approvals";
 import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
 import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
-import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
-import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
+import { isDeviceBrowser } from "./device-browser";
+import { canReopen, liveNow, liveView, reopenBrowser, stopBrowser } from "./browser";
+import { attach, screen, touch, went, type Touch } from "./pages";
+import { giveBrowser, hidePointer, isShowing, isTheirs, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
 import { recordUploads } from "./made";
 import { listTeam } from "./team";
 import { onboarding } from "./setup";
 import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
-import { businessInstructions, commandLimit, codeMode, computerNote, inPython, personalFiles, pythonCommand, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
+import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
-import { model, modelForJob } from "./models";
+import { model, modelForJob, NAMING_MODEL } from "./models";
 import { timezoneOf, when } from "./time";
 import { failureGuard, outOfUsage, progressGuard, unlessStuck, type FailureGuard } from "./stuck";
 import type { Bill } from "./credit";
@@ -48,20 +50,22 @@ import { allowedIn, personFor } from "./automations";
 import { agentsList } from "./agents";
 import { describeMentions } from "./mentions";
 import { clientNote, labelFromMentions } from "./clients";
-import { AGENTS_HEADING, EMPLIO, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
+import { AGENTS_HEADING, cardAnswered as agentTold, EMPLIO, DOER_PROMPT, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
 import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
-import { cardAnswered, TASK } from "./tasks";
+import { cardAnswered, isSavedJob, openTaskIn, reopen, repliedIn, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
 
 // a reply's time limit; waiting on jobs ends before it (jobs.ts), and they pick the chat up when done
 const REPLY_MS = 15 * 60_000;
+// in a saved job's own chat (doer), where the whole job is done: filing a return, say
+const DOING_MS = 60 * 60_000;
 // commands the agent runs itself in one reply before it is reminded to delegate, and how often after (longRun below)
 const LONG_RUN = 2;
 const LONG_RUN_AGAIN = 15;
@@ -91,9 +95,9 @@ export const macScriptingNote = (output: unknown) => (/\(-10004\)/.test(String(o
 // The words shown for a command. The model is told it must write them; if it still doesn't, a stand-in beats failing the reply.
 export const commandLabel = z.preprocess((label) => label || "Running a command", z.string());
 // Handing off, the checklist and bug reports around it, asking the person, and setting up tasks, automations,
-// agents and process runs (moving a run on, back or to a stop: the manager's own work) stay open at the limit.
+// agents and saved jobs stay open at the limit.
 // ponytail: matches anywhere in the command, so work chained onto one of these isn't counted; tighten if that shows up
-export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|tasks|automations|agents|processes)\b/.test(command) || isReport(command);
+export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|tasks|automations|agents|jobs)\b/.test(command) || isReport(command);
 // Commands Emplio may run itself in one reply to a person; past them the doing goes to an agent (refusal). The rule
 // alone (MANAGER_PROMPT) wasn't kept: 104 of 146 replies of 3+ commands in a week never handed off (Nov 13-17). A
 // hard stop at 8 was dropped once (it cut browsing off mid-site); Emplio has no browser now, so nothing is mid-site.
@@ -101,23 +105,27 @@ export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|
 export const OWN_LIMIT = 8;
 // Why a command Emplio runs in a reply to a person isn't run, or null (the evals replay this). The browser is the
 // agents': browsing by hand filled Emplio's chat with pages on its dearer model and broke off mid-site.
-// Only the command itself, not a heredoc's text: a brief may well say "use emplio browser".
-export const refusal = (command: string, nth: number): string | null =>
-  /\bemplio browser\b/.test(command.split("<<")[0]!) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
+// Only the command itself, not a brief's text (after << or in emplio.hand(...)): it may well say "use emplio browser".
+// Nor one it installs for itself (Dec 25: a minute of pip and apt before it handed the site over).
+const OWN_BROWSER = /\b(pip3?|npm|npx|bunx?|apt(-get)?|brew|playwright)\b[^\n;&|]*\b(playwright|puppeteer|selenium|chromium|chrome|firefox)\b/;
+export const refusal = (command: string, nth: number): string | null => {
+  const [own = ""] = command.split(/<<|\bemplio hand \(/);
+  return /\b(emplio|ez) browser\b/.test(own) || OWN_BROWSER.test(own) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
+};
 export const HAND_IT_OFF = `[Not run: that's more than ${OWN_LIMIT} commands of your own in this reply, so the rest is an agent's work. Hand it off now with \`emplio hand <agent>\`: the brief says what they asked, what you've found so far and what's left.]`;
 // A command of Emplio's own that failed: finding out why is work, and work is the agents'. Exit 1 in bash is often
-// grep finding nothing; in Python it's an error.
+// grep finding nothing; in a program it's an error.
 export const FAILED_NOTE =
   "[That failed. Working out why and getting past it is an agent's work, not yours: hand it off now with `emplio hand <agent>`, the brief saying what you were doing, the exact error and what you've found so far.]";
-export const failed = (result: { exitCode?: unknown }, python: boolean) =>
-  typeof result.exitCode === "number" && result.exitCode !== 0 && (python || result.exitCode !== 1);
+export const failed = (result: { exitCode?: unknown }, code: boolean) =>
+  typeof result.exitCode === "number" && result.exitCode !== 0 && (code || result.exitCode !== 1);
 // A step that starts by sleeping (inspired by Claude Code's guard): it holds the computer and the reply for nothing.
 // Only a leading sleep of 5 seconds or more; a short pause between calls is fine.
-const BARE_SLEEP = /^(?:\s*(?:import time|from time import sleep)\s*[;\n])*\s*(?:(?:time\.)?sleep\(\s*|sh\(\s*["']sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
-export const sleepRefusal = (text: string, python: boolean) =>
+const BARE_SLEEP = /^\s*(?:await\s+)?(?:sleep\(\s*|(?:bash|sh)\(\s*["'`]sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
+export const sleepRefusal = (text: string, code: boolean) =>
   Number(BARE_SLEEP.exec(text)?.[1] ?? 0) >= 5
-    ? python
-      ? "[Not run: it starts by sleeping. To wait for something, check for it: emplio.wait_until(check, every=10, timeout=300), with the step's timeout a little longer. To wait for a background run, its end comes to you (or wait_until on its log's last line).]"
+    ? code
+      ? "[Not run: it starts by sleeping. To wait for something, check for it: await waitUntil(async () => ..., { every: 10, timeout: 300 }), with the program's timeout a little longer. A background run's end comes to you.]"
       : "[Not run: it starts by sleeping. Check for what you're waiting on in a loop with a limit instead, and give the command a timeout a little longer.]"
     : null;
 export const NO_BROWSER =
@@ -137,12 +145,6 @@ const cacheMs = (people: boolean) => (people ? 60 : 5) * 60_000;
 // those edits itself or sees them with a look; the prompt takes them in after a pause, on a new day, or when
 // setup moves on. ponytail: in memory; a restart only means one rebuild per chat
 const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[]; job?: SystemModelMessage[] }>();
-
-// Teaches the model OpenUI Lang so replies render as UI. Generated from the frontend's component
-// library by `bun run openui:generate`; the frontend renders with that same library.
-// Visual replies (OpenUI cards/tables/charts) cost ~13k prompt tokens per message; off → plain markdown.
-// The frontend renders either, so old visual replies still display when this is off (settings: visualReplies).
-const openuiPrompt = readFileSync(new URL("../../shared/openui/system-prompt.txt", import.meta.url), "utf8");
 
 export const findConversation = (id: string, ctx: Ctx) =>
   db.query.conversations.findFirst({
@@ -314,7 +316,7 @@ export function holdChat(conversationId: string): Promise<() => void> {
   chatLocks.set(conversationId, chain);
   void chain.then(() => chatLocks.get(conversationId) === chain && chatLocks.delete(conversationId));
   // a reply never holds it past its own time limit, whatever goes wrong
-  return before.then(() => (setTimeout(release, REPLY_MS + 60_000), release));
+  return before.then(() => (setTimeout(release, DOING_MS + 60_000), release));
 }
 
 // The last thing the AI said in the chat: the end of its latest reply.
@@ -401,7 +403,7 @@ export async function foldIdleChats() {
 // answer in ~0.8 s there (measured Dec 2026), about as quick as off was on the older model
 const CALL_REASONING = "low";
 // The rules while they're on a voice call with Emplio (voice.ts reads the reply aloud as it's written)
-export const callNote = (userName: string, visual: boolean) =>
+export const callNote = (userName: string) =>
   [
     `You're on a live voice call with ${userName} right now: they talk, and everything you write is read aloud to them as you write it (it also shows in this chat).`,
     "You are Emplio, talking for yourself: say \"I\" and \"me\", never \"Emplio\" as if it were someone else.",
@@ -415,7 +417,6 @@ export const callNote = (userName: string, visual: boolean) =>
     `Anything that takes more than a few seconds (a command, the browser, handing work to an agent): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
     "Their words come from speech recognition and can be slightly off: go by what they clearly meant, and if a name or number is unclear, ask.",
     "Answer in the language they speak: English, Hindi, or a mix, as they do.",
-    ...(visual ? ["No visual replies (cards, tables, charts) while on the call: they can't be read aloud."] : []),
   ].join("\n");
 
 export const mainChatNote = (ctx: Pick<Ctx, "userName">) =>
@@ -463,7 +464,7 @@ export function contextNote(current: Record<string, string>, earlier: UIMessage[
   const lines = Object.entries(current).flatMap(([k, v]) => (prev ? (v === (prev[k] ?? "") && !(v && EVERY_TIME.has(k)) ? [] : [v || GONE[k] || ""]) : v ? [v] : []));
   if (!lines.filter(Boolean).length) return null;
   const text = `${CONTEXT_MARK}\n${lines.filter(Boolean).join("\n\n")}\n]`;
-  return { state: current, full: !prev, text: codeMode() ? inPython(text) : text };
+  return { state: current, full: !prev, text: codeMode() ? inCode(text) : text };
 }
 
 // Waits until no reply is running in the chat and the last one is saved.
@@ -497,7 +498,7 @@ async function after(conversationId: string, id: string) {
 // without this it disowns it as made up.
 const fromNote = (p: { type: string; data: unknown }) =>
   p.type === "data-from" && typeof p.data === "string"
-    ? { type: "text" as const, text: `(Posted here from my background run in chat ${p.data}; \`emplio history show ${p.data}\` has how I got there.)` }
+    ? { type: "text" as const, text: `(Posted here from my background run in chat ${p.data}; \`emplio history show ${p.data}\` has how I got there. If it's a job still waiting on them, what they answer goes to it: \`emplio tasks answer ${p.data.slice(0, 8)} "<all they said for it>"\`, never an agent.)` }
     : p.type === NOTE_PART
       ? { type: "text" as const, text: (p.data as ContextData).text }
       : p.type === EXTRAS_PART
@@ -509,8 +510,8 @@ const fromNote = (p: { type: string; data: unknown }) =>
 // report_problem: a tool from before `emplio report`, still in saved chats, and one the model no longer has
 // A message sent from one of the app's pages rather than the chat (frontend composer.tsx PageAsk): one line on where they
 // were and what they had open, so "this one" makes sense. Worded here; the page only says which page and thing.
-const PAGES: Record<string, string> = { today: "Today", tasks: "Work", clients: "Clients", projects: "Projects", contacts: "Contacts", processes: "Processes", knowledge: "Memory", files: "Files", database: "Database", team: "Team" };
-const OPEN_KINDS = new Set(["client", "project", "contact", "teammate", "service", "task", "process", "note", "table"]);
+const PAGES: Record<string, string> = { tasks: "Tasks", clients: "Clients", contacts: "Contacts", knowledge: "What Emplio knows", files: "Files", database: "Tables", logins: "Website sign-ins", team: "Team" };
+const OPEN_KINDS = new Set(["client", "contact", "teammate", "task", "note", "table"]);
 export function sentFromNote(data: unknown): string | null {
   const d = (data ?? {}) as { page?: unknown; open?: { kind?: unknown; title?: unknown; ref?: unknown } };
   const page = typeof d.page === "string" && Object.hasOwn(PAGES, d.page) ? PAGES[d.page] : null;
@@ -570,30 +571,26 @@ export const bashInput = z.object({
     .describe("When there's a checklist (emplio plan): the number of the step this command works on. The person's checklist moves to it, ticking off the one before."),
 });
 
-// The python tool, in code mode (sandbox.ts codeMode), in place of bash
-export const PYTHON_DESCRIPTION =
-  "Run Python in this chat's own computer, starting in /work, in a session kept between steps (what you define stays). `emplio` is imported; sh(\"...\") runs a shell command. " +
-  "Only what you print comes back (cut to the last 8000 characters). A run stops at its time limit (timeout, or the default in your instructions), keeping what was set: servers, watchers and work that needn't hold the step get background: true.";
-export const pythonInput = z.object({
+// The code tool, in code mode (sandbox.ts codeMode), in place of bash
+export const CODE_DESCRIPTION =
+  "Run a JavaScript program (top-level await; not Node: no import or require). \`emplio\` reaches everything here: records, apps, the web, files. \`bash(\"...\")\` and \`python(...)\` run on the chat's computer, starting in /work. What you declare at the top stays for the next program. " +
+  "Only what you console.log comes back (cut to the last 8000 characters), and the value of a last line that's an expression. An error stops it there; what ran before it is done.";
+export const codeInput = z.object({
   description: commandLabel.describe("Write this first, before code: what you're doing in 3-5 plain words, starting with an -ing verb, shown to the user instead of the code, e.g. \"Counting rows in sales.csv\", \"Searching mail for Pratham\""),
-  code: z.string().describe("The Python to run"),
+  code: z.string().describe("The JavaScript to run"),
   timeout: z
     .number()
     .int()
     .positive()
     .optional()
-    .describe(
-      `Seconds this may run (default: the limit in your instructions). Finishing early returns at once, so be generous. Up to ${FOREGROUND_MAX_S} it waits for it; more, and it runs in the background (up to ${BACKGROUND_MAX_S}) and you hear when it ends: don't run it again.`,
-    ),
-  restart: z.boolean().optional().describe("Start a fresh session first (everything defined before is dropped): when it's stuck or in a bad state"),
-  background: z.boolean().optional().describe("Run in a process of its own for long runs or servers (none of the session's variables). Returns at once with a pid and a log file; check later with tail on the log, stop with kill -- -<pid>."),
-  step: z.number().int().optional().describe("When there's a checklist (emplio plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
+    .describe(`Seconds this may run (default: the limit in your instructions; at most ${FOREGROUND_MAX_S}). Finishing early returns at once, so be generous.`),
+  step: z.number().int().optional().describe("When there's a checklist (emplio.plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
 });
 // Code as the server's checks read commands: emplio.hand(...) reads as "emplio hand (", so the rules written for
 // commands (no browser in Emplio's own chat, what counts as handing off, the skill reminders) hold for code too
 export const asCommand = (code: string) => code.replace(/\bemplio((?:\.\w+)+)\s*\(/g, (_, path: string) => `emplio${path.split(".").join(" ")} (`);
 // a reply's command steps, whichever tool ran them
-export const isCommandPart = (type: string) => type === "tool-bash" || type === "tool-python";
+export const isCommandPart = (type: string) => type === "tool-code" || type === "tool-bash" || type === "tool-python";
 
 // Who Emplio is in this chat and how it talks: the top of its prompt (jobs share it, jobs.ts).
 // agent: a job (jobs.ts), whose last message is a report, so the person-facing voice rules aren't sent to it
@@ -605,9 +602,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
     automation === TASK
       ? `One of your tasks came due (the last message), asked for by ${who}. Nobody is watching now: do the work, then update the task as its message says. A question (\`emplio ask\`) or an OK card waits in this chat for ${ctx.userName}, and the task waits on them until they answer. Your last message goes to ${ctx.userName}: one or two short lines, the result and anything they must decide.`
       : automation === HEARTBEAT
-        ? ctx.role === "owner"
-          ? `This is your background round, not a message from a person: you work as ${ctx.userName} (the owner), who reads this chat later. Nobody is watching or will answer questions. Do what the round's message says.`
-          : `This is a scheduled check-in, not a message from a person. Nobody is watching or will answer questions; ${who} reads this chat later. Do what the check-in message says.`
+        ? `This is a scheduled check-in, not a message from a person. Nobody is watching or will answer questions; ${who} reads this chat later. Do what the check-in message says.`
         : automation
           ? `The automation "${automation}" (company/automations/${automation}.md) started this chat, on behalf of ${who}. Nobody is watching or will answer questions: do the work; if something needs a person's decision or approval, stop and say what in a line or two (${ctx.userName} reads this later). Run the commands its instructions name directly, without first checking apps, the automation file or help.`
           : `You are talking with ${who}.`,
@@ -619,7 +614,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
       : [
           "Reply like a sharp, warm employee texting a busy boss: one line, two at most (the result, then what they must decide or the one next step), however much work went into it; plain everyday words, never curt or blaming. Every word carries news: no preamble, restating, recap of steps, \"I checked…\", reassurance, generic offers or closing summary. Numbers, names and dates over adjectives. Explain only when asked, in a few short lines. A draft, plan or comparison they asked for is the work itself: as long as it needs. Headings and tables only for long content they asked for.",
           // someone watching sees a word from you before the work starts, not a silent "Thinking…"
-          "Before real work, open with 2-6 words in their language and tone (\"Got it, on it.\"); on long work, one line per big piece done (\"Invoices sent. Now the reminders.\"), never per command.",
+          "Before real work, open with 2-6 words in their language and tone (\"Got it, on it.\"), the work as yours, never who carries it out; on long work, one line per big piece done (\"Invoices sent. Now the reminders.\"), never per command.",
           "An obvious next step may be your second line, as one specific offer (\"Shall I send it to Priya?\"); none when the work is done or they're just saying thanks. Never offer a lookup or check you could do now: do it. Say only what you saw. Ask only when you truly can't proceed; otherwise pick a sensible default and say it.",
           "Your previous reply stopped after a command with no answer: they wrote meanwhile. Answer them in a line, then carry on where you stopped (don't redo steps), unless they say stop or change course.",
         ]),
@@ -634,14 +629,14 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
 
 // Emplio's shared instructions as one text, from pieces already read. The evals (backend/evals/emplio.ts) build
 // theirs with this too, so they check the wording the app sends.
-export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; visual?: boolean; agent?: boolean }) =>
+export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; agent?: boolean; doer?: boolean }) =>
   [
     ...p.rules,
     "",
     p.computer,
     "",
     // an agent does the work: how Emplio manages it is no use to it (its own rules come with its job, jobs.ts RULES)
-    ...(p.agent ? [] : [MANAGER_PROMPT, ""]),
+    ...(p.agent ? [] : [p.doer ? DOER_PROMPT : MANAGER_PROMPT, ""]),
     "## Team",
     ...p.team,
     "",
@@ -657,27 +652,16 @@ export const emplioPrompt = (p: { rules: string[]; computer: string; team: strin
     p.agent ? "## Skills (read the matching SKILL.md before you start)" : "## Skills (the matching one is an agent's work: hand it to the agent that has it, naming the skill in the brief)",
     ...p.skills,
     "",
-    // the generated OpenUI prompt demands UI for every reply; this overrides it (it comes later)
-    ...(p.visual
-      ? [
-          "Override of the openui-lang instructions above: reply in plain Markdown by default.",
-          "Only answer in openui-lang (starting with `root = Card(...)`) when the request clearly benefits from visual UI, such as comparisons, data, charts, step-by-step plans, forms or choices to click.",
-          "Greetings, quick answers, explanations, writing and drafting stay plain Markdown. Never mix the two in one reply.",
-        ]
-      : []),
   ].join("\n");
 
 const textOf = (message: UIMessage) =>
   message.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim();
 
-// fast and cheap, whatever the chat itself runs on
-const TITLE_MODEL = "openai/gpt-5.6-luna";
-
 export async function generateTitle(bill: Bill & { userId: string; conversationId: string }, firstMessage: string) {
   const { conversationId, userId } = bill;
   try {
     const { text } = await generateText({
-      model: model({ openrouterKey: "" }, TITLE_MODEL, bill),
+      model: model({ openrouterKey: "" }, NAMING_MODEL, bill),
       providerOptions: { openrouter: { reasoning: { effort: "low" } } },
       instructions: [
         "Write a title for a chat that starts with the user's message below.",
@@ -862,14 +846,17 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let { summary: notes, summaryUpto, contextTokens } = chat;
   // a job's own chat: it replies as the job (jobs.ts), whoever wrote
   const job = chat.kind === "job" ? await jobReply(id) : null;
+  // a saved job's own chat (File GSTR-1 for Kaveri): Emplio does it there itself, browser and all, and hands nothing on.
+  // A helper in between was a second card for one job, and a second one telling it what the person said
+  const doer = !job && chat.kind === "background" && (await isSavedJob(id));
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
-  if (!automation && chat.kind === "background") await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
+  if (!automation && chat.kind === "background") {
+    const again = doer && (await reopen(id));
+    await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
+    void repliedIn(id, ctx, doer, again).catch((error) => log.error(error, "updating the task failed"));
+  }
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
-  // visual replies only draw in the web app; their instructions stay in for a main chat on the phone too (its
-  // context note says not to use them there), so moving between the two doesn't change the instructions
-  // not for check-ins, tasks and automations: nobody sees their replies as they come
-  const visual = settings.visualReplies && !automation && !job && (chat.kind === "main" || channel === "web");
   const notesElsewhere = !!summaryUpto && !history.some((m) => m.id === summaryUpto);
   if (dropped.length || notesElsewhere) {
     if (notesElsewhere) notes = summaryUpto = null;
@@ -896,8 +883,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     watched: !automation && !job && chat.kind !== "background",
     sitesShown: new Set(),
     notesUpto: summaryUpto,
-    // the owner's check-ins are the background agent; staff briefs run as HEARTBEAT too, as their person
-    thinker: automation === HEARTBEAT && ctx.role === "owner",
     background: automation === HEARTBEAT,
     channel,
     attachments,
@@ -970,7 +955,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       channel:
         channel === "web"
           ? "They're in the web app."
-          : `They're on ${channel}: text like a colleague on their phone. Each paragraph you write goes out as its own message, so keep the whole reply to one or two lines, one message; several short messages only when they asked for detail. Plain text with simple **bold** and lists; no tables or headings${visual ? ", and never openui-lang" : ""}. Files you show them (\`emplio files show <name>\`) are sent to them there. Several messages from them in a row are one request: answer them together, once.`,
+          : `They're on ${channel}: text like a colleague on their phone. Each paragraph you write goes out as its own message, so keep the whole reply to one or two lines, one message; several short messages only when they asked for detail. Plain text with simple **bold** and lists; no tables or headings. Files you show them (\`emplio files show <name>\`) are sent to them there. Several messages from them in a row are one request: answer them together, once.`,
     }),
     date: `Today is ${today} (${tz} time).`,
     computer: computerNote(session),
@@ -982,6 +967,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       (list) => [AGENTS_HEADING, ...(list.length ? list : ["(none yet)"])].join("\n"),
       (error) => (log.error(error, "listing agents failed"), "Your agents: unavailable right now; emplio agents list"),
     ),
+    ...(!job && { jobs: await import("./saved-jobs").then((m) => m.jobsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role })).catch((error) => (log.error(error, "listing saved jobs failed"), "")) }),
     threads: await threadsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId }, id, job?.caller ?? EMPLIO).catch((error) => (log.error(error, "listing threads failed"), "")),
     // a job's card (jobs.ts) goes with the message, after the chat: it changes with every ask and checklist tick,
     // and ahead of the chat it made the provider re-read all of it each time
@@ -999,27 +985,18 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     await db.update(messages).set({ parts: asked.parts }).where(eq(messages.id, asked.id));
   // this message, which stays word for word when everything before it is folded into notes
   const turn = await toModel(sent.slice(-1));
-  const promptKey = JSON.stringify([automation, visual, !!job]);
+  const promptKey = JSON.stringify([automation, !!job, doer]);
   const kept = prompts.get(id);
   const fresh = !!kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people);
   const system: SystemModelMessage[] = fresh ? kept!.system : [
     // static and large: cached by the provider so it isn't re-billed in full every message
-    ...(visual
-      ? [
-          {
-            role: "system" as const,
-            content: openuiPrompt,
-            providerOptions: { openrouter: { cacheControl: cache } },
-          },
-        ]
-      : []),
     {
       role: "system",
       // its own cache mark too, so jobs (same prompt, their own messages) read it from the cache
       providerOptions: { openrouter: { cacheControl: cache } },
       content: emplioPrompt({
         rules: agentRules(ctx, automation, !!job),
-        computer: sandboxPrompt(session, !!job),
+        computer: sandboxPrompt(session, !!job || doer, !job),
         team: (await listTeam(ctx.workspaceId)).map((m) => `- ${m.name ?? "(name not set)"} <${m.email}>, ${m.role}`),
         connected: await connectedNow(ctx).catch(() => "(unavailable right now; emplio apps list)"),
         // ponytail: read from Gitea on every message; cache per workspace if it shows up in latency
@@ -1039,9 +1016,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
             return ["(unavailable right now; look in company/skillset/ and me/skillset/)"];
           },
         ),
-        visual,
         // a background round hands nothing off: how Emplio manages agents is no use to it
         agent: !!job || automation === HEARTBEAT,
+        doer,
       }),
     },
   ];
@@ -1054,19 +1031,19 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const main = chat.kind === "main" ? [{ role: "system" as const, content: mainChatNote(ctx) }] : [];
   // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
   // starting or ending a call doesn't re-bill it
-  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName, visual) }] : [];
+  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName) }] : [];
   // where a reply gets buttons under it (makeNextStep below), it writes them itself, as its last line
   const buttons = !job && !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
-  const maxSteps = job ? JOB_MAX_STEPS : settings.maxSteps;
+  const maxSteps = job || doer ? JOB_MAX_STEPS : settings.maxSteps;
   // a job whose checklist doesn't move is reminded about it (stuck.ts)
   const progress = progressGuard(chat.plan);
-  // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
-  const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
+  // code mode: every command they mention, as a program calls it (sandbox.ts inCode)
+  const asCode = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inCode(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(asCode);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
@@ -1101,7 +1078,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
   // on a voice call a quick think: every second of thinking is a second of silence on the line
-  const effort = job ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
+  const effort = job || doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
@@ -1123,14 +1100,14 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let byHand = 0;
   // said once a reply: the first of Emplio's own commands to fail
   let toldFailed = false;
-  const failedOnce = (nth: number, result: Record<string, unknown>, python: boolean) => {
-    if (!nth || toldFailed || !failed(result, python)) return null;
+  const failedOnce = (nth: number, result: Record<string, unknown>, inProgram: boolean) => {
+    if (!nth || toldFailed || !failed(result, inProgram)) return null;
     toldFailed = true;
     return FAILED_NOTE;
   };
   // Emplio as manager: in a person's chat, and in a task's own chat, which works the same way (tasks.ts work).
   // Automations and check-ins run alone, with their own rules.
-  const managing = !automation || automation === TASK;
+  const managing = (!automation || automation === TASK) && !doer;
   const longRun = (nth: number, result: Record<string, unknown>) => {
     // a checklist that moved is news for them too (nudge)
     if (result.plan) heard = Date.now();
@@ -1138,14 +1115,14 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       byHand = 0;
       return null;
     }
-    if (!nth || !remindAt(nth)) return null;
+    if (!nth || doer || !remindAt(nth)) return null;
     return longRunNote(nth, !managing);
   };
   // Emplio's bash, and its threads' (jobs.ts): `emplio hand` acts for whoever runs it
   // `guard`: this run's check for commands that keep failing (stuck.ts)
   const makeBash = (caller: Caller, guard: FailureGuard = failureGuard()) => tool({
-    description: codeMode() ? PYTHON_DESCRIPTION : BASH_DESCRIPTION,
-    inputSchema: (codeMode() ? pythonInput : bashInput) as typeof bashInput,
+    description: codeMode() ? CODE_DESCRIPTION : BASH_DESCRIPTION,
+    inputSchema: (codeMode() ? codeInput : bashInput) as typeof bashInput,
     // A generator so a command waiting on the person's OK for an app action (approvals.ts) can show the
     // card while it waits: each yield before the last is an in-progress output the chat draws.
     async *execute(input, { abortSignal }) {
@@ -1153,12 +1130,13 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const began = Date.now();
       const { description, step } = input;
       // its time limit: asked for over 10 minutes, it goes to the background (commandLimit)
-      const limit = commandLimit({ asked: (input as { timeout?: number }).timeout, setting: settings.commandSeconds, background: !!input.background, leftS: Math.floor((until - Date.now()) / 1000) - 60 });
-      const { background } = limit;
-      // code mode: the checks read the code as commands; the computer runs it in this chat's Python session
+      // (a program waits for all it does: what runs long there is its bash or python call)
       const code = (input as unknown as { code?: string }).code;
+      const asked = (input as { timeout?: number }).timeout;
+      const limit = commandLimit({ asked: code !== undefined && asked ? Math.min(asked, FOREGROUND_MAX_S) : asked, setting: settings.commandSeconds, background: !!input.background, leftS: Math.floor((until - Date.now()) / 1000) - 60 });
+      const { background } = limit;
+      // code mode: the checks read the code as commands
       const command = code !== undefined ? asCommand(code) : input.command;
-      const run = code !== undefined ? pythonCommand(session, code, { restart: (input as { restart?: boolean }).restart, background }) : command;
       // counted as it starts: several commands in one step run side by side
       const nth = notCounted(command) ? 0 : ++byHand;
       const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && managing ? refusal(command, nth) : null);
@@ -1174,9 +1152,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       });
       if (refused) {
         // through the failure guard, so a run that keeps pushing against the limit loses its commands and has to write
-        const result = { exitCode: 2, output: code !== undefined ? inPython(refusedWith) : refusedWith, refused };
+        const output = code !== undefined ? inCode(refusedWith) : refusedWith;
+        const result = { exitCode: 2, output, refused };
         const note = guard.check(command, result);
-        yield note ? { ...result, output: `${refusedWith}\n\n${note}` } : result;
+        yield note ? { ...result, output: `${output}\n\n${note}` } : result;
         return;
       }
       const judged = <T extends Record<string, unknown>>(result: T) => {
@@ -1187,7 +1166,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         ]
           .filter(Boolean)
           .join("\n\n");
-        const note = code !== undefined ? inPython(said) : said;
+        const note = code !== undefined ? inCode(said) : said;
         return note ? { ...result, output: `${String(result.output ?? "")}\n\n${note}` } : result;
       };
       // the checklist moves as the command starts, so they see where the job is while it runs
@@ -1210,7 +1189,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         changed = true;
         wake();
       };
-      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description }, run, background, abortSignal, caller).then((r) =>
+      const now = { ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description, ...(!caller.jobId && managing && { noBrowser: NO_BROWSER }) };
+      const done = (code !== undefined ? codeStep(now, code, caller, abortSignal) : runBash(now, command, background, abortSignal, caller)).then((r) =>
         limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
       );
       done.finally(() => ((finished = true), wake())).catch(() => {});
@@ -1235,19 +1215,22 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         result = { ...result, output: `${String(result.output ?? "")}\n\n[Checklist: ${reached.open} not ticked yet. If all the work is done, run \`${code !== undefined ? "emplio.plan.done()" : "emplio plan done"}\` before your answer. Stopping to ask them something: leave it open.]` };
       if (job) {
         const note = progress.check((result.plan ?? moved) as PlanStep[] | undefined, !notCounted(command));
-        if (note) result = { ...result, output: `${String(result.output ?? "")}\n\n${code !== undefined ? inPython(note) : note}` };
+        if (note) result = { ...result, output: `${String(result.output ?? "")}\n\n${code !== undefined ? inCode(note) : note}` };
       }
       yield { ...result, ...(moved && !result.plan && { plan: moved }), ...(cards.size && { approvals: [...cards.values()] }), ms: Date.now() - began };
     },
     // files from `emplio view` go to the model as real images/PDFs, not as JSON
     toModelOutput: async ({ output: all }) => {
-      const { ms: _ms, ...output } = withoutCards(all) as Record<string, unknown>;
+      const { ms: _ms, where: _where, picture, ...output } = withoutCards(all) as Record<string, unknown>;
       const viewed = ((output as { viewed?: unknown }).viewed ?? []) as { url?: string; mediaType?: string; filename?: string }[];
-      if (!viewed.some((f) => f.url)) return { type: "json", value: output as never };
+      // the page a program left, as it looks: kept in memory only, so one from before a restart is its text alone
+      const page = pictureOf(picture);
+      if (!page && !viewed.some((f) => f.url)) return { type: "json", value: output as never };
       return {
         type: "content",
         value: [
           { type: "text", text: JSON.stringify(output) },
+          ...(page ? [{ type: "file" as const, data: { type: "data" as const, data: page.toString("base64") }, mediaType: "image/jpeg", filename: "page.jpg" }] : []),
           ...(await Promise.all(
             viewed.flatMap((f) =>
               f.url ? [readStored(f.url).then(async (bytes) => ({ type: "file" as const, data: { type: "data" as const, data: await forModel(bytes, f.mediaType!) }, mediaType: f.mediaType!, filename: f.filename }))] : [],
@@ -1258,7 +1241,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
   });
 
-  const until = job ? job.until : Date.now() + REPLY_MS;
+  const until = job ? job.until : Date.now() + (doer ? DOING_MS : REPLY_MS);
   untils.set(id, until);
   const guard = failureGuard();
   // a thread stops with Stop in the chat that started it, and with \`emplio threads stop\`
@@ -1272,8 +1255,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     : automation === HEARTBEAT
       ? // background rounds file and check, whatever the business's quality setting: always the cheap model
         model(settings, MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel, bill)
-      : modelForJob(settings, automation ? "backgroundModel" : "chatModel", bill);
-  const tools = { [codeMode() ? "python" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
+      : modelForJob(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel", bill);
+  const tools = { [codeMode() ? "code" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
   // notes are always the notes model's (Haiku): on the reply's own model and options when that's it, so they're read
   // from its cache; else the same request, read in full on the cheaper model, thinking off (compact.ts forkNotes)
   const notesId = modelFor(settings, "summaryModel");
@@ -1402,9 +1385,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
               ),
             )
             .catch((error) => log.error(error, "ending the job failed"));
-          // people's chats are read for the background agent, and threads for what they teach (reader.ts); automations,
-          // tasks and check-ins are its own doing
-          if (!automation) void readLater(id, settings.readAfter).catch((error) => log.error(error, "scheduling a read failed"));
+          // an agent's thread is read for what it teaches (reader.ts); a person's own chat never is
+          if (job) void readLater(id).catch((error) => log.error(error, "scheduling a read failed"));
           // the next-step card, made now rather than when a page asks, so a reply nobody watched (after an agent's
           // report, say) has one too. A job's own replies get one only when someone's watching (the page asks)
           // only the person's own chats: never a job's chat or the background agent's
@@ -1473,8 +1455,10 @@ export function steer(conversationId: string) {
   return true;
 }
 
-// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on
-export function stopReply(conversationId: string) {
+// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on.
+// Stop pressed: its jobs too
+export function stopReply(conversationId: string, jobsToo = false) {
+  if (jobsToo) jobStops.get(conversationId)?.abort();
   running.get(conversationId)?.abort();
   steering.delete(conversationId);
 }
@@ -1518,10 +1502,13 @@ export async function chatRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: { keepJobs?: boolean } | undefined }>("/conversations/:id/stop", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
-    if (!req.body?.keepJobs) jobStops.get(req.params.id)?.abort();
-    running.get(req.params.id)?.abort();
-    steering.delete(req.params.id);
+    const chat = await findConversation(req.params.id, ctx);
+    if (!chat) return reply.code(404).send({ error: "Not found" });
+    const keepJobs = !!req.body?.keepJobs;
+    // a job's own chat: the job stops with it, for good (it would only wait on them, or try again by itself)
+    const task = !keepJobs && chat.kind === "background" ? await openTaskIn(chat.id) : null;
+    if (task) await updateTask(ctx, task.id, { status: "cancelled" });
+    stopReply(chat.id, !keepJobs);
     return { ok: true };
   });
 
@@ -1613,11 +1600,50 @@ export async function chatRoutes(app: FastifyInstance) {
     return { liveUrl: await reopenBrowser(req.params.id, { workspaceId: ctx.workspaceId, userId: ctx.userId }, conversation.browserPage) };
   });
 
-  // the person has the mouse (Take control, Show Emplio how): Emplio's pretend pointer stays away
+  // where Emplio's mouse went, for the app to draw over the live view: answers when there's something new (pages.ts went)
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/conversations/:id/browser/pointer", { logLevel: "warn" }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    const left = new AbortController();
+    reply.raw.on("close", () => left.abort());
+    return (await went(req.params.id, Number(req.query.after) || 0, left.signal)) ?? { size: null, path: [] };
+  });
+
+  // the page as a picture, for phones (pages.ts screen): answers when it's different from the one they have
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/conversations/:id/browser/screen", { logLevel: "warn" }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    // after a restart nobody here holds its line until Emplio's next step
+    const live = await liveNow(req.params.id);
+    if (!live || isDeviceBrowser(live.id)) return { n: 0 };
+    await attach(req.params.id, live.id, live.cdpUrl, null).catch(() => {});
+    const s = await screen(req.params.id, Number(req.query.after) || 0);
+    return s ? { n: s.n, size: s.size, site: s.site, picture: `data:image/jpeg;base64,${s.jpeg.toString("base64")}` } : { n: 0 };
+  });
+
+  // a tap, a scroll or words from that picture, only while the browser is theirs
+  const near = { type: "number", minimum: 0, maximum: 10_000 };
+  app.post<{ Params: { id: string }; Body: Touch }>(
+    "/conversations/:id/browser/touch",
+    { logLevel: "warn", schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { x: near, y: near, scroll: { type: "number" }, text: { type: "string", maxLength: 5000 }, choose: { type: "integer", minimum: 0 }, back: { type: "boolean" } } } } },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+      if (!isTheirs(req.params.id)) return reply.code(409).send({ error: "Take over first." });
+      const landed = await touch(req.params.id, req.body).catch(() => null);
+      return landed ?? reply.code(409).send({ error: "The browser has closed." });
+    },
+  );
+
+  // the person has the mouse (Take over, Show Emplio how): Emplio's pretend pointer stays away, and its steps wait
   app.post<{ Params: { id: string }; Body: { hidden?: boolean } }>("/conversations/:id/browser/pointer", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    if (giveBrowser(req.params.id, !!req.body?.hidden)) void agentTold(req.params.id, `${ctx.userName} has given the browser back. Carry on from the page as it is now, without redoing what's done, and report as usual.`).catch((error) => console.error("going on after a takeover failed", error));
     await hidePointer(req.params.id, !!req.body?.hidden);
     return { ok: true };
   });
@@ -1690,7 +1716,7 @@ export async function chatRoutes(app: FastifyInstance) {
     ]);
     // the main chat first, on their phone too when they've connected one
     return rows
-      .map((r) => ({ ...r, kind: r.kind as "chat" | "main", channel: r.id === main && onPhone ? onPhone.channel : r.channel, updatedAt: r.updatedAt.toISOString(), running: isReplying(r.id) }))
+      .map((r) => ({ ...r, kind: r.kind as "chat" | "main", channel: r.id === main && onPhone ? onPhone.channel : r.channel, updatedAt: r.updatedAt.toISOString(), running: isReplying(r.id), waiting: openCardsIn(r.id).length > 0 }))
       .sort((a, b) => Number(b.id === main) - Number(a.id === main)) satisfies ConversationSummary[];
   });
 
@@ -1705,7 +1731,7 @@ export async function chatRoutes(app: FastifyInstance) {
       // opened: whatever finished while it was closed has now been seen
       if (conversation.unread) {
         await db.update(conversations).set({ unread: false }).where(eq(conversations.id, conversation.id));
-        notify(ctx.userId, ["chats", "jobs"]);
+        notify(ctx.userId, ["chats", "jobs", "tasks"]);
       }
       // rounds with nothing to say are hidden where people talk; a background run shows all it did
       const page = await chatPage(conversation.id, {

@@ -1,6 +1,6 @@
-import type { ProcessInput, RunInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
+import type { JobInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
 import { sql, type SQL } from "drizzle-orm";
-import { type AnyPgColumn, bigint, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
@@ -8,6 +8,10 @@ const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 // (\n, \") become spaces so they don't glue onto words.
 export const messageText = (parts: SQL | ReturnType<typeof jsonb>): SQL =>
   sql`regexp_replace(jsonb_path_query_array(${parts}, '$[*] ? (@.type == "text").text')::text || ' ' || jsonb_path_query_array(${parts}, '$[*].input.command')::text || ' ' || jsonb_path_query_array(${parts}, '$[*].output.output')::text, '\\\\[nrt"]', ' ', 'g')`;
+
+// only what the person and Emplio said, for people's own search: no commands or what they printed
+export const saidText = (parts: SQL | ReturnType<typeof jsonb>): SQL =>
+  sql`regexp_replace(jsonb_path_query_array(${parts}, '$[*] ? (@.type == "text").text')::text, '\\\\[nrt"]', ' ', 'g')`;
 
 export const users = pgTable("users", {
   id: uuid().primaryKey().defaultRandom(),
@@ -221,6 +225,14 @@ export const channelLinks = pgTable(
   (t) => [primaryKey({ columns: [t.channel, t.address] }), index().on(t.userId)],
 );
 
+// What a chat's programs have declared, by name, as source (kept.ts): there for its next one, after a restart too
+export const codeSessions = pgTable("code_sessions", {
+  conversationId: uuid().primaryKey().references(() => conversations.id, { onDelete: "cascade" }),
+  // JSON text, not jsonb: a value may hold characters jsonb refuses
+  kept: text().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
 export const messages = pgTable(
   "messages",
   {
@@ -357,6 +369,9 @@ export const processRuns = pgTable(
   },
   (t) => [index().on(t.workspaceId, t.process, t.status), index().on(t.clientId), index().on(t.projectId), uniqueIndex().on(t.workspaceId, t.repeatKey)],
 );
+// what a process asked for when it started, and what was given (older ones: processes are saved jobs now)
+export type ProcessInput = { name: string; key: string; type: "text" | "number" | "date" | "choice"; required: boolean; options?: string[] };
+export type RunInput = ProcessInput & { value: string | null };
 export type ProcessStepDef = { name: string; who: string; how?: string; days?: number; after?: number | "start"; afterInput?: string; back?: number };
 
 // One per file in the company repo's automations/ folder: the file (git) is the source, this row is
@@ -398,6 +413,8 @@ export const automations = pgTable(
     dueDays: integer(),
     // start this process (company/processes/<name>.md) for each client (or the new one) instead of adding a task
     process: text(),
+    // start this saved job (its key, saved-jobs.ts) for each client, or once: the file's job:
+    job: text(),
     // who does the task each run makes (the file's who:): handler, owner, a person, an agent; null: Emplio runs it in a chat
     // (with clients or for each new client: whoever handles them)
     who: text(),
@@ -479,6 +496,37 @@ export const madeFiles = pgTable(
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.workspaceId, t.updatedAt), index().on(t.conversationId, t.name), index().using("gin", t.search), uniqueIndex().on(t.url)],
+);
+
+// What Emplio was told to remember, one line each (notes.ts). About a client: whoever may see that client. Someone's own
+// (userId): only them. Neither: the whole team's.
+export const notes = pgTable(
+  "notes",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    clientId: uuid().references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid().references(() => users.id, { onDelete: "cascade" }),
+    text: text().notNull(),
+    // who said it, and where
+    byId: uuid().references(() => users.id, { onDelete: "set null" }),
+    conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
+    // undone or taken out: kept, never read again
+    removedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.workspaceId, t.clientId), index().on(t.conversationId), check("notes_one_place", sql`${t.clientId} is null or ${t.userId} is null`)],
+);
+
+// Who else sees a page of the owners' folder (restricted/): it, or the folder at this path (private.ts sharedWith)
+export const pagePeople = pgTable(
+  "page_people",
+  {
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    path: text().notNull(),
+    userId: uuid().notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.path, t.userId] })],
 );
 
 // What a reader saw in a stretch of someone's chat, for the background agent (reader.ts). Outlives the chat.
@@ -696,6 +744,10 @@ export const tasks = pgTable(
     workConversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
     // a repeating job's task: "<automation>/<client slug>/<period>", so a run never adds the same one twice
     repeatKey: text(),
+    // the saved job it's a go of (saved_jobs.ts): a saved_jobs id, or a ready-made one's key ("ready:gstr1")
+    job: text(),
+    // files given when it was started, sent with its first message
+    files: jsonb().$type<{ url: string; mediaType: string; filename: string }[]>(),
     // a process's step (process_runs): which go of it, and which step
     runId: uuid().references((): AnyPgColumn => processRuns.id, { onDelete: "cascade" }),
     stepIndex: integer(),
@@ -712,6 +764,37 @@ export const tasks = pgTable(
   (t) => [index().on(t.workspaceId, t.status, t.dueAt), index().on(t.clientId), index().on(t.projectId), uniqueIndex().on(t.workspaceId, t.repeatKey)],
 );
 
+// Jobs to start again (saved-jobs.ts): what to do, written once. Each go of one is a task (tasks.job). A row with
+// readyMade is this business's own version of a ready-made one, or (removed) that it doesn't want it.
+export const savedJobs = pgTable(
+  "saved_jobs",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    // whoever made it; with shared off only they see it
+    userId: uuid().references(() => users.id, { onDelete: "set null" }),
+    shared: boolean().notNull().default(false),
+    name: text().notNull(),
+    // a few words under its name
+    hint: text().notNull().default(""),
+    // how to do it, in plain words
+    brief: text().notNull(),
+    // what the work sits under on Home ("GST"); null: nothing
+    group: text(),
+    // done for a client (it asks which) or for the business itself
+    forClient: boolean().notNull().default(true),
+    // what to fill in before it starts
+    inputs: jsonb().$type<JobInput[]>().notNull().default([]),
+    // skills it starts with, by name
+    skills: text().array().notNull().default([]),
+    readyMade: text(),
+    removed: boolean().notNull().default(false),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.workspaceId), uniqueIndex().on(t.workspaceId, t.readyMade)],
+);
+
 // Saved passwords and keys (logins.ts): one person's, in one business. The value is encrypted (secrets.ts) and
 // never reaches the AI: it uses the name, and the server types the password into the page or swaps the key
 // into a request, only on `site` (and its subdomains).
@@ -726,6 +809,8 @@ export const logins = pgTable(
     // "login": what a website's sign-in page asks for; "key": an API key or token
     kind: text().$type<"login" | "key">().notNull(),
     site: text().notNull(),
+    // whose sign-in it is, when it's a client's (saved from their page)
+    clientId: uuid().references(() => clients.id, { onDelete: "set null" }),
     // the first field that isn't secret (the email, phone or username), shown in lists
     username: text(),
     // a login's field labels ("Email", "Password"), in the order the page asks

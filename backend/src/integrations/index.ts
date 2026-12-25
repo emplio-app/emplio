@@ -729,7 +729,7 @@ export async function appsCommand(
         const text = JSON.stringify(output) ?? "done";
         if (text.length <= 4000) return text;
         const path = await park(name.replace(".", "-"), text);
-        return `Result is ${text.length} characters, saved in full to ${path} (read it with jq or python). Start:\n${text.slice(0, 1000)}`;
+        return `Result is ${text.length} characters, saved in full to ${path} (read it with a program). Start:\n${text.slice(0, 1000)}`;
       }
       case "history": {
         const runs = await listRuns(who, 20);

@@ -260,6 +260,20 @@ async function holdPointer(conversationId: string) {
   };
 }
 
+// The person has the browser (Take control): Emplio's steps on it wait until they give it back. Said again every few seconds
+// by the app that shows it, so one that was closed doesn't hold it forever
+const HELD_MS = 30_000;
+const theirs = new Map<string, number>();
+export const isTheirs = (conversationId: string) => (theirs.get(conversationId) ?? 0) > Date.now();
+// chats whose work stopped because it waited too long: told when it's given back (true), so it goes on by itself
+const stopped = new Set<string>();
+export const stoppedFor = (conversationId: string) => void stopped.add(conversationId);
+export const giveBrowser = (conversationId: string, toPerson: boolean) => {
+  if (toPerson) return theirs.set(conversationId, Date.now() + HELD_MS), false;
+  theirs.delete(conversationId);
+  return stopped.delete(conversationId);
+};
+
 export async function hidePointer(conversationId: string, hide: boolean) {
   const held = hiding.get(conversationId);
   if (hide) {

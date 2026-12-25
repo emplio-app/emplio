@@ -15,7 +15,7 @@ export const announces = (text: string) => {
   return text.length < 600 && !text.trim().endsWith("?") && !/\b(once|when|after|if) (you|they|he|she|it'?s|the)\b/i.test(last) && /^(next,? i(?:'|’)?ll|now i(?:'|’)?ll|i(?:'|’)?ll now|let me|i(?:'|’)?m going to|next i will)\b/i.test(last);
 };
 // code written into the message instead of run: a fenced block, or a line calling the emplio library
-const textCall = (text: string) => /```(?:python|py|bash|sh)?\s*\n[\s\S]*?(emplio\.|import |print\(|def )/.test(text) && text.length < 4000;
+const textCall = (text: string) => /```(?:javascript|js|typescript|ts|python|py|bash|sh)?\s*\n[\s\S]*?(emplio\.|import |print\(|def |console\.log\()/.test(text) && text.length < 4000;
 
 export const ENDINGS = {
   empty: "Your run ended without a report. If the work is done, write your report now; if not, carry on with your commands. Don't redo what's done.",

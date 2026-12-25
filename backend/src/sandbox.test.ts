@@ -149,6 +149,9 @@ test("emplio ask: text from stdin goes on the card, above the question", () => {
   // a * marks Emplio's pick: stripped from the answer, its place kept
   expect(ask(person, ["Which one?", "A", "*B"])).toMatchObject({ options: ["A", "B"], pick: 1 });
   expect(ask(person, ["Which one?", "A", "B"])).not.toHaveProperty("pick");
+  expect(ask(person, ["Send it?", "--options", '["Yes, send it","*Not yet"]'])).toMatchObject({ options: ["Yes, send it", "Not yet"], pick: 1 });
+  expect(ask(person, ["OK to write to Anna?"])).toMatchObject({ options: ["Yes", "No"] });
+  expect(ask(person, ["What is the GST number?"])).toMatchObject({ options: [] });
   expect(ask(person, ["--text", "x".repeat(3001), "Send this?"])).toStartWith("error:");
 });
 
@@ -453,7 +456,7 @@ test("emplio browser run: a saved script drives the browser, takes arguments, an
   rmSync(home, { recursive: true });
 });
 
-test("emplio hand and report read what's on stdin, and old emplio jobs points to them", async () => {
+test("emplio hand and report read what's on stdin, and old emplio workers points to them", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
   const key = `test${Date.now()}`;
@@ -474,7 +477,7 @@ test("emplio hand and report read what's on stdin, and old emplio jobs points to
   const report = await run(`./emplio report "send fails" <<'EOF'\nthe error\nEOF`);
   expect(report.tag).toBe("REPORT");
   expect(report.args).toEqual(["send fails", "the error"]);
-  const old = await run(`./emplio jobs start x <<'EOF'\nbrief\nEOF`);
+  const old = await run(`./emplio workers start x <<'EOF'\nbrief\nEOF`);
   expect(old.args).toEqual([]);
   expect(old.err).toContain("emplio hand");
   // a guessed command says it doesn't exist before the list, not a list that reads as emplio view's usage

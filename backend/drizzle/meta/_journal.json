@@ -232,6 +232,55 @@
       "when": 1797097889676,
       "tag": "20261212175129_last_workspace",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798144083747,
+      "tag": "20261224202803_automations_message_team",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798171485533,
+      "tag": "20261225040445_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798179432285,
+      "tag": "20261225061712_code_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798196946097,
+      "tag": "20261225110906_page_people",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798197424435,
+      "tag": "20261225111704_saved_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798198349872,
+      "tag": "20261225113229_logins_client",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798212410520,
+      "tag": "20261225152650_job_chat_titles",
+      "breakpoints": true
     }
   ]
 }

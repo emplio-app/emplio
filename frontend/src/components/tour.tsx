@@ -1,10 +1,10 @@
 "use client";
 
-// Short tours, each shown the first time its part of the app is on screen (Orca's "contextual tours"): the chat's
-// right after the welcome dialog, Work's when Work first opens, the menu's when the menu first opens, and so on. Each
+// Short tours, each shown the first time its part of the app is on screen (Orca's "contextual tours"): Home's
+// right after the welcome dialog, Team's when Team first opens, and so on. Each
 // is a few steps with Back / Next; the app stays usable underneath. A step points at the real
 // thing, marked data-tip="<id>" (data-tip-side: which side the bubble sits), and one whose thing isn't on screen is
-// left out. Only for people who came through the welcome dialog; all of them again from the account menu (Product tour).
+// left out. Only for people who came through the welcome dialog; all of them again from More (Product tour).
 import { Popover } from "@base-ui/react/popover";
 import { track } from "@cloud/client";
 import { ArrowLeftIcon } from "lucide-react";
@@ -19,50 +19,15 @@ const on = (re: RegExp) => () => re.test(location.pathname);
 
 const TOURS: TourDef[] = [
   {
-    id: "chat",
-    when: on(/^\/(chat|home)/),
+    id: "home",
+    when: on(/^\/home/),
     steps: [
-      {
-        title: "This is your chat with Emplio",
-        body: "Give it work here, typed or spoken, like messaging a colleague. It checks with you before anything risky.",
-        at: tip("chat"),
-      },
-      {
-        title: "Tasks",
-        body: "Everything Emplio is working on, and tasks for you and your team.",
-        at: tip("work"),
-      },
-      {
-        title: "Clients",
-        body: "Everyone you work for, with their people, projects and the work that repeats each month.",
-        at: tip("clients"),
-      },
-      {
-        title: "Memory",
-        body: "What Emplio has learned about your business, plus its files and tables.",
-        at: tip("memory"),
-      },
-      {
-        title: "Team",
-        body: "The people you work with. Each gets their own chat with Emplio.",
-        at: tip("team"),
-      },
-      {
-        title: "Your menu",
-        body: "Connect your apps, reach Emplio on WhatsApp or Telegram, and more.",
-        at: `${tip("account")}, ${tip("menu")}`,
-      },
-    ],
-  },
-  {
-    id: "work",
-    when: on(/^\/tasks/),
-    steps: [
-      {
-        title: "All your tasks in one place",
-        body: "Follow what Emplio is working on, answer what needs you, and add tasks for yourself, your team or Emplio.",
-        at: tip("work-page"),
-      },
+      { title: "Say what you need", body: "Type or speak, like messaging a colleague. It opens a chat and gets to work.", at: tip("home-box") },
+      { title: "Or start a job", body: "Tap Start on one. Running, waiting for you and finished work are here too.", at: tip("home-tabs") },
+      { title: "Tasks", body: "Things to do later, for Emplio, you or your team.", at: tip("work") },
+      { title: "Clients", body: "Everyone you work for, and what Emplio knows about each.", at: tip("clients") },
+      { title: "More", body: "Your team, apps, files and settings.", at: tip("more") },
+      { title: "Ask any time", body: "This button is on every page. Emplio knows what you were looking at.", at: tip("chat-button") },
     ],
   },
   {
@@ -109,7 +74,7 @@ const TOURS: TourDef[] = [
     steps: [
       {
         title: "Share it with a link",
-        body: "Make a link anyone can open, no sign-in needed. Every file Emplio makes is also kept in Memory, under Files.",
+        body: "Make a link anyone can open, no sign-in needed. Every file Emplio makes is also under More, in Files.",
         at: tip("file-share"),
       },
     ],
@@ -144,27 +109,6 @@ const TOURS: TourDef[] = [
         title: "Bring your team in",
         body: "Add the people you work with. They give Emplio work in their own chats, and it knows who's who.",
         at: `${tip("team-add")}, ${tip("team-page")}`,
-      },
-    ],
-  },
-  {
-    id: "menu",
-    when: () => !!document.querySelector(tip("m-apps")),
-    steps: [
-      {
-        title: "Integrations",
-        body: "Connect the apps you already use, so Emplio can work in them for you.",
-        at: tip("m-apps"),
-      },
-      {
-        title: "Channels",
-        body: "Reach Emplio on WhatsApp or Telegram too. Same Emplio, same memory.",
-        at: tip("m-channels"),
-      },
-      {
-        title: "Passwords & keys",
-        body: "Sign-ins Emplio uses on websites, stored safely. Add one here, or when Emplio asks for it.",
-        at: tip("m-logins"),
       },
     ],
   },

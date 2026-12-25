@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Client, ClientField, FieldKind, ClientPage, ClientStage, Contact, ConversationSummary, HistoryEntry, MeResponse, Process, ProcessRun, Project, Service, Task } from "@emplio/shared";
+import type { AskCard, Automation, SavedJob, Client, ClientPage, Contact, ConversationSummary, HistoryEntry, MeResponse, Task } from "@emplio/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -26,7 +26,7 @@ export async function api<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error ?? data.message ?? "Something went wrong"), { match: data.match as Match | undefined });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? data.message ?? "Something went wrong"), { match: data.match as Match | undefined, status: res.status });
   return data as T;
 }
 // a record a new one looks like (backend records.ts Match): the app offers to open it, or add anyway
@@ -38,10 +38,8 @@ export const isStale = (e: unknown) => /after you read it/.test((e as Error | nu
 export const meQueryKey = ["me"];
 export const conversationsQueryKey = ["conversations"];
 export const tasksQueryKey = ["tasks"];
-// the Tasks page as last seen, filters and all: where a task's chat goes back to (sessionStorage)
-export const TASKS_URL = "tasks-url";
-// every record list and page (clients, contacts, projects, services, stages, fields) sits under this, so a change
-// to one refreshes them all: a project's change shows on its client's page
+// every record list and page (clients, contacts) sits under this, so a change
+// to one refreshes them all
 export const recordsQueryKey = ["records"];
 export const clientsQueryKey = ["records", "clients"];
 // each chat's Allow cards (approval-card.tsx), under ["approvals", chat id]
@@ -53,48 +51,29 @@ export function useClients() {
   return useQuery({ queryKey: clientsQueryKey, queryFn: () => api<Client[]>("/clients") });
 }
 
-// The business's processes (backend processes.ts) and their runs: the Processes page and a client's panel.
-export const processesQueryKey = ["processes"];
-export const processRunsQueryKey = ["process-runs"];
-export function useProcesses() {
-  return useQuery({ queryKey: processesQueryKey, queryFn: () => api<Process[]>("/processes") });
-}
 const list = (f: Record<string, string | boolean | undefined>) => {
   const q = new URLSearchParams(Object.entries(f).flatMap(([k, v]) => (v ? [[k, v === true ? "1" : v]] : [])));
   return q.size ? `?${q}` : "";
 };
-// Everything about one client: its contacts, projects, open work, runs, meetings, notes and history
+// Everything about one client: its contacts, open work, notes and history
 export function useClientPage(slug: string) {
   return useQuery({ queryKey: [...recordsQueryKey, "client", slug], queryFn: () => api<ClientPage>(`/clients/${encodeURIComponent(slug)}/page`) });
 }
 export function useArchivedClients(enabled: boolean) {
   return useQuery({ queryKey: [...clientsQueryKey, "archived"], queryFn: () => api<Client[]>("/clients?archived=1"), enabled });
 }
-export function useStages() {
-  return useQuery({ queryKey: [...recordsQueryKey, "stages"], queryFn: () => api<ClientStage[]>("/client-stages") });
-}
-// the business's own fields on one kind of record
-export function useFields(kind: FieldKind = "client") {
-  return useQuery({ queryKey: [...recordsQueryKey, "fields", kind], queryFn: () => api<ClientField[]>(`/fields/${kind}`) });
-}
 export function useContacts(f: { client?: string; archived?: boolean } = {}) {
   return useQuery({ queryKey: [...recordsQueryKey, "contacts", f], queryFn: () => api<Contact[]>(`/contacts${list(f)}`) });
 }
-export function useProjects(f: { client?: string; archived?: boolean; all?: boolean } = {}) {
-  return useQuery({ queryKey: [...recordsQueryKey, "projects", f], queryFn: () => api<Project[]>(`/projects${list(f)}`) });
-}
-export function useServices(f: { archived?: boolean } = {}) {
-  return useQuery({ queryKey: [...recordsQueryKey, "services", f], queryFn: () => api<Service[]>(`/services${list(f)}`) });
-}
-// one contact, project or service with its history (and a project's tasks)
-export function useRecord<T>(kind: "contacts" | "projects" | "services", slug: string | null) {
+// one contact with its history
+export function useRecord<T>(kind: "contacts", slug: string | null) {
   return useQuery({
     queryKey: [...recordsQueryKey, kind, "one", slug],
     queryFn: () => api<T & { history: HistoryEntry[] }>(`/${kind}/${encodeURIComponent(slug!)}`),
     enabled: !!slug,
   });
 }
-// a change to any record: refetch every record list and page, and the tasks (a project's move takes its tasks along)
+// a change to any record: refetch every record list and page, and the tasks
 // silent: the caller shows the error (an add form offering the close match)
 const SAVE_FAILED = "emplio:save-failed";
 // A field's own copy of a saved value: follows the saved one, and goes back to it when a save is refused
@@ -118,13 +97,18 @@ export function useSaveRecord<In, Out = unknown>(fn: (input: In) => Promise<Out>
       window.dispatchEvent(new Event(SAVE_FAILED));
       if (!o.silent) toast.error(isStale(e) ? `${e.message.split(" at ")[0]} just now. Here's the latest; make your change again.` : e.message.replace(/^./, (c) => c.toUpperCase()));
     },
-    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: recordsQueryKey }), qc.invalidateQueries({ queryKey: tasksQueryKey }), qc.invalidateQueries({ queryKey: processRunsQueryKey })]),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: recordsQueryKey }), qc.invalidateQueries({ queryKey: tasksQueryKey })]),
   });
 }
-export function useProcessRuns(f: { process?: string; client?: string; all?: boolean } = {}) {
-  const q = new URLSearchParams({ ...(f.process && { process: f.process }), ...(f.client && { client: f.client }), ...(f.all && { all: "1" }) });
-  return useQuery({ queryKey: [...processRunsQueryKey, f], queryFn: () => api<ProcessRun[]>(`/process-runs?${q}`) });
-}
+
+// The jobs to start with a tap (Home), ready-made and saved
+export const savedJobsQueryKey = ["saved-jobs"];
+export const useSavedJobs = () => useQuery({ queryKey: savedJobsQueryKey, queryFn: () => api<SavedJob[]>("/saved-jobs") });
+export const automationsQueryKey = ["automations"];
+export const useAutomations = () => useQuery({ queryKey: automationsQueryKey, queryFn: () => api<Automation[]>("/automations") });
+// work going on in chats (agents), wherever it was asked
+export type Working = { id: string; name: string; agent: string; status: "working" | "asking"; chatId: string | null; by: string | null; startedAt: string; asks?: AskCard[] };
+export const useWorking = () => useQuery({ queryKey: ["working"], queryFn: () => api<Working[]>("/working"), refetchInterval: 5000 });
 
 // Every task this person may see (owner and admins: all), for the Tasks page and the sidebar's count.
 export function useTasks() {
@@ -146,7 +130,10 @@ export function useMe() {
     queryKey: meQueryKey,
     queryFn: async () => {
       // 401 = logged out, not an error
-      const me = await api<MeResponse>("/auth/me").catch(() => null);
+      const me = await api<MeResponse>("/auth/me").catch((e: { status?: number }) => {
+        if (e.status === 401) return null;
+        throw e;
+      });
       // Signed out and back in (as anyone) without a page load: the open chat connection still carries the old,
       // deleted sign-in, so every message would fail. Drop it; the next message opens one with the new sign-in.
       const id = me?.user.id ?? null;
@@ -154,6 +141,9 @@ export function useMe() {
       signedInAs = id;
       return me;
     },
+    // the server restarting or no internet isn't signed out: what's on the screen stays, and it asks again until it hears
+    retry: true,
+    retryDelay: (n) => Math.min(1000 * 2 ** n, 5000),
   });
 }
 

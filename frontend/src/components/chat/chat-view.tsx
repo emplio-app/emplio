@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 import { toast } from "sonner";
 
@@ -16,7 +16,7 @@ const chatTransport = new WebSocketChatTransport({
   prepareSendMessagesRequest: ({ messages }) => ({ messages: messages.slice(-1) }),
 });
 onSignInChange.add(() => chatTransport.close());
-import { onCall, startCall, typedOnCall, useCall } from "@/components/chat/voice-call";
+import { onCall, typedOnCall, useCall } from "@/components/chat/voice-call";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -31,8 +31,9 @@ import {
   PencilIcon,
   SendIcon,
   TriangleAlertIcon,
-  Undo2Icon,  XIcon,
+  XIcon,
   ArrowLeftIcon,
+  RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -50,7 +51,9 @@ import {
 } from "@/components/ai-elements/message";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
-import { JobCards, Offers, WelcomeDialog } from "@/components/chat/first-run";
+import { useDraft } from "@/components/chat/draft";
+import { Offers, WelcomeDialog } from "@/components/chat/first-run";
+import { DoAgain } from "@/components/home/job-page";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep, ThinkingLine } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
@@ -60,9 +63,12 @@ import { WhereWorking } from "@/components/chat/where-working";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
+import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
 import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
+import { loginKey, savedWords, useLogins } from "@/components/logins/save-login";
+import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
-import { ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
+import { aboutOpen, ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
 import { QuoteButton, QuotedText, addQuote } from "@/components/chat/quote";
 import { DraftQuoteContext } from "@/components/chat/quote-draft";
@@ -72,6 +78,9 @@ import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
 import { type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { haptic } from "@/lib/haptics";
+import { lastPage } from "@/lib/last-page";
+import { canStop, stateOf, useStop } from "@/lib/recent";
+import { RecentOnPhone } from "@/components/chat/recent";
 
 // The server words the common failures for people (chat.ts replyError); anything else (a browser's "Failed to
 // fetch", a JSON body) gets the general line.
@@ -81,10 +90,8 @@ import {
   approvalsQueryKey,
   api,
   API_URL,
-  conversationsQueryKey,
+  conversationsQueryKey, tasksQueryKey,
   onSignInChange,
-  TASKS_URL,
-  useArchiveConversation,
   useConversations,
   useMe,
   useRenameConversation,
@@ -155,6 +162,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const queryClient = useQueryClient();
   const router = useRouter();
   const { data: me } = useMe();
+  const { from } = useDraft();
   const { data: conversations } = useConversations();
   // Stop on a job line asks first (Dec 14): one tap shouldn't end work that's half done
   const [stopDialog, confirmStop] = useConfirm();
@@ -267,7 +275,11 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // a job's chat isn't in the chat list: its line in the jobs list (the sidebar's query) says the same
   const { data: jobList } = useQuery({ queryKey: ["jobs"], queryFn: () => api<JobSummary[]>("/jobs"), enabled: !!job });
   const summary = job ? jobList?.find((j) => j.chatId === id) : conversations?.find((c) => c.id === id);
-  const change = summary && `${summary.updatedAt}|${summary.running}`;
+  // nor is a task's own chat: its task says it. An answered card sets Emplio off again there by itself
+  const { data: allTasks } = useTasks();
+  const work = allTasks?.find((t) => t.workConversationId === id);
+  const { dialog: stopJobDialog, stopTask, again } = useStop();
+  const change = summary ? `${summary.updatedAt}|${summary.running}` : work && `${work.updatedAt}|${work.replying}`;
   const seen = useRef(change);
   // bumped on every send: a load that started before it would wipe the sent message off the screen (a queued
   // message goes out the moment a reply ends, just as this loads), and follow the wrong reply
@@ -346,7 +358,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // Still waiting on a reply the server says is over (#56: after "Show Emplio how" the chat sat on "Thinking…" until
   // a reload): the chat list's nudge above is skipped while busy, so nothing else would end the wait. Give the
   // last words a moment to arrive, then, if the server agrees nothing is running, show what was saved.
-  const ended = busy && summary?.running === false ? change : null;
+  const ended = busy && (summary?.running ?? work?.replying) === false ? change : null;
   useEffect(() => {
     if (!ended) return;
     const at = sends.current;
@@ -391,8 +403,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   }, [busy && messages]);
   const empty = messages.length === 0;
   // a task's own chat before Emplio starts on it: the task, not a fresh chat's greeting
-  const { data: allTasks } = useTasks();
-  const task = empty ? allTasks?.find((t) => t.workConversationId === id) : undefined;
+  const task = empty ? work : undefined;
   const startTask = useMutation({
     mutationFn: (taskId: string) => api(`/tasks/${taskId}/start`, {}),
     onSuccess: () => toast.success("Emplio started on it"),
@@ -400,7 +411,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   });
   const call = useCall();
   const callChat = call.chatId;
-  const calling = call.status === "connecting" || call.status === "live";
   // the call screen is over this chat and shows its Allow card itself: the bar sits out, so one card answers, not two
   const callUp = call.expanded && callChat === id;
   // a job's chat: its line in the sidebar spins while it replies
@@ -438,6 +448,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     setTab(chatId);
   }, []);
   const browser = useLiveBrowser(shownTab ?? id, messages);
+  const narrow = useNarrow();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
   const showFile = useCallback((f: Shown) => {
@@ -517,12 +528,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the chat opens
   }, []);
 
-  const canSend = composer.canSend;
-
   // While a reply is in progress, new messages wait in line and go out one by one.
   const send = (raw: string) => {
-    const message = composer.take(raw);
-    if (!message) return;
+    const taken = composer.take(raw);
+    if (!taken) return;
+    // a new chat's first message says which page they came from, and names what was open there
+    const message = isNew && !messages.length ? { ...aboutOpen(taken, from?.open), from } : taken;
     haptic();
     // typed during a call here: Emplio's answer is to them, spoken like the rest
     if (onCall() && callChat === id) typedOnCall();
@@ -675,9 +686,16 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     last?.role === "assistant" && status === "ready"
       ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : []))
       : [];
-  // what's waiting on the person, one at a time above the chat box: OKs always; a question or next step while they
-  // aren't typing or waiting on a reply (typing is answering; a running reply may change it)
-  const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
+  const savedLogins = useLogins().data;
+  // sign-ins it asked for in its last reply, not saved yet
+  const openLogins =
+    last?.role === "assistant" && savedLogins
+      ? [...new Map(last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { logins?: SaveLoginCard[] } }).output?.logins ?? []) : [])).map((l) => [l.name, l])).values()].filter((l) => !loginSaved(l, savedLogins))
+      : [];
+  // what's waiting on the person, one at a time above the chat box: OKs always; a question until their answer is sent,
+  // in sight as they type it; a next step, only an idea, till they type or wait on a reply
+  const asking = !busy && !queue.length;
+  const quiet = asking && !input && !attachments.items.length && !quotes.length;
   const barItems: BarItem[] = [
     ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
     // an agent's questions: the answer goes into the agent's own chat and it carries on
@@ -695,16 +713,25 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
           }]
         : [],
     ),
-    ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
-    ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
+    ...(status === "ready"
+      ? openLogins.map((l, i) => ({
+          kind: "login" as const,
+          key: loginKey(l),
+          card: l,
+          // told once nothing else is asked: the answer to a question carries on too
+          done: () => void (i === openLogins.length - 1 && !openAsks.length && handlers.current.sendText(savedWords(l))),
+        }))
+      : []),
+    ...(asking && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
+    ...(quiet && !openAsks.length && !openLogins.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
   // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
   // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
   const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
   const inBar = useMemo(
-    () => Object.assign(new Set(lastAsks.map((c) => c.id)), { showing: quiet && !!openAsks.length }),
+    () => Object.assign(new Set([...lastAsks.map((c) => c.id), ...openLogins.map(loginKey)]), { showing: asking && !!openAsks.length }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [quiet, openAsks.length, lastAsks.map((c) => c.id).join()],
+    [asking, openAsks.length, lastAsks.map((c) => c.id).join(), openLogins.map(loginKey).join()],
   );
   useEffect(() => {
     if (hadAsks.current && !barItems.length) setCardRoom(0);
@@ -737,7 +764,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const stopAll = () => {
     stop();
     // the server keeps going on its own unless told; this also saves what the agent changed so far
-    void api(`/conversations/${id}/stop`, {}).catch(() => {});
+    void api(`/conversations/${id}/stop`, {}).then(() => queryClient.invalidateQueries({ queryKey: tasksQueryKey }), () => {});
     if (!queue.length) return;
     setInput((current) => [...queue.map((q) => q.text), current].filter(Boolean).join("\n\n"));
     attachments.restore(queue.flatMap((q) => q.files));
@@ -1022,6 +1049,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         new Date(at(message)!).getTime() - new Date(at(prev) ?? 0).getTime() > 3_600_000)
         ? when(new Date(at(message)!))
         : null;
+    // how a card went, told to the task that waited on it: the card says it already
+    if (message.role === "user" && text.startsWith(CARD_DONE_PREFIX)) return null;
     // instructions for the agent (a check-in, an automation, a task) or jobs' late reports: just say what happened
     const DIVIDERS = [
       [CHECK_IN_PREFIX, "Check-in"],
@@ -1034,7 +1063,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       [RESUMED_PREFIX, "Picked up after a restart"],
       [AUTOMATION_PREFIX, "Automation started"],
       [TEST_DONE_PREFIX, "Automation tested"],
-      [TASK_PREFIX, "Task started"],
+      [TASK_PREFIX, "Started"],
       [FROM_EMPLIO + KEEP_TOOLS_PREFIX, "Saving steps to reuse next time"],
     ];
     // and a skill review's note of what it saved, as one line
@@ -1189,7 +1218,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // an old Telegram-only thread is answered there; the main chat is on Telegram and here at once
   const here = conversations?.find((c) => c.id === id);
   const onTelegram = here?.channel === "telegram" && here.kind !== "main";
-  const archive = useArchiveConversation();
   const firstName = me?.user.name?.split(" ")[0];
 
   // for the memoized message list below: its buttons call the latest of these, without redrawing it
@@ -1235,6 +1263,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   </Message>
                 )}
 
+                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} />}
+
                 {error && !reconnecting && (
                   <div className="flex items-center gap-3 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm">
                     <TriangleAlertIcon className="size-4 shrink-0 text-destructive" />
@@ -1267,17 +1297,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       c={composer}
       onSend={send}
       tip="chat"
-      onCall={!job && !onTelegram && !calling ? () => void startCall(id, () => handlers.current.callStarted()) : undefined}
       busy={busy}
       status={status}
       onStop={stopAll}
       roomy={empty}
       // not on phones: the keyboard would cover half the chat the moment it opens
       autoFocus={typeof window !== "undefined" && matchMedia("(pointer: fine)").matches}
-      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : "Ask Emplio anything…")}
+      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : from?.open && empty ? `Ask Emplio about ${from.open.title}…` : "Ask Emplio anything…")}
       above={
         <>
           {stopDialog}
+          {stopJobDialog}
           {/* what's still going, however far up it was asked: each opens its chat */}
           {busyJobs.length > 0 && (
             <div className="mb-2 flex flex-col gap-1">
@@ -1337,7 +1367,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             <DropOverlay className="absolute" />
           )}
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
-            <SidebarTrigger />
+            <SidebarTrigger className="max-md:hidden" />
+            {!job?.from && (
+              <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={() => router.push(lastPage())}>
+                <ArrowLeftIcon />
+              </Button>
+            )}
             {job ? (
               // an agent's chat: the agent's name in full, then the job's title in grey taking whatever room is left (it
               // used to squeeze the name to "Reddit …"), and under them the chat that started it, one tap back
@@ -1363,35 +1398,22 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   )}
                 </div>
               </>
+            ) : work && !work.assigneeId ? (
+              // one of Emplio's jobs: what, for whom, and how it's going
+              <div className="flex min-w-0 flex-col justify-center px-1 leading-tight">
+                <h1 className="truncate font-sans text-sm font-medium tracking-normal" title={work.title}>
+                  {work.title}
+                  {work.clientName && <span className="font-normal text-muted-foreground"> · {work.clientName}</span>}
+                </h1>
+                <p className={cn("truncate text-xs", stateOf(work).state === "needs" ? "text-warning" : "text-muted-foreground")}>{stateOf(work).label}</p>
+              </div>
             ) : empty || !liveTitle ? (
               <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{task ? "Task" : "New chat"}</h1>
             ) : (
-              <>
-                {params.get("from") === "tasks" && <BackToTasks />}
-                <EditableTitle id={id} title={liveTitle} />
-              </>
+              <EditableTitle id={id} title={liveTitle} />
             )}
             <div className="ml-auto flex items-center gap-2">
               <WhereWorking busy={busy} />
-              {/* out of the sidebar and back to the main chat; its line there still opens it */}
-              {job && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  onClick={() =>
-                    void api(`/jobs/${job.id}/close`, {}).then(() => {
-                      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-                      void queryClient.invalidateQueries({ queryKey: ["working"] });
-                      router.push("/home");
-                    })
-                  }
-                >
-                  <XIcon />
-                  {/* a phone needs the room for the agent's name */}
-                  <span className="max-sm:sr-only">Close</span>
-                </Button>
-              )}
               {onTelegram && (
                 <Badge
                   variant="outline"
@@ -1403,19 +1425,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 </Badge>
               )}
               <BrowserChip />
-              {/* finished with it: into the sidebar's Done list and back to the main chat; anything new brings it back */}
-              {here?.kind === "chat" && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  onClick={() => {
-                    archive.mutate({ id, archived: !here.archived });
-                    if (!here.archived) router.push("/home");
-                  }}
-                >
-                  {here.archived ? <Undo2Icon /> : <CheckIcon />}
-                  {here.archived ? "Not done" : "Done"}
+              {work && canStop(work) && (
+                <Button variant="outline" size="sm" className="max-md:h-10" onClick={() => stopTask(work)}>
+                  <SquareIcon className="size-3 fill-current" />
+                  Stop
                 </Button>
               )}
             </div>
@@ -1433,11 +1446,13 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     <p className="text-center text-sm text-muted-foreground sm:text-base">
                       {task.assigneeId
                         ? `For ${task.assigneeName}. Ask Emplio anything about it here.`
-                        : task.dueAt
+                        : task.dueAt && task.status === "todo"
                           ? `Emplio starts on this when it's due, ${new Date(task.dueAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.`
-                          : "Emplio starts on this soon."}
+                          : task.status === "todo" && !task.job
+                            ? "Emplio starts on this soon."
+                            : "Emplio is starting…"}
                     </p>
-                    {!task.assigneeId && task.status === "todo" && (
+                    {!task.assigneeId && task.status === "todo" && !task.running && (
                       <Button size="sm" disabled={startTask.isPending || startTask.isSuccess} onClick={() => startTask.mutate(task.id)}>
                         {startTask.isSuccess ? "Starting…" : "Start now"}
                       </Button>
@@ -1455,18 +1470,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 >
                   {/* -mx-4 px-4: the phone's sideways chip row still runs to the screen edge inside the clip */}
                   <div className="-mx-4 min-h-0 overflow-hidden px-4 sm:mx-0 sm:px-0">
-                    {/* a pick goes into the box to read or change first, not straight out */}
-                    <JobCards
-                      onPick={(text) => {
-                        setInput(text);
-                        requestAnimationFrame(() => {
-                          const box = document.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
-                          box?.focus();
-                          box?.setSelectionRange(text.length, text.length);
-                        });
-                      }}
-                      paused={!!job || !!input.trim()}
-                    />
+                    <div className="mt-5 flex flex-wrap justify-center gap-2">
+                      {(from?.open ? [`What's pending for ${from.open.title}?`, `What do you know about ${from.open.title}?`] : ["What needs me today?", "What are you working on?", "What can you do for me?"]).map((ask) => (
+                        <Button key={ask} variant="outline" className="h-auto min-h-10 rounded-full px-4 whitespace-normal" onClick={() => send(ask)}>
+                          {ask}
+                        </Button>
+                      ))}
+                    </div>
+                    <RecentOnPhone />
                   </div>
                 </div>}
               </div>
@@ -1520,6 +1531,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     <DraftQuoteContext value={draftActions}>
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
+                    {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
+                      <BrowserStrip key={browser.chat} chat={browser.chat} name={agentBrowsers.find((b) => b.chatId === shownTab)?.name} onOpen={browser.show} />
+                    )}
                   </div>
                 </div>
                 {!atBottom && (
@@ -1535,7 +1549,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   </Button>
                 )}
               </div>
-              {/* at the chat column's foot, as every page has its box (composer.tsx AskFloat): a side panel keeps its full height */}
+              {/* at the chat column's foot, as every page has its box (composer.tsx): a side panel keeps its full height */}
               <div className={ASK_FOOT}>
               <div className="pointer-events-auto relative mx-auto w-full max-w-3xl px-4">
                 {queue.length > 0 && (
@@ -1563,7 +1577,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <TelegramOnly />
                 ) : (
                   <>
-                    {!job && !onCall() && <Offers messages={messages} />}
+                    {!job && !onCall() && !barItems.length && <Offers messages={messages} />}
+                    {work?.job && (work.status === "done" || work.status === "review") && !busy && <DoAgain task={work} />}
+                    {work?.status === "cancelled" && !busy && !work.replying && (
+                      <Button variant="outline" className="mb-2 h-10 rounded-full bg-card" disabled={again.isPending} onClick={() => again.mutate(work)}>
+                        <RotateCcwIcon />
+                        Start again
+                      </Button>
+                    )}
                     {messageBox}
                   </>
                 )}
@@ -1821,13 +1842,3 @@ function when(d: Date) {
   return `${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}, ${t}`;
 }
 
-// A task's chat opened from the Tasks page (?from=tasks): back to it as it was left, filters and all
-function BackToTasks() {
-  const [href, setHref] = useState("/tasks");
-  useEffect(() => setHref(sessionStorage.getItem(TASKS_URL) ?? "/tasks"), []);
-  return (
-    <Link href={href} aria-label="Back to Tasks" className={buttonVariants({ variant: "ghost", size: "icon", className: "size-8 shrink-0 text-muted-foreground" })}>
-      <ArrowLeftIcon />
-    </Link>
-  );
-}

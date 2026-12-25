@@ -15,7 +15,7 @@ Eval<Case, Output, Case["expect"]>("Emplio", {
   task: async (c) => {
     const [{ CHAT_MODEL, CODE_MODE, emplio, person, ran, system }, { writeNextStep }, , chat] = await app;
     // the reply's tool, as definitions only (nothing runs): history with tool calls needs it
-    const tools: ToolSet = CODE_MODE ? { python: tool({ description: chat.PYTHON_DESCRIPTION, inputSchema: chat.pythonInput }) } : { bash: tool({ description: chat.BASH_DESCRIPTION, inputSchema: chat.bashInput }) };
+    const tools: ToolSet = CODE_MODE ? { code: tool({ description: chat.CODE_DESCRIPTION, inputSchema: chat.codeInput }) } : { bash: tool({ description: chat.BASH_DESCRIPTION, inputSchema: chat.bashInput }) };
     const messages: ModelMessage[] = c.chat.flatMap((t, i) =>
       t.role === "user" ? [person(t.text)] : [...(i === c.chat.length - 1 ? (c.work ?? []).flatMap((w) => ran(w.description, w.command, w.output)) : []), emplio(t.text)],
     );

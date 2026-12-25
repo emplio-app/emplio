@@ -15,13 +15,13 @@ Short answers to what people ask most. Can't find yours? Try [Troubleshooting](/
     Each person's computer and browser are kept apart from everyone else's. Saved passwords are encrypted and never handed to the AI. Staff can't see restricted notes. Self-hosted, your data stays on your own machine, apart from what goes to the AI models and apps you use. See [Security and privacy](/help/security).
   </Accordion>
   <Accordion title="Which AI models does it use?">
-    You choose in **Settings**, **Agent**, under **Quality**: **Free**, **Standard**, **Smarter** or **Best**. **Standard**, the default, uses Claude Haiku for everything; **Smarter** uses Claude Sonnet for chats and Claude Haiku for background work. To pick models yourself, click **Pick models yourself**. Self-hosted Emplio gets its models through OpenRouter.
+    You choose in **Settings**, under **Quality**: **Free**, **Standard**, **Smarter** or **Best**. **Standard**, the default, uses Claude Haiku for everything; **Smarter** uses Claude Sonnet for chats and Claude Haiku for background work. Self-hosted Emplio gets its models through OpenRouter.
   </Accordion>
   <Accordion title="Can I use my own AI key?">
-    Yes. In **Settings**, **Agent**, open **Advanced** and paste **Your OpenRouter key**. AI use is then billed to your own OpenRouter account.
+    Yes, when you run Emplio yourself: it works on your own OpenRouter key. See [Install](/self-host/install).
   </Accordion>
   <Accordion title="Can staff see each other's chats?">
-    Staff see only their own chats. The owner sees more: Emplio's background work, which reports to the owner, reads everyone's chats, and the owner and admins see everyone's files and activity.
+    Staff see only their own chats. The owner and admins also see everyone's files and activity.
   </Accordion>
   <Accordion title="Is it open source?">
     Yes, under the GNU Affero General Public License v3.0 (AGPL-3.0). The code is on [GitHub](https://github.com/emplio-app/emplio).
@@ -33,13 +33,13 @@ Short answers to what people ask most. Can't find yours? Try [Troubleshooting](/
     Write the way you normally would. For voice, tap **Record voice message** in the chat box, or send a voice note on Telegram, and Emplio turns it into text. Self-hosted, voice notes need a key first. See [Optional features](/self-host/optional-features).
   </Accordion>
   <Accordion title="How does it learn?">
-    Tell it a rule once and it saves it to memory. Show it a task once in its browser and it makes a skill. For work that keeps coming back, it sets up an agent that keeps lessons from each job. In quiet moments it also reads back over chats and saves what's worth keeping.
+    Tell it a rule once and it saves it to memory. Show it a task once in its browser and it makes a skill. For work that keeps coming back, it saves a job you can start with a tap. In quiet moments it also reads back over chats and saves what's worth keeping.
   </Accordion>
   <Accordion title="How do I change or delete something it remembers?">
-    Click **Memory**, open the note, and click **Suggest a change**. Ask Emplio to change or delete it. Every note keeps its history, so you can ask for an older version back.
+    Open **More**, then **What Emplio knows**. Remove a line there, or open a note under **Documents** and press **Suggest a change**. Every note keeps its history, so you can ask for an older version back.
   </Accordion>
   <Accordion title="Can I run more than one business?">
-    Yes. Open your account menu and click **New business**. Switch between them in the same menu. On Telegram, send **/switch**.
+    Yes. Tap your business's name at the top and press **New business**. Switch between them in the same menu. On Telegram, send **/switch**.
   </Accordion>
   <Accordion title="Does it send things without asking?">
     Not by default. Before it sends, changes or deletes anything in your apps, it asks with **Allow**, **Always allow** or **Deny**. Lookups never ask.
@@ -48,7 +48,7 @@ Short answers to what people ask most. Can't find yours? Try [Troubleshooting](/
 
 <Columns cols={2}>
   <Card title="Key ideas" icon="lightbulb" href="/concepts">
-    Chat, work, memory, agents and approvals.
+    Chat, jobs, tasks, clients and approvals.
   </Card>
   <Card title="Troubleshooting" icon="life-buoy" href="/help/troubleshooting">
     Fixes for common problems.

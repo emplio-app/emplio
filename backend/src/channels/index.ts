@@ -164,8 +164,9 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // it's already there, `inChat`), so whatever they answer, wherever, carries on from it. `from`: the chat it
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
-// after every task or automation run would be noise.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName } = {}) {
+// after every task or automation run would be noise. `buttons: false`: what it asks waits on a card in its own chat, and
+// a second one here would outlive the answer given there.
+export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; buttons?: boolean } = {}) {
   const links = await reachHere(workspaceId, userId, o.channel);
   const id = await mainChat(workspaceId, userId);
   // a phone or an inbox gets the first lines only; the rest waits in the chat
@@ -185,7 +186,7 @@ export async function post(workspaceId: string, userId: string, markdown: string
     });
     await db.update(conversations).set({ unread: true }).where(eq(conversations.id, id));
     // its buttons, like a reply's; a note still goes out if they can't be written
-    void noteCard(workspaceId, userId, id, messageId, markdown).catch((error) => console.error("note card failed", error));
+    if (o.buttons !== false) void noteCard(workspaceId, userId, id, messageId, markdown).catch((error) => console.error("note card failed", error));
   }
   notify(userId, ["chats"]);
   void pushTo(userId, brief, id);

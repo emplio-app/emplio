@@ -8,8 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "openui:generate": "openui generate src/lib/openui.ts -o ../shared/openui/system-prompt.txt --no-interactive --no-telemetry && rm -f ../shared/openui/system-prompt.spec.json",
-    "prebuild": "bun run cloud:assets && bun run openui:generate",
+    "prebuild": "bun run cloud:assets",
     "cloud:assets": "rm -rf public/cloud && if [ -d ../cloud/frontend/public ]; then cp -R ../cloud/frontend/public public/cloud; fi",
     "predev": "bun run cloud:assets"
   },

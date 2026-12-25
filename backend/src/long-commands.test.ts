@@ -38,11 +38,11 @@ test("the computer stays awake for its longest command or background run, then g
 });
 
 test("a step that starts by sleeping isn't run; a short pause or a sleep later on is", () => {
-  expect(sleepRefusal("import time\ntime.sleep(30)\nprint(1)", true)).toContain("emplio.wait_until");
-  expect(sleepRefusal('sh("sleep 60 && ls")', true)).toContain("Not run");
+  expect(sleepRefusal("await sleep(30);\nconsole.log(1)", true)).toContain("waitUntil");
+  expect(sleepRefusal('await bash("sleep 60 && ls")', true)).toContain("Not run");
   expect(sleepRefusal("sleep 120; curl x", false)).toContain("Not run");
-  expect(sleepRefusal("time.sleep(2)\nprint(1)", true)).toBeNull();
-  expect(sleepRefusal("rows = load()\ntime.sleep(30)", true)).toBeNull();
+  expect(sleepRefusal("await sleep(2);\nconsole.log(1)", true)).toBeNull();
+  expect(sleepRefusal("const rows = load();\nawait sleep(30)", true)).toBeNull();
 });
 
 const KERNEL = join(import.meta.dir, "python/kernel.py");

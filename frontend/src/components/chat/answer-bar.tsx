@@ -1,8 +1,8 @@
 "use client";
 
-import type { Approval, AskCard as Ask, NextStep } from "@emplio/shared";
+import type { Approval, AskCard as Ask, NextStep, SaveLoginCard } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CommandIcon, CornerDownLeftIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
@@ -10,36 +10,82 @@ import { AppLogo } from "@/components/chat/connect-card";
 import { InputEditor, type Json } from "@/components/chat/input-editor";
 import { VoiceInput } from "@/components/chat/voice-input";
 import { useConfirm } from "@/components/confirm";
+import { Field } from "@/components/home/field";
+import { SignInBoxes, signInTitle } from "@/components/logins/save-login";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Textarea } from "@/components/ui/textarea";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { cn } from "@/lib/utils";
 import { wordDiff } from "@/lib/word-diff";
 
-// What's waiting on the person in this chat, one thing at a time, in one place just above the chat box: an app action
-// waiting for their OK (approvals.ts), Emplio's question (emplio ask) and the next step after a reply (next-step.ts).
-// The buttons always sit here, at the thumb, so they never move as the chat scrolls.
-export type BarItem =
-  | { kind: "approval"; key: string; approval: Approval }
-  // from: the agent asking, when it isn't Emplio; reply: where its answer goes (an agent's own chat), else the chat
-  | { kind: "ask"; key: string; cards: Ask[]; from?: string; reply?: (text: string) => void }
-  | { kind: "next"; key: string; card: NextStep };
+// Everything Emplio can need from a person, as one card: a picture, a few words, and one green button. The same just
+// above the chat box (AnswerBar, below) and on Home (home/need.tsx): an app action waiting for their OK (approvals.ts),
+// a code only they can read, and its questions (emplio ask).
 
-// Places with their own Enter or typing (a dialog, a field other than the chat box): Cmd/Ctrl+Enter there isn't for the bar
-const NOT_FOR_THE_BAR = '[role="dialog"], [role="alertdialog"], input, textarea:not([name="message"]), [contenteditable="true"]';
+export const wide = "h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-left text-base font-semibold whitespace-normal";
+// the answers, side by side
+export const Row = ({ children }: { children: ReactNode }) => <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>;
+export const Small = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
+export const Quiet = (p: React.ComponentProps<typeof Button>) => <Button variant="ghost" {...p} className="h-11 shrink-0 rounded-2xl px-3 text-base text-muted-foreground" />;
+export const Round = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn("grid size-8 shrink-0 place-items-center rounded-full bg-primary/12 text-primary [&_svg]:size-4.5", className)}>{children}</span>;
+// longer than this is for reading, not for a heading
+const HEADING = 90;
+// "GSTR-1" stays in one piece
+export const Title = ({ children }: { children: string }) =>
+  children.length > HEADING ? <p className="max-h-60 overflow-y-auto text-base whitespace-pre-wrap">{children}</p> : <h2 className="font-sans text-lg leading-snug font-semibold tracking-normal text-balance break-words">{children.replace(/(?<=\w)-(?=\d)/g, "\u2011")}</h2>;
 
-// the verb on the main button: "Send email" sends, "Create invoice" creates; anything else is allowed
-const VERBS = /^(send|post|reply|create|delete|update|pay|publish|share|book|cancel|remove|add|invite|merge|archive|schedule|submit|refund|upload|move|close|forward)$/i;
-const verbOf = (a: Approval) => {
-  const first = titleOf(a).split(" ")[0] ?? "";
-  return VERBS.test(first) ? first[0]!.toUpperCase() + first.slice(1).toLowerCase() : "Allow";
-};
+// the main answer is found by this: Cmd/Ctrl+Enter and a swipe right press it (AnswerBar)
+const MAIN = { "data-main": "" };
 
-// A draft as they're fixing it by hand: the words, and for an email who it's to and its subject
-export type Edit = { body: string; to?: string; subject?: string };
+// likely answers, the likeliest first. green: it's the one to tap
+export const Options = ({ of, tell, green }: { of: string[]; tell: (text: string) => void; green?: boolean }) =>
+  of.map((o, i) => (
+    <Button key={o} variant={green && !i ? "default" : "secondary"} className={wide} onClick={() => tell(o)} {...(green && !i && MAIN)}>
+      {o}
+    </Button>
+  ));
+
+// Their own words, when none of the buttons fit: one slim line under them, always in the same place. main: there are no
+// buttons, so this is how it's answered
+export function Reply({ hint, tell, main }: { hint: string; tell: (text: string) => void; main?: boolean }) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) tell(text.trim());
+      }}
+      className={cn("flex shrink-0 items-end gap-1 rounded-3xl border p-0.5 transition-colors focus-within:border-ring", main && "border-input bg-background")}
+    >
+      <Textarea
+        aria-label={hint}
+        placeholder={hint}
+        rows={1}
+        maxLength={4000}
+        className="max-h-40 min-h-10 resize-none border-0 bg-transparent px-3.5 py-2 text-base leading-6 shadow-none focus-visible:ring-0 md:text-base md:leading-6 dark:bg-transparent"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          // a phone's return key makes a new line; a keyboard's sends
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
+          e.preventDefault();
+          e.currentTarget.form?.requestSubmit();
+        }}
+      />
+      <span className="flex min-h-10 items-center">
+        <VoiceInput onText={(t) => setText((s) => [s.trim(), t].filter(Boolean).join(" "))} />
+      </span>
+      {text.trim() && (
+        <Button type="submit" size="icon" className="size-10 shrink-0 rounded-full" aria-label="Send">
+          <ArrowUpIcon className="size-5" />
+        </Button>
+      )}
+    </form>
+  );
+}
 
 // the parts of an action's input that make it a message to read: who it's to, its subject and its words
 const BODY = ["body", "text", "message", "content", "body_text", "html_body", "html", "comment", "caption", "description", "note"];
@@ -56,8 +102,9 @@ const fieldOf = (input: unknown, keys: string[]) => {
   }
 };
 const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim();
-// key: which field holds the words (where an edit goes back); chat: a chat message (WhatsApp, Slack…), shown as a bubble
-export const draftOf = (input: unknown, app = "") => {
+const CHAT = /whatsapp|telegram|slack|sms|teams|discord|messenger|instagram/i;
+// key: which field holds the words (where an edit goes back); chat: a chat message (WhatsApp, Slack…)
+const draftOf = (input: unknown, app = "") => {
   const key = BODY.find((k) => typeof (input as Record<string, unknown> | null)?.[k] === "string" && ((input as Record<string, string>)[k] ?? "").trim());
   const raw = key ? (input as Record<string, string>)[key]! : "";
   const to = fieldOf(input, TO);
@@ -66,29 +113,337 @@ export const draftOf = (input: unknown, app = "") => {
   if (!raw.trim() || (raw.trim().length <= 15 && !to && !subject)) return undefined;
   return { to: to?.value, subject: subject?.value, body: plain(raw), key: key!, toField: to, subjectField: subject, html: /html/.test(key!) || /<[a-z][^>]*>/i.test(raw), chat: CHAT.test(app) };
 };
-const CHAT = /whatsapp|telegram|slack|sms|teams|discord|messenger|instagram/i;
 
-// The last version of a draft that was sent back for changes, by what it is and who it's for, so the new version
-// can show what changed. ponytail: kept for this page only; a reload starts fresh
+// The last version of a draft that wasn't sent, by what it is and who it's for, so the new version can show what
+// changed. ponytail: kept for this page only; a reload starts fresh
 const before = new Map<string, string>();
 
-// one line for a waiting item, in the list under the one showing
-const lineOf = (i: BarItem) =>
-  i.kind === "approval" ? `${titleOf(i.approval)} · ${i.approval.appName}` : i.kind === "ask" ? (i.from ? `${i.from}: ` : "") + i.cards[0]!.question : i.card.question;
+// A message to read before it goes, changed if they like by tapping it. was: the version before this one
+type Words = { body: string; to?: string; subject?: string };
+function Message({ value, onChange, chat, was }: { value: Words; onChange?: (v: Words) => void; chat?: boolean; was?: string }) {
+  const [first] = useState(value.body);
+  const [seeing, setSeeing] = useState(false);
+  const pieces = useMemo(() => (was && was.trim() !== first.trim() ? wordDiff(was, first) : undefined), [was, first]);
+  // only when it's plainly a new version of the same message (most words kept), not some other draft
+  const changed = !!pieces && pieces.filter((p) => p.kind === "same").reduce((n, p) => n + p.text.length, 0) / first.length > 0.3;
+  const line = (k: "to" | "subject", label: string) =>
+    value[k] !== undefined && (
+      <Input aria-label={label} readOnly={!onChange} value={value[k]} onChange={(e) => onChange?.({ ...value, [k]: e.target.value })} className={cn("h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent", k === "subject" ? "text-base font-semibold md:text-base" : "text-sm text-muted-foreground")} />
+    );
+  return (
+    <>
+      <div className="flex min-h-0 flex-col rounded-2xl rounded-bl-md bg-secondary px-4 py-2">
+        {!chat && line("to", "To")}
+        {!chat && line("subject", "Subject")}
+        {seeing ? (
+          <p className="max-h-72 overflow-y-auto py-1 whitespace-pre-wrap">
+            {pieces!.map((p, i) => (p.kind === "same" ? p.text : p.kind === "added" ? <mark key={i} className="rounded-sm bg-primary/20 text-foreground">{p.text}</mark> : <del key={i} className="mr-1 text-muted-foreground/70">{p.text}</del>))}
+          </p>
+        ) : (
+          <Textarea aria-label="The message" readOnly={!onChange} value={value.body} onChange={(e) => onChange?.({ ...value, body: e.target.value })} className="max-h-72 min-h-11 resize-none rounded-none border-0 bg-transparent px-0 py-1 text-base shadow-none focus-visible:ring-0 md:text-base dark:bg-transparent" />
+        )}
+      </div>
+      {changed && (
+        <Button variant="ghost" size="sm" className="-mt-2 h-9 self-start px-2 text-muted-foreground" onClick={() => setSeeing(!seeing)}>
+          {seeing ? "Hide what changed" : "See what changed"}
+        </Button>
+      )}
+    </>
+  );
+}
 
-// quick changes for words someone will read; anything else is changed by saying what
-const WORDING = ["Shorter", "Warmer", "More formal"];
+// the first word of what it does, when that's something one says yes to: "Yes, send email"
+const VERBS = /^(send|post|reply|create|delete|update|pay|publish|share|book|cancel|remove|add|invite|merge|archive|schedule|submit|refund|upload|move|close|forward|make|press|file)\b/i;
+const SENDS = /^(send|post|reply|forward)\b/i;
 
-// The card Change was tapped on in the call: the chat's bar opens it ready to type in (the call is minimized to show it)
-export const changeFirst = { key: "" };
+// An app action, word for word, before it's done. decide: their answer; said: with a no, what to change.
+// more: beside the title. typed: there's no chat box under it, so there's a line of its own to say what to change
+export function Allow({ approval: a, decide, more, typed, above }: { approval: Approval; decide: (d: "once" | "always" | "deny", input?: Json, said?: string) => void; more?: ReactNode; typed?: boolean; above?: string }) {
+  const [d] = useState(() => draftOf(a.input, `${a.app} ${a.appName} ${a.action}`));
+  const start: Words = { body: d?.body ?? "", to: d?.to, subject: d?.subject };
+  const [words, setWords] = useState(start);
+  const [all, setAll] = useState<Json | undefined>();
+  const [dialog, confirm] = useConfirm(above);
+  const name = `${a.action}|${d?.to}`;
+  const [was] = useState(() => before.get(name));
+  useEffect(() => void (d && before.set(name, d.body)), [d, name]);
 
+  if (a.box) return <CodeIn box={a.box} title={titleOf(a)} more={more} onSend={(code) => decide("once", { code })} onNew={() => decide("deny", undefined, a.box!.picture ? "I can't read it. Get a new picture." : "The code didn't come, or it's too old. Get a new one.")} />;
+
+  if (a.job) return <StartCard title={titleOf(a)} pick={a.job.pick} more={more} onStart={(clients) => decide("once", clients && { clients })} onNo={() => decide("deny", undefined, "Not now.")} />;
+
+  const title = titleOf(a).replace(/[.?]$/, "");
+  const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
+  const edited = !!d && (words.body.trim() !== start.body.trim() || words.to !== start.to || words.subject !== start.subject);
+  // the action's input with their own fixes in place of Emplio's words
+  const withEdits = (): Json => ({
+    ...(a.input as Record<string, Json>),
+    ...(edited && {
+      [d.key]: d.html ? words.body.replace(/\n/g, "<br>") : words.body,
+      ...(d.toField && words.to !== undefined && { [d.toField.key]: d.toField.list ? words.to.split(",").map((x) => x.trim()).filter(Boolean) : words.to }),
+      ...(d.subjectField && words.subject !== undefined && { [d.subjectField.key]: words.subject }),
+    }),
+  });
+  const yes = (input?: Json, always = false) => {
+    before.delete(name);
+    decide(always ? "always" : "once", input);
+  };
+  return (
+    <>
+      {dialog}
+      <div className="flex shrink-0 items-center gap-3">
+        {(!typed || a.logo) && <Round>{a.logo ? <AppLogo src={a.logo} className="size-6" /> : d ? <MessageCircleIcon /> : <SendIcon />}</Round>}
+        <div className="min-w-0 flex-1">
+          <Title>{d?.to && d.to.length < 40 && SENDS.test(title) ? `Send this to ${d.to}?` : `${title}?`}</Title>
+        </div>
+        {canEdit && (
+          <Button variant="ghost" size="icon" className="size-11 shrink-0 rounded-full text-muted-foreground" aria-label="Change any of it" title="Change any of it" onClick={() => setAll(withEdits())}>
+            <PencilIcon className="size-5" />
+          </Button>
+        )}
+        {more}
+      </div>
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+        <Small>With {a.appName}</Small>
+        {d ? <Message value={words} onChange={canEdit ? setWords : undefined} chat={d.chat} was={was} /> : <Fields approval={a} />}
+      </div>
+      <Row>
+      <Button className={wide} disabled={!!d && !words.body.trim()} onClick={() => yes(edited ? withEdits() : undefined)} {...MAIN}>
+        {VERBS.test(title) && title.length < 26 ? `Yes, ${title[0]!.toLowerCase()}${title.slice(1)}` : "Yes, go ahead"}
+      </Button>
+      {!a.oneOff && (
+        <Button
+          variant="secondary"
+          className={wide}
+          onClick={() =>
+            confirm({
+              title: "Always allow this?",
+              description: `${a.action.startsWith("browser.press_on_") ? `Emplio will press buttons like this on ${a.appName}` : `${title} in ${a.appName} will run`} without asking you from now on. You can undo this in Settings, under Always allowed.`,
+              action: "Always allow",
+              safe: true,
+              onConfirm: () => yes(edited ? withEdits() : undefined, true),
+            })
+          }
+        >
+          Always allow
+        </Button>
+      )}
+      <Quiet onClick={() => decide("deny", undefined, "No, don't do that. Ask me what to change.")}>No, change it</Quiet>
+      </Row>
+      {typed && <Reply hint="Or say what to change" tell={(t) => decide("deny", undefined, t)} />}
+      <Dialog open={all !== undefined} onOpenChange={(o) => !o && setAll(undefined)}>
+        <DialogContent className={cn("flex max-h-[85dvh] flex-col sm:max-w-lg", above)}>
+          <DialogHeader>
+            <DialogTitle>Change any of it</DialogTitle>
+            <DialogDescription>{a.appName} gets what you leave here.</DialogDescription>
+          </DialogHeader>
+          <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">{all !== undefined && <InputEditor value={all} onChange={setAll} />}</div>
+          <DialogFooter>
+            <Button className={wide} onClick={() => (setAll(undefined), yes(all))}>
+              Yes, with these changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// Starting a job from a chat: their tap starts it. pick: who it's for, when they didn't say
+function StartCard({ title, pick, more, onStart, onNo }: { title: string; pick?: { slug: string; name: string }[]; more?: ReactNode; onStart: (clients?: string[]) => void; onNo: () => void }) {
+  // only one it could be for: ticked already
+  const [on, setOn] = useState<string[]>(pick?.length === 1 ? [pick[0]!.slug] : []);
+  const [q, setQ] = useState("");
+  const shown = pick?.filter((c) => on.includes(c.slug) || c.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-3">
+        <Round>
+          <PlayIcon />
+        </Round>
+        <div className="min-w-0 flex-1">
+          <Title>{`${title}?`}</Title>
+        </div>
+        {more}
+      </div>
+      {pick && (
+        <>
+          {pick.length > 8 && <Input aria-label="Search clients" placeholder="Search clients" value={q} onChange={(e) => setQ(e.target.value)} className="h-11 shrink-0 rounded-2xl px-4 text-base md:text-base" />}
+          <div className="flex max-h-44 min-h-0 flex-wrap gap-2 overflow-y-auto overscroll-contain" role="group" aria-label="Who it's for">
+            {shown.map((c) => (
+              <Button key={c.slug} variant="outline" aria-pressed={on.includes(c.slug)} className={cn("h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-base whitespace-normal", on.includes(c.slug) && "border-primary! bg-primary/12! text-primary!")} onClick={() => setOn((s) => (s.includes(c.slug) ? s.filter((x) => x !== c.slug) : [...s, c.slug]))}>
+                {on.includes(c.slug) && <CheckIcon />}
+                {c.name}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
+      <Row>
+        <Button className={wide} disabled={!!pick && !on.length} onClick={() => onStart(pick && on)} {...MAIN}>
+          {pick && on.length > 1 ? `Start for ${on.length} clients` : "Start"}
+        </Button>
+        <Quiet onClick={onNo}>Not now</Quiet>
+      </Row>
+    </>
+  );
+}
+
+// A code only they can read (sent to them, or in the picture): typed straight into the page, never seen by Emplio
+function CodeIn({ box, title, more, onSend, onNew }: { box: NonNullable<Approval["box"]>; title: string; more?: ReactNode; onSend: (code: string) => void; onNew: () => void }) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) onSend(text.trim());
+      }}
+    >
+      <div className="flex items-center gap-3">
+        <Round>
+          <HashIcon />
+        </Round>
+        <div className="min-w-0 flex-1">
+          <Title>{title}</Title>
+        </div>
+        {more}
+      </div>
+      {/* a data address, not a file of ours */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {box.picture && <img src={box.picture} alt="The characters to type" className="max-h-28 w-full rounded-xl border bg-white object-contain p-2" />}
+      <span className="relative">
+        <Input
+          aria-label={box.label}
+          placeholder="Type it here"
+          className="h-13 rounded-2xl bg-background px-13 text-center text-xl font-semibold tracking-[0.2em] placeholder:text-base placeholder:font-normal placeholder:tracking-normal md:text-xl"
+          // a code texted to this very phone is offered above the keyboard
+          autoComplete={box.picture ? "off" : "one-time-code"}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={40}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        {text.trim() && (
+          <Button type="submit" size="icon" className="absolute top-1.5 right-1.5 size-10 rounded-full" aria-label="Done">
+            <ArrowUpIcon className="size-6" />
+          </Button>
+        )}
+      </span>
+      <Button type="button" variant="ghost" className="-my-1 h-11 self-center px-3 text-base text-muted-foreground" onClick={onNew}>
+        {box.picture ? "I can't read it" : "New code"}
+      </Button>
+    </form>
+  );
+}
+
+const OTHER = "Other";
+const likely = (c: Ask) => {
+  const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
+  const pick = c.pick !== undefined ? c.options[c.pick] : undefined;
+  return pick && options.includes(pick) ? [pick, ...options.filter((o) => o !== pick)] : options;
+};
+const asked = (c: Ask) => c.question.replace(/\s*\(?(pick|choose|select) (all|any)( that apply)?\.?\)?$/i, "");
+const CHANGES = /^(change|edit)\b/i;
+
+// Emplio's questions. One is a tap. Several are one card, the likeliest answer to each picked already, so it can still
+// be one tap; they go as one message, "question answer" a line (ask-card.tsx reads it back)
+export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; from?: string; tell: (text: string) => void; more?: ReactNode; typed?: boolean }) {
+  const one = cards.length === 1 ? cards[0]! : null;
+  const [picked, setPicked] = useState(() => cards.map((c) => (c.multi ? "" : (likely(c)[0] ?? OTHER))));
+  const [own, setOwn] = useState(() => cards.map(() => ""));
+  const [text, setText] = useState(one?.text ?? "");
+  const [was] = useState(() => before.get("ask"));
+  useEffect(() => void (one?.text && before.set("ask", one.text)), [one?.text]);
+  const head = (
+    <div className="flex shrink-0 items-center gap-3">
+      {/* on Home the card's own head has it */}
+      {!typed && (
+        <Round>
+          <MessageCircleQuestionMarkIcon />
+        </Round>
+      )}
+      <div className="min-w-0 flex-1">
+        {from && <Small>{from}</Small>}
+        <Title>{one ? asked(one) : `${cards.length} quick questions`}</Title>
+      </div>
+      {more}
+    </div>
+  );
+  if (one && !one.multi) {
+    const options = likely(one);
+    // a yes to a draft they fixed themselves: the fixed one goes with it
+    const say = (o: string) => tell(one.text && text.trim() !== one.text.trim() && !/^(no|not|don'?t|skip|cancel)\b/i.test(o) ? `${o}, with my edits:\n\n${text}` : o);
+    const changes = one.text ? options.filter((o) => CHANGES.test(o)) : [];
+    return (
+      <>
+        {head}
+        {one.text && (
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+            <Message value={{ body: text }} onChange={(v) => setText(v.body)} was={was} chat />
+          </div>
+        )}
+        {options.length > 0 && (
+          <Row>
+            <Options of={options.filter((o) => !changes.includes(o))} tell={say} green />
+            {changes.map((o) => (
+              <Quiet key={o} onClick={() => tell(o)}>
+                {o}
+              </Quiet>
+            ))}
+          </Row>
+        )}
+        {typed && <Reply hint={options.length ? (one.text ? "Or say what to change" : "Or type a reply") : "Your answer"} main={!options.length} tell={tell} />}
+      </>
+    );
+  }
+  const answers = cards.map((_, i) => [...picked[i]!.split("\n").filter((p) => p && p !== OTHER), ...(picked[i]!.split("\n").includes(OTHER) ? [own[i]!.trim()] : [])].filter(Boolean).join(", "));
+  return (
+    <form
+      className="flex min-h-0 flex-col gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (answers.every(Boolean)) tell(one ? answers[0]! : cards.map((c, i) => `${c.question} ${answers[i]}`).join("\n"));
+      }}
+    >
+      {head}
+      <div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-1">
+        {cards.map((c, i) => (
+          <div key={c.id} className="flex flex-col gap-2">
+            {c.text && <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{c.text}</p>}
+            {c.options.length > 0 && <Field input={{ label: one ? "Pick any" : asked(c), kind: c.multi ? "several" : "choice", options: [...likely(c), OTHER] }} value={picked[i]!} onChange={(v) => (v || c.multi) && setPicked(picked.with(i, v))} />}
+            {picked[i]!.split("\n").includes(OTHER) && <Field input={{ label: c.options.length ? "Your answer" : asked(c), kind: "text", options: [] }} value={own[i]!} onChange={(v) => setOwn(own.with(i, v))} />}
+          </div>
+        ))}
+      </div>
+      <Button type="submit" className={cn(wide, "self-start")} disabled={!answers.every(Boolean)} {...MAIN}>
+        Send
+      </Button>
+    </form>
+  );
+}
+
+export type BarItem =
+  | { kind: "approval"; key: string; approval: Approval }
+  // from: the agent asking, when it isn't Emplio; reply: where its answer goes (an agent's own chat), else the chat
+  | { kind: "ask"; key: string; cards: Ask[]; from?: string; reply?: (text: string) => void }
+  // a sign-in it needs
+  | { kind: "login"; key: string; card: SaveLoginCard; done: () => void }
+  | { kind: "next"; key: string; card: NextStep };
+
+// Places with their own Enter or typing (a dialog, a field other than the chat box): Cmd/Ctrl+Enter there isn't for the bar
+const NOT_FOR_THE_BAR = '[role="dialog"], [role="alertdialog"], input, textarea:not([name="message"]), [contenteditable="true"]';
+
+// What's waiting on the person in this chat, one thing at a time, in one place just above the chat box; typing there
+// answers it too. The next step after a reply (next-step.ts) shows here as well, small.
 export function AnswerBar({
   items,
   send,
   onNext,
   onCloseNext,
   onRoom,
-  onChange,
   above,
   className,
 }: {
@@ -99,8 +454,6 @@ export function AnswerBar({
   onCloseNext: () => void;
   // the height it takes over the chat, so the end of the reply isn't hidden under it
   onRoom: (px: number) => void;
-  // Change on an Allow card goes here instead of opening the box in the bar (the call: to the chat, to type)
-  onChange?: (approval: Approval) => void;
   // classes for its dialogs, to sit above something over the page (the call, z-[60])
   above?: string;
   className?: string;
@@ -108,31 +461,17 @@ export function AnswerBar({
   const queryClient = useQueryClient();
   // answered here: kept out until the chat catches up, so an answered one doesn't flash back before its list reloads
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const forget = (key: string, back: boolean) => setGone((g) => { const n = new Set(g); if (back) n.delete(key); else n.add(key); return n; });
+  const forget = (key: string, back: boolean) =>
+    setGone((g) => {
+      const n = new Set(g);
+      if (back) n.delete(key);
+      else n.add(key);
+      return n;
+    });
   const [at, setAt] = useState<string | null>(null);
-  const [mode, setMode] = useState<"answer" | "change" | "type">("answer");
-  // an Allow card's input as it's being edited by hand, sent with Allow
-  const [draft, setDraft] = useState<{ approval: Approval; value: Json } | null>(null);
-  const [confirmDialog, confirm] = useConfirm(above);
-
   const open = items.filter((i) => !gone.has(i.key));
   const current = open.find((i) => i.key === at) ?? open[0];
   const index = current ? open.indexOf(current) : -1;
-  // a question set's place: which question, the answers so far, the picks on pick-many ones
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
-  // the draft's words as they've fixed them, by hand
-  const [edit, setEdit] = useState<Edit>();
-  useEffect(() => {
-    setEdit(undefined);
-    const first = !!current && changeFirst.key === current.key;
-    if (first) changeFirst.key = "";
-    setMode(first ? "change" : "answer");
-    setStep(0);
-    setAnswers({});
-    setPicks({});
-  }, [current?.key]);
 
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -149,371 +488,104 @@ export function AnswerBar({
   }, [!!current]);
 
   // a tap answers at once; the answered one leaves the bar
-  const act = (_label: string, run: () => void) => {
+  const act = (run: () => void) => {
     if (!current) return;
     haptic("success");
     forget(current.key, false);
     run();
     setAt(null);
-    setMode("answer");
   };
-  const decide = (a: Approval, decision: "once" | "always" | "deny", input?: Json) =>
-    void api(`/approvals/${a.id}`, { decision, ...(input !== undefined && decision !== "deny" && { input }) })
-      .catch((e: Error) => {
-        // still waiting: back in the bar to answer again
-        forget(a.id, true);
-        toast.error(e.message || "Couldn't send your answer. Try again.");
-      })
-      .finally(() => void queryClient.invalidateQueries({ queryKey: approvalsQueryKey }));
-  const skip = () => setAt(open[(index + 1) % open.length]!.key);
-
-  // the main answer of what's showing: Cmd/Ctrl+Enter, and the big button
-  let primary: (() => void) | undefined;
-  // Change on what's showing (the E key too)
-  let change = () => setMode("change");
-  let body: ReactNode = null;
-  let title = "";
-
-  if (current?.kind === "approval") {
-    const a = current.approval;
-    const d = draftOf(a.input, `${a.app} ${a.appName} ${a.action}`);
-    const verb = verbOf(a);
-    const was = d && before.get(`${a.action}|${d.to}`);
-    const edited =
-      d && edit && (edit.body.trim() !== d.body.trim() || (edit.to ?? "") !== (d.to ?? "") || (edit.subject ?? "") !== (d.subject ?? "")) ? edit : undefined;
-    const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
-    title = `${titleOf(a)} · ${a.appName}`;
-    change = () => (onChange ? onChange(a) : setMode("change"));
-    // the action's input with their own fixes in place of Emplio's words
-    const withEdits = (): Record<string, Json> =>
-      edited && d
-        ? {
-            ...(a.input as Record<string, Json>),
-            [d.key]: d.html ? edited.body.replace(/\n/g, "<br>") : edited.body,
-            ...(d.toField && edited.to !== undefined && { [d.toField.key]: d.toField.list ? edited.to.split(",").map((x) => x.trim()).filter(Boolean) : edited.to }),
-            ...(d.subjectField && edited.subject !== undefined && { [d.subjectField.key]: edited.subject }),
-          }
-        : (structuredClone(a.input) as Record<string, Json>);
-    // their own fix goes out as written, in place of Emplio's words
-    primary = () =>
-      act(titleOf(a), () =>
-        edited ? decide(a, "once", withEdits()) : decide(a, "once"),
-      );
-    const editAll = canEdit ? () => setDraft({ approval: a, value: withEdits() }) : undefined;
-    body =
-      mode === "change" ? (
-        <>
-        {/* what's being changed stays in view while they say how */}
-        <Scroll>{d ? <Draft {...d} /> : <Fields approval={a} />}</Scroll>
-        <Change
-          about={titleOf(a)}
-          chips={d ? WORDING : []}
-          placeholder="Say what to change…"
-          onBack={() => setMode("answer")}
-          onSend={(note) =>
-            act(`Change: ${note}`, () => {
-              if (d) before.set(`${a.action}|${d.to}`, edited?.body ?? d.body);
-              // the note goes first, so Emplio has it when it hears the answer
-              send(`Change "${titleOf(a)}" before it goes: ${note}`);
-              decide(a, "deny");
-            })
-          }
-          extra={
-            editAll && (
-              <Button variant="ghost" size="sm" onClick={editAll}>
-                Edit it myself
-              </Button>
-            )
-          }
-        />
-        </>
-      ) : (
-        <>
-          <Scroll>{d ? <Draft {...d} was={was} edit={a.editable ? edit : undefined} onEdit={a.editable ? setEdit : undefined} onAll={editAll} /> : <Fields approval={a} />}</Scroll>
-          <Row>
-            <Big onClick={primary} keys>
-              {verb}
-              {edited && <span className="font-normal opacity-80">· your edit</span>}
-            </Big>
-            <Big variant="outline" onClick={change}>
-              <PencilIcon /> Change
-            </Big>
-            <Big variant="ghost" onClick={() => act(`Not done: ${titleOf(a)}`, () => decide(a, "deny"))}>
-              Deny
-            </Big>
-          </Row>
-          {!a.oneOff && (
-            <Button
-              variant="link"
-              size="xs"
-              className="-mt-1 self-start px-0 text-muted-foreground"
-              onClick={() =>
-                confirm({
-                  title: "Always allow this?",
-                  description: `${titleOf(a)} in ${a.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
-                  action: "Confirm",
-                  safe: true,
-                  onConfirm: () => act(`Always allowed: ${titleOf(a)}`, () => decide(a, "always")),
-                })
-              }
-            >
-              Always allow this
-            </Button>
-          )}
-        </>
-      );
-  } else if (current?.kind === "ask") {
-    // Emplio's questions, one at a time right here; several go as one message, "question answer" a line (ask-card.tsx)
-    const cards = current.cards;
-    const qi = Math.min(step, cards.length - 1);
-    const c = cards[qi]!;
-    const several = cards.length > 1;
-    const picked = picks[c.id] ?? [];
-    const options = c.options.filter((o) => !/^(other|something else|none of these)\.?$/i.test(o.trim()));
-    // "Change it" on a draft opens the change box, so what to change goes with it
-    const changes = (o: string) => !!c.text && /^(change|edit)\b/i.test(o);
-    const editedText = c.text && edit && edit.body.trim() !== c.text.trim() ? edit.body : undefined;
-    const answer = (picked: string) => {
-      // a yes to a draft they fixed themselves: the fixed one goes with it
-      const text = editedText && !changes(picked) && !/^(no|not|don'?t|skip|cancel)\b/i.test(picked) ? `${picked}, with my edits:\n\n${editedText}` : picked;
-      if (c.text && picked.startsWith("Change it:")) before.set("ask", editedText ?? c.text);
-      const all = { ...answers, [c.id]: text };
-      if (qi < cards.length - 1) {
-        haptic("tap");
-        setAnswers(all);
-        setStep(qi + 1);
-        setMode("answer");
-        return;
-      }
-      const message = several ? cards.map((q) => `${q.question} ${all[q.id]!.trim()}`).join("\n") : text;
-      act(text, () => (current.reply ?? send)(message));
-    };
-    const toggle = (o: string) => setPicks((p) => ({ ...p, [c.id]: picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o] }));
-    const next = qi < cards.length - 1 ? "Next" : several ? "Send answers" : "Send";
-    const other = (
-      <Button variant="ghost" onClick={() => setMode("type")} className="h-11 rounded-full px-3 text-[0.95rem] text-muted-foreground pointer-fine:h-9 pointer-fine:text-sm">
-        <PencilIcon /> {options.length ? "Something else" : "Type your answer"}
-      </Button>
-    );
-    title = c.question.replace(/\s*(pick|choose|select) (all|any) that apply\.?$/i, "");
-    // one yes-or-no-like question: its first answer is the main one (Cmd/Ctrl+Enter)
-    // the main answer: Emplio's pick, else the first one when it's a lone question
-    const best = c.pick !== undefined ? c.options[c.pick] : !several ? options[0] : undefined;
-    if (!c.multi && best && !changes(best)) primary = () => answer(best);
-    if (c.multi && picked.length) primary = () => answer(picked.join(", "));
-    body =
-      mode !== "answer" ? (
-        <Change
-          about={mode === "change" ? "the draft" : undefined}
-          chips={mode === "change" ? WORDING : []}
-          placeholder={mode === "change" ? "Say what to change…" : "Type your answer"}
-          onBack={() => setMode("answer")}
-          onSend={(t) => answer(mode === "change" ? `Change it: ${t}` : t)}
-        />
-      ) : (
-        <>
-          {several && (
-            <div className="-mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-              {qi > 0 && (
-                <Button variant="ghost" size="icon-xs" aria-label="Previous question" className="-ml-1" onClick={() => setStep(qi - 1)}>
-                  <ChevronLeftIcon />
-                </Button>
-              )}
-              <span className="tabular-nums">
-                Question {qi + 1} of {cards.length}
-                {c.multi && " · Pick any"}
-              </span>
-              <span className="ml-auto flex gap-1" aria-hidden>
-                {cards.map((q, i) => (
-                  <span key={q.id} className={`h-1.5 rounded-full transition-all ${i === qi ? "w-4 bg-primary" : i < qi ? "w-1.5 bg-primary/50" : "w-1.5 bg-border"}`} />
-                ))}
-              </span>
-            </div>
-          )}
-          {c.text && (
-            <Scroll>
-              <Draft body={c.text} was={before.get("ask")} edit={edit} onEdit={setEdit} />
-            </Scroll>
-          )}
-          {c.multi && !several && <p className="-mt-1 text-xs text-muted-foreground">Pick any</p>}
-          <div className="flex shrink-0 flex-wrap gap-2">
-            {options.map((o, i) => {
-              // pick-many: ticked; pick-one: the answer already given, when they come back to it
-              const on = c.multi ? picked.includes(o) : answers[c.id] === o;
-              const main = !c.multi && o === best && !changes(o) && (!several || answers[c.id] === undefined);
-              return (
-                <Button
-                  key={o}
-                  variant={main || on ? "default" : "outline"}
-                  aria-pressed={c.multi ? on : undefined}
-                  onClick={() => (c.multi ? toggle(o) : changes(o) ? setMode("change") : answer(o))}
-                  className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm"
-                >
-                  {on && <CheckIcon />}
-                  {changes(o) && <PencilIcon />}
-                  {o}
-                  {main && c.pick !== undefined && <SparklesIcon className="opacity-70" aria-label="Emplio's pick" />}
-                </Button>
-              );
-            })}
-            {/* a typed answer, shown when they come back to it */}
-            {!c.multi && answers[c.id] && !options.includes(answers[c.id]!) && (
-              <Button onClick={() => answer(answers[c.id]!)} className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm">
-                <CheckIcon />
-                {answers[c.id]}
-              </Button>
-            )}
-            {!c.multi && other}
-          </div>
-          {!c.multi && several && answers[c.id] && (
-            <div className="flex shrink-0 justify-end">
-              <Big onClick={() => answer(answers[c.id]!)}>{next}</Big>
-            </div>
-          )}
-          {c.multi && (
-            // pick-many: write your own on the left, move on on the right
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              {other}
-              <Big onClick={primary} keys={!!picked.length}>
-                {next}
-              </Big>
-            </div>
-          )}
-        </>
-      );
-  } else if (current?.kind === "next") {
-    const card = current.card;
-    const [first, ...rest] = card.buttons;
-    title = card.question;
-    if (first) primary = () => act(first, () => onNext(first, card.question));
-    body = (
-      <Row>
-        {first && (
-          <Big onClick={primary} keys>
-            {first}
-          </Big>
-        )}
-        {rest.map((b) => (
-          <Big key={b} variant="outline" onClick={() => act(b, () => onNext(b, card.question))}>
-            {b}
-          </Big>
-        ))}
-      </Row>
-    );
-  }
+  const go = (by: number) => open.length > 1 && setAt(open[(index + by + open.length) % open.length]!.key);
+  const later = () => (open.length > 1 ? go(1) : current?.kind === "next" ? onCloseNext() : undefined);
+  const main = () => box.current?.querySelector<HTMLButtonElement>("[data-main]:not(:disabled)")?.click();
 
   // Cmd/Ctrl+Enter takes the main answer, before the chat box sees it (it would send what's typed);
-  // when nothing is being typed: E change, L later (the next one), J/K move through what's waiting
-  const canChange = current?.kind === "approval" || (current?.kind === "ask" && !!current.cards[0]?.text);
-  const later = () => (open.length > 1 ? skip() : current?.kind === "next" ? onCloseNext() : undefined);
-  const primaryRef = useRef(primary);
-  primaryRef.current = mode === "answer" ? primary : undefined;
-  const keysRef = useRef<Record<string, () => void>>({});
-  keysRef.current =
-    mode === "answer" && current
-      ? {
-          ...(canChange && { e: change }),
-          l: later,
-          j: () => open.length > 1 && skip(),
-          k: () => open.length > 1 && setAt(open[(index - 1 + open.length) % open.length]!.key),
-        }
-      : {};
+  // when nothing is being typed: L later (the next one), J/K move through what's waiting
+  const keys = useRef<Record<string, () => void>>({});
+  keys.current = current ? { l: later, j: () => go(1), k: () => go(-1) } : {};
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      const key = keysRef.current[e.key.toLowerCase()];
+      const key = keys.current[e.key.toLowerCase()];
       const typing = (e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"]');
       if (key && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
         e.preventDefault();
         key();
         return;
       }
-      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || !primaryRef.current) return;
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || !box.current?.querySelector("[data-main]:not(:disabled)")) return;
       if ((e.target as Element).closest?.(NOT_FOR_THE_BAR)) return;
       e.preventDefault();
       e.stopPropagation();
-      primaryRef.current();
+      main();
     };
     window.addEventListener("keydown", press, true);
     return () => window.removeEventListener("keydown", press, true);
   }, []);
 
   if (!current) return null;
-  const others = open.filter((i) => i !== current);
+  const more = open.length > 1 && (
+    <Button variant="ghost" type="button" className="-mr-2 h-11 shrink-0 gap-0.5 px-3 text-sm font-medium text-muted-foreground" aria-label="Next one" onClick={() => go(1)}>
+      {index + 1} of {open.length}
+      <ChevronRightIcon className="size-4" />
+    </Button>
+  );
   return (
     <div ref={box} className={className}>
-      <Swipe onRight={mode === "answer" ? primary : undefined} onLeft={mode === "answer" && (open.length > 1 || current.kind === "next") ? later : undefined}>
-      <Card size="sm" className="max-h-[min(34rem,62dvh)] gap-3 px-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200">
-        {current && (
-          <>
-            <div className="flex shrink-0 items-center gap-2">
-              {open.length > 1 && (
-                <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums">
-                  {index + 1} of {open.length}
-                </span>
-              )}
-              {current.kind === "approval" && <AppLogo src={current.approval.logo} className="size-5" />}
-              <p className="min-w-0 flex-1 text-[0.9rem] leading-snug font-medium">
-                {current.kind === "ask" && current.from && <span className="mr-1.5 text-muted-foreground">{current.from}:</span>}
-                {title}
-              </p>
-              {open.length > 1 && (
-                <Button variant="ghost" size="xs" onClick={skip} className="shrink-0 text-muted-foreground">
-                  Skip <ChevronRightIcon />
-                </Button>
-              )}
-              {current.kind === "next" && (
-                <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onCloseNext} className="shrink-0 text-muted-foreground">
-                  <XIcon />
-                </Button>
-              )}
-            </div>
-            {body}
-            {/* the rest of what's waiting, a line each: tap one to answer it now */}
-            {mode === "answer" && others.length > 0 && (
-              <div className="-mx-3 -mb-1 flex shrink-0 flex-col border-t px-1.5 pt-1.5">
-                {others.slice(0, 3).map((i) => (
-                  <button
-                    key={i.key}
-                    type="button"
-                    onClick={() => setAt(i.key)}
-                    className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    <span className={`size-1.5 shrink-0 rounded-full ${i.kind === "approval" ? "bg-warning" : "bg-primary/60"}`} />
-                    <span className="min-w-0 flex-1 truncate">{lineOf(i)}</span>
-                  </button>
-                ))}
-                {others.length > 3 && <span className="px-1.5 py-1 text-xs text-muted-foreground">{others.length - 3} more after these</span>}
+      <Swipe onRight={main} onLeft={open.length > 1 || current.kind === "next" ? later : undefined}>
+        <section key={current.key} className={cn("flex max-h-[min(40rem,66dvh)] flex-col gap-3 overflow-y-auto overscroll-contain rounded-3xl border bg-card p-4 text-base text-card-foreground shadow-lg duration-200 animate-in fade-in slide-in-from-bottom-3 motion-reduce:animate-none", current.kind !== "next" && "border-warning/60")}>
+          {current.kind === "approval" && (
+            <Allow
+              approval={current.approval}
+              more={more}
+              above={above}
+              decide={(decision, input, said) => {
+                const a = current.approval;
+                act(() =>
+                  void api(`/approvals/${a.id}`, { decision, ...(input !== undefined && { input }), ...(said && { said }) })
+                    .catch((e: Error) => {
+                      // still waiting: back in the bar to answer again
+                      forget(a.id, true);
+                      toast.error(e.message || "Couldn't send your answer. Try again.");
+                    })
+                    .finally(() => void queryClient.invalidateQueries({ queryKey: approvalsQueryKey })),
+                );
+              }}
+            />
+          )}
+          {current.kind === "ask" && <Questions cards={current.cards} from={current.from} more={more} typed={!!current.reply} tell={(t) => act(() => (current.reply ?? send)(t))} />}
+          {current.kind === "login" && (
+            <>
+              <div className="flex shrink-0 items-center gap-3">
+                <Round>
+                  <LockIcon />
+                </Round>
+                <div className="min-w-0 flex-1">
+                  {current.card.client && <Small>{current.card.client.name}</Small>}
+                  <Title>{signInTitle(current.card)}</Title>
+                </div>
+                {more}
               </div>
-            )}
-          </>
-        )}
-        {confirmDialog}
-        <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
-          <DialogContent className={`flex max-h-[85dvh] flex-col sm:max-w-lg ${above ?? ""}`}>
-            <DialogHeader>
-              <DialogTitle>Edit before allowing</DialogTitle>
-              <DialogDescription>{draft && `${titleOf(draft.approval)} in ${draft.approval.appName} runs with what you leave here.`}</DialogDescription>
-            </DialogHeader>
-            <div className="-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
-              {draft && <InputEditor value={draft.value} onChange={(value) => setDraft({ ...draft, value })} />}
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setDraft(null)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={() => {
-                  const { approval, value } = draft!;
-                  setDraft(null);
-                  act(titleOf(approval), () => decide(approval, "once", value));
-                }}
-              >
-                Allow with changes
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </Card>
+              <SignInBoxes card={current.card} done={() => act(current.done)} />
+            </>
+          )}
+          {current.kind === "next" && (
+            <>
+              <div className="flex shrink-0 items-start gap-2">
+                <p className="min-w-0 flex-1 text-lg leading-snug font-semibold">{current.card.question}</p>
+                <Button variant="ghost" size="icon" aria-label="Close" onClick={onCloseNext} className="-my-1.5 -mr-1.5 size-10 shrink-0 rounded-full text-muted-foreground">
+                  <XIcon className="size-5" />
+                </Button>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                {current.card.buttons.map((b, i) => (
+                  <Button key={b} variant={i ? "secondary" : "default"} className="h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-left text-base font-semibold whitespace-normal" onClick={() => act(() => onNext(b, current.card.question))} {...(!i && MAIN)}>
+                    {b}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
       </Swipe>
     </div>
   );
@@ -526,7 +598,7 @@ function Swipe({ children, onRight, onLeft }: { children: ReactNode; onRight?: (
   const start = useRef<{ x: number; y: number; w: number; id: number } | null>(null);
   const moved = useRef(false);
   const allowed = (d: number) => (d > 0 ? !!onRight : !!onLeft);
-  const hint = dx > 0 ? "Emplio's pick" : "Later";
+  const hint = dx > 0 ? "Yes" : "Later";
   return (
     <div
       className="relative touch-pan-y"
@@ -564,240 +636,11 @@ function Swipe({ children, onRight, onLeft }: { children: ReactNode; onRight?: (
       }}
     >
       {dx !== 0 && (
-        <div className={`absolute inset-0 flex items-center rounded-xl px-5 text-sm font-medium ${dx > 0 ? "justify-start bg-primary/15 text-primary" : "justify-end bg-muted text-muted-foreground"}`}>
+        <div className={`absolute inset-0 flex items-center rounded-3xl px-5 text-base font-semibold ${dx > 0 ? "justify-start bg-primary/15 text-primary" : "justify-end bg-muted text-muted-foreground"}`}>
           {allowed(dx) && hint}
         </div>
       )}
       <div style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? "none" : "transform 200ms ease-out" }}>{children}</div>
-    </div>
-  );
-}
-
-// What it'll do, scrolling inside the bar, so the buttons stay in view however long it is
-function Scroll({ children }: { children: ReactNode }) {
-  return <div className="-mx-3 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-3">{children}</div>;
-}
-
-function Row({ children }: { children: ReactNode }) {
-  return <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>;
-}
-
-// thumb-sized on phones, the usual size with a mouse; the main one shows its keys
-function Big({ children, onClick, variant = "default", keys }: { children: ReactNode; onClick?: () => void; variant?: "default" | "outline" | "ghost"; keys?: boolean }) {
-  return (
-    <Button
-      variant={variant}
-      disabled={!onClick}
-      onClick={onClick}
-      aria-keyshortcuts={keys ? "Meta+Enter Control+Enter" : undefined}
-      className="h-10 flex-auto rounded-xl px-3 text-[0.95rem] sm:flex-none pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:text-sm"
-    >
-      {children}
-      {keys && (
-        // keyboards only: a phone that reports a fine pointer (a stylus, a mouse) still gets none under sm
-        <KbdGroup className="hidden sm:pointer-fine:inline-flex">
-          <Kbd className="h-5 min-w-5 rounded border border-primary-foreground/20 bg-transparent px-1 text-primary-foreground">
-            {typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? <CommandIcon className="size-3" /> : "Ctrl"}
-          </Kbd>
-          <Kbd className="h-5 min-w-5 rounded border border-primary-foreground/20 bg-transparent px-1 text-primary-foreground">
-            <CornerDownLeftIcon className="size-3" />
-          </Kbd>
-        </KbdGroup>
-      )}
-    </Button>
-  );
-}
-
-// A message to read before it goes, as the person it's for will see it: an email with To and Subject, a chat
-// message as a bubble. Tap the words to fix them yourself; after a change, the words added are marked and the cut ones struck.
-export function Draft({
-  to,
-  subject,
-  body,
-  chat,
-  was,
-  edit,
-  onEdit,
-  onAll,
-}: {
-  to?: string;
-  subject?: string;
-  body: string;
-  chat?: boolean;
-  was?: string;
-  edit?: Edit;
-  onEdit?: (edit: Edit | undefined) => void;
-  // every field of the action, in the full editor (the ones this card doesn't show too)
-  onAll?: () => void;
-}) {
-  const start = () => onEdit?.({ body, to, subject });
-  const line = (k: "to" | "subject", label: string) => (
-    <input
-      value={edit?.[k] ?? ""}
-      onChange={(e) => onEdit?.({ ...edit!, [k]: e.currentTarget.value })}
-      aria-label={label}
-      className={`w-full bg-transparent outline-none ${k === "subject" ? "pt-0.5 text-sm font-medium" : ""}`}
-    />
-  );
-  const [all, setAll] = useState(false);
-  const [diff, setDiff] = useState(true);
-  const pieces = useMemo(() => (was && was.trim() !== body.trim() ? wordDiff(was, body) : undefined), [was, body]);
-  // marked only when it's plainly a new version of the same message (most words kept), not some other draft
-  const kept = pieces ? pieces.filter((p) => p.kind === "same").reduce((n, p) => n + p.text.length, 0) / body.length : 0;
-  const changed = !!pieces && kept > 0.3 && edit === undefined;
-  const long = body.length > 320 || body.split("\n").length > 6;
-  const words =
-    edit !== undefined ? (
-      <textarea
-        autoFocus={!to && !subject}
-        value={edit.body}
-        onChange={(e) => onEdit?.({ ...edit, body: e.currentTarget.value })}
-        onKeyDown={(e) => e.key === "Escape" && onEdit?.(undefined)}
-        aria-label="Edit the message"
-        className="field-sizing-content w-full resize-none bg-transparent leading-relaxed outline-none"
-      />
-    ) : (
-      <p
-        role={onEdit ? "button" : undefined}
-        tabIndex={onEdit ? 0 : undefined}
-        title={onEdit ? "Tap to edit" : undefined}
-        onClick={start}
-        onKeyDown={(e) => e.key === "Enter" && start()}
-        className={`leading-relaxed whitespace-pre-wrap break-words ${onEdit ? "cursor-text" : ""} ${long && !all && !(changed && diff) ? "line-clamp-6" : ""}`}
-      >
-        {changed && diff
-          ? pieces!.map((p, i) =>
-              p.kind === "same" ? (
-                p.text
-              ) : p.kind === "added" ? (
-                <mark key={i} className="rounded-sm bg-primary/15 text-foreground">
-                  {p.text}
-                </mark>
-              ) : (
-                <del key={i} className="mr-1 text-muted-foreground/70">
-                  {p.text}
-                </del>
-              ),
-            )
-          : body}
-      </p>
-    );
-  const foot = (
-    <div className="flex items-center gap-3 text-xs text-muted-foreground empty:hidden">
-      {long && edit === undefined && !(changed && diff) && (
-        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => setAll((x) => !x)}>
-          {all ? "Show less" : "Show all"}
-        </Button>
-      )}
-      {changed && (
-        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => setDiff((x) => !x)}>
-          {diff ? "Hide changes" : "Show changes"}
-        </Button>
-      )}
-      {edit !== undefined && (
-        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={() => onEdit?.(undefined)}>
-          Undo my edits
-        </Button>
-      )}
-      {onAll && (
-        <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={onAll}>
-          Edit all fields
-        </Button>
-      )}
-      {onEdit && edit === undefined && <span className="ml-auto inline-flex items-center gap-1"><PencilIcon className="size-3" /> Tap to edit</span>}
-    </div>
-  );
-  if (chat)
-    return (
-      <div className="flex flex-col gap-1 text-sm">
-        {to && <span className="truncate text-xs text-muted-foreground">To {to}</span>}
-        <div className="max-w-[90%] self-end rounded-2xl rounded-tr-sm bg-emerald-50 px-3 py-2 shadow-xs dark:bg-emerald-950/50">{words}</div>
-        {foot}
-      </div>
-    );
-  return (
-    <div className="flex flex-col rounded-xl border bg-background text-sm">
-      {(to || subject) && (
-        <div className={`flex flex-col border-b px-3 py-2 text-xs ${onEdit && edit === undefined ? "cursor-text" : ""}`} onClick={edit === undefined ? start : undefined}>
-          {to && (
-            <span className="flex gap-1 truncate">
-              <span className="text-muted-foreground">To</span>
-              {edit ? line("to", "To") : to}
-            </span>
-          )}
-          {subject && (edit ? line("subject", "Subject") : <span className="truncate pt-0.5 text-sm font-medium">{subject}</span>)}
-        </div>
-      )}
-      <div className="flex flex-col gap-1 px-3 py-2.5">
-        {words}
-        {foot}
-      </div>
-    </div>
-  );
-}
-
-// Saying what to change (or typing an answer): quick picks, a box, the mic; Back returns to the buttons
-function Change({
-  about,
-  chips,
-  placeholder,
-  onSend,
-  onBack,
-  extra,
-}: {
-  about?: string;
-  chips: string[];
-  placeholder: string;
-  onSend: (text: string) => void;
-  onBack: () => void;
-  extra?: ReactNode;
-}) {
-  const [text, setText] = useState("");
-  const go = (t: string) => t.trim() && (haptic("tap"), onSend(t.trim()));
-  return (
-    <div className="flex shrink-0 flex-col gap-2">
-      {about && (
-        <div className="flex items-center justify-between gap-2 border-l-2 border-primary bg-primary/5 py-1 pr-1 pl-2.5 text-xs">
-          <span className="min-w-0 truncate font-medium text-primary">Changing {about}</span>
-          <Button variant="ghost" size="icon-xs" aria-label="Back to the buttons" onClick={onBack}>
-            <XIcon />
-          </Button>
-        </div>
-      )}
-      {!!chips.length && (
-        <div className="flex flex-wrap gap-1.5">
-          {chips.map((c) => (
-            <Button key={c} variant="outline" size="sm" className="rounded-full" onClick={() => go(c)}>
-              {c}
-            </Button>
-          ))}
-        </div>
-      )}
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          go(text);
-        }}
-      >
-        <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label={placeholder} className="h-10 rounded-full px-4" />
-        <VoiceInput onText={(t) => setText((s) => [s.trim(), t].filter(Boolean).join(" "))} />
-        <Button type="submit" size="icon" disabled={!text.trim()} aria-label="Send" className="size-10 shrink-0 rounded-full">
-          <ArrowUpIcon />
-        </Button>
-      </form>
-      {(extra || !about) && (
-        <div className="flex items-center justify-between">
-          {!about ? (
-            <Button variant="ghost" size="sm" onClick={onBack} className="text-muted-foreground">
-              Back
-            </Button>
-          ) : (
-            <span />
-          )}
-          {extra}
-        </div>
-      )}
     </div>
   );
 }

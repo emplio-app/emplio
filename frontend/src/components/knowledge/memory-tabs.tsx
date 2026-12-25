@@ -1,25 +1,23 @@
 "use client";
 
+import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { useMe } from "@/lib/api";
 
-// Memory is four pages, notes (Knowledge), the Brain (the notes and records as a map), Files and Database: one place in the sidebar, switched here.
+// Everything behind "What Emplio knows": its notes as files, and the same as a map
 export function MemoryTabs() {
   const pathname = usePathname();
-  const { data: me } = useMe();
-  // the server refuses staff anyway; this just doesn't offer them a tab that would say so
-  const role = me?.workspaces[0]?.role;
   return (
-    <nav className="flex items-center gap-1" aria-label="Memory" data-tip="memory-page" data-tip-side="bottom">
+    <nav className="flex items-center gap-1" aria-label="Notes and map">
+      <Button size="icon" variant="ghost" className="max-md:hidden" aria-label="What Emplio knows" nativeButton={false} render={<Link href="/knowledge" />}>
+        <ChevronLeftIcon />
+      </Button>
       {[
-        { href: "/knowledge", label: "Notes" },
-        { href: "/brain", label: "Brain" },
-        { href: "/files", label: "Files" },
-        ...(role && role !== "member" ? [{ href: "/database", label: "Database" }] : []),
+        { href: "/knowledge?all", label: "Notes" },
+        { href: "/brain", label: "Map" },
       ].map((t) => (
-        <Button key={t.href} size="sm" variant={pathname.startsWith(t.href) ? "secondary" : "ghost"} nativeButton={false} render={<Link href={t.href} />}>
+        <Button key={t.href} size="sm" variant={pathname.startsWith(t.href.split("?")[0]!) ? "secondary" : "ghost"} nativeButton={false} render={<Link href={t.href} />}>
           {t.label}
         </Button>
       ))}

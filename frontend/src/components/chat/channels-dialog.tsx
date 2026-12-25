@@ -41,7 +41,7 @@ export function ChannelsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Channels</DialogTitle>
+          <DialogTitle>WhatsApp and Telegram</DialogTitle>
           <DialogDescription>
             Talk to Emplio from your phone too. It can also message you there on
             its own, like when a report is ready.
