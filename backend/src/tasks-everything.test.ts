@@ -119,6 +119,8 @@ test("doing isn't set from another chat on a job with its own: what they said go
   expect(await tasksCommand(who, main, ["update", t.id, "--status", "doing"])).toContain("tasks answer");
   expect((await get(t.id)).status).toBe("waiting");
   expect(await tasksCommand(who, chat, ["answer", t.id, "no sales"])).toContain("you're in its chat");
+  // a note posted from it names its chat
+  expect(await tasksCommand(who, chat, ["answer", chat.slice(0, 8), "no sales"])).toContain("you're in its chat");
   await tasksCommand(who, chat, ["update", t.id, "--status", "todo", "--due", "2099-01-01"]);
   expect(await get(t.id)).toMatchObject({ status: "todo", waitingOn: null });
 });
