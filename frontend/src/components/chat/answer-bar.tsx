@@ -181,8 +181,12 @@ export function AnswerBar({
     const was = d && before.get(`${a.action}|${d.to}`);
     const edited =
       d && edit && (edit.body.trim() !== d.body.trim() || (edit.to ?? "") !== (d.to ?? "") || (edit.subject ?? "") !== (d.subject ?? "")) ? edit : undefined;
+    // a code only they can read: a box for it, typed by the server straight into the page
+    const box = a.box;
     const canEdit = !!a.editable && !!a.input && typeof a.input === "object" && !Array.isArray(a.input) && Object.keys(a.input).length > 0;
     title = `${titleOf(a)} · ${a.appName}`;
+    if (box) body = <CodeBox key={a.id} box={box} onSend={(code) => act(`Typed: ${titleOf(a)}`, () => decide(a, "once", { code }))} onSkip={() => act(`Not done: ${titleOf(a)}`, () => decide(a, "deny"))} />;
+    else {
     change = () => (onChange ? onChange(a) : setMode("change"));
     // the action's input with their own fixes in place of Emplio's words
     const withEdits = (): Record<string, Json> =>
@@ -250,7 +254,7 @@ export function AnswerBar({
               onClick={() =>
                 confirm({
                   title: "Always allow this?",
-                  description: `${titleOf(a)} in ${a.appName} will run without asking you from now on. You can undo this in Settings, under Always allowed.`,
+                  description: `${a.action.startsWith("browser.press_on_") ? `Emplio will press buttons like this on ${a.appName}` : `${titleOf(a)} in ${a.appName} will run`} without asking you from now on. You can undo this in Settings, under Always allowed.`,
                   action: "Confirm",
                   safe: true,
                   onConfirm: () => act(`Always allowed: ${titleOf(a)}`, () => decide(a, "always")),
@@ -262,6 +266,7 @@ export function AnswerBar({
           )}
         </>
       );
+    }
   } else if (current?.kind === "ask") {
     // Emplio's questions, one at a time right here; several go as one message, "question answer" a line (ask-card.tsx)
     const cards = current.cards;
@@ -404,7 +409,7 @@ export function AnswerBar({
 
   // Cmd/Ctrl+Enter takes the main answer, before the chat box sees it (it would send what's typed);
   // when nothing is being typed: E change, L later (the next one), J/K move through what's waiting
-  const canChange = current?.kind === "approval" || (current?.kind === "ask" && !!current.cards[0]?.text);
+  const canChange = (current?.kind === "approval" && !current.approval.box) || (current?.kind === "ask" && !!current.cards[0]?.text);
   const later = () => (open.length > 1 ? skip() : current?.kind === "next" ? onCloseNext() : undefined);
   const primaryRef = useRef(primary);
   primaryRef.current = mode === "answer" ? primary : undefined;
@@ -583,6 +588,27 @@ function Row({ children }: { children: ReactNode }) {
 }
 
 // thumb-sized on phones, the usual size with a mouse; the main one shows its keys
+// A code only they can read (sent to them, or in the picture): typed straight into the page, never seen by Emplio
+function CodeBox({ box, onSend, onSkip }: { box: NonNullable<Approval["box"]>; onSend: (code: string) => void; onSkip: () => void }) {
+  const [code, setCode] = useState("");
+  return (
+    <form className="flex flex-col gap-3" onSubmit={(e) => (e.preventDefault(), code.trim() && onSend(code.trim()))}>
+      {/* a data address, not a file of ours */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {box.picture && <img src={box.picture} alt="What to type" className="max-h-40 max-w-full self-start rounded-lg border bg-white object-contain p-1" />}
+      <Input autoFocus aria-label={box.label} placeholder="Type it here" autoComplete="one-time-code" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} className="h-11 text-base" />
+      <Row>
+        <Button type="submit" disabled={!code.trim()} className="h-10 flex-auto rounded-xl px-3 text-[0.95rem] sm:flex-none pointer-fine:h-9 pointer-fine:rounded-lg pointer-fine:text-sm">
+          Done
+        </Button>
+        <Big variant="ghost" onClick={onSkip}>
+          Skip
+        </Big>
+      </Row>
+    </form>
+  );
+}
+
 function Big({ children, onClick, variant = "default", keys }: { children: ReactNode; onClick?: () => void; variant?: "default" | "outline" | "ghost"; keys?: boolean }) {
   return (
     <Button

@@ -31,6 +31,10 @@ const site = Bun.serve({
 });
 const dir = mkdtempSync(join(tmpdir(), "pages-"));
 const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
+test("buttons that can't be undone, and ones that only look it", () => {
+  for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
+  for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
+});
 afterAll(async () => {
   await pages.detach("t");
   chrome?.kill();
@@ -44,7 +48,9 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   for (let i = 0; i < 100 && !existsSync(at); i++) await Bun.sleep(100);
   await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "");
   const pictures: unknown[] = [];
-  const out = { picture: async (j: Buffer) => pictures.push(j.length), pdf: async () => null, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
+  const asked: string[] = [];
+  let yes = false;
+  const out = { may: async (button: string) => (asked.push(button), yes), picture: async (j: Buffer) => pictures.push(j.length), pdf: async () => null, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
   const act = (what: string, args: unknown[] = [], o = {}) => pages.act("t", what, args, o, out);
   expect(await act("open", [`http://127.0.0.1:${site.port}/`])).toBe("Done.");
   const page = String(await act("read"));
@@ -73,6 +79,17 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(got[1]).toBe("70 k1");
   expect((await pages.newCalls("t"))!.text).toBe("");
   expect(await act("send", ["POST", "/save", "city=Pune"])).toContain("code=z9&city=Pune");
+  // what can't be undone isn't pressed, however it's tried, until it's allowed
+  const pages1 = String(await act("read"));
+  const del = pages1.match(/"Delete"[^\n]*?\[ref=(\w+)\]/)![1]!;
+  const spot = (await act("eval", ["(() => { const r = document.querySelector('button + button').getBoundingClientRect(); return [(r.x + r.width / 2) / 2, (r.y + r.height / 2) / 2] })()"])) as number[];
+  for (const tryIt of [() => act("press", ["text=Delete"]), () => act("press", [del]), () => act("press", spot), () => act("send", ["DELETE", "/api/expenses/1"])]) await expect(tryIt()).rejects.toBeInstanceOf(pages.AskFirst);
+  await act("eval", ["document.querySelector('button + button').focus()"]);
+  await expect(act("press", ["Enter"])).rejects.toBeInstanceOf(pages.AskFirst);
+  await expect(act("eval", ["document.querySelector('button + button').click()"])).rejects.toThrow('"Delete" can\'t be pressed from eval');
+  expect(await act("texts", ["#o"])).not.toEqual(["gone"]);
+  expect(asked).toContain("Delete");
+  yes = true;
   // OK is pressed only when told to
   await act("press", ["text=Delete"]);
   expect((await pages.seen("t"))!.text).toContain("Cancel was pressed");

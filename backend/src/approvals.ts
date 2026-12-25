@@ -115,7 +115,7 @@ export const TEST_NOT_DONE = (action: string, input: unknown) =>
 // editable: the person can change the card's text fields (an email's body) before allowing; the changes are made to
 // `input` itself, so the caller runs what they allowed, and it's handed a note saying what they changed, for Emplio.
 // Only for callers that run that same object (sandbox.ts apps, mcp.ts); not saved tools, whose card shows other words.
-export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void } = {}): Promise<string | null> {
+export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable, box }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void; box?: Approval["box"] } = {}): Promise<string | null> {
   // a task's run (tasks.ts work): nobody is there to tap now, so its card waits in the task's chat and the run moves on
   const wait = asked && !s.task;
   // "Just do it" counts only where someone is watching; background runs change things only when "Always allow"ed
@@ -152,6 +152,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     expiresAt: new Date(Date.now() + VALID_MS).toISOString(),
     ...(asks && { oneOff: true }),
     ...(editable && { editable: true }),
+    ...(box && { box }),
   };
   const showIn = await startedIn(s.conversationId);
   await db.insert(approvals).values({ id: card.id, workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card });
@@ -238,6 +239,8 @@ async function applyEdits(card: Approval, next: unknown, name: string) {
   const input = card.input;
   // the whole input as they left it; changed in place, as the waiting action holds this same object
   if (!input || typeof input !== "object" || Array.isArray(input) || !next || typeof next !== "object" || Array.isArray(next)) return "";
+  // what they typed in its box goes only to the page: not kept, not told
+  if (card.box) return void Object.assign(input, { code: String((next as { code?: unknown }).code ?? "").slice(0, 100) }), "";
   const changed: string[] = [];
   differences(input, next, "", changed);
   if (!changed.length) return "";
@@ -263,7 +266,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   const w = waiting.get(id);
   const mine = (c?: { workspaceId: string; userId: string }) => c?.workspaceId === workspaceId && c.userId === userId;
   const card = mine(w) ? w!.card : mine(later.get(id)) ? later.get(id)!.card : undefined;
-  const note = card?.editable && changes && decision !== "deny" ? await applyEdits(card, changes, await nameOf(userId)) : "";
+  const note = (card?.editable || card?.box) && changes && decision !== "deny" ? await applyEdits(card, changes, await nameOf(userId)) : "";
   if (w && w.workspaceId === workspaceId && w.userId === userId) {
     if (note) w.edited?.(note);
     w.decide(decision);
@@ -376,6 +379,8 @@ export async function alwaysAllowedNamed(workspaceId: string, userId: string): P
   const names = new Map(await Promise.all(missing.map(async (app) => [app, (await connectCard(app).catch(() => null))?.name ?? app] as const)));
   return list.map((action) => {
     const card = cards.get(action);
+    // a site's buttons: one yes was for all like it there
+    if (card && action.startsWith("browser.press_on_")) return { action, title: "Press send and submit buttons", appName: card.appName };
     if (card) return { action, title: card.title === action ? actionTitle(action) : card.title, appName: card.appName };
     return { action, title: actionTitle(action), appName: names.get(appOf(action))! };
   });
