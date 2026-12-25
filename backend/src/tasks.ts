@@ -12,7 +12,7 @@ import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
+import { TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
 import { record } from "./activity";
 import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
@@ -99,6 +99,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     workConversationId: t.workConversationId,
     // "doing" says it was picked up, not that a run is going now (a run cut off, or set by hand)
     running: working.has(t.id) || (!!t.workConversationId && isReplying(t.workConversationId)),
+    replying: !!t.workConversationId && isReplying(t.workConversationId),
     chases: t.chases,
     client: (t.clientId && clientOf.get(t.clientId)?.slug) ?? null,
     clientName: (t.clientId && clientOf.get(t.clientId)?.name) ?? null,
@@ -369,8 +370,8 @@ function report(workspaceId: string, userId: string, line: string, from: string,
 
 // The Tasks page's "Needs you" cards: what one of Emplio's tasks waiting on the person (or done, for a check) asks,
 // and the buttons to answer: the card kept on its chat's last reply, written once by the card writer (chat.ts noteCard)
-export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[] }> {
-  const none = { card: null, asks: [], logins: [] };
+export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[]; connects: ConnectCard[] }> {
+  const none = { card: null, asks: [], logins: [], connects: [] };
   const t = await find(w, id);
   if (!t || !mayChange(w, t) || t.assigneeId || !t.workConversationId || (t.status !== "waiting" && t.status !== "review")) return none;
   const [last] = await db
@@ -387,18 +388,24 @@ export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | nu
   const wanted = [...new Map((last.parts as { output?: { logins?: SaveLoginCard[] } }[]).flatMap((p) => p.output?.logins ?? []).map((l) => [l.name, l])).values()];
   const saved = wanted.length ? await (await import("./logins")).listLogins(w) : [];
   const logins = wanted.filter((l) => !loginSaved(l, saved));
-  if (asks.length || logins.length) return { card: null, asks, logins };
-  if (last.nextStep) return { card: last.nextStep.card, asks, logins };
+  // and the apps it needs that aren't connected yet (one of our own servers' sign-ins: the card itself knows)
+  const apps = [...new Map((last.parts as { output?: { connect?: ConnectCard[] } }[]).flatMap((p) => p.output?.connect ?? []).map((c) => [c.app, c])).values()];
+  const accounts = apps.length ? await (await import("./integrations")).listConnections(w) : [];
+  const connects = apps.filter((c) => !accounts.some((a) => a.app === c.app && a.status === "active" && (c.connection ? a.id === c.connection : !c.existing?.includes(a.id))));
+  if (asks.length || logins.length || connects.length) return { card: null, asks, logins, connects };
+  if (last.nextStep) return { card: last.nextStep.card, asks, logins, connects };
   const text = (last.parts as { type: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
-  return { card: text ? await noteCard(t.workspaceId, last.userId, t.workConversationId, last.id, `Task "${t.title}": ${text}`) : null, asks, logins };
+  return { card: text ? await noteCard(t.workspaceId, last.userId, t.workConversationId, last.id, `Task "${t.title}": ${text}`) : null, asks, logins, connects };
 }
 
 // A tap or a few words on one of those cards: the task carries on in its own chat, told what they said. Not an OK it
-// waits on (an Allow card): that one is only given on the card itself, in its chat
+// waits on (an Allow card still up): that one is only given on the card itself, in its chat
 export async function answerTask(w: Who, id: string, text: string) {
   const t = await find(w, id);
   if (!t || !mayChange(w, t) || t.assigneeId) return { ok: false as const, error: `no task ${id}` };
-  if (t.waitingOn?.startsWith(OK)) return { ok: false as const, error: "it waits on an OK: give it in its chat" };
+  // (a card that ran out, or went with a restart, can't be tapped any more: words get it going, and it asks again)
+  if (t.waitingOn?.startsWith(OK) && t.workConversationId && (await (await import("./approvals")).waitingIn(t.workConversationId)))
+    return { ok: false as const, error: "It's waiting on your OK: tap the card in its chat" };
   const paused = await heldBack(w.workspaceId);
   if (paused) return { ok: false as const, error: paused };
   const [claimed] = await db
@@ -552,13 +559,7 @@ async function run(t: Row, asked: boolean, told?: string) {
 
   // left as doing (it didn't say how it went, or it failed): waiting on the person, never retried in a loop
   const now = await db.query.tasks.findFirst({ where: eq(tasks.id, t.id) });
-  if (now?.status === "doing")
-    await db
-      .update(tasks)
-      .set({ status: "waiting", waitingOn: error ? "a fix: the AI hit an error" : `a look from ${person.userName}`, updatedAt: new Date() })
-      .where(eq(tasks.id, t.id));
-  const last = await lastWords(chatId);
-  if (last) await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, t.id));
+  const last = await ended(t.id, chatId, error ? "a fix: the AI hit an error" : `a look from ${person.userName}`);
   const note = error ? `I couldn't finish "${t.title}": something went wrong. It's waiting in Tasks.` : last && `"${t.title}": ${last}`;
   record({
     workspaceId: t.workspaceId,
@@ -578,6 +579,23 @@ async function run(t: Row, asked: boolean, told?: string) {
   const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
   if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
   report(t.workspaceId, person.userId, error ? note : last!, chatId, notice);
+}
+
+// Work on a task is over for now: its last words are what the person reads on it, and one still "doing" waits on them.
+// left: null keeps it doing (agents it handed to may still be at it)
+async function ended(id: string, chatId: string, left: string | null) {
+  if (left) await db.update(tasks).set({ status: "waiting", waitingOn: left, updatedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.status, "doing")));
+  const last = await lastWords(chatId);
+  if (last) await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, id));
+  return last;
+}
+// The same after a reply to something they wrote in its chat, which no run of ours (work) is waiting for
+export async function repliedIn(chatId: string, person: { userId: string; userName: string }, doer: boolean) {
+  await quiet(chatId);
+  const t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
+  if (!t || working.has(t.id)) return;
+  await ended(t.id, chatId, doer ? `a look from ${person.userName}` : null);
+  notify(person.userId, ["tasks"]);
 }
 
 // What the AI is told when one of its tasks starts (work, above); the evals send the same words.
@@ -900,6 +918,13 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     // its card is up (an OK, a code, a question): what the task waits on stays the card's, so Home shows it and the answer
     // carries the task on. Emplio's own words for it would hide it
     if (now?.status === "waiting" && i.status === "waiting" && [OK, ANSWER].some((x) => now.waitingOn?.startsWith(x))) delete i.waitingOn;
+    // waiting on the person it works for, with nothing asking them: they'd see a wall of words and no buttons
+    else if (now && i.status === "waiting" && i.waitingOn && conversationId && now.workConversationId === conversationId) {
+      const name = (await db.query.users.findFirst({ where: eq(users.id, w.userId), columns: { name: true } }))?.name?.trim().toLowerCase();
+      const said = i.waitingOn.trim().toLowerCase();
+      if (/^(you|your|the owner)\b/.test(said) || (name && [name, name.split(/\s+/)[0]!].some((n) => said.startsWith(n))))
+        return "error: nothing asks them yet. A code or picture a site wants: emplio browser code <its box>, straight away, never typed in chat. Anything else: emplio ask, one short question with answers to tap (a draft to read goes on the card: { input } in a program, stdin in bash); the task then waits by itself, so no update, before or after.";
+    }
     // a saved job's notes are how to do it: something to remember for the next try goes after them
     if (now?.job && now.notes && i.notes && !i.notes.includes(now.notes)) i.notes = `${now.notes}\n\n${i.notes}`;
     const r = await updateTask(w, words[0], i, conversationId);

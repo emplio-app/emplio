@@ -79,7 +79,7 @@ export function MorePage() {
       { name: "Website sign-ins", icon: KeyRoundIcon, go: "/logins", tip: "m-logins", words: "password login user id portal site gst income tax" },
     ],
     [
-      { name: "What Emplio remembers", icon: LightbulbIcon, go: "/knowledge", tip: "memory", words: "knows knowledge memory notes rules brain" },
+      { name: "What Emplio knows", icon: LightbulbIcon, go: "/knowledge", tip: "memory", words: "knows knowledge memory notes rules brain" },
       { name: "Files", icon: FolderIcon, go: "/files", words: "documents pdf excel made download letterhead" },
       { name: "Add clients", icon: UserPlusIcon, go: "/clients/add", words: "new client customer import sheet excel photo" },
       { name: "Bring in from another AI", icon: ImportIcon, go: "/import", words: "chatgpt claude gemini import move" },

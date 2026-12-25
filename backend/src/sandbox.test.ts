@@ -149,6 +149,9 @@ test("emplio ask: text from stdin goes on the card, above the question", () => {
   // a * marks Emplio's pick: stripped from the answer, its place kept
   expect(ask(person, ["Which one?", "A", "*B"])).toMatchObject({ options: ["A", "B"], pick: 1 });
   expect(ask(person, ["Which one?", "A", "B"])).not.toHaveProperty("pick");
+  expect(ask(person, ["Send it?", "--options", '["Yes, send it","*Not yet"]'])).toMatchObject({ options: ["Yes, send it", "Not yet"], pick: 1 });
+  expect(ask(person, ["OK to write to Anna?"])).toMatchObject({ options: ["Yes", "No"] });
+  expect(ask(person, ["What is the GST number?"])).toMatchObject({ options: [] });
   expect(ask(person, ["--text", "x".repeat(3001), "Send this?"])).toStartWith("error:");
 });
 

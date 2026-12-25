@@ -272,7 +272,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // a job's chat isn't in the chat list: its line in the jobs list (the sidebar's query) says the same
   const { data: jobList } = useQuery({ queryKey: ["jobs"], queryFn: () => api<JobSummary[]>("/jobs"), enabled: !!job });
   const summary = job ? jobList?.find((j) => j.chatId === id) : conversations?.find((c) => c.id === id);
-  const change = summary && `${summary.updatedAt}|${summary.running}`;
+  // nor is a task's own chat: its task says it. An answered card sets Emplio off again there by itself
+  const { data: allTasks } = useTasks();
+  const work = allTasks?.find((t) => t.workConversationId === id);
+  const change = summary ? `${summary.updatedAt}|${summary.running}` : work && `${work.updatedAt}|${work.replying}`;
   const seen = useRef(change);
   // bumped on every send: a load that started before it would wipe the sent message off the screen (a queued
   // message goes out the moment a reply ends, just as this loads), and follow the wrong reply
@@ -351,7 +354,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // Still waiting on a reply the server says is over (#56: after "Show Emplio how" the chat sat on "Thinking…" until
   // a reload): the chat list's nudge above is skipped while busy, so nothing else would end the wait. Give the
   // last words a moment to arrive, then, if the server agrees nothing is running, show what was saved.
-  const ended = busy && summary?.running === false ? change : null;
+  const ended = busy && (summary?.running ?? work?.replying) === false ? change : null;
   useEffect(() => {
     if (!ended) return;
     const at = sends.current;
@@ -396,8 +399,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   }, [busy && messages]);
   const empty = messages.length === 0;
   // a task's own chat before Emplio starts on it: the task, not a fresh chat's greeting
-  const { data: allTasks } = useTasks();
-  const work = allTasks?.find((t) => t.workConversationId === id);
   const task = empty ? work : undefined;
   const startTask = useMutation({
     mutationFn: (taskId: string) => api(`/tasks/${taskId}/start`, {}),
@@ -1558,7 +1559,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <TelegramOnly />
                 ) : (
                   <>
-                    {!job && !onCall() && <Offers messages={messages} />}
+                    {!job && !onCall() && !barItems.length && <Offers messages={messages} />}
                     {work?.job && (work.status === "done" || work.status === "review") && !busy && <DoAgain task={work} />}
                     {messageBox}
                   </>

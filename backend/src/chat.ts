@@ -57,7 +57,7 @@ import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
-import { cardAnswered, isSavedJob, TASK } from "./tasks";
+import { cardAnswered, isSavedJob, repliedIn, TASK } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
@@ -850,7 +850,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // A helper in between was a second card for one job, and a second one telling it what the person said
   const doer = !job && chat.kind === "background" && (await isSavedJob(id));
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
-  if (!automation && chat.kind === "background") await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
+  if (!automation && chat.kind === "background") {
+    await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
+    void repliedIn(id, ctx, doer).catch((error) => log.error(error, "updating the task failed"));
+  }
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
   const notesElsewhere = !!summaryUpto && !history.some((m) => m.id === summaryUpto);

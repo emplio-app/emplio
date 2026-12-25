@@ -236,13 +236,13 @@ const ago = (iso: string) => {
 function useDoing(): Item[] {
   const router = useRouter();
   const openTask = useOpenTask();
-  // one nothing has touched for days isn't running: it's on the Tasks page
-  const tasks = (useTasks().data ?? []).filter((t) => !t.assigneeId && ((t.status === "doing" && (t.running || daysAway(t.updatedAt) >= -1)) || (t.status === "todo" && t.job && !t.dueAt)));
+  // one nothing has touched for days isn't running: it's on the Tasks page. A job is only ever here, one put off till later too
+  const tasks = (useTasks().data ?? []).filter((t) => !t.assigneeId && ((t.status === "doing" && (t.running || !!t.job || daysAway(t.updatedAt) >= -1)) || (t.status === "todo" && t.job)));
   const working = (useWorking().data ?? []).filter((w) => w.status === "working");
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
   return [
-    ...tasks.map((t) => ({ id: t.id, title: t.clientName ?? t.title, about: t.clientName ? t.title : "", step: t.step ?? (t.status === "todo" ? "Starting" : "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t) })),
+    ...tasks.map((t) => ({ id: t.id, title: t.clientName ?? t.title, about: t.clientName ? t.title : "", step: t.status === "todo" ? (t.dueAt ? `Tries again ${dayText(t.dueAt).replace(/^To/, "to")}` : "Starting") : (t.step ?? "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t) })),
     ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`) })),
     ...working
       .filter((w) => !inTasks.has(w.chatId))

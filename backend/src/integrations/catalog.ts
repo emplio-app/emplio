@@ -23,17 +23,10 @@ const own = (app: string, name: string, category: AppCategory, description: stri
 });
 
 export const CATALOG: CatalogApp[] = [
-  own("indiamart", "IndiaMART", "crm", "Buyer enquiries and leads from your seller listing"),
-  own("exa", "Exa", "productivity", "Web search, page reading, deep research and websets (lists of companies or people, kept up to date) on your own Exa account"),
-  own("anthropic", "Anthropic", "ai", "Run Claude models on your own Anthropic account"),
-  own("openai", "OpenAI", "ai", "Run GPT models on your own OpenAI account"),
-  own("google", "Google AI Studio", "ai", "Run Gemini models on your own Google account"),
-  own("openrouter", "OpenRouter", "ai", "Run every other model on your own OpenRouter account; keys, credits, usage, images and embeddings"),
-  own("sarvam", "Sarvam AI", "ai", "Speech, translation and voice agents in Indian languages: transcribe, speak, translate, dub, digitise documents, run calling campaigns"),
   composio("gmail", "Gmail", "email", "Read, search, draft and send email"),
+  composio("outlook", "Outlook", "email", "Microsoft email and calendar"),
   own("mailchimp", "Mailchimp", "email", "Grow and tidy your mailing lists, write and send email campaigns, see who opened and clicked, and start work when someone subscribes or unsubscribes"),
   own("brevo", "Brevo", "email", "Add enquiries to your contact lists, send email, SMS and WhatsApp campaigns and follow-ups, see who opened and clicked, and start work when someone opens, clicks, bounces or unsubscribes"),
-  composio("outlook", "Outlook", "email", "Microsoft email and calendar"),
   own("zoho_mail", "Zoho Mail", "email", "Read, send and sort your company email in Zoho Mail"),
   own("zoho_campaigns", "Zoho Campaigns", "email", "Grow your mailing lists, send email campaigns and see who opened and clicked"),
   own("googlebusiness", "Google Business Profile", "productivity", "Your shop on Google Search and Maps: read and reply to reviews, keep hours, address and photos right, post offers and events, and see how many people called or asked for directions"),
@@ -136,6 +129,13 @@ export const CATALOG: CatalogApp[] = [
   own("onepassword", "1Password", "productivity", "Use the logins and API keys in your 1Password vault: Emplio signs in and calls APIs with them without ever seeing them"),
   own("github", "GitHub", "developer", "Repositories, issues, pull requests and Actions, and git itself on Emplio's computer"),
   own("gitlab", "GitLab", "developer", "Projects, issues, merge requests and pipelines on GitLab, and git itself on Emplio's computer"),
+  own("indiamart", "IndiaMART", "crm", "Buyer enquiries and leads from your seller listing"),
+  own("exa", "Exa", "productivity", "Web search, page reading, deep research and websets (lists of companies or people, kept up to date) on your own Exa account"),
+  own("anthropic", "Anthropic", "ai", "Run Claude models on your own Anthropic account"),
+  own("openai", "OpenAI", "ai", "Run GPT models on your own OpenAI account"),
+  own("google", "Google AI Studio", "ai", "Run Gemini models on your own Google account"),
+  own("openrouter", "OpenRouter", "ai", "Run every other model on your own OpenRouter account; keys, credits, usage, images and embeddings"),
+  own("sarvam", "Sarvam AI", "ai", "Speech, translation and voice agents in Indian languages: transcribe, speak, translate, dub, digitise documents, run calling campaigns"),
 ];
 
 export const catalogApp = (app: string) => CATALOG.find((a) => a.app === app);

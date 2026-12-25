@@ -628,8 +628,10 @@ export type Task = {
   conversationId: string | null;
   // the AI's own: the chat it last worked on it in
   workConversationId: string | null;
-  // the AI is working on it right now (its work chat is replying)
+  // the AI is working on it right now: from its start, before its reply begins
   running: boolean;
+  // a reply is being written in its own chat this moment
+  replying: boolean;
   chases: number;
   // the client it's for (its slug)
   client: string | null;

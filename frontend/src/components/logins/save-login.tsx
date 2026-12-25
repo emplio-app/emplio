@@ -76,7 +76,7 @@ export function SaveLoginDialog({ card, client, onClose, onSaved }: { card?: Sav
               )}
               <label className="grid gap-1.5 text-sm font-medium">
                 Website
-                <Input required placeholder={key ? "api.vercel.com" : "vercel.com"} value={site} onChange={(e) => setSite(e.target.value)} />
+                <Input required placeholder={key ? "api.example.com" : "example.com"} value={site} onChange={(e) => setSite(e.target.value)} />
               </label>
               {!client && (
                 <label className="grid gap-1.5 text-sm font-medium">

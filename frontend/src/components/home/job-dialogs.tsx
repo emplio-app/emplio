@@ -277,7 +277,7 @@ export function RepeatDialog({ job, client, open, onOpenChange }: { job: SavedJo
 function Repeat({ job, now, taken, client, done }: { job: SavedJob; now?: Automation; taken: string[]; client?: string; done: () => void }) {
   const queryClient = useQueryClient();
   const was = read(now?.schedule);
-  const [every, setEvery] = useState(was?.every ?? "week");
+  const [every, setEvery] = useState(was?.every ?? (job.dueOn ? "month" : "week"));
   const [days, setDays] = useState<number[]>(was?.days ?? [0]);
   const [on, setOn] = useState(was?.on ?? "1");
   const [time, setTime] = useState(was?.time ?? "10:00");

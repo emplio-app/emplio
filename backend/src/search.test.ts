@@ -20,6 +20,8 @@ await db.insert(messages).values([
   say(theirs!.id, "user", "Call Rishabh Jainn"),
   say(mine!.id, "user", "Check the PostHog sign-in figures"),
   say(titled!.id, "user", "Set up posthog for me"),
+  { ...say(mine!.id, "assistant", "Done"), parts: [{ type: "tool-bash", input: { command: "grep zebra" }, output: { output: "zebra" } }, { type: "text", text: "Done" }] },
+  say(mine!.id, "assistant", "PostHog is set"),
 ]);
 await db.insert(fileIndex).values({ workspaceId: ws!.id, repo: "restricted", path: "rent.md", sha: "x", text: "Rent to Rishabh Jain" });
 afterAll(async () => {
@@ -48,4 +50,6 @@ test("the sidebar's search lists chats whose title matches first, each once", as
     [mine!.id, "message"],
   ]);
   expect(hits.some((h) => h.conversationId === theirTitled!.id)).toBe(false);
+  // Emplio's own commands and what they printed are never a match for a person
+  expect(await searchChats(who, "zebra")).toEqual([]);
 });
