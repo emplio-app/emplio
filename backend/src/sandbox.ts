@@ -40,6 +40,7 @@ import { imageCommand } from "./image";
 import { channelsCommand } from "./channels";
 import { tasksCommand } from "./tasks";
 import { clientsCommand } from "./clients";
+import { listNotes, notesCommand } from "./notes";
 import { contactsCommand } from "./contacts";
 import { projectsCommand } from "./projects";
 import { servicesCommand } from "./services";
@@ -1340,7 +1341,7 @@ PY
   tasks)
     shift
     req TASK "$@" ;;
-  clients|contacts|projects|services|meetings)
+  clients|contacts|projects|services|meetings|notes)
     req CLIENT "$@" ;;
   processes)
     shift
@@ -1478,7 +1479,7 @@ function computerChanged(s: Session, box: Box) {
 // is in the language it writes: `emplio db sql "<sql>" --limit 5` → `emplio.db.sql("<sql>", limit=5)`. In backticks the
 // whole command is taken; in plain text only what's clearly part of it (quoted text, <placeholders>, flags, paths, ids).
 const AREAS = new Set(
-  "activity agents apps ask automations browser channels clients contacts db export files hand help history http jobs logins mcp media meetings output plan processes projects report search services settings setup sites skills tasks team text threads view web workers".split(
+  "activity agents apps ask automations browser channels clients contacts db export files hand help history http jobs logins mcp media meetings notes output plan processes projects report search services settings setup sites skills tasks team text threads view web workers".split(
     " ",
   ),
 );
@@ -1854,6 +1855,13 @@ Rules for every chat in this business. The owner (or the agent, when asked) edit
 - The business is in India: use ₹ (INR), Indian names, addresses and date formats unless told otherwise.
 `;
 
+// What was kept with `emplio notes`, the newest MAX_NOTES; a client's are with that client. Nothing kept: nothing said.
+const MAX_NOTES = 60;
+const noted = async (s: Session, of: "me" | "company", heading: string) => {
+  const list = (await listNotes({ workspaceId: s.workspaceId, userId: s.user.id }, of)).slice(-MAX_NOTES);
+  return list.length ? `\n\n## ${heading}\n${list.map((n) => `- ${n.text}`).join("\n")}` : "";
+};
+
 // The business's company/AGENT.md (created with defaults the first time) and company/README.md, for every prompt.
 export async function businessInstructions(s: Session) {
   const [company] = reposFor(s);
@@ -1863,7 +1871,7 @@ export async function businessInstructions(s: Session) {
     await createFile(s.workspaceId, company!.repo, "AGENT.md", DEFAULT_AGENT_MD, "Add AGENT.md");
     agent = DEFAULT_AGENT_MD;
   }
-  return [capped(agent, "company/AGENT.md"), "", "## The business (company/README.md)", readme?.trim() ? capped(readme, "company/README.md") : "(not written yet)"].join("\n");
+  return [capped(agent, "company/AGENT.md"), "", "## The business (company/README.md)", readme?.trim() ? capped(readme, "company/README.md") : "(not written yet)"].join("\n") + (await noted(s, "company", "Notes for the whole team (emplio notes list --company)"));
 }
 
 
@@ -1894,7 +1902,7 @@ export async function personalFiles(s: Session) {
   for (const [i, [f, text]] of Object.entries(files).entries())
     if (read[i] === null) await createFile(s.workspaceId, me.repo, f, text, `Add ${f}`);
   const [profile, preferences] = Object.values(files).map((d, i) => read[i] ?? d);
-  return `${capped(profile!, "me/profile.md")}\n\n${capped(preferences!, "me/preferences.md")}`;
+  return `${capped(profile!, "me/profile.md")}\n\n${capped(preferences!, "me/preferences.md")}${await noted(s, "me", "Notes (only theirs: emplio notes list)")}`;
 }
 
 async function setup(box: Box, s: Session) {
@@ -2831,7 +2839,8 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     else if (line.startsWith(`CLIENT:${key}\t`)) {
       const args = Buffer.from(line.slice(`CLIENT:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       const [kind, ...rest] = args;
-      if (kind === "search") lines.push(await searchRecords({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, rest));
+      if (kind === "notes") lines.push(await notesCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role, via: "emplio", conversationId: s.conversationId }, rest, !!s.watched));
+      else if (kind === "search") lines.push(await searchRecords({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, rest));
       else {
         const run = kind === "contacts" ? contactsCommand : kind === "projects" ? projectsCommand : kind === "services" ? servicesCommand : kind === "meetings" ? meetingsCommand : clientsCommand;
         lines.push(await askFirst(s, kind ?? "clients", rest, () => run({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, rest, s.data)));

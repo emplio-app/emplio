@@ -184,7 +184,9 @@ export async function addClient(w: Who, input: ClientInput): Promise<Result> {
   const stage = stageIn(stages, input.stage ?? "active");
   if (typeof stage === "string") return { ok: false, error: stage };
   const match = closeMatch([...current, ...archived], name);
-  if (input.private && !isAdmin(w)) return { ok: false, error: "only the owner or an admin can make a client private" };
+  // seen by whoever is on it and the owner and admins, unless one of those says it's for the whole team
+  if (input.private === false && !isAdmin(w)) return { ok: false, error: "only the owner or an admin can share a client with the whole team" };
+  const priv = input.private ?? true;
   // one they can't see: not named to them
   if (match?.private && !seesPrivate(w)) return { ok: false, error: "the owner or an admin already keeps a client like that; ask them" };
   if (match && !input.force)
@@ -197,21 +199,23 @@ export async function addClient(w: Who, input: ClientInput): Promise<Result> {
     };
   const people = input.handlers ? await handlerIds(w, input.handlers) : null;
   if (people && "error" in people) return { ok: false, error: people.error! };
+  // someone on the team who adds one is on it
+  const on = people?.ids.length ? people.ids : isAdmin(w) ? [] : [w.userId];
   const slug = freeSlug(name, [...current, ...archived].map((c) => c.slug), "client");
   const made = await db.transaction(async (tx) => {
     const d = await nextDetails(tx, w, "client", fields, {}, input.details ?? {});
     if ("error" in d) return d.error!;
     const [row] = await tx
       .insert(clients)
-      .values({ workspaceId: w.workspaceId, slug, name, stageId: stage.id, details: d.details, externalIds: cleanIds({}, input.externalIds), private: !!input.private })
+      .values({ workspaceId: w.workspaceId, slug, name, stageId: stage.id, details: d.details, externalIds: cleanIds({}, input.externalIds), private: priv })
       .returning();
-    if (people?.ids.length) await tx.insert(clientHandlers).values(people.ids.map((userId) => ({ clientId: row!.id, userId })));
+    if (on.length) await tx.insert(clientHandlers).values(on.map((userId) => ({ clientId: row!.id, userId })));
     await logChange(tx, w, {
       kind: "client",
       id: row!.id,
       clientId: row!.id,
       summary: `Added client ${name}`,
-      changes: diff(null, { name, stage: stage.name, ...(people?.ids.length && { handlers: people.names(people.ids) }), ...(input.private && { private: true }), ...d.details }, Object.fromEntries(fields.map((f) => [f.key, f.name]))),
+      changes: diff(null, { name, stage: stage.name, ...(people?.ids.length && { handlers: people.names(people.ids) }), ...(!priv && { private: false }), ...d.details }, Object.fromEntries(fields.map((f) => [f.key, f.name]))),
       detail: match ? { forced: true, matched: { slug: match.slug, name: match.name } } : undefined,
     });
     return row!;
@@ -281,8 +285,10 @@ export async function updateClient(w: Who, q: string, input: ClientInput, exact 
     return null;
   });
   if (done) return { ok: false, error: done };
-  if (input.private !== undefined && input.private !== found.private) {
-    const e = await setPrivate(w, "client", found.id, input.private);
+  // the first people put on one from before clients were their people's: from then on it's theirs
+  const priv = input.private ?? (people?.ids.length && !found.handlers.length ? true : undefined);
+  if (priv !== undefined && priv !== found.private) {
+    const e = await setPrivate(w, "client", found.id, priv);
     if (e) return { ok: false, error: e };
   }
   if (won) becameActive(w.workspaceId, found.slug);
@@ -379,7 +385,7 @@ export async function clientPage(w: Who, slug: string): Promise<ClientPage | nul
   const c = await findClient(w, slug, true);
   if (typeof c === "string") return null;
   const [{ listContacts }, { listProjects }, { listTasks }, { listRuns }, { listMeetings }] = await Promise.all([import("./contacts"), import("./projects"), import("./tasks"), import("./processes"), import("./meetings")]);
-  const [contacts, projectList, open, runs, meetingList, linking, history] = await Promise.all([
+  const [contacts, projectList, open, runs, meetingList, linking, history, known] = await Promise.all([
     listContacts(w, { clientId: c.id }),
     listProjects(w, { clientId: c.id }),
     listTasks(w, { clientId: c.id, open: true }),
@@ -390,6 +396,7 @@ export async function clientPage(w: Who, slug: string): Promise<ClientPage | nul
       (c.private ? ["company", "restricted"] : ["company"]).map(async (repo) => (await linkedFrom(w.workspaceId, repo, `${FOLDER}/${c.slug}/index.md`)).map((p) => `${repo}/${p}`)),
     ).then((x) => x.flat()),
     historyOf(w.workspaceId, { clientId: c.id }, 30, false, w),
+    import("./notes").then((m) => m.listNotes(w, { clientId: c.id })),
   ]);
   const title = (p: string) => p.replace(/^.*\//, "").replace(/\.md$/, "").replace(/^(\d{4}-\d{2}-\d{2})-?/, "").replace(/-/g, " ") || "note";
   return {
@@ -402,6 +409,7 @@ export async function clientPage(w: Who, slug: string): Promise<ClientPage | nul
     meetings: meetingList.map((m) => ({ path: m.path, date: m.on, title: m.title })),
     // other notes; a contact's or project's own notes are on its card already
     notes: linking.filter((p) => !/^\w+\/meetings\//.test(p) && !/^\w+\/(clients|contacts|projects|services|team)\/[^/]+\/index\.md$/.test(p)).map((p) => ({ path: p, title: title(p) })),
+    known: known.map((n) => ({ id: n.id, text: n.text, place: c.name, at: n.createdAt.toISOString() })),
     history,
   };
 }
@@ -418,7 +426,7 @@ export const USAGE = `usage: emplio clients list [--stage <stage>] [--archived] 
        emplio clients fields list|add|update|remove      this business's client fields (owner and admins change them)
 options: --stage <stage>      one of this business's stages (emplio clients stages list); prospect, active or past means the first of those
          --handler <names>    who on the team looks after them: names, emails or "me", comma-separated; "none" clears it
-         --private yes|no     owners and admins only see it (and its projects, and contacts at no other client); notes move to restricted/
+         --private yes|no     yes (how one starts): seen by who handles them, owners and admins, with its projects and contacts; no: the whole team
          --name <new name>    update only; their slug (in links and --client) stays
          --force              add even though a client with a close name exists (it's recorded)
          --updated-at <time>  update only: the updatedAt you read; refused if someone changed them since
@@ -482,7 +490,7 @@ export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, 
     const c = await findClient(w, name);
     if (typeof c === "string") return `error: ${c}`;
     const page = (await clientPage(w, c.slug))!;
-    if (data) return JSON.stringify({ ...asData(c), contacts: page.contacts.map((x) => ({ slug: x.slug, name: x.name, email: x.email, role: x.clients.find((k) => k.id === c.id)?.role ?? null })), projects: page.projects.map((p) => ({ slug: p.slug, name: p.name, status: p.status })),
+    if (data) return JSON.stringify({ ...asData(c), good_to_know: page.known.map((n) => n.text), contacts: page.contacts.map((x) => ({ slug: x.slug, name: x.name, email: x.email, role: x.clients.find((k) => k.id === c.id)?.role ?? null })), projects: page.projects.map((p) => ({ slug: p.slug, name: p.name, status: p.status })),
       // the work going for them, so news about it finds its run and task (a call held: that step's task done)
       processes: page.runs.map((r) => ({ id: r.id.slice(0, 8), process: r.processTitle, subject: r.subject, status: r.status, step: r.status === "active" ? `${r.step + 1} of ${r.steps.length}` : null })),
       open_tasks: page.tasks.slice(0, 30).map((t) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt?.slice(0, 10) ?? null, waiting_on: t.waitingOn ?? null })),
@@ -499,6 +507,7 @@ export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, 
         ? [`open tasks (${page.tasksTotal}):`, ...page.tasks.slice(0, 30).map((t) => `- ${t.id.slice(0, 8)} ${t.status} ${day(t.dueAt)} ${t.title}${t.waitingOn ? ` (waiting on ${t.waitingOn})` : ""}`)]
         : ["no open tasks"]),
       ...(page.history.length ? ["recent changes:", ...page.history.slice(0, 8).map((h) => `- ${h.at.slice(0, 10)} ${h.who ?? "Emplio"}${h.via === "emplio" ? " (via Emplio)" : ""}: ${h.summary}`)] : []),
+      ...(page.known.length ? ["good to know:", ...page.known.map((n) => `- ${n.text} (${n.at.slice(0, 10)}, ${n.id.slice(0, 8)})`)] : []),
       `notes: ${notesAt(w, "client", c)}${page.meetings.length ? `; meetings (emplio meetings list --client ${c.slug}): ${page.meetings.slice(0, 5).map((m) => `/work/${m.path.startsWith("restricted/") && !seesPrivate(w) ? m.path.replace(/^restricted/, "shared") : m.path}`).join(", ")}` : ""}`,
     ].join("\n");
   }

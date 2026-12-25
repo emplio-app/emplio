@@ -61,6 +61,7 @@ import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
 import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
+import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
 import { ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
@@ -1234,6 +1235,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     <MessageContent className="text-[0.9rem] leading-relaxed">{thinking()}</MessageContent>
                   </Message>
                 )}
+
+                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} />}
 
                 {error && !reconnecting && (
                   <div className="flex items-center gap-3 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm">
