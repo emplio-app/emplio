@@ -132,7 +132,8 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
         <div className="flex flex-col gap-3 border-t px-3 py-2.5">
           <div className="text-xs text-muted-foreground">{approval.appName}</div>
           {failed && approval.result?.text && <div className="text-xs break-words text-destructive">{approval.result.text}</div>}
-          <Fields approval={approval} />
+          {/* a press on a site: the site's own words were for deciding, and it's decided */}
+          {approval.decision && approval.action.startsWith("browser.") ? <div className="break-words">{titleOf(approval)}</div> : <Fields approval={approval} />}
         </div>
         </CollapsibleContent>
       </Collapsible>

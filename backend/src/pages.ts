@@ -633,7 +633,11 @@ const AROUND = (e: Element) => {
   // not the lines that are only its buttons and links ("BACK FILE STATEMENT"): the card's own button says what's pressed
   const names = [...(near?.querySelectorAll("a, button, [role=button], input[type=submit], input[type=button]") ?? [])].map((b) => tidy((b as HTMLElement).innerText || (b as HTMLInputElement).value || "")).filter(Boolean).sort((a, b) => b.length - a.length);
   const words = (line: string) => names.reduce((t, n) => t.split(n).join(" "), line).trim();
-  return ((near as HTMLElement | null)?.innerText ?? "").split("\n").map(tidy).filter((l) => l && words(l)).join("\n").slice(0, 600);
+  // a list's other choices are in its text too: only what's picked counts
+  const options = [...(near?.querySelectorAll("option") ?? [])];
+  const picked = new Set(options.filter((o) => o.selected).map((o) => tidy(o.text)));
+  const others = new Set(options.map((o) => tidy(o.text)).filter((x) => !picked.has(x)));
+  return ((near as HTMLElement | null)?.innerText ?? "").split("\n").map(tidy).filter((l) => l && !others.has(l) && words(l)).join("\n").slice(0, 600);
 };
 async function askFirst(w: Window, button: string, may: Pictures["may"], e: ElementHandle | null) {
   if (!isFinal(button)) return;
