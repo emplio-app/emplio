@@ -69,7 +69,15 @@ async function lineTo(url: string) {
 
 // This chat's browser, connected to once and kept. pointer: the script that draws Emplio's mouse in the page; null when the
 // app draws it over the live view (went)
-export async function attach(chat: string, id: string, cdpUrl: string, pointer: string | null) {
+// Emplio and someone watching may both come for it at once: one line for them
+const coming = new Map<string, Promise<void>>();
+export function attach(chat: string, id: string, cdpUrl: string, pointer: string | null) {
+  const mine = (coming.get(chat) ?? Promise.resolve()).catch(() => {}).then(() => connect(chat, id, cdpUrl, pointer));
+  coming.set(chat, mine);
+  void mine.catch(() => {}).finally(() => coming.get(chat) === mine && coming.delete(chat));
+  return mine;
+}
+async function connect(chat: string, id: string, cdpUrl: string, pointer: string | null) {
   const now = windows.get(chat);
   if (now?.id === id && now.browser.isConnected()) return void (now.used = Date.now());
   if (now) await detach(chat);
@@ -397,6 +405,72 @@ export async function went(chat: string, after: number) {
     void sizeOf(w);
     return { size, path: after ? w.trail.filter((p) => p.n > after) : w.trail.slice(-1) };
   }
+}
+
+// The page's picture for someone on a phone, once it's different from the one they have. Null: no browser is worked here
+type Shot = { n: number; hash: string; jpeg: Buffer; size: Size; site: string };
+const shots = new WeakMap<Window, { at: number; shot?: Shot }>();
+export async function screen(chat: string, after: number): Promise<Shot | null> {
+  for (const end = Date.now() + 15_000; ; await Bun.sleep(120)) {
+    const w = windows.get(chat);
+    if (!w) return null;
+    const s = shots.get(w) ?? { at: 0 };
+    shots.set(w, s);
+    // one picture for everyone watching
+    if (Date.now() - s.at > 400) {
+      s.at = Infinity;
+      const [jpeg, size] = await Promise.all([glance(w), sizeOf(w)]);
+      s.at = Date.now();
+      const site = siteOf(new URL(w.page.url()).host);
+      const hash = jpeg && `${Bun.hash(jpeg)} ${site}`;
+      if (jpeg && hash && hash !== s.shot?.hash) s.shot = { n: Math.max(Date.now(), (s.shot?.n ?? 0) + 1), hash, jpeg, size, site };
+    }
+    if (s.shot && (s.shot.n > after || Date.now() > end)) return s.shot;
+  }
+}
+
+// A person on a phone using the page through its picture, which has no keyboard or lists of its own: what a tap landed
+// on is told, so the phone brings up its own. Null: the browser has closed
+export type Touch = { x?: number; y?: number; scroll?: number; text?: string; choose?: number; back?: boolean };
+export type Landed = { box: { label: string; value: string; secret: boolean; number: boolean } | null; choices: string[] | null };
+const picks = new WeakMap<Window, ElementHandle<HTMLSelectElement>>();
+const TYPING = `(() => { const e = document.activeElement; if (!document.hasFocus() || !e?.matches("input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=file]), textarea, [contenteditable=true]")) return null;
+  const secret = e.type === "password"; return { label: (e.labels?.[0]?.innerText || e.getAttribute("aria-label") || e.placeholder || e.name || "").replace(/\\s+/g, " ").trim().slice(0, 60), value: secret ? "" : (e.value ?? e.innerText ?? ""), secret, number: e.type === "number" || e.type === "tel" || e.inputMode === "numeric" }; })()`;
+export async function touch(chat: string, t: Touch): Promise<Landed | null> {
+  const w = windows.get(chat);
+  if (!w) return null;
+  Object.assign(w, { used: Date.now(), stale: "acted" });
+  const { page } = w;
+  const typing = async () => {
+    for (const f of page.frames()) {
+      const box = (await f.evaluate(TYPING).catch(() => null)) as Landed["box"];
+      if (box) return box;
+    }
+    return null;
+  };
+  if (t.scroll !== undefined) {
+    const { width, height } = w.size ?? SIZE;
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, Math.max(-2000, Math.min(2000, t.scroll)));
+  } else if (t.text !== undefined) {
+    if (t.text && (await typing())?.secret) w.secrets.add(t.text);
+    await page.keyboard.press("ControlOrMeta+A");
+    if (t.text) await page.keyboard.insertText(t.text);
+    else await page.keyboard.press("Delete");
+  } else if (t.choose !== undefined) await picks.get(w)?.selectOption({ index: t.choose });
+  else if (t.back) await page.goBack({ timeout: 8000 }).catch(() => {});
+  else if (t.x !== undefined && t.y !== undefined) {
+    // a drop-down's own list isn't part of the page's picture
+    const under = (await page.evaluateHandle(([x, y]) => document.elementFromPoint(x!, y!), [t.x, t.y])).asElement() as ElementHandle<HTMLSelectElement> | null;
+    if (await under?.evaluate((e) => e.matches("select")).catch(() => false)) {
+      picks.set(w, under!);
+      return { box: null, choices: await under!.evaluate((e) => [...e.options].map((o) => o.text)) };
+    }
+    await page.mouse.click(t.x, t.y);
+    await Bun.sleep(120);
+    return { box: await typing(), choices: null };
+  }
+  return { box: null, choices: null };
 }
 
 // Everything to know before using it, in one trip: its name and kind, and where to press it. No spot when it's covered,

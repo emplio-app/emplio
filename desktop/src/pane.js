@@ -252,7 +252,7 @@ export class Panes {
       if (tab) (win.contentView.addChildView(tab.view), (tab.home = "window"));
     }
     if (room || this.ui) this.#ui().setVisible(!!room);
-    // only watching: nothing in the page can be clicked or typed in, until Take control
+    // only watching: nothing in the page can be clicked or typed in, until Take over
     if (room && !s.control) {
       const shield = this.#shield();
       shield.setBounds({ x: Math.round(s.x), y: Math.round(s.y), width: Math.round(s.width), height: Math.round(s.height) });
