@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
+import { BrowserPointer } from "./browser-pointer";
 import { startVoice } from "./show-voice";
 import { transcribe } from "./voice-input";
 import { isStep } from "@/components/chat/tool-calls";
@@ -562,6 +563,12 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
           inert={!inControl}
           className={`size-full rounded-lg border bg-background ${dragging ? "pointer-events-none" : ""}`}
         />
+        )}
+        {/* while it's Emplio's. On their own computer the page draws it itself (backend sandbox.ts attachBrowser) */}
+        {!inControl && !url.includes("/device-live/") && (
+          <div className="pointer-events-none absolute inset-2 overflow-hidden rounded-lg border border-transparent lg:inset-3">
+            <BrowserPointer key={browser.chat} chat={browser.chat} url={url} />
+          </div>
         )}
         {/* watching: the page can't be clicked, so a click says how to use it instead of doing nothing */}
         {!native && !inControl && (

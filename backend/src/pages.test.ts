@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import * as pages from "./pages";
 
 // needs a Chrome on this machine: skipped where there's none
@@ -52,7 +53,16 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   await act("press", [ref("Save")]);
   await act("wait", ["text=Saved 450 Travel true"]);
   expect(got).toEqual(["450 k1"]);
+  // where it went, for who's watching: each press once, at its spot, and never what was typed as a secret
+  const { size, path } = (await pages.went("t", 1))!;
+  expect(path.at(-1)).toMatchObject({ words: "Pressing Save", press: true });
+  expect(path.length).toBe(5);
+  expect(path.every((p) => p.x > 0 && p.x < size.width && p.y > 0 && p.y < size.height)).toBe(true);
+  expect((await pages.went("t", 0))!.path).toEqual(path.slice(-1));
   const seen = (await pages.seen("t"))!;
+  // half the page's own size, made here: Chrome shrinks the live page to do it
+  const { width, height } = await sharp(seen.jpeg!).metadata();
+  expect([width, height]).toEqual([Math.round(size.width / 2), Math.min(450, Math.round(size.height / 2))]);
   expect(seen.jpeg!.length).toBeGreaterThan(1000);
   expect(seen.text).toContain('button "Save"');
   expect(seen.text).not.toContain("hunter2222");

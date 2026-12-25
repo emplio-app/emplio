@@ -195,7 +195,7 @@ function browserRefused(s: Session) {
 // the connection a site needs (connectionFor)
 const BROWSER_ATTACH_MS = 45_000;
 // connect: something else that needs its line, made meanwhile. All of it at once: each is several trips to a far browser
-async function attachBrowser(s: Session, text: string, connect?: (id: string, cdpUrl: string) => Promise<unknown>) {
+async function attachBrowser(s: Session, text: string, connect?: (id: string, cdpUrl: string, pointer: string | null) => Promise<unknown>) {
   const owner = { workspaceId: s.workspaceId, userId: s.user.id };
   let live = await startedFor(s.conversationId, owner);
   // the person closed the Chrome their computer started: a fresh one
@@ -212,7 +212,7 @@ async function attachBrowser(s: Session, text: string, connect?: (id: string, cd
     connectionFor(live, owner, text).catch((error) => console.error("browser connection not chosen:", error)),
     // the saved data of the sites this step names (the rest of the saved sites only get their cookies)
     restoreNamed(live, text).catch((error) => console.error("browser state not restored:", error)),
-    connect?.(live.id, cdp),
+    connect?.(live.id, cdp, isDeviceBrowser(live.id) ? POINTER : null),
   ]);
   const env: Record<string, string> = { BROWSER_CDP_URL: cdp, BROWSER_SESSION: `chat-${isDeviceBrowser(live.id) ? `dev-${live.id.split("_")[2]}` : live.id.slice(0, 8)}-${POINTER_TAG}`, BROWSER_POINTER: POINTER_PATH, ...(live.paid && { BROWSER_PAID: "1" }) };
   return { id: live.id, env };
@@ -3342,7 +3342,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     // its connection and saved sign-ins go by the site, so by the address it opens
     const address = args.find((a): a is string => typeof a === "string" && /^(https?:\/\/|[\w-]+(\.[\w-]+)+)/i.test(a));
     if (!browserId || what === "open" || sub === "local") {
-      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser", (id, cdp) => attach(chat, id, cdp, POINTER)), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
+      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser", (id, cdp, pointer) => attach(chat, id, cdp, pointer)), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
       if (!live) throw new Error("the browser didn't respond (it may be stuck on a page). Try again in a minute, or do this without the browser");
       browserId = live.id;
       extra.browser = s.channel === "web" ? { id: live.id } : { id: live.id, signInLink: signInLink(chat) };

@@ -29,6 +29,7 @@ import { db } from "./db";
 import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
+import { went } from "./pages";
 import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
 import { recordUploads } from "./made";
@@ -1608,6 +1609,14 @@ export async function chatRoutes(app: FastifyInstance) {
     const paused = await cloud.credit.pausedReason(ctx.workspaceId);
     if (paused) return reply.code(402).send({ error: paused });
     return { liveUrl: await reopenBrowser(req.params.id, { workspaceId: ctx.workspaceId, userId: ctx.userId }, conversation.browserPage) };
+  });
+
+  // where Emplio's mouse went, for the app to draw over the live view: answers when there's something new (pages.ts went)
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/conversations/:id/browser/pointer", { logLevel: "warn" }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    return (await went(req.params.id, Number(req.query.after) || 0)) ?? { size: null, path: [] };
   });
 
   // the person has the mouse (Take control, Show Emplio how): Emplio's pretend pointer stays away
