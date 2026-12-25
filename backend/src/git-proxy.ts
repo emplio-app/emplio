@@ -3,6 +3,7 @@
 // own traffic on. The token works only for that command, only through here. Nothing about git is left on the computer.
 import type { ConnectCard } from "@emplio/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { computersApiBase } from "./devices";
 import { record } from "./activity";
 import { approve, mustAsk } from "./approvals";
 import { appsCommand, gitLogins } from "./integrations";
@@ -58,8 +59,8 @@ export function pushedRefs(body: Buffer) {
 // For one command: what its git needs in its environment, and the address to take back out of what it prints.
 // Null on a server the computers can't reach (no public address): plain git then works as it would anyway.
 export function gitForCommand(s: Session) {
-  const base = process.env.WEBHOOK_URL ?? process.env.PUBLIC_API_URL;
-  if (!base || /\/\/(localhost|127\.)/.test(base)) return null;
+  const base = computersApiBase();
+  if (!base) return null;
   const token = crypto.randomUUID();
   commands.set(token, { s, logins: new Map(), refused: new Map(), pushes: new Map() });
   setTimeout(() => commands.delete(token), LIVE_MS).unref();
