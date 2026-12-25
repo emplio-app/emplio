@@ -14,7 +14,9 @@ import { clients, meetings, projects } from "./db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
-import { syncBuiltins } from "./builtin-skills";
+import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
+import { carried, forget as forgetQuick, quickRun } from "./quick";
+import { searchFiles } from "./file-index";
 import { deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
 import { BrowserGone, browserFor, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
@@ -310,6 +312,7 @@ export async function installEmplio(box: Box) {
 // paths like any command's.
 export function pythonCommand(s: Session, code: string, { restart = false, background = false } = {}) {
   const end = `EMPLIO_PY_${crypto.randomUUID().slice(0, 8)}`;
+  if (restart) forgetQuick(s.conversationId);
   const how = background ? "once" : `run ${s.conversationId}${restart ? " --restart" : ""}`;
   return `python3 ${KERNEL_PATH} ${how} <<'${end}'\n${code}\n${end}`;
 }
@@ -1734,7 +1737,7 @@ ${only(agent, `- Files over 1 MB or binary in those folders are .media pointers:
 `)}${only(manager && !background, `- out/: the same name again is its next version; text for people .md, a web page one self-contained .html. A job's file: changes go back to that job, never into it yourself. ${name} sees a file only when you show it (\`emplio files show <name or id>\`, after viewing it): only one they asked for (a sheet, a document, a list to keep) or ask to see, once finished, with your answer, and again each time a job changes it; a job's working file (notes, a running report, a log) stays unshown: tell what's in it. Never write its link or path. \`emplio files share <id>\` (a public link) only when asked to share outside the team.${s.channel && s.channel !== "web" ? ` On ${s.channel} they get the file itself.` : ""}
 `)}
 Records and notes: the heart of a firm's or agency's work, and what you keep right on your own, in the same reply, without being asked.
-- Records live in the database, never files: clients, contacts, projects, services, meetings, tasks, the team${only(agent, ", the business's own tables (`emplio db`)")}. Read and change them only with their command; change only what you name and what was said. A refusal says what to do: do that, never work around it. Any but the team can be private${admin ? " (\`--private yes\`; a private client's projects, meetings, tasks and notes follow it: change only the client)" : ` (owners and admins decide; ${name} sees the private ones that are theirs)`}.
+- Records live in the database, never files: clients, contacts, projects, services, meetings, tasks, the team${only(agent, ", the business's own tables (`emplio db`)")}. Read and change them only with their command; change only what you name and what was said. A refusal says what to do: do that, never work around it. Any but the team can be private${admin ? " (\`--private yes\`). A client starts private: only who handles it, owners and admins see it, and its projects, meetings, tasks and notes follow it: change only the client" : ` (owners and admins decide). A client starts private: only who handles it, owners and admins see it; ${name} sees the ones that are theirs`}.
 - When each one happens:
   - a client not in the list comes up: add it (a prospect if not won yet); their people are contacts
   - work bought, once agreed: a project with its service, which starts its process; work only asked about: meeting notes and a proposal task
@@ -1743,7 +1746,8 @@ Records and notes: the heart of a firm's or agency's work, and what you keep rig
   - work done the same steps every time (onboarding, a yearly filing, a monthly report): start its process with its inputs by name, never its tasks one by one, never hand it off (\`emplio processes start payment-chase --client Northwind --invoice INV-1042 --amount 85000 --due-date 2026-12-01\`); recurring (monthly, for each new client): an automation starts it, never a line in AGENT.md; told how something is done step by step, or doing it a second time: write it as a process
   - a fact a process or schedule needs (a tax number, a fee, a due date): a field on the record, not a note
 - How to do each (stages, fields, meeting notes, a process's inputs, moving a run, writing a process, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(manager, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
-- Notes are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ and restricted/meetings/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients, projects and meetings that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
+- Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
+- Notes files are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ and restricted/meetings/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients, projects and meetings that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
 - Files with a command: processes/, automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, toolset/, agents/.
 - ${admin ? "Money, pay, HR, legal, the owner's private notes: restricted/; never copied into company/ or me/ or told to a team member." : `Money, pay, HR or legal: never in company/; tell ${name} to take it to the owner.`}
 ${only(manager && !background, `- ${name}'s me/profile.md (who they are) and preferences.md (how they like things), shown below: something lasting they tell you, or a correction, is one short line there in the same reply (change a line rather than repeat; delete what's wrong or to forget). Not one-off details; never shared. Their notes, drafts and anything unsure: me/notes/.\n`)}- Before answering about a client, supplier, price or past decision, once you've read any skill that fits: \`emplio search <words>\` or \`emplio clients show <name>\`, and say where it came from (news about work going: the runs).
@@ -1929,6 +1933,8 @@ type Repo = ReturnType<typeof reposFor>[number];
 
 // Bring a box's clone up to Gitea's main, replaying any local commits on top. False on a real conflict.
 async function catchUp(box: Box, s: Session, r: Repo) {
+  // a quick step, and no command yet in this reply: the first one catches up anyway
+  if ("parked" in box && !caughtUp.get(replyOf(s))?.size) return false;
   const at = await exec(box, `test -d ${r.dir}/.git || exit 3; git -C ${r.dir} rev-parse -q --verify refs/remotes/origin/main`);
   // not on this computer yet: someone made admin after it was set up gets restricted/ now
   if (at.exitCode === 3) {
@@ -2535,6 +2541,8 @@ async function teamOp(s: Session, line: string) {
 // A big `emplio apps run` (or `emplio db sql`) result, kept in the box for the agent to read with jq instead of cut off in the output.
 async function park(box: Box, name: string, text: string, ext = "json") {
   const path = `${WORK}/tmp/apps/${name}-${Date.now()}.${ext}`;
+  // a quick step reads it from here
+  if ("parked" in box) return (box as LazyBox).parked.set(path, text), path;
   await upload(box, path, text);
   return path;
 }
@@ -3056,8 +3064,9 @@ async function clip(box: Box, s: Session, output: string) {
     const { url } = await storeFile(s.workspaceId, "output.txt", "text/plain", bytes);
     const id = url.split("/")[3]!;
     const path = `${OUTPUT_DIR}/${id}.txt`;
-    await upload(box, path, bytes);
-    where = `The whole output (${output.length.toLocaleString()} characters) is saved in ${path} (if that file is ever missing: emplio output ${id}). Read the part you need with grep, sed -n '100,140p' or head/tail, instead of running the command again.`;
+    const quick = "parked" in box;
+    if (!quick) await upload(box, path, bytes);
+    where = `The whole output (${output.length.toLocaleString()} characters) is saved${quick ? `: emplio output ${id} puts it in ${path}.` : ` in ${path} (if that file is ever missing: emplio output ${id}).`} Read the part you need with grep, sed -n '100,140p' or head/tail, instead of running the command again.`;
   } catch (error) {
     failedAfter(s, "saving a long output", error);
     where = "The rest couldn't be saved. The command did run, so don't repeat what it changed.";
@@ -3095,10 +3104,17 @@ function failedAfter(s: Session, what: string, error: unknown) {
 }
 
 // `caller`: Emplio or one of its threads, for `emplio hand` and `emplio threads` (what it may start and see)
-export async function runBash(s: Session, command: string, background = false, signal?: AbortSignal, caller: Caller = EMPLIO) {
+// python: the step's code as the AI wrote it, when it may run as a quick step (quick.ts)
+export async function runBash(s: Session, command: string, background = false, signal?: AbortSignal, caller: Caller = EMPLIO, python?: string) {
   let ran: BoxResult;
   try {
-    ran = await runInBox(s, command, background, signal, !!caller.jobId);
+    // one at a time per chat, as in the computer's session: a step sees what the one before it set. What the chat's
+    // quick steps set goes along to the computer's session, once
+    const { quick, before } = python === undefined ? { quick: null, before: "" } : await serialize(`quick:${s.conversationId}`, async () => {
+      const quick = await quickStep(s, python, signal, !!caller.jobId);
+      return { quick, before: quick ? "" : carried(s.conversationId, python) };
+    });
+    ran = quick ?? (await runInBox(s, before ? pythonCommand(s, before + python) : command, background, signal, !!caller.jobId));
   } catch (error) {
     if (signal?.aborted) throw error;
     if (ranIntoFault(s, command, error)) return { exitCode: 0, output: "reported" };
@@ -3115,6 +3131,100 @@ export async function runBash(s: Session, command: string, background = false, s
     if (reply.started) result.jobs = [...((result.jobs as string[]) ?? []), ...reply.started];
     if (reply.started) s.started?.(reply.started);
   }
+  return result;
+}
+
+// A computer that's only reached when something in a quick step really needs it (a file for an app, a big result)
+type LazyBox = Box & { parked: Map<string, string> };
+function lazyBox(s: Session, job: boolean): LazyBox {
+  let up: Promise<Box> | undefined;
+  // an empty command first: it's then ready as for any command (caught up, attachments there)
+  const real = () => (up ??= runInBox(s, ":", false, s.signal, job).then(() => live.get(boxKey(s)) ?? sandboxFor(s)));
+  return {
+    id: "quick",
+    local: !!deviceFor(s.user.id, true),
+    parked: new Map(),
+    run: async (c, o) => (await real()).run(c, o),
+    write: async (p, b) => (await real()).write(p, b),
+    read: async (p) => (await real()).read(p),
+    readText: async (p) => (await real()).readText(p),
+    remove: async (p) => (await real()).remove(p),
+    keepAwake: async () => {},
+    kill: async () => {},
+  };
+}
+
+// `emplio skills use` and `emplio search` read the folders on the computer; the same from git, while no command of
+// this reply has changed anything there
+async function skillText(s: Session, name: string, key: string) {
+  const n = name.replace(/^.*(skillset|skills)\//, "").replace(/\/?(SKILL\.md)?$/, "");
+  if (!/^[\w.-]+$/.test(n)) return null;
+  for (const [dir, repo] of [["me", `me-${s.user.id}`], ["company", "company"], ["emplio", null]] as const) {
+    const md = repo ? await readFile(s.workspaceId, repo, `skillset/${n}/SKILL.md`) : builtinSkill(n);
+    if (!md) continue;
+    const at = `skillset/${n}/`;
+    const files = (repo ? (await listPaths(s.workspaceId, repo)).map((p) => p.path) : builtinPaths().map((p) => `skillset/${p}`)).filter((p) => p.startsWith(at) && p !== `${at}SKILL.md`).map((p) => p.slice(at.length)).filter((p) => !p.startsWith(".")).sort().slice(0, 50);
+    return `SKILL:${key}\n# ${WORK}/${dir}/${at}SKILL.md\n${md.trimEnd()}\n\nSKILL:${key}${files.length ? `\nIts other files, in ${WORK}/${dir}/${at} (open one when a step needs it):\n${files.join("\n")}` : ""}`;
+  }
+  return null;
+}
+async function searchAll(s: Session, words: string[], ask: (tag: string, words: string[]) => Promise<string>) {
+  const q = words.join(" ");
+  const shared = isAdmin(s) ? null : await sharedWith(s.workspaceId, s.user.id);
+  const [files, ...rest] = await Promise.all([
+    searchFiles(s.workspaceId, ["company", "restricted", `me-${s.user.id}`], q, 60),
+    ...([["FILES", "search"], ["HIST", "search"], ["ACT"], ["CLIENT", "search"], ["TASK", "search"], ["DB", "search"], ["HIST", "similar"]] as const).map(([tag, ...sub]) => ask(tag, [...sub, ...words])),
+  ]);
+  const seen = files.flatMap((f) => {
+    const dir = f.repo.startsWith("me-") ? "me" : f.repo === "restricted" && shared ? "shared" : f.repo;
+    return dir === "shared" && !shared!.test(f.path) ? [] : [`${WORK}/${dir}/${f.path}:${f.line}:${f.text}`.slice(0, 300)];
+  });
+  const heads = ["Saved files (emplio files get <id or name> copies one here)", "Past chats", "Activity", "Records (clients, contacts, projects, services, meetings)", "Tasks", "Database", "Close spellings"];
+  return [`== Folders on this computer\n${seen.slice(0, 30).join("\n") || "(none)"}`, ...heads.map((h, i) => `== ${h}\n${rest[i]}`), "One kind only: grep the files, emplio history search, emplio activity, emplio tasks search, emplio db search. To filter with pipes: emplio export chats|activity|tasks, emplio db export."].join("\n\n");
+}
+
+// A step that only asks Emplio things, run here (quick.ts) with the same requests and answers as on the computer. Null:
+// it goes to the computer.
+async function quickStep(s: Session, code: string, signal: AbortSignal | undefined, job: boolean): Promise<BoxResult | null> {
+  if (process.env.QUICK_STEPS === "0" || signal?.aborted) return null;
+  // the folders as the computer has them now, or a file just attached: only it knows
+  const folders = /emplio\s*\.\s*(search|skills\s*\.\s*use)\b/.test(code);
+  if (folders && (s.attachments.length || caughtUp.get(replyOf(s))?.size)) return null;
+  const began = Date.now();
+  const key = crypto.randomUUID();
+  const box = lazyBox(s, job);
+  const line = (tag: string, words: string[]) => `${tag}:${key}\t${tag === "TEAM" ? words.join("\t") : Buffer.from(words.map((w) => `${w}\0`).join("")).toString("base64")}`;
+  const got: Awaited<ReturnType<typeof runEz>>[] = [];
+  const ask = async (tag: string, words: string[]): Promise<string | null> => {
+    if (tag === "WORK") return null;
+    if (tag === "SKILLS" && words[0] === "use") return (await skillText(s, words[1] ?? "", key).catch((error) => `error: ${failedAfter(s, "reading a skill", error)}`)) ?? `error: emplio skills use: no skill ${words[1] ?? ""} (emplio skills list shows them)`;
+    if (tag === "SEARCH") return words.length ? searchAll(s, words, async (t, w) => (await ask(t, w)) ?? "").catch((error) => `error: ${failedAfter(s, "searching", error)}`) : "usage: emplio search <words>   (every word, any case)";
+    try {
+      const r = await runEz(box, { ...s, live: true, data: true }, line(tag, words), key, job);
+      got.push(r);
+      let text = [r.output, r.skill].filter(Boolean).join("\n");
+      // a big result: the whole of it, not where it was put
+      const whole = box.parked.get(/^Result is [\d,]+ characters, saved in full to (\S+?)\.?\s/.exec(text.trim())?.[1] ?? "");
+      if (whole && /^\s*[[{"]/.test(whole)) text = whole;
+      else for (const [path, t] of box.parked) if (text.includes(path)) await upload(box, path, t);
+      return /^\s*[[{]/.test(text) ? text : inPython(text);
+    } catch (error) {
+      if (error instanceof Deferred) return null;
+      if (signal?.aborted) throw error;
+      return `error: this emplio request failed, and may or may not have gone through, so check before repeating it. ${failedAfter(s, `emplio ${tag.toLowerCase()}`, error)}`;
+    }
+  };
+  const ran = await quickRun(s.conversationId, code, { ask, later: line, timezone: await lookups(s).tz, seconds: s.limit ?? s.settings.commandSeconds, signal });
+  if (!ran) return null;
+  const last = await runEz(box, s, ran.output, key, job);
+  got.push(last);
+  const all = <K extends "connect" | "logins" | "asks" | "shown">(k: K) => got.flatMap((r) => r[k] as unknown[]);
+  const result: BoxResult = { exitCode: ran.exitCode, output: [await clip(box, s, last.output), last.skill].filter(Boolean).join("\n"), jobCalls: last.jobCalls, key };
+  for (const k of ["connect", "logins", "asks"] as const) if (all(k).length) result[k] = all(k);
+  if (all("shown").length) result.saved = all("shown");
+  const plan = got.filter((r) => r.plan).at(-1)?.plan;
+  if (plan) result.plan = plan;
+  if (Date.now() - began >= 1_000) console.log(`quick step in chat ${s.conversationId}: ${((Date.now() - began) / 1000).toFixed(1)}s`);
   return result;
 }
 
