@@ -16,6 +16,9 @@ const site = Bun.serve({
       got.push(`${b.amount} ${req.headers.get("x-auth")}`);
       return Response.json({ id: got.length, amount: b.amount });
     }
+    if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
+    if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
+    if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
     if (u.pathname === "/save") return new Response(`<title>Saved</title><p>${await req.text()}</p>`, { headers: { "content-type": "text/html" } });
     return new Response(`<title>Expenses</title><h1>Expenses</h1>
 <label>Amount <input id=a></label><label>Type <select id=t><option>Food<option>Travel</select></label><label><input type=checkbox id=c> Paid</label>
@@ -71,6 +74,21 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(await act("links")).toEqual([{ text: "Far link", url: `http://127.0.0.1:${site.port}/far` }]);
   await act("picture");
   expect(pictures.length).toBe(1);
+  // a tracker that never ends holds nothing up; the page's own data is waited for; a wait ends when the page is still
+  await act("open", [`http://127.0.0.1:${site.port}/busy`]);
+  let t0 = Date.now();
+  expect(await act("read")).toContain("none");
+  await pages.seen("t");
+  expect(Date.now() - t0).toBeLessThan(1300);
+  await act("press", ["text=News"]);
+  expect(await act("read")).toContain("late news");
+  // leaving right after a press that plays something first, then saves
+  await act("press", ["text=Add"]);
+  await act("open", [`http://127.0.0.1:${site.port}/busy`]);
+  expect(await act("eval", ["document.cookie"])).toContain("kept=yes");
+  t0 = Date.now();
+  await act("wait", [5]);
+  expect(Date.now() - t0).toBeLessThan(1500);
   await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
   await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
 }, 60_000);
