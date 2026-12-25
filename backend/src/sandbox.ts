@@ -27,7 +27,7 @@ import { BrowserGone, browserForget, browserLocal, browserOpen, browserSize, con
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
 import { isShowing, isTheirs, stoppedFor, takeShown } from "./browser-show";
 import { timezoneOf } from "./time";
-import { http, loginsCommand } from "./logins";
+import { http, loginsCommand, NOT_IN_YET } from "./logins";
 import { setupCommand } from "./setup";
 import { settingsCommand } from "./settings";
 import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type PlanStep, type SaveLoginCard, type Settings } from "@emplio/shared";
@@ -856,7 +856,8 @@ fill(ref, value); fill({ e4: "Acme", e5: "Travel", e7: true })   // boxes, lists
 write(text)               // types where the cursor is; write(ref, text) adds to a box
 code(ref, { picture })    // a box only they can fill: a code sent to them, or a CAPTCHA (picture: its ref). They get a card and what they
 //                           type goes straight in. A press that pays, sends, files or deletes gets their card by itself: just press it.
-//                           Either way the program ends there and you go on once they've answered
+//                           Either way the program ends there and you go on once they've answered. "Wrong letters" after it: the
+//                           code was refused, not the login: fill the login again and ask for the new picture, 3 tries at most
 hover(ref); drag(ref, to_ref); scroll(ref); scroll(2)   // 2 screens down, -1 one up
 upload(file_box_or_its_button, ...files)   // files on the computer: "/work/out/bill.pdf"
 wait("text=Saved"); wait(ref, { gone: true }); wait({ url: "**/done", seconds: 30 })   // for one thing, 15 seconds at most unless said.
@@ -3389,6 +3390,8 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     if (isTheirs(chat)) throw new Error(`${s.user.name} has taken over the browser and still has it, so nothing was done. Say in a few words that you'll go on when they're done, and end your reply: you're woken when they give it back`);
     tell(chat, `[${s.user.name} had the browser and gave it back: the page may be another one now, or changed. Go by what it shows.]`);
   };
+  // a box the sign-in still wants after the saved login went in (the letters in a picture)
+  let wanted = "";
   const browser = async (sub: string, args: unknown[], flags: Record<string, unknown>) => {
     const no = browserRefused(s);
     if (no) throw new Error(inCode(no));
@@ -3417,6 +3420,13 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await act(chat, "reload", [], {}, { picture: view, pdf: async () => null, file }).catch(() => {});
       return said;
     }
+    // pressing LOGIN in the same program sends it empty, and some sites lock the account after a few. Told once: they see it now
+    if (what === "press" && wanted) {
+      const box = wanted;
+      wanted = "";
+      throw new Error(`not pressed: "${box}" is still empty, and the sign-in would fail. If only ${s.user.name} can give it, ask with emplio.browser.code(ref, { picture }); then press`);
+    }
+    if (what === "fill" || what === "write" || sub === "code") wanted = "";
     if (sub === "code") return holdCode(String(args[0] ?? ""), flags);
     if (!BROWSER_STEPS.has(what)) throw new Error(`there's no emplio.browser.${sub}. There is: ${[...BROWSER_STEPS].join(", ")}, close, local, forget`);
     const pdf = async (bytes: Buffer, path: string) => {
@@ -3453,6 +3463,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
         return got(path, text);
       }
       const text = await ask(r.tag, r.words);
+      if (path === "logins.fill") wanted = text?.match(new RegExp(`${NOT_IN_YET}: "(.*?)" is still empty`))?.[1] ?? "";
       if (path === "skills.use" && text && !/^(error|usage):/.test(text)) return skills.add(skillShown(text)), SKILL_SHOWN;
       return text === null ? later(path, r.tag, r.words) : got(path, text);
     },
