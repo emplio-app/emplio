@@ -6,7 +6,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
-- A new **Home**: say what you need, or pick a job and press Start. It runs by itself; what's running, what needs you and what's done are one tap away.
+- A new **Home**: say what you need, or pick a job and press Start. It runs by itself; what's running, what needs you and what's done are one tap away. **Needs you** holds the last week; older things stay under Tasks.
 - **Jobs**: work you do again and again, ready to start for any client. Tap one to see how Emplio does it, change it in your own words, or make it repeat. Something new it does for you can be kept as a job.
 - The menu is four things: Home, Tasks, Clients and More. Chat is the round button on every page, and knows the page you're on.
 - **Tasks** is one short list. **Clients** have three tabs: their work, what's known about them, and their sign-ins.

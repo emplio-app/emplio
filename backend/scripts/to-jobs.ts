@@ -4,7 +4,7 @@
 //   bun scripts/to-jobs.ts            how many, per business (changes nothing)
 //   bun scripts/to-jobs.ts --apply    do it
 //   --workspace <id>                  one business only
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { JobInput } from "@emplio/shared";
 import { db } from "../src/db";
 import { automations, clients, notes, processes, processRuns, projects, savedJobs, services, tasks, users, workspaceMembers, workspaces, type ProcessInput, type ProcessStepDef } from "../src/db/schema";
@@ -28,12 +28,19 @@ export function stepLine(s: ProcessStepDef, i: number, inputs: Pick<ProcessInput
     s.days === undefined ? ""
     : date ? `, ${s.days === 0 ? "on" : `${days} ${s.days < 0 ? "before" : "after"}`} the ${date}`
     : `, within ${days}${s.after === "start" ? " of starting" : s.after ? ` of step ${s.after}` : ""}`;
-  return `${i + 1}. ${s.name}${who}${by}${s.back ? `. Not right: go back to step ${s.back}` : ""}${s.how ? `. ${s.how.trim()}` : ""}`;
+  return `${i + 1}. ${s.name}${who}${by}${s.back ? `. Not right: go back to step ${s.back}` : ""}${s.how ? `. ${read(s.how)}` : ""}`;
 }
+// written for a file: lines wrapped at a width, pages as [[links]]
+const read = (s: string) =>
+  s.trim().replace(/([^\n])\n(?!\n|\s*(?:[-*#>|]|\d+[.)]\s))/g, "$1 ").replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, to: string, as?: string) => as ?? `the "${to.split("/").pop()!.replace(/\.md$/, "").replace(/-/g, " ")}" page`);
 export const briefOf = (p: { about: string; steps: ProcessStepDef[]; inputs?: ProcessInput[] }) =>
-  [p.about.trim(), "Steps, in order:", ...p.steps.map((s, i) => stepLine(s, i, p.inputs))].filter(Boolean).join("\n");
+  [read(p.about), "Steps, in order:", ...p.steps.map((s, i) => stepLine(s, i, p.inputs))].filter(Boolean).join("\n");
 const KINDS = { text: "text", number: "number", date: "date", choice: "choice" } as const;
 export const inputsOf = (list: ProcessInput[]): JobInput[] => list.map((i) => ({ label: i.name, kind: KINDS[i.type], options: i.options ?? [], each: true }));
+
+// a step's task named the process's file and a command that are gone; where it was in the work stays
+export const plainNotes = (s: string) =>
+  s.replace(/; how this process goes: company\/processes\/\S+\.md\./g, ".").replace(/(^|\n\n)An OK step: [^\n]*\(emplio processes back [^\n]*/g, "").trim();
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
@@ -116,6 +123,10 @@ export async function move(ws: string, apply: boolean) {
     });
   }
 
+  if (apply)
+    for (const t of await db.select({ id: tasks.id, notes: tasks.notes }).from(tasks).where(and(eq(tasks.workspaceId, ws), isNotNull(tasks.runId), inArray(tasks.status, ["todo", "doing", "waiting", "review"]))))
+      if (t.notes && plainNotes(t.notes) !== t.notes) await db.update(tasks).set({ notes: plainNotes(t.notes) }).where(eq(tasks.id, t.id));
+
   // automations that start a process → its job
   const changed: { path: string; content: string }[] = [];
   for (const a of await db.select().from(automations).where(eq(automations.workspaceId, ws))) {
@@ -166,12 +177,12 @@ export async function move(ws: string, apply: boolean) {
   const ss = await db.select().from(services).where(and(eq(services.workspaceId, ws), isNull(services.archivedAt))).orderBy(services.name);
   for (const [repo, list] of [["company", ss.filter((s) => !s.private)], ["restricted", ss.filter((s) => s.private)]] as const) {
     const path = "knowledge/services-and-prices.md";
-    if (!list.length || (await readFile(ws, repo, path).catch(() => null))) continue;
+    if (!list.length || (await readFile(ws, repo, path))) continue;
     did.services += list.length;
     if (!apply) continue;
     const parts = await Promise.all(
       list.map(async (s) => {
-        const more = (await readFile(ws, repo, `services/${s.slug}/index.md`).catch(() => null))?.replace(/^#\s.*\n+/, "").trim();
+        const more = (await readFile(ws, repo, `services/${s.slug}/index.md`))?.replace(/^#\s.*\n+/, "").trim();
         const facts = Object.entries(s.details).filter(([, v]) => v).map(([k, v]) => `- ${k.replace(/-/g, " ")}: ${v}`);
         return [`## ${s.name}`, [s.amount && money(s.amount, s.currency, s.period), s.priceNote].filter(Boolean).join(", "), facts.join("\n"), more?.replace(/^#/gm, "##")].filter(Boolean).join("\n\n");
       }),

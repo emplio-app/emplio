@@ -210,7 +210,8 @@ const ago = (iso: string) => {
 function useDoing(): Item[] {
   const router = useRouter();
   const openTask = useOpenTask();
-  const tasks = (useTasks().data ?? []).filter((t) => !t.assigneeId && (t.status === "doing" || (t.status === "todo" && t.job && !t.dueAt)));
+  // one nothing has touched for days isn't running: it's on the Tasks page
+  const tasks = (useTasks().data ?? []).filter((t) => !t.assigneeId && ((t.status === "doing" && (t.running || daysAway(t.updatedAt) >= -1)) || (t.status === "todo" && t.job && !t.dueAt)));
   const working = (useWorking().data ?? []).filter((w) => w.status === "working");
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
