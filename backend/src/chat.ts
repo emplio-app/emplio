@@ -1605,7 +1605,9 @@ export async function chatRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
-    return (await went(req.params.id, Number(req.query.after) || 0)) ?? { size: null, path: [] };
+    const left = new AbortController();
+    reply.raw.on("close", () => left.abort());
+    return (await went(req.params.id, Number(req.query.after) || 0, left.signal)) ?? { size: null, path: [] };
   });
 
   // the page as a picture, for phones (pages.ts screen): answers when it's different from the one they have

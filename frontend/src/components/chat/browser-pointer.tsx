@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/api";
 
 // Emplio's mouse, drawn by the app over the live browser and never in the website. It glides by every place it went, in
-// slight curves like a hand's, and nothing Emplio does waits for it.
+// slight curves like a hand's. While someone is looking, Emplio presses once it's there (backend pages.ts arrive).
 type Went = { x: number; y: number; n: number; words: string; press: boolean };
 export type Size = { width: number; height: number };
 type Way = { size: Size; path: Went[] };
@@ -24,9 +24,14 @@ export function useWay(chat: string) {
           await rest(500);
           continue;
         }
-        const next = await fetch(`${API_URL}/conversations/${chat}/browser/pointer?after=${after}`, { credentials: "include", signal: stop.signal })
+        // looking away ends the question, so Emplio doesn't wait for a mouse nobody sees
+        const away = new AbortController();
+        const hide = () => document.visibilityState !== "visible" && away.abort();
+        document.addEventListener("visibilitychange", hide);
+        const next = await fetch(`${API_URL}/conversations/${chat}/browser/pointer?after=${after}`, { credentials: "include", signal: AbortSignal.any([stop.signal, away.signal]) })
           .then((r) => (r.ok ? (r.json() as Promise<{ size: Size | null; path: Went[] }>) : null))
-          .catch(() => null);
+          .catch(() => null)
+          .finally(() => document.removeEventListener("visibilitychange", hide));
         if (stop.signal.aborted) return;
         if (!next?.size) {
           await rest(1500);

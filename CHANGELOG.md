@@ -26,6 +26,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - **Start** takes you to the job, to watch it work. A job is a chat: its name, the client and how it's going are at the top.
 - **Stop** a job for good, from its page or from Doing. It moves to Done, marked Stopped, with **Start again**.
 - Asked in a chat to start a job, Emplio shows a card first: tap who it's for, then **Start**.
+- Watching the live browser: the mouse reaches a button before it's pressed.
 - Finished jobs leave the menu once you've seen them; find them under Done.
 - After you give a code, Emplio sends it before moving on.
 - Files a website downloads reach Emplio straight away.

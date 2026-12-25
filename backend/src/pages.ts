@@ -38,6 +38,9 @@ type Window = {
   slow: Set<string>;
   at: Point | null;
   trail: Went[];
+  // when someone last had it in front of them, and when the mouse they see gets to where it was last sent (arrive)
+  watched: number;
+  there: number;
   // the page's size when it was last asked
   size: Size | null;
   // Emplio's mouse is drawn in the page itself, where the app can't draw it over the live view
@@ -85,7 +88,7 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000, noDefaults: true });
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], size: null, inPage: !!pointer, downloads: 0, yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, downloads: 0, yes: false };
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
@@ -385,22 +388,36 @@ const NAME = (e: Element | null) => {
   return [(b as HTMLElement).innerText, (b as HTMLInputElement).value, b.getAttribute("aria-label"), b.getAttribute("title")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 80);
 };
 const POINT = ([x, y, words, press]: [number, number, string, boolean]) => (window as unknown as { __ezPointerTo?: (x: number, y: number, words: string, press: boolean) => void }).__ezPointerTo?.(x, y, words, press);
-// where the eye should go: the middle of what's about to be used. Never waited for
+// where the eye should go: the middle of what's about to be used. Waited for only before a press (arrive)
 const aim = (w: Window, at: Point | null, words = "", press = true) => {
   if (!at) return;
+  // as long as the app's own takes to glide there (browser-pointer.tsx Cursor), which at first is simply there
+  const far = w.at && w.trail.length ? Math.hypot(at.x - w.at.x, at.y - w.at.y) : 0;
+  if (far >= 1) w.there = Math.min(Date.now() + 1800, Math.max(Date.now(), w.there) + Math.min(300 + 0.4 * far, 750));
   w.at = at;
   w.trail = [...w.trail.slice(-49), { ...at, n: Math.max(Date.now(), (w.trail.at(-1)?.n ?? 0) + 1), words: hide(w, words), press }];
   if (w.inPage) void w.page.evaluate(POINT, [at.x, at.y, words, press] as [number, number, string, boolean]).catch(() => {});
 };
 
-// the same for what Playwright presses its own careful way: asked beside it, never waited for
-const aimAt = (w: Window, e: { boundingBox: () => Promise<(Point & Size) | null> }, words = "", press = true) => void e.boundingBox().then((b) => b && aim(w, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, words, press), () => {});
+// Someone is watching: nothing is pressed before the mouse they see is on it. Nobody is: no waiting. True: it waited, so
+// the page may have moved meanwhile
+const arrive = async (w: Window) => {
+  // the app hears of it a moment after
+  const ms = w.there + 120 - Date.now();
+  if (w.inPage || Date.now() - w.watched > 1000 || w.there <= Date.now()) return false;
+  await Bun.sleep(ms);
+  return true;
+};
+// the same for what Playwright presses its own careful way
+const aimAt = (w: Window, e: { boundingBox: () => Promise<(Point & Size) | null> }, words = "", press = true) => e.boundingBox().then((b) => b && aim(w, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, words, press), () => {});
 
-// For who's watching: everywhere it went since they last asked, as soon as there's something new. Null: no browser is worked here
-export async function went(chat: string, after: number) {
+// For who's watching: everywhere it went since they last asked, as soon as there's something new. Null: no browser is worked
+// here. left: they've gone, or looked away
+export async function went(chat: string, after: number, left?: AbortSignal) {
   for (const end = Date.now() + 20_000; ; await Bun.sleep(60)) {
     const w = windows.get(chat);
-    if (!w || w.inPage) return null;
+    if (!w || w.inPage || left?.aborted) return null;
+    w.watched = Date.now();
     const last = w.trail.at(-1);
     if ((!last || last.n <= after) && Date.now() < end) continue;
     const size = w.size ?? (await sizeOf(w));
@@ -717,24 +734,31 @@ async function press(w: Window, args: unknown[], o: Flags, may?: Pictures["may"]
   const how = { button: (o.right ? "right" : "left") as "right" | "left", clickCount: o.double ? 2 : 1 };
   if (isXY(args)) {
     const at = { x: (args[0] as number) / SMALL, y: (args[1] as number) / SMALL };
+    aim(w, at);
+    await arrive(w);
     const e = await whatsAt(w, at.x, at.y);
     if (e) await askFirst(w, await e.evaluate(NAME), may, e);
-    aim(w, at);
     return w.page.mouse.click(at.x, at.y, how);
   }
   const ref = str(args[0], 'say what to press: a ref like "e12", words like text=Next, or x, y in the picture');
   const modifiers = o.newTab ? (["ControlOrMeta"] as "ControlOrMeta"[]) : undefined;
-  const pressAt = (name: string, spot: Point) => {
-    aim(w, spot, name ? `Pressing ${name.slice(0, 40)}` : "");
-    return w.page.mouse.click(spot.x, spot.y, how);
-  };
-  const quick = modifiers ? null : await atOnce(w, ref, ABOUT);
-  if (quick?.spot && !isFinal(quick.name)) return pressAt(quick.name, quick.spot);
+  const show = (name: string, spot: Point) => (aim(w, spot, name ? `Pressing ${name.slice(0, 40)}` : ""), arrive(w));
+  let quick = modifiers ? null : await atOnce(w, ref, ABOUT);
+  if (quick?.spot && !isFinal(quick.name)) {
+    const { name } = quick;
+    if (await show(name, quick.spot)) quick = await atOnce(w, ref, ABOUT);
+    if (quick?.spot && quick.name === name) return w.page.mouse.click(quick.spot.x, quick.spot.y, how);
+  }
   const h = await handle(w, ref);
-  const [name, { spot }] = await Promise.all([h.evaluate(NAME), h.evaluate(SPOT)]);
+  const [name, about] = await Promise.all([h.evaluate(NAME), h.evaluate(SPOT)]);
   await askFirst(w, name, may, h);
-  if (spot && !modifiers) return pressAt(name, spot);
-  aimAt(w, h, name ? `Pressing ${name.slice(0, 40)}` : "");
+  let { spot } = about;
+  if (spot && !modifiers) {
+    if (await show(name, spot)) ({ spot } = await h.evaluate(SPOT));
+    if (spot) return w.page.mouse.click(spot.x, spot.y, how);
+  }
+  await aimAt(w, h, name ? `Pressing ${name.slice(0, 40)}` : "");
+  await arrive(w);
   return h.click({ timeout: 6000, ...how, modifiers });
 }
 async function fill(w: Window, args: unknown[]) {
@@ -843,15 +867,16 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         break;
       case "hover": {
         const h = await handle(w, str(args[0], "a ref"));
-        aimAt(w, h, "", false);
+        void aimAt(w, h, "", false);
         await h.hover({ timeout: 6000 });
         break;
       }
       case "drag": {
         const [from, to] = [el(w, str(args[0], "from a ref")), el(w, str(args[1], "to a ref"))];
-        aimAt(w, from);
+        await aimAt(w, from);
+        await arrive(w);
         await from.dragTo(to, { timeout: 20_000 });
-        aimAt(w, to, "", false);
+        void aimAt(w, to, "", false);
         break;
       }
       case "scroll": {
