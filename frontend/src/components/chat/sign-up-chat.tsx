@@ -297,12 +297,9 @@ export function SignUpChat() {
         if (rename || kind) await api(`/workspaces/${ownerWs}`, { ...(rename && { name: rename }), ...(kind && { kind: kind.id }) }, "PATCH");
         await api("/setup/redo", {});
         const country = where();
-        const facts = [
-          kind && kind.id !== "other" && `We do ${kind.label.toLowerCase()} work for clients.`,
-          country !== "India" && `We're in ${country ?? "a country outside India (ask me which)"}.`,
-        ].filter(Boolean);
-        // the job goes first; the setup is offered after it
-        keep([job?.text ?? "Let's do the setup.", ...facts].join("\n\n"));
+        if (country && country !== "India") await api("/notes", { text: `The business is in ${country}.`, company: true });
+        // the job they typed is done first, in a chat of its own; with none, they land on Home
+        if (job) keep(job.text);
         read(() => localStorage.removeItem(KIND_HINT), undefined);
         return afterWelcome(country ?? "Other", "/chat");
       })()

@@ -133,7 +133,7 @@ export type Mention = { kind: MentionKind; id: string; label: string; detail?: s
 // it. Goes in the message as a part { type: "data-sent-from", data: SentFrom }; the server words the note the model gets.
 export type SentFrom = {
   page: string;
-  open?: { kind: "client" | "project" | "contact" | "teammate" | "service" | "task" | "process" | "note" | "table"; title: string; ref: string };
+  open?: { kind: "client" | "contact" | "teammate" | "task" | "note" | "table"; title: string; ref: string };
 };
 
 // GET /commands?q=: what the chat box's / menu offers. A skill or app is put in the message as /name; an
@@ -194,8 +194,6 @@ export type Automation = {
   timezone: string | null;
   enabled: boolean;
   prompt: string;
-  // each run starts this process (for each client, or the new one) instead of anything else
-  process: string | null;
   // each run starts this saved job (its key)
   job: string | null;
   // who does the task each run makes (handler, owner, a person, an agent); null: Emplio, in a chat of its own
@@ -226,14 +224,14 @@ export type SearchHit = {
   n: number;
 };
 
-// A client, contact, project, service or meeting found by the search box: line is a few of its details; href opens it
-export type RecordHit = { kind: "client" | "contact" | "project" | "service" | "meeting"; slug: string; name: string; line: string; href: string };
+// A client or contact found by the search box: line is a few of its details; href opens it
+export type RecordHit = { kind: "client" | "contact"; slug: string; name: string; line: string; href: string };
 
 // The few things about how the AI employee behaves that a business may want to tune: the Settings screen
 // draws itself from this list and the server checks against it. A workspace stores only what it changed;
 // everything else is the default (the server's env can move a default, see backend/src/settings.ts).
 export const SETTING_SECTIONS = [
-  { key: "work", label: "Agent", help: "Which models it uses and how it works." },
+  { key: "work", label: "Emplio", help: "How it works." },
   { key: "memory", label: "Context", help: "Keeping long chats cheap." },
   { key: "computer", label: "Sandbox", help: "Limits on its computer." },
   { key: "schedule", label: "Schedule", help: "What it does on its own in the background, and when." },
@@ -284,7 +282,7 @@ export type SettingField = {
   section: (typeof SETTING_SECTIONS)[number]["key"];
   label: string;
   help: string;
-  // shown under Advanced, for whoever on the team wants to pick models themselves
+  // not in the Settings window: what a business picked before still counts, and Emplio can change it when asked
   advanced?: boolean;
 } & (
   | { type: "number"; default: number; min: number; max: number; unit: string }
@@ -380,6 +378,7 @@ export const SETTING_FIELDS = [
   {
     key: "maxSteps",
     section: "work",
+    advanced: true,
     label: "Max steps per reply",
     help: "Stops a reply after this many actions, so a stuck one can't run up costs. A thread that hits it carries on in a fresh run.",
     type: "number",
@@ -401,16 +400,9 @@ export const SETTING_FIELDS = [
     ],
   },
   {
-    key: "visualReplies",
-    section: "work",
-    label: "Rich replies",
-    help: "Tables, charts and buttons in replies. Makes each reply a bit pricier.",
-    type: "toggle",
-    default: false,
-  },
-  {
     key: "compactAt",
     section: "memory",
+    advanced: true,
     label: "Compact at",
     help: "Past this size, older messages are summarised to keep replies cheap. Nothing is deleted.",
     type: "number",
@@ -483,6 +475,7 @@ export const SETTING_FIELDS = [
   {
     key: "commandSeconds",
     section: "computer",
+    advanced: true,
     label: "Command timeout",
     help: "Stops a command that runs longer than this, unless the AI asks for longer (up to 10 minutes, or an hour in the background).",
     type: "number",
@@ -634,16 +627,13 @@ export type Task = {
   // the AI is working on it right now (its work chat is replying)
   running: boolean;
   chases: number;
-  // the client (its slug) and project it's for
+  // the client it's for (its slug)
   client: string | null;
   clientName: string | null;
-  project: { slug: string; name: string } | null;
   // owners, admins, who does it and who asked only (and a private client's handlers)
   private: boolean;
   updatedAt: string;
-  // a process's step: which go (and its process's file name), which step of how many, where sending it back goes
   // (an OK step), and what was filled in when it started
-  process: { runId: string; name: string; title: string; step: number; of: number; backTo: string | null; inputs: RunInput[] } | null;
   // the saved job it's a go of (its key), if any
   job: string | null;
   createdAt: string;
@@ -651,9 +641,9 @@ export type Task = {
   // the latest line on how it's going, shown under its title
   summary: string | null;
 };
-// client and project: a slug (or, from commands, a name); a project sets its client too. updatedAt: as read (the app),
+// client: a slug (or, from commands, a name). updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
-export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; project?: string | null; updatedAt?: string };
+export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; updatedAt?: string };
 
 // A job to start again (backend saved-jobs.ts): ready-made for the kind of business, or saved from work done before.
 // What to fill in before it starts. each: differs from client to client, so with several clients Emplio asks in each one's chat
@@ -678,84 +668,18 @@ export type SavedJob = {
 };
 export type JobStart = { clients?: string[]; answers?: { label: string; value: string }[]; files?: { url: string; mediaType: string; filename: string }[]; note?: string };
 
-// A process (backend processes.ts): steps done in order, for each client or anything else with a name. The file is
-// company/processes/<name>.md; each go of it is a ProcessRun, and each step a task.
-export type ProcessStep = {
-  name: string;
-  // "handler" (whoever looks after the client), "owner", "emplio", "client" (waiting on them), a person, or an agent
-  who: string;
-  how?: string;
-  // due this many days after the step starts, or after an earlier step (1-based) finished, or the start, or a date
-  // filled in (afterInput: its key; days may be negative there: that many days before it)
-  days?: number;
-  after?: number | "start";
-  afterInput?: string;
-  // an OK step: sending it back goes to this step (1-based)
-  back?: number;
-};
-export type Process = {
-  name: string;
-  title: string;
-  // what each go is for: a client, or anything else with a name
-  for: "client" | "other";
-  // what's filled in when one starts
-  inputs: ProcessInput[];
-  // the automations that start it (on a schedule, for each new client); none: started by hand
-  startedBy: Pick<Automation, "name" | "when" | "schedule" | "trigger" | "clients">[];
-  steps: ProcessStep[];
-  // how it's done, in the file's words
-  about: string;
-  // its file is in restricted/processes/: owners and admins only
-  private: boolean;
-  error: string | null;
-  active: number;
-};
-// Something filled in when a process starts: an invoice number, an amount, a deadline. key is the name in lowercase
-// with dashes (due-date), what a command passes it as (--due-date).
-export const INPUT_TYPES = ["text", "number", "date", "choice"] as const;
-export type ProcessInput = { name: string; key: string; type: (typeof INPUT_TYPES)[number]; required: boolean; options?: string[] };
-// one on a run, with what was filled in (a number as digits, a date as 2026-12-01; null: left empty)
-export type RunInput = ProcessInput & { value: string | null };
-
-export type ProcessRun = {
-  id: string;
-  process: string;
-  processTitle: string;
-  subject: string;
-  // the client (slug) and project it's for
-  client: string | null;
-  project: { slug: string; name: string } | null;
-  // what was filled in when it started (changed since, maybe); the first one names it beside its client
-  inputs: RunInput[];
-  period: string | null;
-  status: "active" | "done" | "stopped";
-  // the step it's on (0-based); steps.length once done
-  step: number;
-  steps: (ProcessStep & { finishedAt: string | null })[];
-  // the task of the step it's on
-  current: { taskId: string; assigneeName: string; status: TaskStatus; dueAt: string | null; waitingOn: string | null } | null;
-  startedAt: string;
-  doneAt: string | null;
-};
-
-// --- Records (backend records.ts): clients, contacts, services, projects. Rows the server keeps; the app and
+// --- Records (backend records.ts): clients and contacts. Rows the server keeps; the app and
 // `emplio <kind>` call the same functions; notes about one are the file company/<kind>/<slug>/index.md. A slug is set
 // once and never changes; renaming changes only the name. Archived ones are kept, out of lists unless asked for.
 
-// A stage is the business's own word for where a client is (Onboarding, Retainer, On hold), each in one of three
-// categories the app reasons with: prospect (not won yet), active (being worked for), past (no longer).
+// Where a client is: prospect (not won yet), active (being worked for), past (no longer).
 export const STAGE_CATEGORIES = ["prospect", "active", "past"] as const;
 export type StageCategory = (typeof STAGE_CATEGORIES)[number];
 export type ClientStage = { id: string; name: string; category: StageCategory; position: number };
 export const FIELD_TYPES = ["text", "number", "date", "choice"] as const;
-// The kinds of record a business adds its own fields to (a client's Tax number, a contact's Birthday)
-export const FIELD_KINDS = ["client", "contact", "project", "service"] as const;
-export type FieldKind = (typeof FIELD_KINDS)[number];
+// what has facts of its own (a client's Tax number, a contact's Birthday)
+export type FieldKind = "client" | "contact";
 export type ClientField = { id: string; key: string; name: string; type: (typeof FIELD_TYPES)[number]; options: string[]; position: number };
-export const MONEY_PERIODS = ["once", "monthly", "yearly", "hourly"] as const;
-export type MoneyPeriod = (typeof MONEY_PERIODS)[number];
-export const PROJECT_STATUSES = ["active", "on_hold", "done", "cancelled"] as const;
-export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export type RecordRef = { id: string; slug: string; name: string };
 export type PersonRef = { id: string; name: string };
@@ -770,12 +694,11 @@ export type Client = {
   stage: string;
   stageCategory: StageCategory;
   handlers: PersonRef[];
-  // the business's client fields this one has filled in, in their order: Tax number, Files: Monthly. A process input of
-  // the same name is filled in from one; a schedule's clients: [Files=monthly] picks by one.
+  // the business's client fields this one has filled in, in their order: Tax number, Files: Monthly.
+  // A schedule's clients: [Files=monthly] picks by one.
   details: ClientDetail[];
   openTasks: number;
   waitingTasks: number;
-  activeProjects: number;
   externalIds: Record<string, string>;
   // owners and admins only: nobody else sees it, in the app or from Emplio
   private: boolean;
@@ -829,96 +752,17 @@ export type ContactInput = {
   force?: boolean;
 };
 
-export type Money = { amount: number | null; currency: string | null; period: MoneyPeriod | null };
-export type Service = Money & {
-  id: string;
-  slug: string;
-  name: string;
-  priceNote: string | null;
-  // the process a project of it runs (its file name)
-  process: string | null;
-  activeProjects: number;
-  details: ClientDetail[];
-  // owners and admins only: nobody else sees it, in the app or from Emplio
-  private: boolean;
-  archivedAt: string | null;
-  updatedAt: string;
-};
-// amount: a number, or as written ("18,000", "1.5L"); null clears it
-export type ServiceInput = { name?: string; amount?: number | string | null; period?: MoneyPeriod | null; priceNote?: string | null; process?: string | null; details?: Record<string, string | null>; private?: boolean; updatedAt?: string };
-
-export type Project = Money & {
-  id: string;
-  slug: string;
-  name: string;
-  client: RecordRef;
-  service: RecordRef | null;
-  lead: PersonRef | null;
-  status: ProjectStatus;
-  startOn: string | null;
-  dueOn: string | null;
-  feeNote: string | null;
-  openTasks: number;
-  details: ClientDetail[];
-  // owners and admins only: nobody else sees it, in the app or from Emplio
-  private: boolean;
-  // private only because its client is (the client's name): shared again with it, not on its own
-  privateBecause: string | null;
-  doneAt: string | null;
-  archivedAt: string | null;
-  updatedAt: string;
-};
-// client and service: slug or name; lead: a teammate's id, email or name, "me", or null
-export type ProjectInput = {
-  name?: string;
-  client?: string;
-  service?: string | null;
-  lead?: string | null;
-  status?: ProjectStatus;
-  startOn?: string | null;
-  dueOn?: string | null;
-  amount?: number | string | null;
-  period?: MoneyPeriod | null;
-  feeNote?: string | null;
-  details?: Record<string, string | null>;
-  private?: boolean;
-  updatedAt?: string;
-};
-
 // one change on a record's history
 export type HistoryEntry = { id: string; at: string; who: string | null; via: "app" | "emplio" | "import" | "system" | null; summary: string; changes: RecordChange[] };
 
 // Everything about one client, in one call (the client page)
-// A meeting (meetings.ts): when, about which client or project, who was in it. Its notes: `path` (repo/meetings/<slug>.md)
-export type Meeting = {
-  id: string;
-  slug: string;
-  title: string;
-  on: string;
-  client: RecordRef | null;
-  project: RecordRef | null;
-  team: PersonRef[];
-  contacts: RecordRef[];
-  others: string[];
-  // its own switch; hidden: private for any reason (its client's or project's too)
-  private: boolean;
-  hidden: boolean;
-  path: string;
-  updatedAt: string;
-};
-
 export type ClientPage = {
   client: Client;
   contacts: Contact[];
-  projects: Project[];
   // open work, soonest first: the first 50, and how many in all
   tasks: Task[];
   tasksTotal: number;
-  // running ones, then the last 10 finished
-  runs: ProcessRun[];
-  // company/meetings/<YYYY-MM-DD>-<name>.md notes, and other notes, that link to the client
-  // paths start with their folder: company/meetings/...
-  meetings: { path: string; title: string; date: string | null }[];
+  // notes that link to the client (its older meetings' too); paths start with their folder: company/knowledge/...
   notes: { path: string; title: string }[];
   // what Emplio was told to remember about them
   known: Note[];
@@ -926,7 +770,7 @@ export type ClientPage = {
 };
 
 // The kinds a note can link to: [[clients/northwind]] opens that client
-export const RECORD_KINDS = ["clients", "contacts", "team", "services", "projects"] as const;
+export const RECORD_KINDS = ["clients", "contacts", "team"] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
 // A file the AI employee made (backend made.ts): the Files page and the previews in the chat.

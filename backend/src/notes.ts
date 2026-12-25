@@ -172,16 +172,16 @@ export async function noteRoutes(app: FastifyInstance) {
     return { company: company.map(show("Company")), me: me.map(show("Me")) };
   });
   // typed into the app: about a client from its page, else wherever it belongs
-  app.post<{ Body: { text: string; client?: string } }>(
+  app.post<{ Body: { text: string; client?: string; company?: boolean } }>(
     "/notes",
-    { schema: { body: { type: "object", required: ["text"], additionalProperties: false, properties: { text: { type: "string", minLength: 1, maxLength: 2000 }, client: { type: "string", maxLength: 100 } } } } },
+    { schema: { body: { type: "object", required: ["text"], additionalProperties: false, properties: { text: { type: "string", minLength: 1, maxLength: 2000 }, client: { type: "string", maxLength: 100 }, company: { type: "boolean" } } } } },
     async (req, reply) => {
       const ctx = await context(req, reply);
       if (!ctx) return;
-      const { text, client } = req.body;
+      const { text, client, company } = req.body;
       // refused before it's sent anywhere
       if (!keepable(tidy(text))) return reply.code(400).send({ error: SECRET.test(text) ? "Passwords aren't kept in notes. Save it under Website sign-ins." : "That's a bit long. One line at a time." });
-      const r = await saveNote(ctx, { text, typed: true, ...(client ? { client } : await placeOf(ctx, tidy(text))) });
+      const r = await saveNote(ctx, { text, typed: true, ...(client ? { client } : company ? { company } : await placeOf(ctx, tidy(text))) });
       return r.ok ? r.note : reply.code(400).send({ error: r.error });
     },
   );

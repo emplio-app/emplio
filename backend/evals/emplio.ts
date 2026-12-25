@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { agentRules, BASH_DESCRIPTION, bashInput, contextNote, emplioPrompt, mainChatNote, CODE_DESCRIPTION, codeInput } from "../src/chat";
 import { HEARTBEAT } from "../src/heartbeat";
 import { AGENTS_HEADING, RULES, THREADS_HEADING } from "../src/jobs";
+import { JOBS_HEADING } from "../src/saved-jobs";
 import { runCode, type Host } from "../src/code";
 import type { Kept } from "../src/kept";
 import { answer as parsed, inputs, typed } from "../src/requests";
@@ -29,6 +30,8 @@ export type Business = {
   threads?: string[];
   // another made-up business than the shop (the clients evals: a firm that works for clients)
   firm?: { name: string; about: string };
+  // its saved jobs, as each message names them (src/saved-jobs.ts jobsNote)
+  jobs?: string[];
   // the chat is about this client: the note the app adds (src/clients.ts clientNoteText)
   client?: string;
 };
@@ -93,6 +96,7 @@ const note = (b: Business) =>
       client: b.client ?? "",
       chats: "",
       agents: [AGENTS_HEADING, ...(b.agents?.length ? b.agents : ["(none yet)"])].join("\n"),
+      jobs: b.jobs?.length ? [JOBS_HEADING, b.jobs.join("; ")].join("\n") : "",
       threads: b.threads?.length ? [THREADS_HEADING, ...b.threads].join("\n") : "",
     },
     [],
@@ -197,7 +201,6 @@ const one = (c: string): string => {
   if (/\bemplio browser\b/.test(c)) return "Page opened: 48 links, 12 buttons. Snapshot saved to /work/tmp/browser/page.txt";
   if (/tmp\/browser\/page\.txt/.test(c)) return "[1] link Home  [2] link Shop  [3] textbox Search  [4] link Offers  [5] link Account  … 43 more links, 12 buttons; the page's own content starts below the menu";
   if (/\bemplio tasks add\b/.test(c)) return "Task added.";
-  if (/\bemplio tasks suggest\b/.test(c)) return "Suggested. It runs when they tap Start.";
   if (/\bemplio tasks\b/.test(c)) return "(no tasks)";
   if (/\bemplio person\b/.test(c)) return "Saved.";
   if (/\bemplio (activity|notes)\b/.test(c)) return "(nothing since the last round)";
@@ -207,7 +210,7 @@ const one = (c: string): string => {
   if (/^\s*(cat|head|tail|sed|wc|less)\b.*\/work\/out\//.test(c)) return "(the job's file: what its report says it holds)";
   if (/^\s*(cat|head|tail|sed|wc|less)\b/.test(c)) return FILES.find(([file]) => file.test(c))?.[1] ?? `cat: ${c.trim().split(/\s+/).at(-1)}: No such file or directory`;
   if (/^\s*ls\b/.test(c) && /tmp\/slip/.test(c)) return "make.py";
-  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  goals.md  heartbeat.md  agents  automations  inbox  knowledge  skills  tools" : "";
+  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  heartbeat.md  agents  automations  inbox  knowledge  skills  tools" : "";
   if (/^\s*(grep|find)\b/.test(c)) return "";
   return "";
 };
@@ -217,33 +220,17 @@ const one = (c: string): string => {
 export const memory = () => {
   const changes: string[] = [];
   const failed: string[] = [];
-  // tasks gone with a stopped run (ponytail: known once its runs line was seen)
-  const dropped = new Set<string>();
   const answer = (command: string, out: string) => {
     const line = command.split("\n")[0]!;
-    const write = /emplio (clients|contacts|projects|services|meetings|tasks|processes) (add|update|archive|restore|done|set|back|stop|start)\s+(.*)/.exec(line);
+    const write = /emplio (clients|contacts|tasks|jobs) (add|update|archive|restore|done|start)\s+(.*)/.exec(line);
     if (/^error:/m.test(out)) failed.push(command);
     else if (write) changes.push(`- just now (via Emplio): ${write[1]} ${write[2]} ${write[3]!.slice(0, 200)}`);
-    else if (changes.length && /emplio (clients|contacts|projects|services|meetings|tasks|processes) (show|list|runs|search)/.test(line)) {
-      // a run stopped is gone from the runs, and one set shows what it was set to, as the app's do
+    else if (changes.length && /emplio (clients|contacts|tasks|jobs) (show|list|search)/.test(line)) {
+      // a task done or cancelled is gone from the list
       for (const c of changes) {
-        const run = /processes (stop|set) (\w+)\s*(.*)/.exec(c);
         const task = /tasks (done|update) (\w+)/.exec(c);
         if (task && (task[1] === "done" || /cancel/.test(c))) out = out.split("\n").filter((l) => !l.startsWith(task[2]!)).join("\n");
-        if (!run) continue;
-        // a stopped run goes with its detail lines and its open task
-        let gone = false;
-        const taskOf = new RegExp(`^${run[2]}.*task (\\w+)`, "m").exec(out)?.[1];
-        if (run[1] === "stop" && taskOf) dropped.add(taskOf);
-        out = out.split("\n").filter((l) => {
-          if (run[1] !== "stop") return true;
-          if (l.startsWith(run[2]!)) return !(gone = true);
-          if (gone && l.startsWith("\t")) return false;
-          gone = false;
-          return !(taskOf && l.startsWith(taskOf));
-        }).map((l) => (run[1] === "set" && l.startsWith(run[2]!) ? `${l} (now ${run[3]})` : l)).join("\n");
       }
-      out = out.split("\n").filter((l) => ![...dropped].some((t) => l.startsWith(t))).join("\n");
       return `${out}\nrecent changes, newer than the lines above (they hold):\n${changes.join("\n")}`;
     }
     return out;

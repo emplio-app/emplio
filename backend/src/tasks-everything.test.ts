@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
-import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, startDueTasks, SUGGEST_DAYS, suggestionsFor, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -79,18 +79,7 @@ test("a task Emplio works in its own chat: what it handed off there stops with i
   expect((await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }))!.status).toBe("stopped");
 });
 
-test("a suggestion waits for Start or Hide: never run on its own, never twice, gone after a few days", async () => {
-  const said = await tasksCommand(who, main, ["suggest", `Draft reply to Northwind ${tag}`, "--notes", "they asked for dates"]);
-  expect(said).toStartWith("suggested");
-  const [s] = await suggestionsFor(ws!.id, user!.id);
-  expect(s!.title).toBe(`Draft reply to Northwind ${tag}`);
-  await startDueTasks();
-  expect((await get(s!.id)).status).toBe("suggested");
-  expect(await tasksCommand(who, main, ["suggest", `draft reply to northwind ${tag}`])).toContain("already suggested");
-  // hidden: out of the list, and never suggested again
-  await updateTask(who, s!.id, { status: "hidden" });
-  expect((await listTasks(who)).some((t) => t.id === s!.id)).toBe(false);
-  expect(await tasksCommand(who, main, ["suggest", `Draft reply to Northwind ${tag}`])).toContain("hid");
+test("a suggestion from before goes after a few days or once its time has passed", async () => {
   const old = await task({ status: "suggested", createdAt: new Date(Date.now() - (SUGGEST_DAYS + 1) * 86_400_000) });
   const late = await task({ status: "suggested", dueAt: new Date(Date.now() - 60_000) });
   await chase();

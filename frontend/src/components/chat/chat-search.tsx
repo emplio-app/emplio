@@ -40,9 +40,9 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
-const KIND: Record<RecordHit["kind"], string> = { client: "Client", contact: "Contact", project: "Project", service: "Service", meeting: "Meeting" };
+const KIND: Record<RecordHit["kind"], string> = { client: "Client", contact: "Contact" };
 
-// The clients, contacts, projects, services and meetings they may see, then chats whose title matches, then messages
+// The clients and contacts they may see, then chats whose title matches, then messages
 // in this person's chats matching what's typed in the sidebar's search box.
 export function SearchResults({ query, onOpen }: { query: string; onOpen: () => void }) {
   const q = useDebounced(query.trim());

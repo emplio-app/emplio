@@ -24,9 +24,7 @@ import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
 import { clients, conversations, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { findClient, labelChat, listClients, oneClientChat } from "./clients";
-import { findProject } from "./projects";
 import { handles, stale, visibleProject } from "./records";
-import { stepFinished, stepInfo } from "./processes";
 import { listTeam } from "./team";
 
 type Who = { workspaceId: string; userId: string; role: Role };
@@ -68,14 +66,9 @@ async function agentNames(rows: Row[], workspaceId: string) {
 async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
   const names = new Map((await listTeam(workspaceId)).map((m) => [m.id, m.name ?? m.email]));
   const agents = await agentNames(rows, workspaceId);
-  const ids = (k: "clientId" | "projectId") => [...new Set(rows.flatMap((t) => (t[k] ? [t[k]!] : [])))];
-  const [clientRows, projectRows] = await Promise.all([
-    ids("clientId").length ? db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids("clientId"))) : [],
-    ids("projectId").length ? db.select({ id: projects.id, slug: projects.slug, name: projects.name }).from(projects).where(inArray(projects.id, ids("projectId"))) : [],
-  ]);
+  const ids = [...new Set(rows.flatMap((t) => (t.clientId ? [t.clientId] : [])))];
+  const clientRows = ids.length ? await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids)) : [];
   const clientOf = new Map(clientRows.map((c) => [c.id, c]));
-  const projectOf = new Map(projectRows.map((p) => [p.id, { slug: p.slug, name: p.name }]));
-  const runs = await stepInfo([...new Set(rows.flatMap((t) => (t.runId ? [t.runId] : [])))]);
   return rows.map((t) => withName({
     id: t.id,
     title: t.title,
@@ -95,10 +88,8 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     chases: t.chases,
     client: (t.clientId && clientOf.get(t.clientId)?.slug) ?? null,
     clientName: (t.clientId && clientOf.get(t.clientId)?.name) ?? null,
-    project: (t.projectId && projectOf.get(t.projectId)) || null,
     private: t.private,
     updatedAt: t.updatedAt.toISOString(),
-    process: processOf(t, runs.get(t.runId ?? "")),
     job: t.job,
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
@@ -106,27 +97,12 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     assigneeName: t.assigneeId ? (names.get(t.assigneeId) ?? "(left the team)") : AI,
   }));
 }
-const processOf = (t: Row, run: Awaited<ReturnType<typeof stepInfo>> extends Map<string, infer R> ? R | undefined : never): Task["process"] => {
-  if (!run || t.stepIndex === null) return null;
-  const back = run.steps[t.stepIndex]?.back;
-  // sending back only from the step it's on
-  return {
-    runId: run.id,
-    name: run.process,
-    title: run.processTitle,
-    step: t.stepIndex + 1,
-    of: run.steps.length,
-    backTo: back && run.step === t.stepIndex && run.status === "active" ? (run.steps[back - 1]?.name ?? null) : null,
-    inputs: run.inputs,
-  };
-};
 const withName = (t: Task): Task => (t.agentName ? { ...t, assigneeName: `the ${t.agentName} agent` } : t);
 
 // assignee: a user id, null for the AI, undefined for anyone. open: not done or cancelled. due: due by now. clientId,
-// projectId: theirs only.
 // Finished ones only from the last 30 days unless old: a firm with 80 clients finishes hundreds of steps a month, and
 // those mustn't push open work off the list.
-export async function listTasks(w: Who, f: { assignee?: string | null; open?: boolean; due?: boolean; mine?: boolean; clientId?: string; projectId?: string; old?: boolean } = {}) {
+export async function listTasks(w: Who, f: { assignee?: string | null; open?: boolean; due?: boolean; mine?: boolean; clientId?: string; old?: boolean } = {}) {
   const where: (SQL | undefined)[] = [eq(tasks.workspaceId, w.workspaceId)];
   // ponytail: direct reports only; walk the whole chain below them if teams get deep
   if (f.mine) where.push(or(eq(tasks.assigneeId, w.userId), eq(tasks.requesterId, w.userId)));
@@ -152,7 +128,6 @@ export async function listTasks(w: Who, f: { assignee?: string | null; open?: bo
   else if (!f.old) where.push(or(inArray(tasks.status, OPEN), gte(tasks.updatedAt, new Date(Date.now() - 30 * 86_400_000))));
   if (f.due) where.push(lte(tasks.dueAt, new Date()));
   if (f.clientId) where.push(eq(tasks.clientId, f.clientId));
-  if (f.projectId) where.push(eq(tasks.projectId, f.projectId));
   const rows = await db
     .select()
     .from(tasks)
@@ -185,36 +160,18 @@ async function check(w: Who, input: TaskInput) {
   return null;
 }
 
-// The client and project given (slug or name; null clears), as ids: a project brings its client; clearing the client
-// clears a project of theirs. A string is what's wrong.
-async function linksOf(w: Who, input: TaskInput, now?: Pick<Row, "clientId" | "projectId">) {
-  const out: { clientId?: string | null; projectId?: string | null } = {};
-  if (input.client !== undefined) {
-    if (input.client === null || !input.client.trim()) out.clientId = null;
-    else {
-      const c = await findClient(w, input.client);
-      if (typeof c === "string") return c;
-      out.clientId = c.id;
-    }
-    if (now?.projectId && out.clientId !== now.clientId) out.projectId = null;
-  }
-  if (input.project !== undefined) {
-    if (input.project === null || !input.project.trim()) out.projectId = null;
-    else {
-      const p = await findProject(w, input.project);
-      if (typeof p === "string") return p;
-      if (out.clientId && out.clientId !== p.client.id) return `${p.name} is ${p.client.name}'s project, not this client's`;
-      out.projectId = p.id;
-      out.clientId = p.client.id;
-    }
-  }
-  return out;
+// The client given (slug or name; null clears), as an id. A string is what's wrong.
+async function linksOf(w: Who, input: TaskInput): Promise<{ clientId?: string | null } | string> {
+  if (input.client === undefined) return {};
+  if (!input.client?.trim()) return { clientId: null };
+  const c = await findClient(w, input.client);
+  return typeof c === "string" ? c : { clientId: c.id };
 }
 
 type Result = { ok: true; task: Task } | { ok: false; error: string };
 const one = async (row: Row) => (await toTask([row], row.workspaceId))[0]!;
 
-// The one way a task is made: requests (addTask), automations and process steps all come here, so every task is the
+// The one way a task is made: requests (addTask), saved jobs and automations all come here, so every task is the
 // same however it came. One of Emplio's own starts at once (when due). null: one with that repeatKey is there already.
 export async function makeTask(values: typeof tasks.$inferInsert) {
   const [row] = await db.insert(tasks).values(values).onConflictDoNothing().returning();
@@ -267,7 +224,6 @@ export async function addTask(w: Who, input: TaskInput, conversationId?: string,
       dueAt: input.dueAt ? parseDue(input.dueAt, await timezoneOf(w.userId)) : null,
       conversationId: conversationId || null,
       clientId: links.clientId ?? null,
-      projectId: links.projectId ?? null,
       private: !!input.private,
       doneAt: status === "done" ? new Date() : null,
   });
@@ -295,9 +251,10 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
   if (late) return { ok: false, error: late };
   const error = await check(w, input);
   if (error) return { ok: false, error };
-  const links = await linksOf(w, input, t);
+  const links = await linksOf(w, input);
   if (typeof links === "string") return { ok: false, error: links };
-  const set: Partial<Row> = { updatedAt: new Date(), ...links };
+  // an older task's project was its client's: another client, no project
+  const set: Partial<Row> = { updatedAt: new Date(), ...links, ...(links.clientId !== undefined && links.clientId !== t.clientId && { projectId: null }) };
   if (input.title !== undefined) set.title = input.title.trim();
   if (input.notes !== undefined) set.notes = input.notes?.trim() || null;
   if (input.waitingOn !== undefined) set.waitingOn = input.waitingOn?.trim() || null;
@@ -321,9 +278,6 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
   const [row] = await db.update(tasks).set(set).where(eq(tasks.id, t.id)).returning();
   const task = await one(row!);
   const what = input.status === "done" ? "Finished" : input.status === "cancelled" ? "Cancelled" : "Changed";
-  // a process's step done (or cancelled: skipped): its next step starts
-  if ((input.status === "done" || input.status === "review" || input.status === "cancelled") && OPEN.includes(t.status) && row!.runId)
-    await stepFinished(row!).catch((error) => console.error("moving the process on failed", t.id, error));
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "task", summary: `${what} task "${task.title}"` });
   // one Emplio was working on in its chat: what it handed off there stops too
   if (input.status === "cancelled" && t.workConversationId && OPEN.includes(t.status))
@@ -336,8 +290,6 @@ export async function removeTask(w: Who, id: string, conversationId?: string) {
   const t = await find(w, id);
   if (!t || (!isAdmin(w) && !mayChange(w, t))) return { ok: false as const, error: `no task ${id}` };
   if (!isAdmin(w) && t.requesterId !== w.userId) return { ok: false as const, error: "only whoever asked for it or an admin can remove it; mark it cancelled instead" };
-  // gone, its process would wait on it forever
-  if (t.runId && OPEN.includes(t.status)) return { ok: false as const, error: "it's a step of a process: mark it done, or cancelled to skip the step, or stop the process" };
   await db.delete(tasks).where(eq(tasks.id, t.id));
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "task", summary: `Removed task "${t.title}"` });
   return { ok: true as const };
@@ -627,16 +579,6 @@ export function startTasks() {
   setInterval(() => void startDueTasks().catch((error) => console.error("starting tasks failed", error)), 30_000);
 }
 
-// The suggestions waiting for one person, soonest due first, then newest: the brief names the first few.
-export async function suggestionsFor(workspaceId: string, userId: string, limit = 3) {
-  return db
-    .select({ id: tasks.id, title: tasks.title })
-    .from(tasks)
-    .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.requesterId, userId), eq(tasks.status, "suggested")))
-    .orderBy(sql`${tasks.dueAt} asc nulls last`, sql`${tasks.createdAt} desc`)
-    .limit(limit);
-}
-
 // a task's name in a reminder: a few words, not its whole brief
 const clip = (title: string) => (title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title);
 
@@ -738,16 +680,13 @@ export async function chase() {
 
 // --- `emplio tasks` ---
 
-export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or email>] [--client <name>] [--project <name>] [--due] [--done]
+export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or email>] [--client <name>] [--due] [--done]
                                         open tasks, soonest due first (staff: theirs only; --all: everyone's,
                                         owner and admins; --ai: yours; --client: one client's, everyone's you
                                         may see; --due: due by now; --done: finished too)
        emplio tasks search <words>                tasks with every word in the title, notes or waiting-on, done ones too
        emplio tasks show <id>                     one task in full
        emplio tasks add <title> [options]         a new task, asked for by this chat's person; a short title, 8 words at most ("Reply to Taroon on MSME ETA"), the details in --notes
-       emplio tasks suggest <title> [options]     your own idea nobody asked for: they tap Start (you do it) or Hide;
-                                                  --for <email> who it's for (default: this chat's person), --notes why
-                                                  and how, --due when it stops mattering
        emplio tasks update <id> [options]         change one
        emplio tasks done <id>                     mark it finished
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
@@ -759,7 +698,6 @@ options: --to <email, name, me or ai>  who does it (default: ai)
          --private yes|no              only the owner, admins, who does it and who asked see it (and a private client's handlers)
          --client <name>               the client it's for (emplio clients list); "none" clears it. Added in a
                                        client's chat: theirs unless said otherwise
-         --project <name>              the project it's part of (emplio projects list): its client too; "none" clears it
          --agent <name>                the agent of yours that does it (emplio agents list); "none": you
                                        do it yourself
          --actions a,b                 with --every: every app action its runs take that sends or changes something
@@ -784,12 +722,12 @@ export const line = (t: Task, tz: string) =>
     t.private ? `${t.status} (private)` : t.status,
     t.dueAt ? when(new Date(t.dueAt), tz) : "no due date",
     t.assigneeName,
-    (t.clientName ? `${t.clientName}${t.project ? ` / ${t.project.name}` : ""}: ` : "") + t.title + (t.waitingOn ? ` (waiting on ${t.waitingOn})` : "") + (t.requesterName ? ` [asked by ${t.requesterName}]` : ""),
+    (t.clientName ? `${t.clientName}: ` : "") + t.title + (t.waitingOn ? ` (waiting on ${t.waitingOn})` : "") + (t.requesterName ? ` [asked by ${t.requesterName}]` : ""),
   ].join("\t");
 
 // A repeating task is an automation underneath (automations.ts): `repeat` saves one, as this chat's person.
 // asked by code (the Python library): a task as data
-const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt ? new Date(t.dueAt).toISOString() : null, assignee: t.assigneeName, agent: t.agentName, waiting_on: t.waitingOn ?? null, asked_by: t.requesterName ?? null, client: t.clientName ?? null, project: t.project?.name ?? null });
+const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt ? new Date(t.dueAt).toISOString() : null, assignee: t.assigneeName, agent: t.agentName, waiting_on: t.waitingOn ?? null, asked_by: t.requesterName ?? null, client: t.clientName ?? null });
 
 // Emplio finishing one of its own tasks leaves it ready for review: the person resolves it (or it resolves itself after
 // REVIEW_DAYS). A person's task it marks done for them (they said so) is done.
@@ -804,7 +742,7 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     // list's options are on/off but --who; the others take a value (add's --due is a date)
-    if (a.startsWith("--")) opts[a.slice(2)] = sub === "list" && a !== "--who" && a !== "--client" && a !== "--project" ? "" : (rest[++i] ?? "");
+    if (a.startsWith("--")) opts[a.slice(2)] = sub === "list" && a !== "--who" && a !== "--client" ? "" : (rest[++i] ?? "");
     else words.push(a);
   }
   const team = await listTeam(w.workspaceId);
@@ -826,22 +764,13 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     const c = await findClient(w, opts.client);
     return typeof c === "string" ? `error: ${c}` : c.slug;
   };
-  const project = async (): Promise<string | null | undefined> => {
-    if (opts.project === undefined) return undefined;
-    if (!opts.project.trim() || opts.project.trim().toLowerCase() === "none") return null;
-    const p = await findProject(w, opts.project);
-    return typeof p === "string" ? `error: ${p}` : p.slug;
-  };
   const input = async (): Promise<TaskInput | string> => {
     const to = person(opts.to);
     if (typeof to === "string" && to.startsWith("error:")) return to;
     const c = await client();
     if (c?.startsWith("error:")) return c;
-    const p = await project();
-    if (p?.startsWith("error:")) return p;
     const i: TaskInput = {};
     if (c !== undefined) i.client = c;
-    if (p !== undefined) i.project = p;
     if (to !== undefined) i.assigneeId = to;
     if (opts.due !== undefined) i.dueAt = opts.due === "none" ? null : opts.due;
     if (opts.notes !== undefined) i.notes = opts.notes;
@@ -865,22 +794,19 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (typeof who === "string" && who.startsWith("error:")) return who;
     const c = opts.client ? await findClient(w, opts.client) : null;
     if (typeof c === "string") return `error: ${c}`;
-    const p = opts.project ? await findProject(w, opts.project) : null;
-    if (typeof p === "string") return `error: ${p}`;
     const list = await listTasks(w, {
       assignee: "ai" in opts ? null : (who ?? undefined),
       open: !("done" in opts),
       due: "due" in opts,
-      mine: !("all" in opts) && !("ai" in opts) && who === undefined && !c && !p,
+      mine: !("all" in opts) && !("ai" in opts) && who === undefined && !c,
       clientId: c?.id,
-      projectId: p?.id,
     });
     // the repeating and event ones too, so the work list is one list (not when filtered to done, due or someone's: a
     // run once couldn't find the reminder it had just set up with --all, and set it up twice more)
     const plain = !["done", "due", "who"].some((k) => k in opts);
     const repeating = plain ? (await listAutomations(w.workspaceId).catch(() => [])).filter((a) => a.enabled && !a.error && a.when !== "manual") : [];
-    if (data) return JSON.stringify([...list.map(asData), ...repeating.map((a) => ({ repeats: a.when === "schedule" ? a.schedule : a.when === "new client" ? "for each new client" : `on ${a.trigger}`, agent: a.agent ?? null, who: a.who, process: a.process, name: a.name }))]);
-    const rep = repeating.map((a) => `repeats\t${a.when === "schedule" ? `"${a.schedule}"` : a.when === "new client" ? "for each new client" : `on ${a.trigger}`}\t${a.process ? `process ${a.process}` : (a.agent ?? a.who ?? "you")}\t${a.name}${a.clients ? ` (for ${a.clients.includes("*") ? "every active client" : a.clients.join(", ")})` : ""}`);
+    if (data) return JSON.stringify([...list.map(asData), ...repeating.map((a) => ({ repeats: a.when === "schedule" ? a.schedule : a.when === "new client" ? "for each new client" : `on ${a.trigger}`, agent: a.agent ?? null, who: a.who, job: a.job, name: a.name }))]);
+    const rep = repeating.map((a) => `repeats\t${a.when === "schedule" ? `"${a.schedule}"` : a.when === "new client" ? "for each new client" : `on ${a.trigger}`}\t${a.job ? "a saved job" : (a.agent ?? a.who ?? "you")}\t${a.name}${a.clients ? ` (for ${a.clients.includes("*") ? "every active client" : a.clients.join(", ")})` : ""}`);
     if (!list.length && !rep.length) return "No tasks match.";
     return [...list.map((t) => line(t, tz)), ...rep, "", "In full: emplio tasks show <id>; repeating ones: emplio automations show <name>."].join("\n");
   }
@@ -898,27 +824,8 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
   }
   // Dec 3 (owner's call): a title is what reminders, briefs and the Tasks list show, so it stays short
   const titleWords = words.join(" ").split(/\s+/).filter(Boolean).length;
-  if ((sub === "add" || sub === "suggest") && titleWords > 12)
+  if (sub === "add" && titleWords > 12)
     return `error: that title is ${titleWords} words: give it a short one, 8 words at most ("Reply to Taroon on MSME ETA"), and put the details in --notes`;
-  // Emplio's own idea nobody asked for: it waits for a Start (then it's its task and runs) or a Hide, for the person
-  // it's for (--for; else this chat's person), and goes by itself after a few days or once it's due
-  if (sub === "suggest" && words.length) {
-    const i = await input();
-    if (typeof i === "string") return i;
-    const forWho = opts.for === undefined ? w.userId : person(opts.for);
-    if (!forWho || forWho.startsWith("error:")) return forWho ?? "error: --for is someone on the team, not the AI";
-    const title = words.join(" ");
-    // already a task or a suggestion, or hidden once: not again
-    const [same] = await db
-      .select({ status: tasks.status })
-      .from(tasks)
-      .where(and(eq(tasks.workspaceId, w.workspaceId), sql`lower(${tasks.title}) = lower(${title})`, inArray(tasks.status, [...OPEN, "review", "suggested", "hidden"])));
-    if (same) return `error: "${title}" is already ${same.status === "hidden" ? "a suggestion they hid: don't suggest it again" : same.status === "suggested" ? "suggested" : "a task"}`;
-    const r = await addTask(w, { ...i, assigneeId: null, agent: undefined, status: "suggested", title }, conversationId);
-    if (!r.ok) return `error: ${r.error}`;
-    if (forWho !== w.userId) await db.update(tasks).set({ requesterId: forWho }).where(eq(tasks.id, r.task.id));
-    return `suggested ${show(r.task)}. It runs when they tap Start; untouched, it goes after ${SUGGEST_DAYS} days${r.task.dueAt ? " or once it's due" : ""}`;
-  }
   if (sub === "add" && words.length && opts.every !== undefined) {
     if (!repeat || w.role === "member") return "error: only the owner or an admin can set up repeating tasks";
     // a person each time it comes round (a task for them); none or ai: Emplio does it
@@ -948,7 +855,7 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (typeof i === "string") return i;
     // no --client: a title naming one client (its name or first word) is theirs
     // ponytail: word match on names; a client called "Call" would catch every call, match on more if that bites
-    const guessed = i.client === undefined && i.project === undefined;
+    const guessed = i.client === undefined;
     if (guessed) {
       const t = words.join(" ").toLowerCase();
       const hits = (await listClients(w)).filter((c) => c.stageCategory !== "past" && [c.name, c.name.split(/\s+/)[0]!].some((n) => n.length >= 4 && new RegExp(`(^|[^a-z0-9])${n.toLowerCase().replace(/[^a-z0-9 ]/g, "")}([^a-z0-9]|$)`).test(t)));
@@ -987,7 +894,6 @@ const BODY = {
     agent: { type: ["string", "null"], maxLength: 100 },
     dueAt: { type: ["string", "null"], maxLength: 40 },
     client: { type: ["string", "null"], maxLength: 200 },
-    project: { type: ["string", "null"], maxLength: 200 },
     updatedAt: { type: "string", maxLength: 40 },
   },
 };

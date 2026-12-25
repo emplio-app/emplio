@@ -2,17 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  MODEL_PROVIDERS,
-  MODEL_SETS,
   SETTING_FIELDS,
   SETTING_SECTIONS,
   type AllowedAction,
-  type ModelOption,
   type Settings,
   type SettingsResponse,
   type SetupStatus,
 } from "@emplio/shared";
-import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, ChevronRightIcon, MessagesSquareIcon, MonitorIcon, SearchIcon, SunMoonIcon, UserIcon, XIcon } from "lucide-react";
+import { BellIcon, BrainIcon, Building2Icon, CalendarClockIcon, MessagesSquareIcon, MonitorIcon, SearchIcon, SunMoonIcon, UserIcon, XIcon } from "lucide-react";
 import { BusinessTab, YouTab } from "@/components/chat/settings-people";
 import { useRouter } from "next/navigation";
 import { SeePlans } from "@cloud/client";
@@ -22,14 +19,6 @@ import { useDraft } from "@/components/chat/draft";
 import { Fragment, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@/components/ui/combobox";
 import {
   Dialog,
   DialogContent,
@@ -45,7 +34,6 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -80,53 +68,19 @@ const optionsOf = (f: Field & { type: "choice" }, value: Value) =>
     ? f.options
     : [...f.options, { value: String(value), label: value === CUSTOM ? "Custom" : String(value) }];
 
-const shown = (f: Field, v: Value, models: ModelOption[] = []) =>
+const shown = (f: Field, v: Value) =>
   f.type === "toggle"
     ? v ? "On" : "Off"
     : f.type === "number"
       ? `${Number(v).toLocaleString()} ${f.unit}`
-      : f.type === "key"
-        ? v ? "Your key" : "Ours"
-      : f.type === "model" || f.type === "imageModel"
-        ? v === "auto" ? "Auto" : (models.find((m) => m.id === v)?.name ?? String(v))
-        : (optionsOf(f, v).find((o) => o.value === v)?.label ?? String(v));
+      : f.type === "choice"
+        ? (optionsOf(f, v).find((o) => o.value === v)?.label ?? String(v))
+        : String(v);
 
-const PROVIDER_ITEMS = [
-  { value: "auto", label: "Auto (follows Quality)" },
-  ...MODEL_PROVIDERS.map((p) => ({ value: p.key, label: p.label })),
-  // any other OpenRouter model, typed in by name (the server checks it exists and can use tools)
-  { value: "custom", label: "Custom model" },
-];
+// what the window shows; the rest is Emplio's to change when asked
+const FIELDS = SETTING_FIELDS.filter((f) => !("advanced" in f));
+const SECTIONS = SETTING_SECTIONS.filter((s) => FIELDS.some((f) => f.section === s.key));
 const MODEL_FIELDS = SETTING_FIELDS.filter((f) => f.type === "model");
-
-// Under Quality: which models were picked by hand (Quality doesn't change those), and the way to the pickers.
-function QualityNote({
-  picked,
-  models,
-  onCustomize,
-}: {
-  picked: { label: string; model: string }[];
-  models?: ModelOption[];
-  onCustomize: () => void;
-}) {
-  return (
-    <p className="text-xs text-muted-foreground">
-      {picked.length > 0 &&
-        `Picked by hand: ${picked
-          .map((p) => `${p.label} (${models?.find((m) => m.id === p.model)?.name ?? p.model})`)
-          .join(", ")}. Choosing a Quality resets them. `}
-      <Button variant="link" size="xs" className="h-auto p-0" onClick={onCustomize}>
-        {picked.length ? "Change models" : "Pick models yourself"}
-      </Button>
-    </p>
-  );
-}
-
-// the model a model setting left on Auto runs right now, for the Quality picked
-const autoModel = (f: Field, set: Value) =>
-  f.type === "model" ? (MODEL_SETS[set as keyof typeof MODEL_SETS] ?? MODEL_SETS.default)[f.key] : undefined;
-
-const tokens = (n: number) => (n >= 1e6 ? `${n / 1e6}M` : `${Math.round(n / 1e3)}K`);
 
 // How the AI employee behaves, for the whole business, each setting with its default beside it.
 // Everyone can look; the owner and admins can change. Applies from the next message.
@@ -143,24 +97,11 @@ export function SettingsDialog({
     queryFn: () => api<SettingsResponse>("/settings"),
     enabled: open,
   });
-  const models = useQuery({
-    queryKey: ["models"],
-    queryFn: () => api<ModelOption[]>("/models"),
-    enabled: open,
-    staleTime: 60 * 60 * 1000,
-  });
-  const imageModels = useQuery({
-    queryKey: ["models", "image"],
-    queryFn: () => api<ModelOption[]>("/models?kind=image"),
-    enabled: open,
-    staleTime: 60 * 60 * 1000,
-  });
   // only what was edited and not saved yet; everything else shows as saved
   const [draft, setDraft] = useState<Partial<Record<string, Value>>>({});
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   // Business, You and Appearance save on their own: the Save bar is for the agent's settings only
-  const [tab, setTab] = useState<string>(SETTING_SECTIONS[0].key);
-  const agentTab = SETTING_SECTIONS.some((s) => s.key === tab);
+  const [tab, setTab] = useState<string>(SECTIONS[0]!.key);
+  const agentTab = SECTIONS.some((s) => s.key === tab);
 
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -216,7 +157,7 @@ export function SettingsDialog({
               variant="line"
               className="w-full shrink-0 flex-row! justify-start! overflow-x-auto [scrollbar-width:none] border-b p-2 sm:h-auto! sm:overflow-visible sm:w-60 sm:flex-col! sm:justify-start sm:gap-1 sm:self-stretch sm:border-r sm:border-b-0 sm:p-3"
             >
-              {SETTING_SECTIONS.map((s) => {
+              {SECTIONS.map((s) => {
                 const Icon = ICONS[s.key];
                 return (
                   <TabsTrigger
@@ -249,7 +190,7 @@ export function SettingsDialog({
                 Notifications
               </TabsTrigger>
             </TabsList>
-            {SETTING_SECTIONS.map((s) => (
+            {SECTIONS.map((s) => (
               <TabsContent
                 key={s.key}
                 value={s.key}
@@ -265,79 +206,39 @@ export function SettingsDialog({
                     {data.canEdit && <SeePlans size="sm" label="See plans" />}
                   </div>
                 )}
-                {s.key === "computer" && <MacFullAccess />}
                 {s.key === "work" && (
                   <>
                     <SetupCard canEdit={data.canEdit} onStarted={() => onOpenChange(false)} />
                     <ImportCard onStarted={() => onOpenChange(false)} />
                   </>
                 )}
-                {[false, true].map((advanced) => {
-                  const picked = MODEL_FIELDS.flatMap((m) => {
-                    const v = draft[m.key] ?? data.values[m.key];
-                    return v === "auto" ? [] : [{ label: m.label, model: String(v) }];
-                  });
-                  const fields = SETTING_FIELDS.filter((f) => f.section === s.key && ("advanced" in f) === advanced);
-                  if (!fields.length) return null;
-                  const card = (
-                    <Card>
-                      <CardContent className="grid gap-4">
-                        {fields.map((f, i) => (
-                          <Fragment key={f.key}>
-                            {i > 0 && <Separator />}
-                            <SettingRow
-                              field={f}
-                              value={f.key === "modelSet" && picked.length ? CUSTOM : (draft[f.key] ?? data.values[f.key])}
-                              fallback={data.defaults[f.key]}
-                              disabled={!data.canEdit}
-                              models={f.type === "imageModel" ? imageModels.data : models.data}
-                              auto={autoModel(f, draft.modelSet ?? data.values.modelSet)}
-                              note={
-                                f.key === "modelSet" && (
-                                  <QualityNote
-                                    models={models.data}
-                                    picked={picked}
-                                    onCustomize={() => {
-                                      setAdvancedOpen(true);
-                                      requestAnimationFrame(() =>
-                                        document.getElementById("advanced-models")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-                                      );
-                                    }}
-                                  />
-                                )
-                              }
-                              onChange={(v) =>
-                                f.key === "modelSet"
-                                  // a Quality choice puts every model back on Auto, so it's what runs
-                                  ? v !== CUSTOM && setDraft((d) => ({ ...d, modelSet: v, ...Object.fromEntries(MODEL_FIELDS.map((m) => [m.key, "auto"])) }))
-                                  : setDraft((d) => ({ ...d, [f.key]: v }))
-                              }
-                            />
-                          </Fragment>
-                        ))}
-                      </CardContent>
-                    </Card>
-                  );
-                  return advanced ? (
-                    // for whoever on the team wants to pick the models themselves; most never open it
-                    <details
-                      key="advanced"
-                      id="advanced-models"
-                      open={advancedOpen}
-                      onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
-                      className="group mt-4 scroll-mt-4"
-                    >
-                      <summary className="mb-3 flex cursor-pointer list-none items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-                        <ChevronRightIcon className="size-4 transition-transform group-open:rotate-90" />
-                        Advanced
-                      </summary>
-                      {card}
-                    </details>
-                  ) : (
-                    <Fragment key="main">{card}</Fragment>
-                  );
-                })}
-                {s.key === "work" && <AlwaysAllowed />}
+                <Card>
+                  <CardContent className="grid gap-4">
+                    {FIELDS.filter((f) => f.section === s.key).map((f, i) => (
+                      <Fragment key={f.key}>
+                        {i > 0 && <Separator />}
+                        <SettingRow
+                          field={f}
+                          value={f.key === "modelSet" && MODEL_FIELDS.some((m) => (draft[m.key] ?? data.values[m.key]) !== "auto") ? CUSTOM : (draft[f.key] ?? data.values[f.key])}
+                          fallback={data.defaults[f.key]}
+                          disabled={!data.canEdit}
+                          onChange={(v) =>
+                            f.key === "modelSet"
+                              // a Quality choice puts every model back on Auto, so it's what runs
+                              ? v !== CUSTOM && setDraft((d) => ({ ...d, modelSet: v, ...Object.fromEntries(MODEL_FIELDS.map((m) => [m.key, "auto"])) }))
+                              : setDraft((d) => ({ ...d, [f.key]: v }))
+                          }
+                        />
+                      </Fragment>
+                    ))}
+                  </CardContent>
+                </Card>
+                {s.key === "work" && (
+                  <>
+                    <AlwaysAllowed />
+                    <MacFullAccess />
+                  </>
+                )}
               </TabsContent>
             ))}
             <TabsContent value="business" className="min-h-0 overflow-y-auto p-4 sm:p-6">
@@ -513,19 +414,12 @@ function SettingRow({
   value,
   fallback,
   disabled,
-  models,
-  auto,
-  note,
   onChange,
 }: {
   field: Field;
   value: Value;
   fallback: Value;
   disabled: boolean;
-  models?: ModelOption[];
-  auto?: string;
-  // more under the help text
-  note?: React.ReactNode;
   onChange: (value: Value) => void;
 }) {
   const id = `setting-${f.key}`;
@@ -534,12 +428,11 @@ function SettingRow({
       <div className="grid content-start gap-1">
         <Label htmlFor={id}>{f.label}</Label>
         <p className="text-xs text-muted-foreground">{f.help}</p>
-        {note}
         {value !== fallback && (
         <div className="flex h-6 items-center gap-1 text-xs text-muted-foreground">
           {(
             <>
-              Default: {shown(f, fallback, models)}
+              Default: {shown(f, fallback)}
               {!disabled && (
                 <Button
                   variant="link"
@@ -562,30 +455,6 @@ function SettingRow({
             checked={Boolean(value)}
             disabled={disabled}
             onCheckedChange={onChange}
-          />
-        ) : f.type === "model" || f.type === "imageModel" ? (
-          // remounted when the value changes, so the maker follows "Use default"
-          <ModelPicker
-            key={String(value)}
-            id={id}
-            value={String(value)}
-            auto={auto}
-            image={f.type === "imageModel"}
-            models={models}
-            disabled={disabled}
-            onChange={onChange}
-          />
-        ) : f.type === "key" ? (
-          // the saved key comes back masked; typing replaces it, emptying it goes back to ours
-          <Input
-            id={id}
-            type="password"
-            autoComplete="off"
-            placeholder={f.placeholder}
-            value={String(value)}
-            disabled={disabled}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => onChange(e.target.value)}
           />
         ) : f.type === "choice" ? (
           <div className="grid w-full gap-1.5">
@@ -612,142 +481,8 @@ function SettingRow({
               return picked?.hint && <p className="px-1 text-xs text-muted-foreground">{picked.hint}</p>;
             })()}
           </div>
-        ) : (
-          <InputGroup>
-            <InputGroupInput
-              id={id}
-              type="number"
-              inputMode="numeric"
-              min={f.min}
-              max={f.max}
-              value={Number.isNaN(value) ? "" : String(value)}
-              disabled={disabled}
-              onChange={(e) => onChange(e.target.valueAsNumber)}
-            />
-            <InputGroupAddon align="inline-end">
-              <InputGroupText>{f.unit}</InputGroupText>
-            </InputGroupAddon>
-          </InputGroup>
-        )}
+        ) : null}
       </div>
-    </div>
-  );
-}
-
-// Pick the maker, then search its models by name. Each shows its price and how much it can read at once.
-function ModelPicker({
-  id,
-  value,
-  auto,
-  image = false,
-  models,
-  disabled,
-  onChange,
-}: {
-  id: string;
-  value: string;
-  // what Auto runs now
-  auto?: string;
-  // the image model: no Auto, and only makers that have picture models
-  image?: boolean;
-  models?: ModelOption[];
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  const current = models?.find((m) => m.id === value);
-  // a model that isn't in the list (once it's loaded) was typed in by name
-  const custom = value !== "auto" && !!models && !current;
-  const [picked, setProvider] = useState<string | null>(null);
-  const provider = picked ?? (value === "auto" ? "auto" : custom ? "custom" : (current?.provider ?? value.split("/")[0]));
-  const [typed, setTyped] = useState(custom ? value : "");
-  const applyTyped = () => {
-    const id = typed.trim();
-    if (id && id !== value) onChange(id);
-  };
-  const list = models?.filter((m) => m.provider === provider) ?? [];
-  const items = image
-    ? PROVIDER_ITEMS.filter((p) => p.value === "custom" || models?.some((m) => m.provider === p.value))
-    : PROVIDER_ITEMS;
-  const label = PROVIDER_ITEMS.find((p) => p.value === provider)?.label ?? provider;
-  return (
-    <div className="grid w-full gap-2">
-      <Select
-        items={items}
-        value={provider}
-        disabled={disabled}
-        onValueChange={(v) => {
-          if (v === null) return;
-          setProvider(v);
-          if (v === "auto") onChange("auto");
-        }}
-      >
-        <SelectTrigger aria-label="Provider" className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((p) => (
-            <SelectItem key={p.value} value={p.value}>
-              {p.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {provider === "auto" ? (
-        <p className="px-1 text-xs text-muted-foreground">
-          Now: {models?.find((m) => m.id === auto)?.name ?? (auto === "openrouter/free" ? "Any free model" : auto)}
-        </p>
-      ) : provider === "custom" ? (
-        <div className="grid gap-1.5">
-          <Input
-            id={id}
-            value={typed}
-            disabled={disabled}
-            placeholder={image ? "e.g. google/gemini-3-pro-image" : "e.g. deepseek/deepseek-chat-v3.1"}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setTyped(e.target.value)}
-            onBlur={applyTyped}
-            onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), applyTyped())}
-          />
-          <p className="px-1 text-xs text-muted-foreground">
-            Any model on{" "}
-            <a href="https://openrouter.ai/models" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
-              OpenRouter
-            </a>{" "}
-            {image ? "that makes pictures" : "that can use tools"}, by its exact name.
-          </p>
-        </div>
-      ) : (
-      <Combobox
-        items={list}
-        value={current?.provider === provider ? current : null}
-        itemToStringLabel={(m: ModelOption) => m.name}
-        isItemEqualToValue={(a: ModelOption, b: ModelOption) => a.id === b.id}
-        disabled={disabled || !models}
-        onValueChange={(m: ModelOption | null) => m && onChange(m.id)}
-      >
-        <ComboboxInput
-          id={id}
-          className="w-full"
-          placeholder={models ? `Search ${label} models…` : "Loading models…"}
-        />
-        <ComboboxContent className="w-auto min-w-(--anchor-width) max-w-[min(26rem,var(--available-width))]">
-          <ComboboxEmpty>No model matches.</ComboboxEmpty>
-          <ComboboxList>
-            {(m: ModelOption) => (
-              <ComboboxItem key={m.id} value={m}>
-                <span className="grid">
-                  <span>{m.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    ${m.input} in · ${m.output} out per 1M tokens · {tokens(m.context)} context
-                  </span>
-                </span>
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </ComboboxContent>
-      </Combobox>
-      )}
     </div>
   );
 }

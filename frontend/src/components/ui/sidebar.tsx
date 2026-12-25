@@ -243,7 +243,8 @@ function SidebarTrigger({
 
   // a phone has the tabs instead of the side menu; a page inside one of them gets the way back to it
   if (isMobile)
-    return !isMenuPage(pathname) ? (
+    // (a chat has its own, to wherever it was opened from)
+    return !isMenuPage(pathname) && !/^\/chat(\/|$)/.test(pathname) ? (
       <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Back" nativeButton={false} render={<Link href={menuAt(pathname).href} />}>
         <ArrowLeftIcon className="size-5" />
       </Button>

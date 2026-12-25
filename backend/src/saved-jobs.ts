@@ -109,16 +109,27 @@ const shown = ({ job, period }: Found): SavedJob => ({
 });
 export const listJobs = async (w: Who) => (await all(w)).map(shown);
 
+// the kinds of work there are, with each message to Emplio, so one that fits is started and not made up again
+export const JOBS_HEADING = "Saved jobs (one fits what they ask: `emplio jobs start \"<name>\"`, never an agent, loose tasks or a new automation for work one already does):";
+export const jobsNote = async (w: Who) => {
+  const list = await listJobs(w);
+  // ponytail: the first 40, their own before the ready-made ones; emplio jobs list has the rest
+  return list.length ? [JOBS_HEADING, list.slice(0, 40).map((j) => j.name + (j.hint ? ` (${j.hint})` : "")).join("; ") + (list.length > 40 ? "; more: emplio jobs list" : "")].join("\n") : "";
+};
+
 // by its key, the start of its id, or its name
 async function find(w: Who, q: string): Promise<Found> {
   const list = await all(w);
-  const s = q.trim().toLowerCase();
+  // its name, with or without the hint it was listed with
+  const s = q.trim().toLowerCase().replace(/\s*\([^()]*\)$/, "");
   const names = (f: Found) => [f.job.name, shown(f).name].map((n) => n.toLowerCase());
   const exact = list.filter((f) => f.job.key === s || names(f).includes(s));
   const hits = exact.length ? exact : list.filter((f) => (s.length >= 6 && f.job.key.startsWith(s)) || names(f).some((n) => n.includes(s)));
   if (hits.length === 1) return hits[0]!;
   throw new JobError(hits.length ? `"${q}" could be ${hits.map((h) => h.job.name).join(", ")}; say which` : `no job "${q}" (emplio jobs list)`);
 }
+
+export const jobKey = async (w: Who, q: string) => (await find(w, q)).job.key;
 
 // What Emplio reads when one starts: the job, what was filled in, and what it should do with what it learns
 export function briefFor(job: Pick<SavedJob, "key" | "brief" | "skills">, start: Pick<JobStart, "answers" | "note" | "files">, period: string | null) {
@@ -291,7 +302,7 @@ export async function jobsCommand(w: Who, conversationId: string, args: string[]
       return [line(j), "", j.brief, ...(j.inputs.length ? ["", `Filled in first: ${j.inputs.map(fillText).join("; ")}`] : []), ...(j.skills.length ? [`Skills: ${j.skills.join(", ")}`] : [])].join("\n");
     }
     if (sub === "start" && words[0]) {
-      const made = await startJob(w, words.join(" "), { clients: opts.client?.split(",").map((c) => c.trim()).filter(Boolean), note: opts.note, answers: pairs.map(([label, value]) => ({ label, value })) }, { conversationId });
+      const made = await startJob(w, words.join(" "), { clients: opts.client?.split(",").map((c) => c.trim()).filter(Boolean), note: opts.note, answers: [...pairs, ...Object.entries(opts).filter(([k]) => k !== "client" && k !== "note").map(([k, v]): [string, string] => [k.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()), v])].map(([label, value]) => ({ label, value })) }, { conversationId });
       return `started ${count(made.length, "task")}: ${made.map((t) => t.id.slice(0, 8)).join(", ")}. Each works in its own chat and shows under Doing on their Home; they're told there when it's done or needs them. Don't do it here too.`;
     }
     if (sub === "add" && words.length) return `added ${line(await addJob(w, { ...change(), name: words.join(" ") }))}\nIt's on their Home now, to start again with a tap.`;

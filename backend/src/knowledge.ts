@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, sql } from "drizzle-orm";
 import { type Ctx, context } from "./auth";
 import { db } from "./db";
-import { fileIndex, workspaceMembers } from "./db/schema";
+import { fileIndex } from "./db/schema";
 import { searchFiles } from "./file-index";
 import { listPaths, readFile } from "./gitea";
 
@@ -91,7 +91,7 @@ export async function knowledgeRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const g = await brainGraph(ctx.workspaceId, foldersFor(ctx).map((f) => f.repo));
-    return withMeetings(ctx, g);
+    return g;
   });
 
   app.get<{ Querystring: { repo: string; path: string } }>("/knowledge/links", async (req, reply) => {
@@ -131,26 +131,6 @@ export async function brainGraph(workspaceId: string, repos: string[]): Promise<
       array(select distinct m[1] from regexp_matches(text, ${LINK_SQL}, 'g') as m) as links
     from ${fileIndex} where workspace_id = ${workspaceId} and repo in (${sql.join(repos.map((r) => sql`${r}`), sql`, `)}) and path like '%.md'`);
   return linkGraph(rows);
-}
-
-// a meeting's dot joined to its client, project, contacts and teammates from its record, not only the [[links]] its
-// notes happen to have; meetings this person may not see aren't listed, and ones without a dot here get none
-async function withMeetings(ctx: Ctx, g: BrainGraph): Promise<BrainGraph> {
-  const { listMeetings } = await import("./meetings");
-  const [ms, team] = await Promise.all([
-    listMeetings({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role }, {}),
-    db.select({ id: workspaceMembers.userId, slug: workspaceMembers.slug }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, ctx.workspaceId)),
-  ]);
-  const slugOf = new Map(team.map((t) => [t.id, t.slug]));
-  const ids = new Set(g.nodes.map((n) => n.id));
-  const have = new Set(g.edges.map(([a, b]) => `${a} ${b}`));
-  const edges = [...g.edges];
-  for (const m of ms) {
-    if (!ids.has(m.path)) continue;
-    const to = [m.client && `clients/${m.client.slug}`, m.project && `projects/${m.project.slug}`, ...m.contacts.map((c) => `contacts/${c.slug}`), ...m.team.map((t) => slugOf.get(t.id) && `team/${slugOf.get(t.id)}`)];
-    for (const t of to) if (t && !have.has(`${m.path} ${t}`) && !have.has(`${t} ${m.path}`)) (have.add(`${m.path} ${t}`), edges.push([m.path, t]));
-  }
-  return { nodes: g.nodes, edges };
 }
 
 // the notes as dots and their [[links]] as lines (brainGraph's rows: each note's path, first heading and links)

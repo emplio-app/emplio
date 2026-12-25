@@ -93,9 +93,9 @@ export const macScriptingNote = (output: unknown) => (/\(-10004\)/.test(String(o
 // The words shown for a command. The model is told it must write them; if it still doesn't, a stand-in beats failing the reply.
 export const commandLabel = z.preprocess((label) => label || "Running a command", z.string());
 // Handing off, the checklist and bug reports around it, asking the person, and setting up tasks, automations,
-// agents and process runs (moving a run on, back or to a stop: the manager's own work) stay open at the limit.
+// agents and saved jobs stay open at the limit.
 // ponytail: matches anywhere in the command, so work chained onto one of these isn't counted; tighten if that shows up
-export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|tasks|automations|agents|processes)\b/.test(command) || isReport(command);
+export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|tasks|automations|agents|jobs)\b/.test(command) || isReport(command);
 // Commands Emplio may run itself in one reply to a person; past them the doing goes to an agent (refusal). The rule
 // alone (MANAGER_PROMPT) wasn't kept: 104 of 146 replies of 3+ commands in a week never handed off (Nov 13-17). A
 // hard stop at 8 was dropped once (it cut browsing off mid-site); Emplio has no browser now, so nothing is mid-site.
@@ -143,12 +143,6 @@ const cacheMs = (people: boolean) => (people ? 60 : 5) * 60_000;
 // those edits itself or sees them with a look; the prompt takes them in after a pause, on a new day, or when
 // setup moves on. ponytail: in memory; a restart only means one rebuild per chat
 const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[]; job?: SystemModelMessage[] }>();
-
-// Teaches the model OpenUI Lang so replies render as UI. Generated from the frontend's component
-// library by `bun run openui:generate`; the frontend renders with that same library.
-// Visual replies (OpenUI cards/tables/charts) cost ~13k prompt tokens per message; off → plain markdown.
-// The frontend renders either, so old visual replies still display when this is off (settings: visualReplies).
-const openuiPrompt = readFileSync(new URL("../../shared/openui/system-prompt.txt", import.meta.url), "utf8");
 
 export const findConversation = (id: string, ctx: Ctx) =>
   db.query.conversations.findFirst({
@@ -407,7 +401,7 @@ export async function foldIdleChats() {
 // answer in ~0.8 s there (measured Dec 2026), about as quick as off was on the older model
 const CALL_REASONING = "low";
 // The rules while they're on a voice call with Emplio (voice.ts reads the reply aloud as it's written)
-export const callNote = (userName: string, visual: boolean) =>
+export const callNote = (userName: string) =>
   [
     `You're on a live voice call with ${userName} right now: they talk, and everything you write is read aloud to them as you write it (it also shows in this chat).`,
     "You are Emplio, talking for yourself: say \"I\" and \"me\", never \"Emplio\" as if it were someone else.",
@@ -421,7 +415,6 @@ export const callNote = (userName: string, visual: boolean) =>
     `Anything that takes more than a few seconds (a command, the browser, handing work to an agent): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
     "Their words come from speech recognition and can be slightly off: go by what they clearly meant, and if a name or number is unclear, ask.",
     "Answer in the language they speak: English, Hindi, or a mix, as they do.",
-    ...(visual ? ["No visual replies (cards, tables, charts) while on the call: they can't be read aloud."] : []),
   ].join("\n");
 
 export const mainChatNote = (ctx: Pick<Ctx, "userName">) =>
@@ -515,8 +508,8 @@ const fromNote = (p: { type: string; data: unknown }) =>
 // report_problem: a tool from before `emplio report`, still in saved chats, and one the model no longer has
 // A message sent from one of the app's pages rather than the chat (frontend composer.tsx PageAsk): one line on where they
 // were and what they had open, so "this one" makes sense. Worded here; the page only says which page and thing.
-const PAGES: Record<string, string> = { today: "Today", tasks: "Work", clients: "Clients", projects: "Projects", contacts: "Contacts", processes: "Processes", knowledge: "Memory", files: "Files", database: "Database", team: "Team" };
-const OPEN_KINDS = new Set(["client", "project", "contact", "teammate", "service", "task", "process", "note", "table"]);
+const PAGES: Record<string, string> = { tasks: "Tasks", clients: "Clients", contacts: "Contacts", knowledge: "What Emplio knows", files: "Files", database: "Tables", logins: "Website sign-ins", team: "Team" };
+const OPEN_KINDS = new Set(["client", "contact", "teammate", "task", "note", "table"]);
 export function sentFromNote(data: unknown): string | null {
   const d = (data ?? {}) as { page?: unknown; open?: { kind?: unknown; title?: unknown; ref?: unknown } };
   const page = typeof d.page === "string" && Object.hasOwn(PAGES, d.page) ? PAGES[d.page] : null;
@@ -634,7 +627,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
 
 // Emplio's shared instructions as one text, from pieces already read. The evals (backend/evals/emplio.ts) build
 // theirs with this too, so they check the wording the app sends.
-export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; visual?: boolean; agent?: boolean }) =>
+export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; agent?: boolean }) =>
   [
     ...p.rules,
     "",
@@ -657,14 +650,6 @@ export const emplioPrompt = (p: { rules: string[]; computer: string; team: strin
     p.agent ? "## Skills (read the matching SKILL.md before you start)" : "## Skills (the matching one is an agent's work: hand it to the agent that has it, naming the skill in the brief)",
     ...p.skills,
     "",
-    // the generated OpenUI prompt demands UI for every reply; this overrides it (it comes later)
-    ...(p.visual
-      ? [
-          "Override of the openui-lang instructions above: reply in plain Markdown by default.",
-          "Only answer in openui-lang (starting with `root = Card(...)`) when the request clearly benefits from visual UI, such as comparisons, data, charts, step-by-step plans, forms or choices to click.",
-          "Greetings, quick answers, explanations, writing and drafting stay plain Markdown. Never mix the two in one reply.",
-        ]
-      : []),
   ].join("\n");
 
 const textOf = (message: UIMessage) =>
@@ -863,10 +848,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   if (!automation && chat.kind === "background") await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
-  // visual replies only draw in the web app; their instructions stay in for a main chat on the phone too (its
-  // context note says not to use them there), so moving between the two doesn't change the instructions
-  // not for check-ins, tasks and automations: nobody sees their replies as they come
-  const visual = settings.visualReplies && !automation && !job && (chat.kind === "main" || channel === "web");
   const notesElsewhere = !!summaryUpto && !history.some((m) => m.id === summaryUpto);
   if (dropped.length || notesElsewhere) {
     if (notesElsewhere) notes = summaryUpto = null;
@@ -965,7 +946,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       channel:
         channel === "web"
           ? "They're in the web app."
-          : `They're on ${channel}: text like a colleague on their phone. Each paragraph you write goes out as its own message, so keep the whole reply to one or two lines, one message; several short messages only when they asked for detail. Plain text with simple **bold** and lists; no tables or headings${visual ? ", and never openui-lang" : ""}. Files you show them (\`emplio files show <name>\`) are sent to them there. Several messages from them in a row are one request: answer them together, once.`,
+          : `They're on ${channel}: text like a colleague on their phone. Each paragraph you write goes out as its own message, so keep the whole reply to one or two lines, one message; several short messages only when they asked for detail. Plain text with simple **bold** and lists; no tables or headings. Files you show them (\`emplio files show <name>\`) are sent to them there. Several messages from them in a row are one request: answer them together, once.`,
     }),
     date: `Today is ${today} (${tz} time).`,
     computer: computerNote(session),
@@ -977,6 +958,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       (list) => [AGENTS_HEADING, ...(list.length ? list : ["(none yet)"])].join("\n"),
       (error) => (log.error(error, "listing agents failed"), "Your agents: unavailable right now; emplio agents list"),
     ),
+    ...(!job && { jobs: await import("./saved-jobs").then((m) => m.jobsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role })).catch((error) => (log.error(error, "listing saved jobs failed"), "")) }),
     threads: await threadsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId }, id, job?.caller ?? EMPLIO).catch((error) => (log.error(error, "listing threads failed"), "")),
     // a job's card (jobs.ts) goes with the message, after the chat: it changes with every ask and checklist tick,
     // and ahead of the chat it made the provider re-read all of it each time
@@ -994,20 +976,11 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     await db.update(messages).set({ parts: asked.parts }).where(eq(messages.id, asked.id));
   // this message, which stays word for word when everything before it is folded into notes
   const turn = await toModel(sent.slice(-1));
-  const promptKey = JSON.stringify([automation, visual, !!job]);
+  const promptKey = JSON.stringify([automation, !!job]);
   const kept = prompts.get(id);
   const fresh = !!kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people);
   const system: SystemModelMessage[] = fresh ? kept!.system : [
     // static and large: cached by the provider so it isn't re-billed in full every message
-    ...(visual
-      ? [
-          {
-            role: "system" as const,
-            content: openuiPrompt,
-            providerOptions: { openrouter: { cacheControl: cache } },
-          },
-        ]
-      : []),
     {
       role: "system",
       // its own cache mark too, so jobs (same prompt, their own messages) read it from the cache
@@ -1034,7 +1007,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
             return ["(unavailable right now; look in company/skillset/ and me/skillset/)"];
           },
         ),
-        visual,
         // a background round hands nothing off: how Emplio manages agents is no use to it
         agent: !!job || automation === HEARTBEAT,
       }),
@@ -1049,7 +1021,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const main = chat.kind === "main" ? [{ role: "system" as const, content: mainChatNote(ctx) }] : [];
   // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
   // starting or ending a call doesn't re-bill it
-  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName, visual) }] : [];
+  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName) }] : [];
   // where a reply gets buttons under it (makeNextStep below), it writes them itself, as its last line
   const buttons = !job && !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them

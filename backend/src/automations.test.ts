@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test } from "bun:test";
-import { automationsCommand, NOT_DONE, outcome, parseAutomation, periodOf, signatureOk } from "./automations";
+import { automationsCommand, NOT_DONE, outcome, parseAutomation, sameStart, periodOf, signatureOk } from "./automations";
 
 test("parses an automation file", () => {
   const a = parseAutomation(`---\nwhen: trigger\ntrigger: gmail.new_gmail_message\nconfig:\n  query: "from:@acme.com"\n---\nAdd the lead.\n`);
@@ -19,14 +19,21 @@ test("a schedule can be done for each client", () => {
   expect(parseAutomation(`---\nwhen: manual\nclients: all\n---\nX\n`)).toHaveProperty("error");
   expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: []\n---\nX\n`)).toHaveProperty("error");
   expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: all\ndue: soon\n---\nX\n`)).toHaveProperty("error");
-  // one way to make work: a task for a person, a process per client or per new client
+  // one way to make work: a task for a person, its saved job per client or per new client
   expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 * * 1"\nwho: Sarah\n---\nCheck the bank feed\n`)).toMatchObject({ who: "Sarah", dueDays: 1, clients: null });
   expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 * * 1"\nwho: emplio\n---\nX\n`)).toMatchObject({ who: null, dueDays: null });
-  expect(parseAutomation(`---\nwhen: new client\nprocess: onboarding\n---\nOnboard them\n`)).toMatchObject({ when: "new client", process: "onboarding", dueDays: 7 });
-  expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 1 * *"\nprocess: books\n---\nX\n`)).toHaveProperty("error");
-  expect(parseAutomation(`---\nwhen: new client\nprocess: onboarding\nwho: Sarah\n---\nX\n`)).toHaveProperty("error");
+  expect(parseAutomation(`---\nwhen: new client\njob: Onboarding\n---\nOnboard them\n`)).toMatchObject({ when: "new client", job: "Onboarding", dueDays: 7 });
+  expect(parseAutomation(`---\nwhen: new client\nprocess: onboarding\n---\nX\n`)).toHaveProperty("error");
+  expect(parseAutomation(`---\nwhen: new client\njob: Onboarding\nwho: Sarah\n---\nX\n`)).toHaveProperty("error");
   expect(parseAutomation(`---\nwhen: new client\nclients: all\n---\nX\n`)).toHaveProperty("error");
   expect(parseAutomation(`---\nwhen: schedule\nschedule: "0 9 25 * *"\nclients: all\nwho: emplio\n---\nX\n`)).toMatchObject({ who: "emplio" });
+});
+
+test("the same job at the same times for the same clients is one automation", () => {
+  const a = { when: "schedule" as const, schedule: "0 9 1 * *", trigger: null, clients: ["Files=monthly"] };
+  expect(sameStart(a, { ...a, schedule: "0 9  1 * *", clients: ["files=monthly"] })).toBe(true);
+  expect(sameStart(a, { ...a, schedule: "0 9 2 * *" })).toBe(false);
+  expect(sameStart(a, { ...a, clients: ["contoso"] })).toBe(false);
 });
 
 test("names the period a run is for", () => {

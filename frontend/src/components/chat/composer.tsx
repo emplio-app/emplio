@@ -326,10 +326,10 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
 }
 
 // What's open on a page, for the box to start with its @mention and for Emplio to be told about (backend chat.ts
-// sentFromNote). ref: its file under /work (a client's, project's, process's or note's), a task's id or a table's name.
+// sentFromNote). ref: its file under /work (a client's or note's), a task's id or a table's name.
 export type Open = NonNullable<SentFrom["open"]>;
 const mentionOf = (o: Open): Mention => ({
-  kind: o.kind === "task" ? "task" : o.kind === "table" ? "table" : o.kind === "process" || o.kind === "note" ? "file" : "record",
+  kind: o.kind === "task" ? "task" : o.kind === "table" ? "table" : o.kind === "note" ? "file" : "record",
   id: o.ref,
   label: o.title,
 });

@@ -24,7 +24,7 @@ export function WhereWorking({ busy }: { busy: boolean }) {
       <PopoverTrigger
         aria-label={says}
         title={says}
-        className="inline-flex h-7 items-center gap-1.5 px-1 text-xs text-muted-foreground"
+        className="inline-flex h-7 items-center max-md:hidden gap-1.5 px-1 text-xs text-muted-foreground"
       >
         <Icon className="size-3.5" />
         <span className="max-sm:sr-only">{label}</span>

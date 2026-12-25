@@ -6,7 +6,7 @@
 // they're at is: worked out each time (the records' lists), never stored, so sharing a client again shares exactly
 // what it hid. Notes follow: whenever what's private changes (a switch, a project moved, a contact's clients changed),
 // the folders of the records that changed with it move.
-// Meetings follow too (meetings.ts placeMeetings). ponytail: knowledge notes naming a private client stay in company/;
+// Meetings from before follow too (placeMeetings). ponytail: knowledge notes naming a private client stay in company/;
 // Emplio is told to keep them out
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
@@ -108,9 +108,22 @@ export async function setPrivate(w: Who, kind: Kind, id: string, on: boolean): P
   return placeAll(w.workspaceId);
 }
 
-// its meetings' notes follow (meetings.ts; imported late, as it uses moveNotes)
+// Each meeting's notes in the folder its privacy says: into restricted/ while private, back to company/ after.
+// Meetings and projects aren't kept any more (notes on the client are); the ones from before stay as private as they were.
+// Run after a client's switch.
+// ponytail: lists both repos each time; fine for hundreds of meetings
+async function placeMeetings(workspaceId: string) {
+  const rows = await db.select({ slug: meetings.slug, hidden: meetingPrivate }).from(meetings).where(eq(meetings.workspaceId, workspaceId));
+  if (!rows.length) return;
+  const [company, restricted] = await Promise.all(["company", "restricted"].map((r) => listPaths(workspaceId, r).then((ps) => new Set(ps.map((p) => p.path)), () => new Set<string>())));
+  const toPrivate = rows.filter((r) => r.hidden && company!.has(`meetings/${r.slug}.md`)).map((r) => `meetings/${r.slug}.md`);
+  const toShared = rows.filter((r) => !r.hidden && restricted!.has(`meetings/${r.slug}.md`)).map((r) => `meetings/${r.slug}.md`);
+  if (toPrivate.length) await moveNotes(workspaceId, toPrivate, true, "Meeting notes made private");
+  if (toShared.length) await moveNotes(workspaceId, toShared, false, "Meeting notes shared with everyone");
+}
+
 const placeAll = (workspaceId: string) =>
-  import("./meetings").then((m) => m.placeMeetings(workspaceId)).then(
+  placeMeetings(workspaceId).then(
     () => null,
     (e) => `saved, but its meetings' notes couldn't be moved (${moveFailed(e)})`,
   );
@@ -136,7 +149,6 @@ export async function followNotes(workspaceId: string, kind: "project" | "contac
 // never disagree.
 export async function sharedWith(workspaceId: string, userId: string) {
   const v = { workspaceId, role: "member" as const, userId };
-  await import("./meetings").then((m) => m.syncMeetings(workspaceId)).catch((e) => console.error("syncing meetings failed", e));
   const [cs, ps, ks, ms, own] = await Promise.all([
     db.select({ slug: clients.slug }).from(clients).where(and(eq(clients.workspaceId, workspaceId), eq(clients.private, true), handles(userId, clients.id))),
     db.select({ slug: projects.slug }).from(projects).where(and(eq(projects.workspaceId, workspaceId), projectPrivate, visibleProject(v))),

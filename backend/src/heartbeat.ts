@@ -8,7 +8,7 @@ import { db } from "./db";
 import { activity, conversations, messages, workspaceMembers, workspaces } from "./db/schema";
 import { isReplying, notify } from "./live";
 import { settingsFor } from "./settings";
-import { chase, line, listTasks, suggestionsFor } from "./tasks";
+import { chase, line, listTasks } from "./tasks";
 import { phoneAppUrl } from "./logins";
 import { readChats, SILENT } from "./reader";
 import { at, dayIn as day, hourIn, minuteIn, timezoneOf, when as time } from "./time";
@@ -160,7 +160,7 @@ export async function briefFor(m: typeof workspaceMembers.$inferSelect, kind: "b
   const text = kind === "report" ? staffReport(person.userName, tasks, tz) : staffBrief(person.userName, m.briefAt, tasks, tz);
   const note = await run(person, chatId, { id: generateId(), role: "user", parts: [{ type: "text", text }] });
   // already in the main chat: only their phone still needs it
-  if (note) await post(m.workspaceId, m.userId, note + (kind === "brief" ? await suggested(m.workspaceId, m.userId) : ""), { inChat: true, email: `${LABEL[kind]} for ${person.workspaceName}` });
+  if (note) await post(m.workspaceId, m.userId, note, { inChat: true, email: `${LABEL[kind]} for ${person.workspaceName}` });
 }
 
 // The AI's turn in a check-in chat; its last words, or null when it had nothing to say.
@@ -173,12 +173,6 @@ async function run(person: NonNullable<Awaited<ReturnType<typeof personFor>>>, c
   // the reply is saved when it lets go of the chat (holdChat)
   await quiet(chatId);
   return outcome(chatId, person.userId, message.id);
-}
-
-// The brief names the first few suggestions waiting for them, each a link to it in Tasks (Start or Hide there)
-async function suggested(workspaceId: string, userId: string) {
-  const list = await suggestionsFor(workspaceId, userId);
-  return list.length ? `\n\nSuggested: ${list.map((t) => `[${t.title}](${phoneAppUrl()}/tasks?task=${t.id.slice(0, 8)})`).join(" · ")}` : "";
 }
 
 const LABEL: Record<Kind, string> = { brief: "Morning brief", report: "End of day" };

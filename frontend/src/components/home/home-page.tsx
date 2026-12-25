@@ -131,7 +131,7 @@ function Start() {
     <>
       {own.map(row)}
       {others.map((a) => (
-        <Line key={a.name} title={(a.process ?? a.prompt.split("\n")[0] ?? a.name).replace(/^#+\s*/, "")} about={`↻ ${repeats(a)}`} onOpen={() => (owner ? setAuto(true) : undefined)}>
+        <Line key={a.name} title={(a.prompt.split("\n")[0] ?? a.name).replace(/^#+\s*/, "")} about={`↻ ${repeats(a)}`} onOpen={() => (owner ? setAuto(true) : undefined)}>
           {owner && (
             <Button variant="outline" className="h-10 px-4" disabled={run.isPending && run.variables?.name === a.name} onClick={() => run.mutate(a)}>
               Start
