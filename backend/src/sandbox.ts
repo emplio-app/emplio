@@ -49,7 +49,7 @@ import { clientsCommand } from "./clients";
 import { listNotes, notesCommand } from "./notes";
 import { contactsCommand } from "./contacts";
 import { searchRecords } from "./records-search";
-import { jobsCommand as savedJobsCommand } from "./saved-jobs";
+import { JobError, jobsCommand as savedJobsCommand, startAsk } from "./saved-jobs";
 import { previewSkill, skillsCommand } from "./skill-store";
 import { agentsCommand, TOOL_NAME } from "./agents";
 import { siteCallsFrom, siteOf, sitesCommand } from "./site-calls";
@@ -1758,7 +1758,7 @@ Records and notes: the heart of a firm's or agency's work, and what you keep rig
   - a call or meeting that happened (call notes pasted or forwarded too): the date, who was there, what was said and decided, in the client's notes file at once, before other work, and a task for each next step; one still to happen is a task, never "booked" without an invite
   - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its open task (\`emplio clients show <name>\` lists them) and change that one: done: \`emplio tasks done <id>\`; a new date or amount: \`emplio tasks update\`; not right, or to redo or fix: \`emplio tasks update <id> --status todo --notes "<what to fix>"\` (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`--status cancelled\`. Never only note it, hand it off or add new work ("raj got their statements" finishes the task that waits for them)
   - told how a kind of work is done step by step: save it as a job, its steps in order in the brief, with who does each and by when. Recurring (monthly, for each new client): an automation starts the job (\`job:\` in \`emplio automations help\`), never a line in AGENT.md
-  - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Not when it's a question, or part of what you're doing
+  - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Don't ask first whether, or for which client: starting it puts up a card where they tap who it's for and Start. Not when it's a question, or part of what you're doing
   - work finished that will plainly come again, for another client or month: save it as a job, in the same reply (\`emplio jobs add "Monthly report" --brief "<what to do and what a complete result has, for any client>"\`), with what a person must fill in first and the skill it uses; one line tells them it's on Home. About pay or anything private: \`--private yes\`. Never a one-off, a question or a reminder
   - a short fact work or a schedule needs (a tax number, a fee, how often they file): on the client (\`emplio clients update Northwind "Tax number=27AAACN1234F1Z5"\`), not a note
 - How to do each (facts, meeting notes, moving work on, writing a job, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(!agent, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
@@ -2871,7 +2871,8 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     }
     else if (line.startsWith(`JOBS:${key}\t`)) {
       const args = Buffer.from(line.slice(`JOBS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      lines.push(await askFirst(s, "jobs", args, () => savedJobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, s.data)));
+      const run = (args: string[]) => savedJobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, s.data);
+      lines.push(args[0] === "start" && args[1] && !s.automation ? await startFirst(s, args, run) : await askFirst(s, "jobs", args, () => run(args)));
     }
     else if (line.startsWith(`CLIENT:${key}\t`)) {
       const args = Buffer.from(line.slice(`CLIENT:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
@@ -3014,6 +3015,27 @@ async function askFirst(s: Session, kind: string, args: string[], run: () => Pro
   const title = recordAsk(kind, args);
   if (!title) return run();
   const refused = await approve(s, `emplio.${kind}_${args[0]}`, { command: `emplio ${kind} ${args.join(" ")}` }, { own: { title, readOnly: false, appName: "Emplio", alwaysAsk: !s.automation, run } });
+  return refused ?? run();
+}
+
+// Starting a job from a chat: a card first, with who it's for to pick when they didn't say. Their tap starts it
+async function startFirst(s: Session, args: string[], start: (args: string[]) => Promise<string>) {
+  const asked = await startAsk({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, args).catch((error) => (error instanceof JobError ? `error: ${error.message}` : Promise.reject(error)));
+  if (typeof asked === "string") return asked;
+  const { name, clients, pick } = asked;
+  // the list to pick from shows only in the app
+  if (pick.length && s.channel !== "web") return `error: say which client "${name}" is for (--client). Not said: ask them`;
+  const input = { clients: clients.map((c) => c.slug) };
+  const run = async () => {
+    if (!pick.length) return start(args);
+    const said = await start([...args, "--client", input.clients.join(",")]);
+    return said.startsWith("error:") ? said : `${s.user.name} picked ${pick.filter((c) => input.clients.includes(c.slug)).map((c) => c.name).join(", ")} on the card and tapped Start. It's ${said} Nothing is left for them to pick`;
+  };
+  const refused = await approve(s, "emplio.jobs_start", input, {
+    job: pick.length ? { pick } : {},
+    ...(pick.length && { editable: () => {} }),
+    own: { title: `Start ${name}${clients.length ? ` for ${clients.map((c) => c.name).join(", ")}` : ""}`, readOnly: false, appName: "Emplio", alwaysAsk: pick.length > 0, run },
+  });
   return refused ?? run();
 }
 

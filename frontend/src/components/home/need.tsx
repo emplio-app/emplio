@@ -3,11 +3,11 @@
 import type { Approval, AskCard, ConnectCard as App, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useOpenFile } from "@/components/files/file-viewer";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Allow, Options, Questions, Quiet, Reply, Round, Small, Title, wide } from "@/components/chat/answer-bar";
+import { Allow, Options, Questions, Quiet, Reply, Round, Row, Small, Title, wide } from "@/components/chat/answer-bar";
 import { stillWaiting } from "@/components/chat/approval-card";
 import { imageHref } from "@/components/chat/attachments";
 import { ChatSendContext, ConnectCard } from "@/components/chat/connect-card";
@@ -77,11 +77,11 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
         }
       />
     ) : (
-      <Button key={k} variant="ghost" className="h-auto min-h-18 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-3 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
+      <Button key={k} variant="ghost" className="h-auto min-h-15 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-2 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
         <Icon item={g[0]!} className="bg-secondary text-muted-foreground" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-lg leading-snug font-semibold">{g[0]!.lead}</span>
-          <span className="block truncate text-base font-normal text-muted-foreground">{g.length > 1 ? many(g.length, "client") : g[0]!.below}</span>
+          <span className="block truncate text-base leading-snug font-medium">{g[0]!.lead}</span>
+          <span className="block truncate text-sm font-normal text-muted-foreground">{g.length > 1 ? many(g.length, "client") : g[0]!.below}</span>
         </span>
         <span className="shrink-0 self-start text-sm leading-6 font-normal text-muted-foreground">{stamp(g[0]!.at)}</span>
       </Button>
@@ -151,20 +151,18 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
         <button type="button" onClick={() => void open()} aria-label={`Open: ${item.below}, ${item.lead}`} className="group -m-1 flex cursor-pointer items-center gap-3 rounded-2xl p-1 text-left transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <Icon item={item} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-lg leading-snug font-semibold">{item.lead}</span>
-            <span className="flex gap-3 text-muted-foreground">
-              <span className="min-w-0 truncate">{item.below}</span>
-              <span className="ml-auto shrink-0 text-sm leading-6">{stamp(item.at)}</span>
-            </span>
+            <span className="block truncate text-base leading-snug font-medium">{item.lead}</span>
+            <span className="block truncate text-sm text-muted-foreground">{item.below}</span>
           </span>
-          <span className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors group-hover:bg-secondary group-hover:text-foreground">
+          <span className="shrink-0 text-sm text-muted-foreground">{stamp(item.at)}</span>
+          <span className="-my-1 grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors group-hover:bg-secondary group-hover:text-foreground">
             <MessagesSquareIcon className="size-5" />
           </span>
         </button>
         {waiting ? (
           <>
             <Skeleton className="h-7 w-3/4" />
-            <Skeleton className="h-13 rounded-2xl" />
+            <Skeleton className="h-11 w-40 rounded-2xl" />
           </>
         ) : kind === "ok" ? (
           approval ? (
@@ -173,7 +171,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
             <>
               {/* the card ran out, or went with a server restart: Emplio picks it up and asks on a new one */}
               {title(task ? `${task.waitingOn?.slice(OK.length) || "It"} is still waiting` : "Still waiting")}
-              <Button className={wide} onClick={() => (task ? tell("Carry on from where you stopped") : void open())}>
+              <Button className={cn(wide, "self-start")} onClick={() => (task ? tell("Carry on from where you stopped") : void open())}>
                 {task ? "Carry on" : "Open the chat"}
               </Button>
             </>
@@ -194,13 +192,14 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
           </>
         ) : kind === "answer" && !asks?.length && !card && STOPPED.test(task?.waitingOn ?? "") ? (
           <>
-            {title(failed ? "Something went wrong" : "What next?")}
-            {!failed && task?.summary && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task.summary}</p>}
+            {title(failed ? "Something went wrong" : task?.summary || "What next?")}
             <Files of={files.data} />
-            <Button className={wide} onClick={() => tell(failed ? "Try again" : "Carry on")}>
-              {failed ? "Try again" : "Carry on"}
-            </Button>
-            <Quiet onClick={done}>Mark done</Quiet>
+            <Row>
+              <Button className={wide} onClick={() => tell(failed ? "Try again" : "Carry on")}>
+                {failed ? "Try again" : "Carry on"}
+              </Button>
+              <Quiet onClick={done}>Mark done</Quiet>
+            </Row>
             <Reply hint="Or type a reply" tell={tell} />
           </>
         ) : kind === "answer" ? (
@@ -208,7 +207,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
             {!asks?.length && title(card?.question || task?.waitingOn || "Your answer?")}
             {!asks?.length && card?.summary && <Small>{card.summary}</Small>}
             <Files of={files.data} />
-            {asks?.length ? <Questions cards={asks} tell={tell} more={more} typed /> : <Options of={card?.buttons ?? []} tell={tell} green />}
+            {asks?.length ? <Questions cards={asks} tell={tell} more={more} typed /> : !!card?.buttons.length && <Row><Options of={card.buttons} tell={tell} green /></Row>}
             {!asks?.length && <Reply hint={card?.buttons.length ? "Or type a reply" : "Your answer"} main={!card?.buttons.length} tell={tell} />}
           </>
         ) : kind === "check" ? (
@@ -216,7 +215,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
             {title("Please check")}
             {task!.summary && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task!.summary}</p>}
             <Files of={files.data} />
-            <Button className={wide} onClick={done}>
+            <Button className={cn(wide, "self-start")} onClick={done}>
               Looks good
             </Button>
             <Reply hint="Or say what to change" tell={tell} />
@@ -225,10 +224,12 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
           <>
             {title(daysAway(item.at) < 0 ? "Did you do this?" : "Due today")}
             {task!.notes && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task!.notes}</p>}
+            <Row>
             <Button className={wide} onClick={done}>
               Done
             </Button>
             <Quiet onClick={() => send.mutate(() => set({ dueAt: new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA") }))}>Tomorrow</Quiet>
+            </Row>
           </>
         )}
       </section>
@@ -236,25 +237,22 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
   );
 }
 
-// What they're asked about, right there: a small sheet each, side by side, and a tap opens it. One alone has its name beside it
+// What they're asked about: a small line each, and a tap opens it beside the page
 function Files({ of = [] }: { of?: MadeFile[] }) {
-  const shown = of.slice(0, 3);
-  const one = shown.length === 1;
-  if (!shown.length) return null;
+  const open = useOpenFile();
+  if (!of.length) return null;
   return (
-    <div className={cn("grid gap-3", !one && "grid-cols-3")}>
-      {shown.map((f) => (
-        <Link key={f.id} href={`/files?open=${f.id}`} className={cn("group block min-w-0 rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50", one && "flex items-center gap-4")}>
-          <span className={cn("grid aspect-square place-items-center overflow-hidden rounded-2xl border bg-secondary transition-colors group-hover:border-ring", one && "w-24 shrink-0")}>
-            {fileKind(f) === "image" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={imageHref(f.url, 320)} alt="" className="size-full min-h-0 bg-white object-contain" />
-            ) : (
-              <FileTypeIcon file={f} className="size-9 text-muted-foreground" />
-            )}
-          </span>
-          <span className={cn("min-w-0 font-medium", one ? "line-clamp-3 break-words" : "mt-2 line-clamp-2 text-center text-sm break-words")}>{f.name}</span>
-        </Link>
+    <div className="flex flex-wrap gap-2">
+      {of.slice(0, 3).map((f) => (
+        <Button key={f.id} variant="outline" className="h-12 max-w-full shrink justify-start gap-2.5 rounded-2xl px-2.5 text-sm font-medium" onClick={() => open?.({ id: f.id, url: f.url, name: f.name, mediaType: f.mediaType })}>
+          {fileKind(f) === "image" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={imageHref(f.url, 320)} alt="" className="size-8 shrink-0 rounded-lg border bg-white object-contain" />
+          ) : (
+            <FileTypeIcon file={f} className="size-5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate">{f.name}</span>
+        </Button>
       ))}
     </div>
   );

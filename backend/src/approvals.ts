@@ -115,7 +115,7 @@ export const TEST_NOT_DONE = (action: string, input: unknown) =>
 // editable: the person can change the card's text fields (an email's body) before allowing; the changes are made to
 // `input` itself, so the caller runs what they allowed, and it's handed a note saying what they changed, for Emplio.
 // Only for callers that run that same object (sandbox.ts apps, mcp.ts); not saved tools, whose card shows other words.
-export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable, box }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void; box?: Approval["box"] } = {}): Promise<string | null> {
+export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable, box, job }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void; box?: Approval["box"]; job?: Approval["job"] } = {}): Promise<string | null> {
   // a task's run (tasks.ts work): nobody is there to tap now, so its card waits in the task's chat and the run moves on
   const wait = asked && !s.task;
   // "Just do it" counts only where someone is watching; background runs change things only when "Always allow"ed
@@ -153,6 +153,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     ...(asks && { oneOff: true }),
     ...(editable && { editable: true }),
     ...(box && { box }),
+    ...(job && { job }),
   };
   const showIn = await startedIn(s.conversationId);
   await db.insert(approvals).values({ id: card.id, workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card });
