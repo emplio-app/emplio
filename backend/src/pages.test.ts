@@ -132,4 +132,23 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
     for (let i = 0; i < 40 && !(pages.downloadsOf("t") > had && existsSync(join(dir, "got", saved))); i++) await Bun.sleep(100);
     expect([name, pages.downloadsOf("t") > had, existsSync(join(dir, "got", saved))]).toEqual([name, true, true]);
   }
+  // someone watching sees the mouse get there before it presses; nobody watching, nobody waits
+  await act("open", [`http://127.0.0.1:${site.port}/`]);
+  const took = async () => {
+    await act("hover", ["#a"]);
+    await Bun.sleep(1900);
+    const t = Date.now();
+    await act("press", ["text=Save"]);
+    return Date.now() - t;
+  };
+  const alone = await took();
+  const looking = new AbortController();
+  const watching = (async () => {
+    for (let after = 1; !looking.signal.aborted; ) after = (await pages.went("t", after, looking.signal))?.path.at(-1)?.n ?? after;
+  })();
+  const watched = await took();
+  looking.abort();
+  await watching;
+  expect(watched - alone).toBeGreaterThan(250);
+  expect(watched).toBeLessThan(2500);
 }, 60_000);
