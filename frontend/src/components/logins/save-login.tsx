@@ -18,8 +18,9 @@ import { api } from "@/lib/api";
 export const loginsQueryKey = ["logins"];
 export const useLogins = () => useQuery({ queryKey: loginsQueryKey, queryFn: () => api<Login[]>("/logins") });
 
-// card: what the AI asked for (name and site fixed); without one, the person names it.
-export function SaveLoginDialog({ card, onClose, onSaved }: { card?: SaveLoginCard; onClose: () => void; onSaved?: (l: Login) => void }) {
+// card: what the AI asked for (name and site fixed); without one, the person names it. client: saved from their page,
+// named after them and the site
+export function SaveLoginDialog({ card, client, onClose, onSaved }: { card?: SaveLoginCard; client?: { slug: string; name: string }; onClose: () => void; onSaved?: (l: Login) => void }) {
   const queryClient = useQueryClient();
   const [kind, setKind] = useState(card?.kind ?? "login");
   const [name, setName] = useState(card?.name ?? "");
@@ -29,7 +30,7 @@ export function SaveLoginDialog({ card, onClose, onSaved }: { card?: SaveLoginCa
   const [fields, setFields] = useState<Record<string, string>>({});
   const [value, setValue] = useState("");
   const save = useMutation({
-    mutationFn: () => api<Login>("/logins", (kind === "login" ? { name, kind, site, fields } : { name, kind, site, value }) satisfies LoginInput),
+    mutationFn: () => api<Login>("/logins", (kind === "login" ? { name: client ? `${client.name} ${site}` : name, kind, site, fields, client: client?.slug } : { name, kind, site, value }) satisfies LoginInput),
     onSuccess: (l) => {
       void queryClient.invalidateQueries({ queryKey: loginsQueryKey });
       onSaved?.(l);
@@ -45,7 +46,7 @@ export function SaveLoginDialog({ card, onClose, onSaved }: { card?: SaveLoginCa
             <div className="flex size-9 items-center justify-center rounded-lg border bg-muted">
               {key ? <KeyRoundIcon className="size-4" /> : <LockKeyholeIcon className="size-4" />}
             </div>
-            <DialogTitle>{card ? `Save ${key ? "key" : "login"} for ${card.site}` : "Save a login or key"}</DialogTitle>
+            <DialogTitle>{card ? `Save ${key ? "key" : "login"} for ${card.site}` : client ? `Sign-in for ${client.name}` : "Save a login or key"}</DialogTitle>
           </div>
           <DialogDescription>
             Stored encrypted. Emplio {key ? "uses it" : "signs in with it"} for you, only on {site || "that site"}, and never sees it.
@@ -60,6 +61,7 @@ export function SaveLoginDialog({ card, onClose, onSaved }: { card?: SaveLoginCa
         >
           {!card && (
             <>
+              {!client && (
               <Tabs value={kind} onValueChange={(k) => setKind(k as typeof kind)}>
                 <TabsList className="w-full">
                   {(["login", "key"] as const).map((k) => (
@@ -69,14 +71,17 @@ export function SaveLoginDialog({ card, onClose, onSaved }: { card?: SaveLoginCa
                   ))}
                 </TabsList>
               </Tabs>
+              )}
               <label className="grid gap-1.5 text-sm font-medium">
                 Website
                 <Input required placeholder={key ? "api.vercel.com" : "vercel.com"} value={site} onChange={(e) => setSite(e.target.value)} />
               </label>
-              <label className="grid gap-1.5 text-sm font-medium">
-                Name
-                <Input required placeholder={key ? "VERCEL_TOKEN" : "VERCEL"} value={name} onChange={(e) => setName(e.target.value)} />
-              </label>
+              {!client && (
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Name
+                  <Input required placeholder={key ? "VERCEL_TOKEN" : "VERCEL"} value={name} onChange={(e) => setName(e.target.value)} />
+                </label>
+              )}
             </>
           )}
           {key ? (

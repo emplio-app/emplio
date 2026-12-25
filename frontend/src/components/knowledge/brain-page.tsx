@@ -25,10 +25,10 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AskFloat, useAskOpen } from "@/components/chat/composer";
-import { useTeam } from "@/components/clients/clients-page";
+import { useAskOpen } from "@/components/chat/composer";
+import { useTeam } from "@/components/clients/parts";
+import { thingHref } from "@/components/knowledge/knowledge-page";
 import { MemoryTabs } from "@/components/knowledge/memory-tabs";
-import { thingHref } from "@/components/things/things";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Card } from "@/components/ui/card";
@@ -39,7 +39,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { api, useClients, useContacts, useProjects, useServices } from "@/lib/api";
+import { api, useClients, useContacts } from "@/lib/api";
 
 // The Brain: everything the business knows as one map. Each dot is a note, or a client, contact, project, service or
 // teammate; a line is a [[link]] in a note or a link between records (a project's client, a client's handlers…).
@@ -64,7 +64,7 @@ const GROUPS = {
 type Group = keyof typeof GROUPS;
 const colourOf = (g: Group, dark: boolean, alpha = 1) =>
   `oklch(${dark ? (g === "system" ? 0.6 : 0.76) : g === "system" ? 0.6 : 0.55} ${GROUPS[g].chroma} ${GROUPS[g].hue} / ${alpha})`;
-const RECORDS = new Set(["clients", "contacts", "team", "services", "projects"]);
+const RECORDS = new Set(["clients", "contacts", "team"]);
 // Emplio's working files: hidden until asked for, they'd crowd out the business
 const SYSTEM = new Set(["agents", "skillset", "toolset", "journal", "automations", "AGENT.md", "heartbeat.md", "journal.md", "README.md", "profile.md", "preferences.md"]);
 const REPO_LABEL = (repo: string) => (repo === "company" ? "Company" : repo === "restricted" ? "Restricted" : "Yours");
@@ -100,8 +100,6 @@ function useGraph() {
   // the same lists (and cache) the rest of the app uses; private ones are already left out for staff
   const clients = useClients().data;
   const contacts = useContacts().data;
-  const projects = useProjects({ all: true }).data;
-  const services = useServices().data;
   const team = useTeam().data;
   const data = useMemo((): Graph | null => {
     if (!graph.data) return null;
@@ -116,8 +114,6 @@ function useGraph() {
     for (const m of team ?? []) put(person.get(m.id)!, m.name ?? m.email, "team", { record: m.slug ? person.get(m.id) : undefined });
     for (const c of clients ?? []) put(`clients/${c.slug}`, c.name, "clients", { record: `clients/${c.slug}` });
     for (const c of contacts ?? []) put(`contacts/${c.slug}`, c.name, "contacts", { record: `contacts/${c.slug}` });
-    for (const p of projects ?? []) put(`projects/${p.slug}`, p.name, "projects", { record: `projects/${p.slug}` });
-    for (const s of services ?? []) put(`services/${s.slug}`, s.name, "services", { record: `services/${s.slug}` });
     for (const n of graph.data.nodes) {
       const own = byId.get(n.id);
       const title = n.title && !/^me-[0-9a-f-]{36}$/.test(n.title) ? n.title : null;
@@ -145,11 +141,6 @@ function useGraph() {
     for (const [a, b] of graph.data.edges) join(a, b);
     for (const c of clients ?? []) for (const h of c.handlers) if (person.has(h.id)) join(`clients/${c.slug}`, person.get(h.id)!);
     for (const c of contacts ?? []) for (const at of c.clients) join(`contacts/${c.slug}`, `clients/${at.slug}`);
-    for (const p of projects ?? []) {
-      join(`projects/${p.slug}`, `clients/${p.client.slug}`);
-      if (p.service) join(`projects/${p.slug}`, `services/${p.service.slug}`);
-      if (p.lead && person.has(p.lead.id)) join(`projects/${p.slug}`, person.get(p.lead.id)!);
-    }
     for (const m of team ?? []) if (m.reportsTo && person.has(m.reportsTo)) join(person.get(m.id)!, person.get(m.reportsTo)!);
     const nodes = [...byId.values()];
     for (const e of edges) (e.source.nb.push(e.target.i), e.target.nb.push(e.source.i));
@@ -158,7 +149,7 @@ function useGraph() {
       n.r = Math.min(10 + Math.sqrt(n.nb.length) * 2.6, 26);
     }
     return { nodes, edges };
-  }, [graph.data, clients, contacts, projects, services, team]);
+  }, [graph.data, clients, contacts, team]);
   return { data, error: graph.error, pending: graph.isPending };
 }
 
@@ -773,7 +764,6 @@ export function BrainPage() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col">
-      <AskFloat />
       {/* the icons the map draws inside its dots (Brain.readColors reads them) */}
       <div hidden aria-hidden>
         {(Object.keys(GROUPS) as Group[]).map((g) => {

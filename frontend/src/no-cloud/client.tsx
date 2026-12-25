@@ -4,7 +4,7 @@ export const Analytics = () => null;
 export const track = (_event: string, _props?: Record<string, unknown>) => {};
 export const SeePlans = (_: { size?: "sm" | "default"; onOpen?: () => void; label?: string }) => null;
 export const CreditMeter = () => null;
-export const BillingMenuItem = (_: { role: string | undefined }) => null;
+export const billingRow = (_role: string | undefined): { label: string; href: string } | null => null;
 export const useCreditStatus = () => ({ data: undefined as { paused: boolean } | undefined });
 // where a new business goes once it's set up, instead of its chat; null for the chat
 export const afterWelcome = async (_country: string, _chat: string): Promise<string | null> => null;

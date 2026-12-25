@@ -1,231 +1,40 @@
 "use client";
 
-// A new person's first minutes: what Emplio can do (the welcome dialog, once, right after signing up), jobs to start
-// with (the empty chat's cards), and Telegram offered once they've sent a couple of messages.
+// A new person's first minutes: what Emplio is (the welcome dialog, once, right after signing up), and Telegram offered
+// once they've sent a couple of messages.
 import { SeePlans, track, useCreditStatus } from "@cloud/client";
 import { inApp } from "@/lib/save-file";
-import { kindOf } from "@emplio/shared";
 import type { UIMessage } from "ai";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUpRightIcon,
-  BriefcaseIcon,
   BellIcon,
-  CalendarClockIcon,
-  FileTextIcon,
-  GlobeIcon,
   MailIcon,
-  MegaphoneIcon,
-  SearchIcon,
   ShieldCheckIcon,
-  ShuffleIcon,
-  SparklesIcon,
-  TableIcon,
   UsersIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChannelsDialog, type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
-import { api, tasksQueryKey, useMe, useTasks } from "@/lib/api";
+import { api, useMe } from "@/lib/api";
 import { skipTour, startTour } from "@/components/tour";
-
-type Capability = { icon: LucideIcon; title: string; what: string; job: string };
-// jobs a chat app can't do (its own browser, your apps, on a schedule, the whole team); the same for every business
-export const CAPABILITIES: Capability[] = [
-  { icon: FileTextIcon, title: "Documents and files", what: "Proposals, engagement letters, reports and client packs, as PDF or Word.", job: "Read our website and draft a one-page proposal template for new clients, as a Word file" },
-  { icon: SearchIcon, title: "Research", what: "Looks things up and compares them for you.", job: "Research a prospect before my meeting: what they do, who runs it and recent news, on one page" },
-  { icon: MegaphoneIcon, title: "Marketing", what: "Posts, newsletters and case studies in your voice.", job: "Read our website, then write a week of LinkedIn posts about our work that sound like us" },
-  { icon: TableIcon, title: "Spreadsheets", what: "Client trackers and sheets, filled in and kept tidy.", job: "Make a client deadline tracker spreadsheet, and every Monday tell me what's due this week" },
-  { icon: MailIcon, title: "Email and your apps", what: "Reads and drafts email, works in Gmail, Sheets, Slack and more.", job: "Connect my Gmail, read today's client emails and draft replies for me to approve" },
-  { icon: CalendarClockIcon, title: "Repeating work", what: "Does a job every day or week without being asked.", job: "Every Monday at 9am, check which clients still owe us documents or approvals and draft a reminder to each" },
-  { icon: GlobeIcon, title: "Its own browser", what: "Opens client portals and websites, fills forms and checks pages.", job: "Open our website like a new client would, try every page and form, and list what's broken" },
-  { icon: UsersIcon, title: "Your whole team", what: "Everyone on the team can give it work.", job: "Help me add my team, then send each of them their list of client work every morning" },
-];
-// the empty chat's categories, each with a few starting jobs (the first is the card's own job)
-const CARDS = CAPABILITIES.slice(0, 6);
-const MORE: Record<string, string[]> = {
-  "Documents and files": [
-    "Write a friendly fee proposal template I can send to new clients, as a Word file",
-    "Turn this week's client emails into a short status report as a PDF",
-    "Make a one-page overview of our services for new clients",
-  ],
-  Research: [
-    "Find 5 businesses that could use our services and tell me how to reach them",
-    "Check what businesses like ours charge for our main services and tell me where we stand",
-    "Read the news in our clients' industries this week and give me the 5 things that matter",
-  ],
-  Marketing: [
-    "Write a short case study from our best client project this year",
-    "Read our Google reviews and write a thank-you reply to each one",
-    "Write an email to past clients we haven't worked with in a while",
-  ],
-  Spreadsheets: [
-    "Make a sheet of every client with their services, fees and renewal dates",
-    "Turn my client list into a tidy sheet, with duplicates removed",
-    "Build a sheet of hours per client and warn me when a retainer runs over",
-  ],
-  "Email and your apps": [
-    "Connect my Gmail and tell me which client emails need a reply today",
-    "Read my unread email and give me a 5-line summary every morning",
-    "Connect Slack and post a daily summary of what moved for each client",
-  ],
-  "Repeating work": [
-    "Every evening at 6pm, send me a summary of what the team got done today",
-    "Every Friday, write each client a short update and send them to me to approve",
-    "Every morning at 8am, tell me which client deadlines are coming up",
-  ],
-};
-// what's most useful at this hour comes first
-const BY_HOUR = [
-  ["Email and your apps", "Repeating work", "Spreadsheets"], // before noon: start the day
-  ["Marketing", "Documents and files", "Research"], // afternoon: get things made
-  ["Repeating work", "Spreadsheets", "Research"], // evening: set up tomorrow
-];
-
-const dayOfYear = () => Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 864e5);
-
-// ponytail: no per-business learning yet; hour of day, day of year and the shuffle button vary it
-// each category shows this long before the next; a CSS animation (paused by hover, reduced motion: none) times it
-const ROTATE_MS = 8000;
-
-// the business's own kind of work first (shared kinds.ts, picked on the welcome page)
-const OWN = "Client work";
-
-// Emplio's own ideas for this person (tasks.ts "suggest"), in place of the starting ideas once there are any: Start
-// sets it to work, Hide drops it for good. The rest are under Suggested in Tasks.
-function Suggestions({ list }: { list: { id: string; title: string; notes: string | null }[] }) {
-  const queryClient = useQueryClient();
-  const act = useMutation({
-    mutationFn: ({ id, start }: { id: string; start: boolean }) =>
-      start ? api(`/tasks/${id}/start`, {}) : api(`/tasks/${id}`, { status: "hidden" }, "PATCH"),
-    onSuccess: (_, { start }) => start && toast.success("Emplio started on it", { description: "You'll get a message when it's done or needs you." }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
-  });
-  return (
-    <div className="mt-5">
-      <p className="mb-2 flex items-center gap-1.5 px-1 text-sm text-muted-foreground">
-        <SparklesIcon className="size-4 text-primary" />
-        Suggested for you
-      </p>
-      <div className="overflow-hidden rounded-xl border bg-card">
-        {list.slice(0, 3).map((t) => (
-          <div key={t.id} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
-            <span className="grid min-w-0 flex-1 gap-0.5 text-sm">
-              <span className="font-medium">{t.title}</span>
-              {t.notes && <span className="truncate text-muted-foreground">{t.notes}</span>}
-            </span>
-            <Button size="sm" variant="ghost" className="shrink-0 rounded-full text-muted-foreground" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: false })}>
-              Hide
-            </Button>
-            <Button size="sm" variant="outline" className="shrink-0 rounded-full" disabled={act.isPending} onClick={() => act.mutate({ id: t.id, start: true })}>
-              Start
-            </Button>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function JobCards({ onPick, paused }: { onPick: (job: string) => void; paused?: boolean }) {
-  const [shuffle, setShuffle] = useState(0);
-  const [hover, setHover] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
-  const me = useMe().data;
-  const kind = kindOf(me?.workspaces[0]?.kind);
-  const suggested = (useTasks().data ?? [])
-    .filter((t) => t.status === "suggested" && t.requesterId === me?.user.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const cards = useMemo(() => {
-    const hour = new Date().getHours();
-    const first = BY_HOUR[hour < 12 ? 0 : hour < 18 ? 1 : 2]!;
-    const rank = (t: string) => (first.includes(t) ? first.indexOf(t) : first.length);
-    const general = [...CARDS].sort((a, b) => rank(a.title) - rank(b.title));
-    return kind?.jobs.length ? [{ icon: BriefcaseIcon, title: OWN, what: "", job: kind.jobs[0]! }, ...general] : general;
-  }, [kind]);
-  const card = cards.find((c) => c.title === picked) ?? cards[0]!;
-  const jobs = useMemo(() => {
-    const all = [card.job, ...(card.title === OWN ? kind!.jobs.slice(1) : (MORE[card.title] ?? []))];
-    const start = (dayOfYear() + shuffle) % all.length;
-    return [0, 1, 2].map((i) => all[(start + i) % all.length]!);
-  }, [card, shuffle, kind]);
-
-  const next = () => (setPicked(cards[(cards.indexOf(card) + 1) % cards.length]!.title), setShuffle(0));
-  if (suggested.length) return <Suggestions list={suggested} />;
-
-  return (
-    <div className="mt-5" onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
-      <div className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-0 [&::-webkit-scrollbar]:hidden">
-        {cards.map((c) => {
-          const on = c === card;
-          return (
-            <button
-              key={c.title}
-              type="button"
-              aria-pressed={on}
-              onClick={() => (setPicked(c.title), setShuffle(0))}
-              className={`relative flex shrink-0 snap-start items-center gap-2 overflow-hidden rounded-full border px-3.5 py-2 text-sm transition-colors active:scale-[0.97] ${on ? "border-primary/50 bg-card text-foreground" : "bg-card text-muted-foreground hover:bg-muted"}`}
-            >
-              {on && (
-                <span
-                  aria-hidden
-                  // keyed so a new category (or a shuffle) starts it again; scaleX, not width, so nothing re-lays out
-                  key={`${c.title}${shuffle}`}
-                  onAnimationEnd={next}
-                  className="absolute inset-0 origin-left bg-primary/10 motion-safe:animate-[chip-fill_linear_forwards]"
-                  style={{ animationDuration: `${ROTATE_MS}ms`, animationPlayState: hover || paused ? "paused" : "running" }}
-                />
-              )}
-              <c.icon className="relative size-4 text-primary" />
-              <span className="relative">{c.title}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div key={`${card.title}${shuffle}`} className="mt-3 animate-[fade-in_250ms_ease-out] overflow-hidden rounded-xl border bg-card motion-reduce:animate-none">
-        {jobs.map((job) => (
-          <button
-            key={job}
-            type="button"
-            onClick={() => (track("job_card_clicked", { card: card.title }), onPick(job))}
-            className="flex w-full items-start gap-3 border-b px-4 py-3.5 text-left text-sm transition-colors last:border-b-0 hover:bg-muted active:bg-muted"
-          >
-            <span className="min-w-0 flex-1">{job}</span>
-            <ArrowUpRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          </button>
-        ))}
-      </div>
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() => setShuffle((n) => n + 1)}
-        className="mx-auto mt-3 flex text-muted-foreground"
-      >
-        <ShuffleIcon className="size-3.5" />
-        Show other ideas
-      </Button>
-    </div>
-  );
-}
 
 // The sign-up chat sets this when someone has just signed up (or joined a team), for the chat they land on.
 export const JUST_JOINED = "emplio-just-joined";
 const TOUR = "emplio-tour";
 
-// The product tour again (account menu): the welcome dialog in the main chat, then the guided tour (tour.tsx).
-// Already in the main chat, it opens there; anywhere else, the main chat opens it when it loads.
-export function takeTour(mainChat: string, pathname: string, go: (path: string) => void) {
+// The product tour again (from More): the welcome dialog on Home, then the guided tour (tour.tsx).
+// Already there, it opens at once; anywhere else, Home opens it when it loads.
+export function takeTour(pathname: string, go: (path: string) => void) {
   track("tour_replayed");
   skipTour();
-  if (pathname === mainChat) return void dispatchEvent(new Event(TOUR));
+  if (pathname === "/home") return void dispatchEvent(new Event(TOUR));
   try {
     sessionStorage.setItem(JUST_JOINED, "tour");
   } catch {}
-  go(mainChat);
+  go("/home");
 }
 
 // a burst of confetti for someone who has just signed up; a few lines of canvas rather than a library

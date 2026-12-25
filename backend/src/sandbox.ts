@@ -53,6 +53,7 @@ import { servicesCommand } from "./services";
 import { meetingsCommand } from "./meetings";
 import { searchRecords } from "./records-search";
 import { processesCommand, syncProcesses } from "./processes";
+import { jobsCommand as savedJobsCommand } from "./saved-jobs";
 import { previewSkill, skillsCommand } from "./skill-store";
 import { agentsCommand, TOOL_NAME } from "./agents";
 import { siteCallsFrom, siteOf, sitesCommand } from "./site-calls";
@@ -967,6 +968,7 @@ usage() {
   echo "       emplio projects                                one client buying one service: lead, status, dates, fee: emplio projects help"
   echo "       emplio services                                what the business sells, its price and process: emplio services help"
   echo "       emplio meetings                                meetings: when, with which client or project, who was in it: emplio meetings help"
+  echo "       emplio jobs                                    kinds of work to start again with a tap (ready-made and saved): emplio jobs help"
   echo "       emplio processes                               work done the same steps every time (onboarding, filings, hiring): emplio processes help"
   echo "       emplio files                                   everything you've made (from out/), in any chat: emplio files help"
   echo "       emplio skills                                  read one whole (use <name>), or find and install skills others wrote: emplio skills help"
@@ -1339,6 +1341,9 @@ PY
     req TASK "$@" ;;
   clients|contacts|projects|services|meetings|notes)
     req CLIENT "$@" ;;
+  jobs)
+    shift
+    req JOBS "$@" ;;
   processes)
     shift
     case "$1" in add|update) [ "$3" = - ] && set -- "$1" "$2" "$(cat)" ;; esac
@@ -1410,9 +1415,9 @@ PY
     shift
     case "$1" in notify) [ $# -eq 1 ] && set -- notify "$(cat)" ;; esac
     req WORK "$@" ;;
-  jobs|workers)
+  workers)
     # earlier in long chats, so Emplio may reach for it from memory
-    echo "error: emplio jobs is gone. Hand work off with emplio hand (emplio hand help); emplio threads lists and stops what's running." >&2
+    echo "error: emplio workers is gone. Hand work off with emplio hand (emplio hand help); emplio threads lists and stops what's running." >&2
     exit 1 ;;
   sites) shift; req SITES "$@" ;;
   report)
@@ -1679,6 +1684,7 @@ export const commandList = (agent: boolean) =>
     "services.list() -> [{slug, name, amount, period, process}]; services.show(name); services.add(name, { amount, period, note, process, private }); services.update(name, { amount, period, note, process, private, updatedAt })",
     "meetings.list({ client, project, with }) -> [{slug, title, on, client, project, team, contacts, others, path}]; meetings.show(meeting); meetings.add(title, { date: \"YYYY-MM-DD\", client, project, people: \"a, b, c\", private })  // then write its notes at its path; meetings.update(meeting, { title, date, client, project, people, private }); meetings.remove(meeting)",
     "team.list() -> [{name, email, role, title}]; processes.list(); processes.start(name, { client, ...its inputs: { \"Due date\": \"2026-12-01\" } }); processes.runs({ client }); processes.set(run, { input: value }); processes.private(name, \"yes\"|\"no\")",
+    "jobs.list() -> [{key, name, hint, brief, forClient, inputs, skills}]; jobs.start(job, { client: \"a,b\", note, ...what's filled in: { \"Amount due\": 500 } }); jobs.add(name, { brief, hint, group, fill: \"Amount (number); Files (file)\", skills, own: \"yes\", private: \"yes\" }); jobs.update(job, { brief, ... })  // saved jobs, on their Home",
     ...(agent
       ? [
           "files.list(); files.get(id)",
@@ -1767,6 +1773,8 @@ Records and notes: the heart of a firm's or agency's work, and what you keep rig
   - a call or meeting that happened (call notes pasted or forwarded too): a meeting record with everyone in it, then its notes at once, before other work; one still to happen is a task, never "booked" without an invite
   - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its run (\`emplio processes runs --client <name>\`) and move it: a step done: \`emplio tasks done <the task id on the run>\`; something changed: \`processes set\`; not right, or to redo or fix: \`processes back\` with what to fix (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`processes stop\`, not a step done. Never only note it, hand it off or add new work ("raj got their statements" moves the run)
   - work done the same steps every time (onboarding, a yearly filing, a monthly report): start its process with its inputs by name, never its tasks one by one, never hand it off (\`emplio processes start payment-chase --client Northwind --invoice INV-1042 --amount 85000 --due-date 2026-12-01\`); recurring (monthly, for each new client): an automation starts it, never a line in AGENT.md; told how something is done step by step, or doing it a second time: write it as a process
+  - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Not when it's a question, or part of what you're doing
+  - work finished that will plainly come again, for another client or month: save it as a job, in the same reply (\`emplio jobs add "Monthly report" --brief "<what to do and what a complete result has, for any client>"\`), with what a person must fill in first and the skill it uses; one line tells them it's on Home. About pay or anything private: \`--private yes\`. Never a one-off, a question or a reminder
   - a fact a process or schedule needs (a tax number, a fee, a due date): a field on the record, not a note
 - How to do each (stages, fields, meeting notes, a process's inputs, moving a run, writing a process, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(manager, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
 - Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
@@ -2878,6 +2886,10 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       const repeat = (name: string, file: string) => automationsCommand(who, ["add", name, file], () => catchUp(box, s, reposFor(s)[0]!), (a) => askToAllow(s, a));
       lines.push(await tasksCommand(who, s.conversationId, args, repeat, s.data));
     }
+    else if (line.startsWith(`JOBS:${key}\t`)) {
+      const args = Buffer.from(line.slice(`JOBS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
+      lines.push(await askFirst(s, "jobs", args, () => savedJobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, s.data)));
+    }
     else if (line.startsWith(`PROC:${key}\t`)) {
       const args = Buffer.from(line.slice(`PROC:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       const who = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, userEmail: s.user.email, role: s.role };
@@ -2976,7 +2988,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       jobCalls.push(Buffer.from(line.slice(`WORK:${key}\t`.length), "base64").toString().split("\0").slice(0, -1));
       lines.push(jobMark(key, jobCalls.length - 1));
     }
-    else if (!/^(VIEW|TEAM|APPS|MCP|AUTO|ACT|ASK|HIST|EXPORT|MEDIA|DB|MEM|CHAN|TASK|CLIENT|PROC|LOGIN|SETUP|SETTINGS|TOOLS|NOTE|PERSON|HTTP|WORK|AGENTS|REPORT|SITECALLS|SITECHECK|BROWSERLOCAL|BROWSERSIZE|BROWSERCLOSE|BROWSERFORGET|SITES|PLAN|WEB|IMAGE|OUT|FILES):\S*\t/.test(line)) lines.push(line);
+    else if (!/^(VIEW|TEAM|APPS|MCP|AUTO|ACT|ASK|HIST|EXPORT|MEDIA|DB|MEM|CHAN|TASK|CLIENT|JOBS|PROC|LOGIN|SETUP|SETTINGS|TOOLS|NOTE|PERSON|HTTP|WORK|AGENTS|REPORT|SITECALLS|SITECHECK|BROWSERLOCAL|BROWSERSIZE|BROWSERCLOSE|BROWSERFORGET|SITES|PLAN|WEB|IMAGE|OUT|FILES):\S*\t/.test(line)) lines.push(line);
   };
   // one at a time, so `emplio team add x && emplio team role x admin` happen in order. One that fails doesn't take the
   // others' answers or the command's output with it.
@@ -3009,7 +3021,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
 // What the card says, or null when the command needs no OK.
 export function recordAsk(kind: string, args: string[]): string | null {
   const [sub = "", ...rest] = args;
-  const one = ({ clients: "client", contacts: "contact", projects: "project", services: "service", meetings: "meeting", processes: "process" } as Record<string, string>)[kind] ?? kind;
+  const one = ({ clients: "client", contacts: "contact", projects: "project", services: "service", meetings: "meeting", processes: "process", jobs: "job" } as Record<string, string>)[kind] ?? kind;
   if (sub === "stages" || sub === "fields") {
     const [op, ...more] = rest;
     const name = parseArgs(more).words.join(" ");
@@ -3018,7 +3030,7 @@ export function recordAsk(kind: string, args: string[]): string | null {
   const { words, opts, flags } = parseArgs(rest);
   const name = words.join(" ");
   if (!name) return null;
-  if (sub === "archive" || sub === "remove" || sub === "delete") return `${kind === "meetings" || kind === "processes" ? "Delete" : "Archive"} the ${one} ${name}`;
+  if (sub === "archive" || sub === "remove" || sub === "delete") return `${kind === "meetings" || kind === "processes" || kind === "jobs" ? "Delete" : "Archive"} the ${one} ${name}`;
   if (kind === "processes")
     return sub === "private" ? (/^(no|false|off|0)$/i.test(words[1] ?? "") ? `Share the process ${words[0]} with everyone` : `Make the process ${words[0]} private`) : null;
   const priv = sub === "update" ? privateOf(opts, flags) : undefined;

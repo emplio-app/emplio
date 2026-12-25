@@ -1,19 +1,15 @@
 "use client";
 
-import { Building2Icon, ClipboardListIcon, MenuIcon, MessageCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { useSidebar } from "@/components/ui/sidebar";
-import { Spinner } from "@/components/ui/spinner";
-import { useConversations, useMe, useTasks } from "@/lib/api";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { MENU, menuAt } from "@/lib/menu";
 import { haptic } from "@/lib/haptics";
+import { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 
-// the chat last open, so Chat goes back to it, not to the main chat (#198). Kept in storage too: a reload or the
-// phone relaunching the app empties this (#409).
-const LAST_CHAT = "emplio-last-chat";
-let lastChat: string | undefined;
+// Apple's own icon names, for the iPhone's bar
+const IPHONE_ICON: Record<string, string> = { "/home": "house", "/tasks": "checklist", "/clients": "building.2", "/more": "ellipsis" };
 
 const TAB = "relative flex min-w-0 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-medium outline-none transition-opacity select-none active:opacity-60 [-webkit-touch-callout:none] [&_svg]:size-5";
 
@@ -52,59 +48,30 @@ function useNativeVisible(bar: TabBar | undefined) {
   return visible;
 }
 
-// A phone's way around the app. The side menu (search, usage, the account, every other page) opens from More,
-// or a swipe in from the edge. Hidden while typing: globals.css .bottom-tabs. It floats
-// over the page as frosted glass: lists scroll on underneath it (globals.css .under-tabs).
+// A phone's way around the app: the same four as the side menu, out of the way in a chat, which has the whole screen
+// (globals.css [data-chat]). Hidden while typing: .bottom-tabs. It floats over the page as frosted glass: lists scroll on
+// underneath it (.under-tabs).
 export function BottomTabs() {
   const pathname = usePathname();
-  const { openMobile, setOpenMobile } = useSidebar();
-  const { data: conversations } = useConversations();
-  const { data: me } = useMe();
-  const { data: tasks } = useTasks();
-  if (pathname.startsWith("/chat/")) {
-    const id = pathname.split("/")[2];
-    if (id && id !== lastChat) {
-      lastChat = id;
-      try {
-        localStorage.setItem(LAST_CHAT, id);
-      } catch {}
-    }
-  } else if (lastChat === undefined) {
-    try {
-      lastChat = localStorage.getItem(LAST_CHAT) ?? undefined;
-    } catch {}
-  }
-  const main = conversations?.find((c) => c.id === lastChat) ?? conversations?.find((c) => c.kind === "main");
-  const endOfToday = new Date().setHours(24, 0, 0, 0);
-  // what the side menu counts beside Work: waiting on me, and mine due today or late
-  const needsMe = tasks?.filter(
-    (t) =>
-      (t.status === "waiting" && !t.assigneeId && t.requesterId === me?.user.id) ||
-      (t.assigneeId === me?.user.id && t.status !== "done" && t.status !== "cancelled" && t.dueAt && new Date(t.dueAt).getTime() < endOfToday),
-  ).length;
-  const onChat = pathname.startsWith("/chat") || pathname.startsWith("/home");
-  const chatHref = main ? `/chat/${main.id}` : "/home";
-
   const router = useRouter();
+  const { count } = useNeeds();
+  const inChat = /^\/chat(\/|$)/.test(pathname);
+  const here = menuAt(pathname).href;
+  useLayoutEffect(() => void document.documentElement.toggleAttribute("data-chat", inChat), [inChat]);
   const [bar] = useState(() => (typeof window === "undefined" ? undefined : nativeBar()));
-  const visible = useNativeVisible(bar);
-  const hrefs = useRef<Record<string, string>>({});
+  const visible = useNativeVisible(bar) && !inChat;
   // the tab just tapped, until its page has opened: telling the bar the old page meanwhile flicked the selection back
   const [pending, setPending] = useState<string>();
-  hrefs.current = { chat: chatHref, work: "/tasks", clients: "/clients" };
   useEffect(() => {
     if (!bar) return;
     const listening = bar.addListener("select", ({ id }) => {
-      // More opens the side menu: everything not on a tab (Projects, Memory, Team, chats, settings)
-      if (id === "more") return setOpenMobile(true);
       setPending(id);
-      setOpenMobile(false);
-      if (hrefs.current[id]) router.push(hrefs.current[id]);
+      router.push(id);
     });
     return () => {
       void Promise.resolve(listening).then((h) => h.remove());
     };
-  }, [bar, router, setOpenMobile]);
+  }, [bar, router]);
   // leaving the app's pages (signing out): the bar hides, keeping its tabs, so coming back doesn't rebuild them
   useEffect(
     () => () => {
@@ -113,85 +80,31 @@ export function BottomTabs() {
     },
     [bar],
   );
-  const chatBadge = main?.running || (main?.unread && !onChat) ? "" : undefined;
-  const here = onChat ? "chat" : pathname.startsWith("/tasks") ? "work" : pathname.startsWith("/clients") ? "clients" : undefined;
   if (pending && pending === here) setPending(undefined);
   const selected = pending ?? here;
   useEffect(() => {
     if (!bar) return;
     void bar
-      .set({
-        tabs: [
-          { id: "chat", title: "Chat", icon: "message", badge: chatBadge },
-          { id: "work", title: "Tasks", icon: "checklist", badge: needsMe ? String(needsMe) : undefined },
-          { id: "clients", title: "Clients", icon: "building.2", badge: undefined },
-          { id: "more", title: "More", icon: "line.3.horizontal", badge: undefined },
-        ],
-        selected,
-        visible,
-      })
+      .set({ tabs: MENU.map((m) => ({ id: m.href, title: m.label, icon: IPHONE_ICON[m.href]!, badge: m.href === "/home" && count ? String(count) : undefined })), selected, visible })
       // the page keeps clear of the bar's real height (globals.css --tabs-h)
-      .then(({ height }) => document.documentElement.style.setProperty("--tabs-h", `${height}px`))
+      .then(({ height }) => height && document.documentElement.style.setProperty("--tabs-h", `${height}px`))
       .catch(() => {});
-  }, [bar, chatBadge, needsMe, selected, visible]);
-  if (bar) return null;
-
-  // tip: what a product tour step points at here (tour.tsx), the icon, ringed round
-  const tab = (href: string, label: string, icon: React.ReactNode, active: boolean, mark?: React.ReactNode, tip?: string) => (
-    <Link
-      href={href}
-      onClick={() => {
-        if (!active) haptic();
-        setOpenMobile(false);
-      }}
-      aria-current={active ? "page" : undefined}
-      className={cn(TAB, active ? "text-primary" : "text-muted-foreground")}
-    >
-      <span className="relative rounded-full" data-tip={tip}>
-        {icon}
-        {mark && <span className="absolute -top-1 -right-2.5">{mark}</span>}
-      </span>
-      {label}
-    </Link>
-  );
-
+  }, [bar, count, selected, visible]);
+  if (bar || inChat) return null;
   return (
     <nav aria-label="Main" className="bottom-tabs material absolute inset-x-0 bottom-0 z-20 border-t pb-(--safe-bottom) md:hidden">
       <div className="grid h-14 grid-cols-4">
-        {tab(
-          chatHref,
-          "Chat",
-          <MessageCircleIcon />,
-          onChat,
-          main?.running ? (
-            <Spinner className="size-3" aria-label="Working" />
-          ) : main?.unread && !onChat ? (
-            <span className="block size-2 rounded-full bg-primary" aria-label="New message" />
-          ) : undefined,
-          "chat-nav",
-        )}
-        {tab(
-          "/tasks",
-          "Tasks",
-          <ClipboardListIcon />,
-          pathname.startsWith("/tasks"),
-          needsMe ? (
-            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[0.65rem] leading-none text-primary-foreground">{needsMe}</span>
-          ) : undefined,
-          "work",
-        )}
-        {tab("/clients", "Clients", <Building2Icon />, pathname.startsWith("/clients"))}
-        {/* the rest (Projects, Memory, Team, chats, settings) is in the side menu */}
-        <button
-          type="button"
-          onClick={() => (haptic(), setOpenMobile(true))}
-          aria-expanded={openMobile}
-          data-tip="menu"
-          className={cn(TAB, openMobile ? "text-primary" : "text-muted-foreground")}
-        >
-          <MenuIcon />
-          More
-        </button>
+        {MENU.map((m) => (
+          <Link key={m.href} href={m.href} onClick={() => here !== m.href && haptic()} aria-current={here === m.href ? "page" : undefined} className={cn(TAB, here === m.href ? "text-primary" : "text-muted-foreground")}>
+            <span className="relative rounded-full" data-tip={m.tip}>
+              <m.icon />
+              {m.href === "/home" && count > 0 && (
+                <span className="absolute -top-1 -right-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-[0.65rem] leading-none text-background">{count}</span>
+              )}
+            </span>
+            {m.label}
+          </Link>
+        ))}
       </div>
     </nav>
   );

@@ -11,13 +11,13 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { networkInterfaces } from "node:os";
-import { DEFAULT_LOGIN_FIELDS, isSecretField, type Login, type LoginInput, type LoginKind, type OnePasswordStatus, type SaveLoginCard } from "@emplio/shared";
+import { DEFAULT_LOGIN_FIELDS, isSecretField, type Login, type LoginInput, type LoginKind, type OnePasswordStatus, type Role, type SaveLoginCard } from "@emplio/shared";
 import { record } from "./activity";
 import { context } from "./auth";
 import { devtools, openBrowser } from "./browser";
 import { isDeviceBrowser } from "./device-browser";
 import { db } from "./db";
-import { connections, logins } from "./db/schema";
+import { clients, connections, logins } from "./db/schema";
 import { onepassword, onePasswordItems, onePasswordValues } from "./integrations/own/onepassword";
 import { decrypt, encrypt } from "./secrets";
 
@@ -33,7 +33,7 @@ type Who = { workspaceId: string; userId: string };
 type Row = typeof logins.$inferSelect;
 
 const own = (w: Who) => and(eq(logins.workspaceId, w.workspaceId), eq(logins.userId, w.userId));
-const toLogin = (r: Row): Login => ({
+const toLogin = (r: Row, client: Login["client"] = null): Login => ({
   id: r.id,
   name: r.name,
   kind: r.kind,
@@ -42,6 +42,7 @@ const toLogin = (r: Row): Login => ({
   fields: r.fields,
   usedAt: r.usedAt?.toISOString() ?? null,
   createdAt: r.createdAt.toISOString(),
+  client,
 });
 
 // "vercel password" → VERCEL_PASSWORD; "https://www.Vercel.com/login" → vercel.com
@@ -56,7 +57,8 @@ export function siteOf(s: string) {
 }
 const onSite = (host: string, site: string) => host === site || host.endsWith(`.${site}`);
 
-const savedLogins = async (w: Who) => (await db.select().from(logins).where(own(w)).orderBy(desc(logins.updatedAt))).map(toLogin);
+const savedLogins = async (w: Who) => 
+  (await db.select({ l: logins, client: { id: clients.id, slug: clients.slug, name: clients.name } }).from(logins).leftJoin(clients, eq(clients.id, logins.clientId)).where(own(w)).orderBy(desc(logins.updatedAt))).map((r) => toLogin(r.l, r.client));
 
 // The person's 1Password items as logins, named so they don't clash with saved ones or each other. Null: not connected.
 async function onePassword(w: Who, saved: Login[]) {
@@ -101,9 +103,11 @@ export async function onePasswordStatus(w: Who): Promise<OnePasswordStatus> {
 }
 
 // Saving one under a name that's taken replaces it (a changed password).
-export async function saveLogin(w: Who, input: LoginInput) {
+export async function saveLogin(w: Who & { role: Role }, input: LoginInput) {
   const name = nameOf(input.name);
   const site = siteOf(input.site);
+  const client = input.client ? await (await import("./clients")).findClient(w, input.client, true) : null;
+  if (typeof client === "string") return { ok: false as const, error: client };
   if (!name) return { ok: false as const, error: "give it a name, like VERCEL" };
   if (!site) return { ok: false as const, error: "the website should look like vercel.com" };
   // a login: whichever fields that site asks for, empty ones left out
@@ -117,16 +121,17 @@ export async function saveLogin(w: Who, input: LoginInput) {
           username: fields.find(([label]) => !isSecretField(label))?.[1].trim() ?? null,
           fields: fields.map(([label]) => label.trim()),
           value: encrypt(JSON.stringify(Object.fromEntries(fields))),
+          ...(client && { clientId: client.id }),
           updatedAt: new Date(),
         }
-      : { kind: input.kind, site, username: null, fields: [], value: encrypt(input.value!), updatedAt: new Date() };
+      : { kind: input.kind, site, username: null, fields: [], value: encrypt(input.value!), ...(client && { clientId: client.id }), updatedAt: new Date() };
   const [row] = await db
     .insert(logins)
     .values({ workspaceId: w.workspaceId, userId: w.userId, name, ...values })
     .onConflictDoUpdate({ target: [logins.workspaceId, logins.userId, logins.name], set: values })
     .returning();
   record({ workspaceId: w.workspaceId, userId: w.userId, kind: "connection", summary: `Saved ${input.kind === "login" ? "the login" : "the key"} ${name} for ${site}` });
-  return { ok: true as const, login: toLogin(row!) };
+  return { ok: true as const, login: toLogin(row!, client && { id: client.id, slug: client.slug, name: client.name }) };
 }
 
 export async function removeLogin(w: Who, idOrName: string) {
@@ -398,7 +403,7 @@ export async function loginsCommand(w: Who, conversationId: string, channel: str
     if (!all.length) return ["Nothing saved yet.", ...notes].join("\n");
     return [
       ...all.map((l) =>
-        [l.name, l.kind, l.site, l.kind === "login" ? `${l.username ?? ""} (${l.fields.join(", ")})` : "", l.from === "1password" ? "in 1Password" : l.usedAt ? `last used ${l.usedAt.slice(0, 10)}` : "never used"].join("\t"),
+        [l.name, l.kind, l.site, l.kind === "login" ? `${l.username ?? ""} (${l.fields.join(", ")})` : "", l.from === "1password" ? "in 1Password" : l.usedAt ? `last used ${l.usedAt.slice(0, 10)}` : "never used", ...(l.client ? [`for ${l.client.name}`] : [])].join("\t"),
       ),
       ...notes,
     ].join("\n");
@@ -444,6 +449,7 @@ export async function loginRoutes(app: FastifyInstance) {
             site: { type: "string", maxLength: 300 },
             fields: { type: "object", maxProperties: 6, propertyNames: { maxLength: 60 }, additionalProperties: { type: "string", maxLength: 1000 } },
             value: { type: "string", maxLength: 4000 },
+            client: { type: "string", maxLength: 100 },
           },
         },
       },

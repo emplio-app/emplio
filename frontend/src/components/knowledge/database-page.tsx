@@ -2,16 +2,16 @@
 
 import type { DbRows, DbTable } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, DatabaseIcon, DownloadIcon, FilterIcon, LockIcon, SearchIcon, TableIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, FilterIcon, LockIcon, SearchIcon, XIcon } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useDeferredValue, useState } from "react";
 import { toast } from "sonner";
-import { AskFloat, useAskOpen } from "@/components/chat/composer";
-import { MemoryTabs } from "@/components/knowledge/memory-tabs";
+import { useAskOpen } from "@/components/chat/composer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -23,7 +23,7 @@ type Sort = { column: string; dir: "asc" | "desc" } | null;
 type Filters = Record<string, string>;
 
 // key_hint → Key hint, lead_id → Lead ID, api_keys → API keys
-const heading = (name: string) =>
+export const heading = (name: string) =>
   name
     .replaceAll("_", " ")
     .replace(/\b(id|api)\b/gi, (word) => word.toUpperCase())
@@ -57,7 +57,8 @@ async function saveExcel(table: string, data: DbRows) {
 // The records Emplio keeps for the business (leads, orders, ...), to look at. View only: changes go through Emplio.
 export function DatabasePage() {
   const qc = useQueryClient();
-  const [open, setOpen] = useState<string | null>(null);
+  // which one: from the Files page
+  const open = useSearchParams().get("table");
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>(null);
@@ -86,13 +87,6 @@ export function DatabasePage() {
   });
   const current = tables.data?.find((t) => t.name === open);
 
-  const pick = (name: string) => {
-    setOpen(name);
-    setOffset(0);
-    setSearch("");
-    setSort(null);
-    setFilters({});
-  };
   // first click up, second down, third back to how it was
   const sortBy = (column: string) => {
     setOffset(0);
@@ -110,46 +104,19 @@ export function DatabasePage() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <AskFloat className="md:left-64" />
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
-        <SidebarTrigger />
-        {open && (
-          <Button size="icon" variant="ghost" className="md:hidden" aria-label="All tables" onClick={() => setOpen(null)}>
-            <ChevronLeftIcon />
-          </Button>
-        )}
-        <h1 className="sr-only">Memory</h1>
-        <MemoryTabs />
+        <Button size="icon" variant="ghost" aria-label="Files" nativeButton={false} render={<Link href="/files" />}>
+          <ChevronLeftIcon />
+        </Button>
+        <h1 className="flex min-w-0 items-center gap-2 font-semibold">
+          <Heading name={open ?? "Tables"} className="truncate" />
+          {current?.private && <LockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="Private" />}
+        </h1>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav className={`under-tabs w-full shrink-0 overflow-y-auto border-r p-3 md:block md:w-64 ${open ? "hidden" : ""}`} aria-label="Tables">
-          {tables.isPending && <Skeleton className="h-40 rounded-xl" />}
-          {tables.error && <p className="p-2 text-sm text-destructive">{tables.error.message}</p>}
-          {tables.data?.length === 0 && <p className="p-2 text-sm text-muted-foreground">No tables yet.</p>}
-          {tables.data?.map((t) => (
-            <button
-              key={t.name}
-              type="button"
-              onClick={() => pick(t.name)}
-              aria-current={open === t.name}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted aria-[current=true]:bg-accent aria-[current=true]:font-medium"
-            >
-              <TableIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <Heading name={t.name} className="min-w-0 flex-1 truncate" />
-              {t.private && <LockIcon className="size-3 shrink-0 text-muted-foreground" aria-label="Private" />}
-              {t.rows !== null && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{t.rows}</span>}
-            </button>
-          ))}
-        </nav>
-
-        <main className={`flex min-w-0 flex-1 flex-col ${open ? "" : "hidden md:flex"}`}>
-          {!open ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
-              <DatabaseIcon className="size-8 opacity-40" />
-              {tables.data?.length === 0 ? "Records Emplio keeps for you, like leads or orders, show up here." : "Pick a table to see it."}
-            </div>
-          ) : (
+        <main className="flex min-w-0 flex-1 flex-col">
+          {open && (
             <>
               <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2">
                 <div className="relative min-w-0 flex-1 sm:max-w-xs">

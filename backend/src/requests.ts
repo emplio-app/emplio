@@ -7,7 +7,7 @@ type Area = { tag: string; keep?: boolean; leaf?: boolean };
 const RECORDS: Area = { tag: "CLIENT", keep: true };
 const AREAS: Record<string, Area> = {
   clients: RECORDS, contacts: RECORDS, projects: RECORDS, services: RECORDS, meetings: RECORDS, notes: RECORDS,
-  tasks: { tag: "TASK" }, processes: { tag: "PROC" }, automations: { tag: "AUTO" }, agents: { tag: "AGENTS" }, team: { tag: "TEAM" },
+  tasks: { tag: "TASK" }, processes: { tag: "PROC" }, jobs: { tag: "JOBS" }, automations: { tag: "AUTO" }, agents: { tag: "AGENTS" }, team: { tag: "TEAM" },
   apps: { tag: "APPS" }, mcp: { tag: "MCP" }, web: { tag: "WEB" }, db: { tag: "DB" }, logins: { tag: "LOGIN" }, settings: { tag: "SETTINGS" },
   history: { tag: "HIST" }, channels: { tag: "CHAN" }, plan: { tag: "PLAN" }, threads: { tag: "WORK" }, files: { tag: "FILES" }, skills: { tag: "SKILLS" },
   hand: { tag: "WORK", keep: true, leaf: true }, ask: { tag: "ASK", leaf: true }, report: { tag: "REPORT", leaf: true }, activity: { tag: "ACT", leaf: true }, search: { tag: "SEARCH", leaf: true },

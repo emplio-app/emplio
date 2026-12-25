@@ -56,6 +56,17 @@ test("said here goes to the client's people or the team; read elsewhere, or with
   expect((await listNotes(who, { clientId: c.client.id })).length).toBe(0);
 });
 
+test("typed into the app, it goes where it's put; a team member can't write the team's", async () => {
+  const c = await addClient(who, { name: `Globex ${tag}`, stage: "active" });
+  if (!c.ok) throw new Error(c.error);
+  const bare = { workspaceId: ws!.id, userId: owner!.id, role: "owner" as const };
+  const about = await saveNote(bare, { text: "Pays on the 9th", client: c.client.slug, typed: true });
+  expect(about.ok && about.note.place).toBe(c.client.name);
+  expect((await saveNote(as(tom!), { text: "Office is shut on Mondays", company: true, typed: true })).ok).toBe(false);
+  // a private client Tom isn't on
+  expect((await saveNote(as(tom!), { text: "Pays late", client: c.client.slug, typed: true })).ok).toBe(false);
+});
+
 test("no passwords, and the command keeps an = in the note", async () => {
   expect((await saveNote(who, { text: "Portal password is hunter2" })).ok).toBe(false);
   expect(await notesCommand(who, ["add", "Q1 = April to June"], true)).toStartWith("saved to Me");

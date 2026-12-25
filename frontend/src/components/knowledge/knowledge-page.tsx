@@ -7,19 +7,24 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useState } from "react";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { AskFloat, useAskOpen } from "@/components/chat/composer";
+import { useAskOpen } from "@/components/chat/composer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, useClients, useContacts, useProjects, useServices } from "@/lib/api";
+import { api, useClients, useContacts } from "@/lib/api";
 import { toast } from "sonner";
-import { HandlerPicker, useTeam } from "@/components/clients/clients-page";
-import { thingHref } from "@/components/things/things";
+import { HandlerPicker, useTeam } from "@/components/clients/parts";
 import { MemoryTabs } from "@/components/knowledge/memory-tabs";
 
 const KEY = ["knowledge"];
+// where a [[kind/name]] link opens in the app; null: a note, opened here
+export function thingHref(to: string) {
+  const [kind, name, more] = to.split("/");
+  if (!name || more) return null;
+  return kind === "clients" ? `/clients/${name}` : kind === "team" ? "/team" : kind === "contacts" ? `/contacts?open=${encodeURIComponent(to)}` : null;
+}
 type Open = { repo: string; path: string };
 // a thing's page (clients/northwind/index.md) by its folder's name
 const nameOf = (path: string) => path.replace(/\/index\.md$/, "").split("/").pop()!.replace(/\.md$/, "");
@@ -99,7 +104,6 @@ export function KnowledgePage() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <AskFloat className="md:left-64" />
       {/* the tabs stay put when a note opens; on a phone a note is its own screen, with the back arrow to return */}
       <header className={`flex h-14 shrink-0 items-center gap-2 border-b px-3 ${open ? "max-md:hidden" : ""}`}>
         <SidebarTrigger />
@@ -258,9 +262,9 @@ const KIND_ICON: Record<string, typeof UserIcon> = { clients: Building2Icon, con
 // hrefOf: where a link goes instead (a client's chip to the Clients page)
 // "clients/northwind" → "Northwind Traders", for every record and teammate: the tree's folder names and [[links]]
 function useRecordTitles() {
-  const lists = [useClients().data, useContacts().data, useProjects({ all: true }).data, useServices().data] as const;
+  const lists = [useClients().data, useContacts().data] as const;
   const team = useTeam().data ?? [];
-  const kinds = ["clients", "contacts", "projects", "services"] as const;
+  const kinds = ["clients", "contacts"] as const;
   return new Map<string, string>([
     ...kinds.flatMap((k, i) => (lists[i] ?? []).map((r) => [`${k}/${r.slug}`, r.name] as [string, string])),
     ...team.flatMap((m) => (m.slug ? [[`team/${m.slug}`, m.name ?? m.email] as [string, string]] : [])),

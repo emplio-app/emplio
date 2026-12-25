@@ -260,6 +260,20 @@
       "when": 1798196946097,
       "tag": "20261225110906_page_people",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798197424435,
+      "tag": "20261225111704_saved_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798198349872,
+      "tag": "20261225113229_logins_client",
+      "breakpoints": true
     }
   ]
 }

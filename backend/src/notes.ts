@@ -2,13 +2,15 @@
 // own (Me). Saved straight away where it belongs, with Undo in the chat. The server decides what may leave Me, not the
 // AI: only what the person themselves typed in this chat goes to a client or the team, never what was read in an
 // email or a file, and never from a run nobody watches. Anything else stays theirs.
+import { generateText } from "ai";
 import { and, asc, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { BRIEF_PREFIX, REPORT_PREFIX, type Note } from "@emplio/shared";
 import { context } from "./auth";
-import { findClient } from "./clients";
+import { findClient, listClients } from "./clients";
 import { db } from "./db";
 import { clients, conversations, messages, notes } from "./db/schema";
+import { model, NAMING_MODEL } from "./models";
 import { isAdmin, parseArgs, visibleClient, type Who } from "./records";
 
 const MAX = 500;
@@ -47,7 +49,8 @@ export const keepable = (text: string) => text.length <= MAX && !SECRET.test(tex
 
 type Saved = { ok: true; note: Note; why?: string } | { ok: false; error: string };
 // `watched`: the person is in this chat now (sandbox.ts Session)
-export async function saveNote(w: Who, i: { text: string; client?: string; company?: boolean; from?: string; watched?: boolean }): Promise<Saved> {
+// `typed`: they wrote the note itself into a box of the app, so it goes where it's put
+export async function saveNote(w: Who, i: { text: string; client?: string; company?: boolean; from?: string; watched?: boolean; typed?: boolean }): Promise<Saved> {
   const text = tidy(i.text);
   if (!text) return { ok: false, error: "a note needs words" };
   if (text.length > MAX) return { ok: false, error: `a note is one line, up to ${MAX} characters; longer belongs in a document` };
@@ -60,7 +63,7 @@ export async function saveNote(w: Who, i: { text: string; client?: string; compa
   }
   if (i.company && !client && !isAdmin(w)) return { ok: false, error: "the team's notes are the owner's and admins' to add to; put it in company/inbox/ as a proposal" };
   const wide = !!client || !!i.company;
-  const may = wide && !!i.watched && !!w.conversationId && theirs(await saidIn(w.conversationId, w.userId), i.from ?? "", text);
+  const may = wide && (!!i.typed || (!!i.watched && !!w.conversationId && theirs(await saidIn(w.conversationId, w.userId), i.from ?? "", text)));
   const place = wide && may ? { clientId: client?.id ?? null, userId: null } : { clientId: null, userId: w.userId };
   const why = wide && !may ? "it isn't in what they typed here, so it stays theirs; to share it, ask them to say so" : undefined;
   const show = (n: typeof notes.$inferSelect): Note => ({ id: n.id, text: n.text, place: place.userId ? "Me" : (client?.name ?? "Company"), at: n.createdAt.toISOString() });
@@ -107,6 +110,35 @@ const visibleOrNone = (w: Who) => {
   return seen && sql`(${notes.clientId} is null or ${seen})`;
 };
 
+// Where something typed into "Teach it something" belongs. Anything but a plain answer, and anything of a team member's
+// that isn't about a client of theirs, stays with them.
+async function placeOf(w: Who, text: string): Promise<{ client?: string; company?: boolean }> {
+  const theirClients = await listClients(w);
+  try {
+    const { text: said } = await generateText({
+      model: model({ openrouterKey: "" }, NAMING_MODEL, w),
+      providerOptions: { openrouter: { reasoning: { effort: "low" } } },
+      instructions: [
+        "Someone at a business wrote something for their assistant to remember. Say who it's for, in one word.",
+        "- a client's name from the list, copied exactly: it's about that client",
+        "- company: how the business works, for everyone on the team (hours, prices, rules, how things are done)",
+        "- me: their own habits and wishes, anything about a teammate, pay, money owed or health, and whenever you aren't sure",
+        "Reply with that only.",
+        "",
+        "Clients:",
+        ...theirClients.slice(0, 500).map((c) => c.name),
+      ].join("\n"),
+      prompt: text,
+      abortSignal: AbortSignal.timeout(15_000),
+    });
+    const place = said.trim().toLowerCase();
+    const client = theirClients.find((c) => c.name.toLowerCase() === place);
+    return client ? { client: client.slug } : { company: place === "company" && isAdmin(w) };
+  } catch {
+    return {};
+  }
+}
+
 export const NOTES_USAGE = `usage: emplio notes add "<one line>" [--client <name>|--company] --from "<their exact words>"   remember it; neither: only for them
        emplio notes list [--client <name>|--company]
        emplio notes remove <id>`;
@@ -131,6 +163,28 @@ export async function notesCommand(w: Who, args: string[], watched: boolean): Pr
 }
 
 export async function noteRoutes(app: FastifyInstance) {
+  // the team's and their own ("What Emplio knows"); a client's are on its page
+  app.get("/notes", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    const [company, me] = await Promise.all([listNotes(ctx, "company"), listNotes(ctx, "me")]);
+    const show = (place: string) => (n: (typeof company)[number]): Note => ({ id: n.id, text: n.text, place, at: n.createdAt.toISOString() });
+    return { company: company.map(show("Company")), me: me.map(show("Me")) };
+  });
+  // typed into the app: about a client from its page, else wherever it belongs
+  app.post<{ Body: { text: string; client?: string } }>(
+    "/notes",
+    { schema: { body: { type: "object", required: ["text"], additionalProperties: false, properties: { text: { type: "string", minLength: 1, maxLength: 2000 }, client: { type: "string", maxLength: 100 } } } } },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      const { text, client } = req.body;
+      // refused before it's sent anywhere
+      if (!keepable(tidy(text))) return reply.code(400).send({ error: SECRET.test(text) ? "Passwords aren't kept in notes. Save it under Website sign-ins." : "That's a bit long. One line at a time." });
+      const r = await saveNote(ctx, { text, typed: true, ...(client ? { client } : await placeOf(ctx, tidy(text))) });
+      return r.ok ? r.note : reply.code(400).send({ error: r.error });
+    },
+  );
   // what this chat saved since the person's last message in it, for its "Saved to … · Undo" lines
   app.get<{ Params: { id: string } }>("/conversations/:id/notes", { schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } }, async (req, reply) => {
     const ctx = await context(req, reply);

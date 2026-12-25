@@ -99,6 +99,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     private: t.private,
     updatedAt: t.updatedAt.toISOString(),
     process: processOf(t, runs.get(t.runId ?? "")),
+    job: t.job,
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
     summary: t.summary,
@@ -369,7 +370,8 @@ export async function startDueTasks() {
       .returning();
     if (!claimed) continue;
     busy(t.workspaceId, 1);
-    void work(claimed)
+    // a job they started (saved-jobs.ts): they want to hear how it went
+    void work(claimed, !!claimed.job && !claimed.repeatKey)
       .catch((error) => console.error("task run failed", t.id, error))
       .finally(() => busy(t.workspaceId, -1));
   }
@@ -556,7 +558,9 @@ async function run(t: Row, asked: boolean, told?: string) {
     handTo,
     agent: t.agent,
   });
-  const message: UIMessage = { id: generateId(), role: "user", parts: [{ type: "text", text }] };
+  // the files it was started with, once: they stay in its chat
+  const files = told === undefined && t.chases <= 1 ? (t.files ?? []) : [];
+  const message: UIMessage = { id: generateId(), role: "user", parts: [...files.map((f) => ({ type: "file" as const, ...f })), { type: "text", text }] };
   const log = { error: (obj: unknown, msg: string) => console.error(`task ${id}: ${msg}`, obj) };
   let error: string | null = null;
   try {

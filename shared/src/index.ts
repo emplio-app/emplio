@@ -27,8 +27,9 @@ export type MeResponse = { user: User; workspaces: Workspace[] };
 
 // running: a reply is being written right now; unread: one finished while the chat wasn't open
 // channel: where the person talks in it (the web app, or Telegram)
+// waiting: an Allow card in it is open
 // kind main: the person's main chat (the same one on their phone), listed first
-export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean };
+export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean; waiting: boolean };
 // A job's own chat, as GET /conversations/:id adds it: the job it is
 // from: the chat that started it, for the way back in its header (the main chat is called that, not by its title)
 export type ChatJob = { id: string; name: string; agent: string | null; status: JobInfo["status"]; from: { id: string; title: string } | null };
@@ -80,12 +81,13 @@ export type ImportResult = { notes: number; chats: number; messages: number; mad
 export type LoginKind = "login" | "key";
 // fields: the labels a login was saved with ("Email", "Password"); username: the first one that isn't secret
 // from: where it's kept, when not in Emplio itself (read from there each time it's used, never copied)
-export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; from?: "1password" };
+export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; from?: "1password"; client?: RecordRef | null };
 // Passwords & keys' 1Password bar: connected, how many of its items Emplio can use, how many it left out (no website)
 // connection: its id, to replace the token; keyField: the connect form
 export type OnePasswordStatus = { connection: string | null; label: string | null; items: number; skipped: number; error: string | null; keyField: KeyField };
 // a login: fields, label → what to type (whatever that site's sign-in page asks for); a key: value
-export type LoginInput = { name: string; kind: LoginKind; site: string; fields?: Record<string, string>; value?: string };
+// client: the slug of the client it's for
+export type LoginInput = { name: string; kind: LoginKind; site: string; fields?: Record<string, string>; value?: string; client?: string };
 // "Save a login" button the chat shows under a reply (emplio logins ask)
 // fields: what the site's sign-in page asks for, as labelled there; none given → email/username and password
 export type SaveLoginCard = { name: string; kind: LoginKind; site: string; fields?: string[] };
@@ -194,6 +196,8 @@ export type Automation = {
   prompt: string;
   // each run starts this process (for each client, or the new one) instead of anything else
   process: string | null;
+  // each run starts this saved job (its key)
+  job: string | null;
   // who does the task each run makes (handler, owner, a person, an agent); null: Emplio, in a chat of its own
   who: string | null;
   // the agent its runs hand the work to
@@ -640,6 +644,8 @@ export type Task = {
   // a process's step: which go (and its process's file name), which step of how many, where sending it back goes
   // (an OK step), and what was filled in when it started
   process: { runId: string; name: string; title: string; step: number; of: number; backTo: string | null; inputs: RunInput[] } | null;
+  // the saved job it's a go of (its key), if any
+  job: string | null;
   createdAt: string;
   doneAt: string | null;
   // the latest line on how it's going, shown under its title
@@ -648,6 +654,29 @@ export type Task = {
 // client and project: a slug (or, from commands, a name); a project sets its client too. updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
 export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; project?: string | null; updatedAt?: string };
+
+// A job to start again (backend saved-jobs.ts): ready-made for the kind of business, or saved from work done before.
+// What to fill in before it starts. each: differs from client to client, so with several clients Emplio asks in each one's chat
+export type JobInput = { label: string; kind: "text" | "long" | "number" | "date" | "choice" | "several" | "yesno" | "file"; options: string[]; each: boolean };
+export type SavedJob = {
+  // a row's id, or "ready:<key>"
+  key: string;
+  name: string;
+  hint: string;
+  group: string | null;
+  brief: string;
+  forClient: boolean;
+  inputs: JobInput[];
+  skills: string[];
+  readyMade: boolean;
+  // only its maker sees it
+  private: boolean;
+  // when a monthly one is next due (YYYY-MM-DD)
+  dueOn: string | null;
+  // may this person change or remove it
+  mine: boolean;
+};
+export type JobStart = { clients?: string[]; answers?: { label: string; value: string }[]; files?: { url: string; mediaType: string; filename: string }[]; note?: string };
 
 // A process (backend processes.ts): steps done in order, for each client or anything else with a name. The file is
 // company/processes/<name>.md; each go of it is a ProcessRun, and each step a task.

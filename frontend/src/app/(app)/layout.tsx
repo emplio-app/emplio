@@ -9,7 +9,10 @@ import { AppSidebar } from "@/components/chat/app-sidebar";
 import { BottomTabs, ON_TOP } from "@/components/chat/bottom-tabs";
 import { SignUpChat } from "@/components/chat/sign-up-chat";
 import { JustUpdated, NewVersionBar } from "@/components/chat/new-version";
+import { ChatButton } from "@/components/chat/composer";
+import { SAY_TEXT } from "@/components/chat/attachments";
 import { DraftProvider } from "@/components/chat/draft";
+import { FirmBar } from "@/components/chat/firm";
 import { CallOverlay, CallPill } from "@/components/chat/voice-call";
 import { DesktopHistory } from "@/components/desktop-history";
 import { Tour } from "@/components/tour";
@@ -24,10 +27,12 @@ import { hideSplash } from "@/lib/splash";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { data: me, isPending } = useMe();
-  // signed in from a link to somewhere else (?next): on there
+  // arriving at /chat (the website's button, signing in, the installed app's start): on to where they were headed
+  // (?next), else Home, unless there's something to say in a new chat. This runs once, as the app opens
   useEffect(() => {
     if (!me?.user.name || location.pathname !== "/chat") return;
-    const next = new URLSearchParams(location.search).get("next");
+    const params = new URLSearchParams(location.search);
+    const next = params.get("next") ?? (params.has("file") || sessionStorage.getItem(SAY_TEXT) ? null : "/home");
     // only a page of this app: no "//", "/\\" or tabs and spaces a browser would turn into another site
     if (next && /^\/(?![/\\])[^\\\s]*$/.test(next)) router.replace(next);
   }, [me, router]);
@@ -63,7 +68,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <NewVersionBar />
             {notifyBar}
             <JustUpdated />
+            <FirmBar />
             {children}
+            <ChatButton />
             <BottomTabs />
           </SidebarInset>
           <CallPill />
@@ -132,7 +139,7 @@ function PullToRefresh() {
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const mark = useRef<HTMLDivElement>(null);
-  const off = pathname.startsWith("/chat") || pathname.startsWith("/home");
+  const off = pathname.startsWith("/chat/") || pathname === "/chat";
   useEffect(() => {
     const el = mark.current;
     if (off || !el || !matchMedia("(pointer: coarse)").matches) return;
