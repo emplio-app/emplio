@@ -57,7 +57,7 @@ import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
-import { cardAnswered, isSavedJob, repliedIn, TASK } from "./tasks";
+import { cardAnswered, isSavedJob, openTaskIn, reopen, repliedIn, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
@@ -851,8 +851,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const doer = !job && chat.kind === "background" && (await isSavedJob(id));
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
   if (!automation && chat.kind === "background") {
+    const again = doer && (await reopen(id));
     await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
-    void repliedIn(id, ctx, doer).catch((error) => log.error(error, "updating the task failed"));
+    void repliedIn(id, ctx, doer, again).catch((error) => log.error(error, "updating the task failed"));
   }
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
@@ -1454,8 +1455,10 @@ export function steer(conversationId: string) {
   return true;
 }
 
-// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on
-export function stopReply(conversationId: string) {
+// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on.
+// Stop pressed: its jobs too
+export function stopReply(conversationId: string, jobsToo = false) {
+  if (jobsToo) jobStops.get(conversationId)?.abort();
   running.get(conversationId)?.abort();
   steering.delete(conversationId);
 }
@@ -1499,10 +1502,13 @@ export async function chatRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: { keepJobs?: boolean } | undefined }>("/conversations/:id/stop", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
-    if (!req.body?.keepJobs) jobStops.get(req.params.id)?.abort();
-    running.get(req.params.id)?.abort();
-    steering.delete(req.params.id);
+    const chat = await findConversation(req.params.id, ctx);
+    if (!chat) return reply.code(404).send({ error: "Not found" });
+    const keepJobs = !!req.body?.keepJobs;
+    // a job's own chat: the job stops with it, for good (it would only wait on them, or try again by itself)
+    const task = !keepJobs && chat.kind === "background" ? await openTaskIn(chat.id) : null;
+    if (task) await updateTask(ctx, task.id, { status: "cancelled" });
+    stopReply(chat.id, !keepJobs);
     return { ok: true };
   });
 

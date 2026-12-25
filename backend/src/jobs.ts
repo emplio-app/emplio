@@ -1048,6 +1048,7 @@ export const DOER_PROMPT = `## How to get work done
 This chat is one job's own: do all of it here yourself, start to end, the browser included. Hand nothing to an agent.
 More than two steps: keep a checklist (\`emplio plan\`), each step in a few plain words, so they see how far it is.
 Get as far as you can before asking, and ask only for what you can't go on without: not for what a site, a file or the record shows, nor where a code will be sent. A sign-in is asked for on its own card, never as a question.
+To the person this is "the job", never "the task".
 What they answer that the next run needs too (a client's GST number, who to write to): keep it on the client as you use it (\`emplio.clients.update\`, facts), so it's asked once. Not what's only for this time.`;
 
 // What Emplio is told about delegating (added to its system prompt; threads get it too).

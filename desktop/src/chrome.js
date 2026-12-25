@@ -95,7 +95,8 @@ export class Browsers {
     await mkdir(join(work, "tmp", "downloads"), { recursive: true });
     await writeFile(
       join(profile, "Default", "Preferences"),
-      JSON.stringify({ download: { default_directory: join(work, "tmp", "downloads"), prompt_for_download: false }, profile: { exit_type: "Normal" } }),
+      // no password manager: its "this password was in a leak" window after a sign-in keeps every press from the page
+      JSON.stringify({ download: { default_directory: join(work, "tmp", "downloads"), prompt_for_download: false }, credentials_enable_service: false, profile: { exit_type: "Normal", password_manager_enabled: false, password_manager_leak_detection: false } }),
     );
     const child = spawn(
       exe,

@@ -69,7 +69,7 @@ function useTaskActions(onRemoved?: () => void) {
     mutationFn: (id: string) => api<Task>(`/tasks/${id}/start`, {}),
     onSuccess: (t) => {
       put(t);
-      toast(`${t.title} is running`, t.workConversationId ? { action: { label: "Open", onClick: () => router.push(`/chat/${t.workConversationId}`) } } : undefined);
+      if (t.workConversationId) router.push(`/chat/${t.workConversationId}`);
     },
     onError: (e) => toast.error(e.message),
     onSettled: refresh,

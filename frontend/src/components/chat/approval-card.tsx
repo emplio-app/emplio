@@ -15,7 +15,7 @@ const DONE: Record<NonNullable<Approval["decision"]>, string> = {
   always: "Always allowed",
   deny: "Denied",
   timeout: "Expired, not done",
-  skipped: "Skipped, you replied instead",
+  skipped: "Skipped",
 };
 
 // a file the agent attaches, {"file": "/work/tmp/report.xlsx"} (integrations/index.ts): its name

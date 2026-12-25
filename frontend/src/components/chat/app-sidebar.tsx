@@ -7,6 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { FirmSwitch, SearchButton } from "@/components/chat/firm";
+import { RecentInMenu } from "@/components/chat/recent";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail } from "@/components/ui/sidebar";
 import { api, useConversations, useLiveEvents } from "@/lib/api";
 import { useDoneSound } from "@/lib/done-sound";
@@ -16,7 +17,8 @@ import { cn } from "@/lib/utils";
 
 // On a computer. Always mounted, on a phone too: it keeps the app's lists live and chimes when work finishes.
 export function AppSidebar() {
-  const here = menuAt(usePathname());
+  const pathname = usePathname();
+  const here = menuAt(pathname);
   const { data: conversations } = useConversations();
   const { count } = useNeeds();
   useLiveEvents();
@@ -38,7 +40,7 @@ export function AppSidebar() {
         <SidebarMenu className="px-2">
           {MENU.map((m) => (
             <SidebarMenuItem key={m.href}>
-              <SidebarMenuButton isActive={here === m} data-tip={m.tip} data-tip-side="right" render={<Link href={m.href} />} className="h-10 text-[0.95rem] font-medium">
+              <SidebarMenuButton isActive={here === m && !/^\/chats?(\/|$)/.test(pathname)} data-tip={m.tip} data-tip-side="right" render={<Link href={m.href} />} className="h-10 text-[0.95rem] font-medium">
                 <m.icon />
                 {m.label}
               </SidebarMenuButton>
@@ -50,6 +52,7 @@ export function AppSidebar() {
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
+        <RecentInMenu />
       </SidebarContent>
       <SidebarFooter className="p-3">
         <CreditMeter />

@@ -27,7 +27,7 @@ const OK = "your OK: ";
 const STOPPED = /^a (look from|fix:)/;
 type Kind = "ok" | "answer" | "check" | "mine";
 const ICONS: Record<Kind, LucideIcon> = { ok: SendIcon, answer: MessageCircleQuestionMarkIcon, check: SearchCheckIcon, mine: ListTodoIcon };
-// lead: whose it is, else what it is. below: what it is, under a client's name
+// lead: what it is, as it's called everywhere. below: whose it is, else what it needs
 type Item = { id: string; group: string; kind: Kind; lead: string; client: string | null; below: string; at: string; chat: string | null; task?: Task; agent?: Working };
 
 const kindOf = (t: Task): Kind => (t.assigneeId ? "mine" : t.status === "review" ? "check" : t.waitingOn?.startsWith(OK) ? "ok" : "answer");
@@ -35,7 +35,7 @@ const SAID: Record<Kind, string> = { ok: "Needs your OK", answer: "Has a questio
 const itemsOf = ({ tasks, chats, agents }: ReturnType<typeof useNeeds>): Item[] => [
   ...tasks.map((t) => {
     const kind = kindOf(t);
-    return { id: t.id, group: `${t.job ?? t.id} ${kind}`, kind, lead: t.clientName ?? t.title, client: t.clientName, below: t.clientName ? t.title : SAID[kind], at: t.assigneeId ? (t.dueAt ?? t.updatedAt) : t.updatedAt, chat: t.workConversationId, task: t };
+    return { id: t.id, group: `${t.job ?? t.id} ${kind}`, kind, lead: t.title, client: t.clientName, below: t.clientName ?? SAID[kind], at: t.assigneeId ? (t.dueAt ?? t.updatedAt) : t.updatedAt, chat: t.workConversationId, task: t };
   }),
   ...chats.map((c) => ({ id: c.id, group: c.id, kind: "ok" as const, lead: c.title, client: null, below: SAID.ok, at: c.updatedAt, chat: c.id })),
   ...agents.map((w) => ({ id: w.id, group: w.id, kind: "answer" as const, lead: w.name, client: null, below: SAID.answer, at: w.startedAt, chat: w.chatId, agent: w })),
@@ -80,8 +80,8 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
       <Button key={k} variant="ghost" className="h-auto min-h-18 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-3 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
         <Icon item={g[0]!} className="bg-secondary text-muted-foreground" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-lg leading-snug font-semibold">{g.length > 1 ? many(g.length, "client") : g[0]!.lead}</span>
-          <span className="block truncate text-base font-normal text-muted-foreground">{g[0]!.below}</span>
+          <span className="block truncate text-lg leading-snug font-semibold">{g[0]!.lead}</span>
+          <span className="block truncate text-base font-normal text-muted-foreground">{g.length > 1 ? many(g.length, "client") : g[0]!.below}</span>
         </span>
         <span className="shrink-0 self-start text-sm leading-6 font-normal text-muted-foreground">{stamp(g[0]!.at)}</span>
       </Button>
@@ -223,7 +223,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
           </>
         ) : (
           <>
-            {title(item.client ? task!.title : daysAway(item.at) < 0 ? "Did you do this?" : "Due today")}
+            {title(daysAway(item.at) < 0 ? "Did you do this?" : "Due today")}
             {task!.notes && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task!.notes}</p>}
             <Button className={wide} onClick={done}>
               Done
