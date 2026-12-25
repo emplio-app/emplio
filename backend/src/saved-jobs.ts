@@ -112,7 +112,9 @@ export const listJobs = async (w: Who) => (await all(w)).map(shown);
 // the kinds of work there are, with each message to Emplio, so one that fits is started and not made up again
 export const JOBS_HEADING = "Saved jobs (one fits what they ask: `emplio jobs start \"<name>\"`, never an agent, loose tasks or a new automation for work one already does):";
 export const jobsNote = async (w: Who) => {
-  const list = await listJobs(w);
+  // homeOnly: a job for any piece of work asks what to do; in a chat they've just said it, so it's done and not started as one
+  const homeOnly = new Set((await packFor(w.workspaceId)).flatMap((p) => (p.homeOnly ? [READY + p.key] : [])));
+  const list = (await listJobs(w)).filter((j) => !homeOnly.has(j.key));
   // ponytail: the first 40, their own before the ready-made ones; emplio jobs list has the rest
   return list.length ? [JOBS_HEADING, list.slice(0, 40).map((j) => j.name + (j.hint ? ` (${j.hint})` : "")).join("; ") + (list.length > 40 ? "; more: emplio jobs list" : "")].join("\n") : "";
 };
