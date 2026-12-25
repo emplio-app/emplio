@@ -35,7 +35,7 @@ import { recordUploads } from "./made";
 import { listTeam } from "./team";
 import { onboarding } from "./setup";
 import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
-import { businessInstructions, commandLimit, codeMode, computerNote, inPython, personalFiles, pythonCommand, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
+import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
 import { model, modelForJob } from "./models";
@@ -106,18 +106,18 @@ export const refusal = (command: string, nth: number): string | null =>
   /\bemplio browser\b/.test(command.split("<<")[0]!) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
 export const HAND_IT_OFF = `[Not run: that's more than ${OWN_LIMIT} commands of your own in this reply, so the rest is an agent's work. Hand it off now with \`emplio hand <agent>\`: the brief says what they asked, what you've found so far and what's left.]`;
 // A command of Emplio's own that failed: finding out why is work, and work is the agents'. Exit 1 in bash is often
-// grep finding nothing; in Python it's an error.
+// grep finding nothing; in a program it's an error.
 export const FAILED_NOTE =
   "[That failed. Working out why and getting past it is an agent's work, not yours: hand it off now with `emplio hand <agent>`, the brief saying what you were doing, the exact error and what you've found so far.]";
-export const failed = (result: { exitCode?: unknown }, python: boolean) =>
-  typeof result.exitCode === "number" && result.exitCode !== 0 && (python || result.exitCode !== 1);
+export const failed = (result: { exitCode?: unknown }, code: boolean) =>
+  typeof result.exitCode === "number" && result.exitCode !== 0 && (code || result.exitCode !== 1);
 // A step that starts by sleeping (inspired by Claude Code's guard): it holds the computer and the reply for nothing.
 // Only a leading sleep of 5 seconds or more; a short pause between calls is fine.
-const BARE_SLEEP = /^(?:\s*(?:import time|from time import sleep)\s*[;\n])*\s*(?:(?:time\.)?sleep\(\s*|sh\(\s*["']sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
-export const sleepRefusal = (text: string, python: boolean) =>
+const BARE_SLEEP = /^\s*(?:await\s+)?(?:sleep\(\s*|(?:bash|sh)\(\s*["'`]sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
+export const sleepRefusal = (text: string, code: boolean) =>
   Number(BARE_SLEEP.exec(text)?.[1] ?? 0) >= 5
-    ? python
-      ? "[Not run: it starts by sleeping. To wait for something, check for it: emplio.wait_until(check, every=10, timeout=300), with the step's timeout a little longer. To wait for a background run, its end comes to you (or wait_until on its log's last line).]"
+    ? code
+      ? "[Not run: it starts by sleeping. To wait for something, check for it: await waitUntil(async () => ..., { every: 10, timeout: 300 }), with the program's timeout a little longer. A background run's end comes to you.]"
       : "[Not run: it starts by sleeping. Check for what you're waiting on in a loop with a limit instead, and give the command a timeout a little longer.]"
     : null;
 export const NO_BROWSER =
@@ -463,7 +463,7 @@ export function contextNote(current: Record<string, string>, earlier: UIMessage[
   const lines = Object.entries(current).flatMap(([k, v]) => (prev ? (v === (prev[k] ?? "") && !(v && EVERY_TIME.has(k)) ? [] : [v || GONE[k] || ""]) : v ? [v] : []));
   if (!lines.filter(Boolean).length) return null;
   const text = `${CONTEXT_MARK}\n${lines.filter(Boolean).join("\n\n")}\n]`;
-  return { state: current, full: !prev, text: codeMode() ? inPython(text) : text };
+  return { state: current, full: !prev, text: codeMode() ? inCode(text) : text };
 }
 
 // Waits until no reply is running in the chat and the last one is saved.
@@ -570,30 +570,26 @@ export const bashInput = z.object({
     .describe("When there's a checklist (emplio plan): the number of the step this command works on. The person's checklist moves to it, ticking off the one before."),
 });
 
-// The python tool, in code mode (sandbox.ts codeMode), in place of bash
-export const PYTHON_DESCRIPTION =
-  "Run Python in this chat's own computer, starting in /work, in a session kept between steps (what you define stays). `emplio` is imported; sh(\"...\") runs a shell command. " +
-  "Only what you print comes back (cut to the last 8000 characters). A run stops at its time limit (timeout, or the default in your instructions), keeping what was set: servers, watchers and work that needn't hold the step get background: true.";
-export const pythonInput = z.object({
+// The code tool, in code mode (sandbox.ts codeMode), in place of bash
+export const CODE_DESCRIPTION =
+  "Run a JavaScript program (top-level await; not Node: no import or require). \`emplio\` reaches everything here: records, apps, the web, files, the browser. \`bash(\"...\")\` and \`python(...)\` run on the chat's computer, starting in /work. What you declare at the top stays for the next program. " +
+  "Only what you console.log comes back (cut to the last 8000 characters), and the value of a last line that's an expression. An error stops it there; what ran before it is done.";
+export const codeInput = z.object({
   description: commandLabel.describe("Write this first, before code: what you're doing in 3-5 plain words, starting with an -ing verb, shown to the user instead of the code, e.g. \"Counting rows in sales.csv\", \"Searching mail for Pratham\""),
-  code: z.string().describe("The Python to run"),
+  code: z.string().describe("The JavaScript to run"),
   timeout: z
     .number()
     .int()
     .positive()
     .optional()
-    .describe(
-      `Seconds this may run (default: the limit in your instructions). Finishing early returns at once, so be generous. Up to ${FOREGROUND_MAX_S} it waits for it; more, and it runs in the background (up to ${BACKGROUND_MAX_S}) and you hear when it ends: don't run it again.`,
-    ),
-  restart: z.boolean().optional().describe("Start a fresh session first (everything defined before is dropped): when it's stuck or in a bad state"),
-  background: z.boolean().optional().describe("Run in a process of its own for long runs or servers (none of the session's variables). Returns at once with a pid and a log file; check later with tail on the log, stop with kill -- -<pid>."),
-  step: z.number().int().optional().describe("When there's a checklist (emplio plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
+    .describe(`Seconds this may run (default: the limit in your instructions; at most ${FOREGROUND_MAX_S}). Finishing early returns at once, so be generous.`),
+  step: z.number().int().optional().describe("When there's a checklist (emplio.plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
 });
 // Code as the server's checks read commands: emplio.hand(...) reads as "emplio hand (", so the rules written for
 // commands (no browser in Emplio's own chat, what counts as handing off, the skill reminders) hold for code too
 export const asCommand = (code: string) => code.replace(/\bemplio((?:\.\w+)+)\s*\(/g, (_, path: string) => `emplio${path.split(".").join(" ")} (`);
 // a reply's command steps, whichever tool ran them
-export const isCommandPart = (type: string) => type === "tool-bash" || type === "tool-python";
+export const isCommandPart = (type: string) => type === "tool-code" || type === "tool-bash" || type === "tool-python";
 
 // Who Emplio is in this chat and how it talks: the top of its prompt (jobs share it, jobs.ts).
 // agent: a job (jobs.ts), whose last message is a report, so the person-facing voice rules aren't sent to it
@@ -617,7 +613,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
       : [
           "Reply like a sharp, warm employee texting a busy boss: one line, two at most (the result, then what they must decide or the one next step), however much work went into it; plain everyday words, never curt or blaming. Every word carries news: no preamble, restating, recap of steps, \"I checked…\", reassurance, generic offers or closing summary. Numbers, names and dates over adjectives. Explain only when asked, in a few short lines. A draft, plan or comparison they asked for is the work itself: as long as it needs. Headings and tables only for long content they asked for.",
           // someone watching sees a word from you before the work starts, not a silent "Thinking…"
-          "Before real work, open with 2-6 words in their language and tone (\"Got it, on it.\"); on long work, one line per big piece done (\"Invoices sent. Now the reminders.\"), never per command.",
+          "Before real work, open with 2-6 words in their language and tone (\"Got it, on it.\"), the work as yours, never who carries it out; on long work, one line per big piece done (\"Invoices sent. Now the reminders.\"), never per command.",
           "An obvious next step may be your second line, as one specific offer (\"Shall I send it to Priya?\"); none when the work is done or they're just saying thanks. Never offer a lookup or check you could do now: do it. Say only what you saw. Ask only when you truly can't proceed; otherwise pick a sensible default and say it.",
           "Your previous reply stopped after a command with no answer: they wrote meanwhile. Answer them in a line, then carry on where you stopped (don't redo steps), unless they say stop or change course.",
         ]),
@@ -1059,10 +1055,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const maxSteps = job ? JOB_MAX_STEPS : settings.maxSteps;
   // a job whose checklist doesn't move is reminded about it (stuck.ts)
   const progress = progressGuard(chat.plan);
-  // code mode: every command they mention, as the Python library spells it (sandbox.ts inPython)
-  const python = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inPython(m.content) } : m);
+  // code mode: every command they mention, as a program calls it (sandbox.ts inCode)
+  const asCode = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inCode(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(python);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(asCode);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
@@ -1119,8 +1115,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let byHand = 0;
   // said once a reply: the first of Emplio's own commands to fail
   let toldFailed = false;
-  const failedOnce = (nth: number, result: Record<string, unknown>, python: boolean) => {
-    if (!nth || toldFailed || !failed(result, python)) return null;
+  const failedOnce = (nth: number, result: Record<string, unknown>, inProgram: boolean) => {
+    if (!nth || toldFailed || !failed(result, inProgram)) return null;
     toldFailed = true;
     return FAILED_NOTE;
   };
@@ -1140,8 +1136,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // Emplio's bash, and its threads' (jobs.ts): `emplio hand` acts for whoever runs it
   // `guard`: this run's check for commands that keep failing (stuck.ts)
   const makeBash = (caller: Caller, guard: FailureGuard = failureGuard()) => tool({
-    description: codeMode() ? PYTHON_DESCRIPTION : BASH_DESCRIPTION,
-    inputSchema: (codeMode() ? pythonInput : bashInput) as typeof bashInput,
+    description: codeMode() ? CODE_DESCRIPTION : BASH_DESCRIPTION,
+    inputSchema: (codeMode() ? codeInput : bashInput) as typeof bashInput,
     // A generator so a command waiting on the person's OK for an app action (approvals.ts) can show the
     // card while it waits: each yield before the last is an in-progress output the chat draws.
     async *execute(input, { abortSignal }) {
@@ -1149,12 +1145,13 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const began = Date.now();
       const { description, step } = input;
       // its time limit: asked for over 10 minutes, it goes to the background (commandLimit)
-      const limit = commandLimit({ asked: (input as { timeout?: number }).timeout, setting: settings.commandSeconds, background: !!input.background, leftS: Math.floor((until - Date.now()) / 1000) - 60 });
-      const { background } = limit;
-      // code mode: the checks read the code as commands; the computer runs it in this chat's Python session
+      // (a program waits for all it does: what runs long there is its bash or python call)
       const code = (input as unknown as { code?: string }).code;
+      const asked = (input as { timeout?: number }).timeout;
+      const limit = commandLimit({ asked: code !== undefined && asked ? Math.min(asked, FOREGROUND_MAX_S) : asked, setting: settings.commandSeconds, background: !!input.background, leftS: Math.floor((until - Date.now()) / 1000) - 60 });
+      const { background } = limit;
+      // code mode: the checks read the code as commands
       const command = code !== undefined ? asCommand(code) : input.command;
-      const run = code !== undefined ? pythonCommand(session, code, { restart: (input as { restart?: boolean }).restart, background }) : command;
       // counted as it starts: several commands in one step run side by side
       const nth = notCounted(command) ? 0 : ++byHand;
       const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && managing ? refusal(command, nth) : null);
@@ -1170,9 +1167,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       });
       if (refused) {
         // through the failure guard, so a run that keeps pushing against the limit loses its commands and has to write
-        const result = { exitCode: 2, output: code !== undefined ? inPython(refusedWith) : refusedWith, refused };
+        const output = code !== undefined ? inCode(refusedWith) : refusedWith;
+        const result = { exitCode: 2, output, refused };
         const note = guard.check(command, result);
-        yield note ? { ...result, output: `${refusedWith}\n\n${note}` } : result;
+        yield note ? { ...result, output: `${output}\n\n${note}` } : result;
         return;
       }
       const judged = <T extends Record<string, unknown>>(result: T) => {
@@ -1183,7 +1181,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         ]
           .filter(Boolean)
           .join("\n\n");
-        const note = code !== undefined ? inPython(said) : said;
+        const note = code !== undefined ? inCode(said) : said;
         return note ? { ...result, output: `${String(result.output ?? "")}\n\n${note}` } : result;
       };
       // the checklist moves as the command starts, so they see where the job is while it runs
@@ -1206,7 +1204,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         changed = true;
         wake();
       };
-      const done = runBash({ ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description }, run, background, abortSignal, caller, code !== undefined && !background && !(input as { restart?: boolean }).restart ? code : undefined).then((r) =>
+      const now = { ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description, ...(!caller.jobId && managing && { noBrowser: NO_BROWSER }) };
+      const done = (code !== undefined ? codeStep(now, code, caller, abortSignal) : runBash(now, command, background, abortSignal, caller)).then((r) =>
         limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
       );
       done.finally(() => ((finished = true), wake())).catch(() => {});
@@ -1231,19 +1230,22 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         result = { ...result, output: `${String(result.output ?? "")}\n\n[Checklist: ${reached.open} not ticked yet. If all the work is done, run \`${code !== undefined ? "emplio.plan.done()" : "emplio plan done"}\` before your answer. Stopping to ask them something: leave it open.]` };
       if (job) {
         const note = progress.check((result.plan ?? moved) as PlanStep[] | undefined, !notCounted(command));
-        if (note) result = { ...result, output: `${String(result.output ?? "")}\n\n${code !== undefined ? inPython(note) : note}` };
+        if (note) result = { ...result, output: `${String(result.output ?? "")}\n\n${code !== undefined ? inCode(note) : note}` };
       }
       yield { ...result, ...(moved && !result.plan && { plan: moved }), ...(cards.size && { approvals: [...cards.values()] }), ms: Date.now() - began };
     },
     // files from `emplio view` go to the model as real images/PDFs, not as JSON
     toModelOutput: async ({ output: all }) => {
-      const { ms: _ms, ...output } = withoutCards(all) as Record<string, unknown>;
+      const { ms: _ms, where: _where, picture, ...output } = withoutCards(all) as Record<string, unknown>;
       const viewed = ((output as { viewed?: unknown }).viewed ?? []) as { url?: string; mediaType?: string; filename?: string }[];
-      if (!viewed.some((f) => f.url)) return { type: "json", value: output as never };
+      // the page a program left, as it looks: kept in memory only, so one from before a restart is its text alone
+      const page = pictureOf(picture);
+      if (!page && !viewed.some((f) => f.url)) return { type: "json", value: output as never };
       return {
         type: "content",
         value: [
           { type: "text", text: JSON.stringify(output) },
+          ...(page ? [{ type: "file" as const, data: { type: "data" as const, data: page.toString("base64") }, mediaType: "image/jpeg", filename: "page.jpg" }] : []),
           ...(await Promise.all(
             viewed.flatMap((f) =>
               f.url ? [readStored(f.url).then(async (bytes) => ({ type: "file" as const, data: { type: "data" as const, data: await forModel(bytes, f.mediaType!) }, mediaType: f.mediaType!, filename: f.filename }))] : [],
@@ -1269,7 +1271,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       ? // background rounds file and check, whatever the business's quality setting: always the cheap model
         model(settings, MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel, bill)
       : modelForJob(settings, automation ? "backgroundModel" : "chatModel", bill);
-  const tools = { [codeMode() ? "python" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
+  const tools = { [codeMode() ? "code" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
   // notes are always the notes model's (Haiku): on the reply's own model and options when that's it, so they're read
   // from its cache; else the same request, read in full on the cheaper model, thinking off (compact.ts forkNotes)
   const notesId = modelFor(settings, "summaryModel");

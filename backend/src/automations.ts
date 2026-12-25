@@ -1099,7 +1099,7 @@ export async function automationsCommand(who: Ctx, args: string[], caughtUp: () 
         if (!name) break;
         // a name with no file: say what's missing, not the whole usage (#195)
         if (!text?.trim())
-          return `error: ${name} needs its file (settings, then the prompt): emplio automations ${sub} ${name} - <<'MD' ... MD, or input="..." in Python. See emplio automations help.`;
+          return `error: ${name} needs its file (settings, then the prompt): emplio automations ${sub} ${name} - <<'MD' ... MD, or { input: ... } in a program. See emplio automations help.`;
         const a = await saveAutomation(who, name, text, sub);
         await caughtUp();
         const state = a.error ? `saved, but it can't run yet: ${a.error}` : a.enabled ? "saved and on" : "saved, turned off";

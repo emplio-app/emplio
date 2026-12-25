@@ -5,6 +5,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { SearchHit } from "@emplio/shared";
 import { context } from "./auth";
+import { isCommandPart } from "./chat";
 import { db } from "./db";
 import { query as activityRows, record } from "./activity";
 import { listTasks } from "./tasks";
@@ -118,7 +119,7 @@ function plain(parts: Record<string, any>[]) {
     .flatMap((p): string[] => {
       if (p.type === "text") return [p.text];
       if (p.type === "file") return [`[attached: ${p.filename ?? "file"}]`];
-      if (p.type === "tool-bash" || p.type === "tool-python")
+      if (isCommandPart(p.type))
         return [`$ ${p.input?.command ?? p.input?.code ?? ""}`, clip(String(p.output?.output ?? p.errorText ?? ""), 800)];
       return [];
     })

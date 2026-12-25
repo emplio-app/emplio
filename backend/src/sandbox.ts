@@ -10,12 +10,16 @@ import { BOX_EMAIL, bundleFor, createFile, ensureRepo, listPaths, pushBundle, re
 import { sharedWith, writableRegex } from "./private";
 import { handles, meetingOf, meetingPrivate, parseArgs, privateOf, projectPrivate } from "./records";
 import { db } from "./db";
-import { clients, meetings, projects } from "./db/schema";
+import { clients, codeSessions, meetings, projects } from "./db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
-import { carried, forget as forgetQuick, quickRun } from "./quick";
+import { type Host, runCode } from "./code";
+import { nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, newCalls, seen, touched, urlOf } from "./pages";
+import type { Kept } from "./kept";
+import { answer, inputs, request, typed } from "./requests";
+import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
 import { searchFiles } from "./file-index";
 import { computersApiBase, deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
@@ -119,6 +123,12 @@ export type Session = {
   live?: boolean;
   // ...asked by code (the Python library): answers that are data (rows, results, lists) come back as JSON
   data?: boolean;
+  // for a program (codeStep): all a command printed, not cut for reading
+  whole?: boolean;
+  // the risky saved tool its person has just allowed (toolsCommand)
+  toolOk?: string;
+  // why the browser isn't for this chat (Emplio's own: its agents have one, chat.ts)
+  noBrowser?: string;
 };
 
 const isAdmin = (s: Session) => s.role !== "member";
@@ -203,8 +213,8 @@ async function attachBrowser(s: Session, text: string) {
   return { id: live.id, env };
 }
 
-// Code mode (the default; CODE_MODE=0 turns it off): the AI writes Python, run in a session that stays open per chat like a notebook
-// (python/kernel.py), with Emplio's commands as a Python library (python/py/emplio) that gets answers straight back
+// Code mode (the default; CODE_MODE=0 turns it off): the AI writes JavaScript, run on this server (codeStep, code.ts), with Emplio's
+// commands as its functions. Its python(...) runs on the computer, in a session that stays open per chat (python/kernel.py)
 // (liveRoutes). Off: the bash tool, as before.
 export const codeMode = () => process.env.CODE_MODE !== "0";
 
@@ -245,12 +255,9 @@ const KERNEL = readFileSync(new URL("./python/kernel.py", import.meta.url), "utf
 const LIBRARY = readFileSync(new URL("./python/py/emplio/__init__.py", import.meta.url), "utf8");
 const TOOLSET = readFileSync(new URL("./python/py/emplio/_toolset.py", import.meta.url), "utf8");
 const KERNEL_PATH = `${WORK}/tmp/.emplio/kernel.py`;
-// between the browser tool and a browser far away: near.py says why
-const NEAR = readFileSync(new URL("./python/near.py", import.meta.url), "utf8");
 // what the Python session runs, put on the computer at the start of every reply
 const PYTHON_FILES = [
   [KERNEL_PATH, KERNEL],
-  [`${WORK}/tmp/.emplio/near.py`, NEAR],
   [`${WORK}/tmp/.emplio/py/emplio/__init__.py`, LIBRARY],
   [`${WORK}/tmp/.emplio/py/emplio/_toolset.py`, TOOLSET],
 ] as const;
@@ -315,7 +322,6 @@ export async function installEmplio(box: Box) {
 // paths like any command's.
 export function pythonCommand(s: Session, code: string, { restart = false, background = false } = {}) {
   const end = `EMPLIO_PY_${crypto.randomUUID().slice(0, 8)}`;
-  if (restart) forgetQuick(s.conversationId);
   const how = background ? "once" : `run ${s.conversationId}${restart ? " --restart" : ""}`;
   return `python3 ${KERNEL_PATH} ${how} <<'${end}'\n${code}\n${end}`;
 }
@@ -418,7 +424,7 @@ async function answerLive(token: string, tag: string, query: { data?: string; qu
     if (r.viewed) l.bag.viewed.push(...(r.viewed as unknown[]));
     const text = [r.output, r.skill].filter(Boolean).join("\n");
     // code asking: help, errors and "did you mean" in the words it writes (data comes back as it is)
-    return { status: 200, text: /^\s*[[{]/.test(text) ? text : inPython(text) };
+    return { status: 200, text: /^\s*[[{]/.test(text) ? text : inCode(text) };
   } catch (error) {
     if (error instanceof Deferred) return { status: 202, text: "" };
     console.error("live request failed", tag, error);
@@ -830,61 +836,34 @@ if args[1:] == ["--new"]:
 else: sys.exit(calls(args[1:]))
 `;
 
-// Every browser command as code calls it, in place of the browser tool's own ~4,000-token guide that 69 of 88 browsing chats
-// read (Nov 2026): sent with the first browser result and by emplio.browser.help(). ponytail: by hand from agent-browser
-// v0.41.2's commands; bump it with the version in EZ
-export const BROWSER_COMMANDS = String.raw`# emplio.browser.<command>(...): one step on this chat's browser, which stays open between runs. Inputs in order, flags as
-# keywords (snapshot("-i") works too). ref: "@e3" from the latest snapshot, or a CSS selector. click, fill, select, press
-# and find answer with what's new on the page (refs included): snapshot only for the rest. A failing step raises EmplioError.
-# Go
-open(url); back(); forward(); reload(); pushstate(url)   # pushstate: in-app navigation on single-page sites
-close()                                   # the next step starts a fresh browser (sign-ins are kept)
-forget(*sites)                            # a sign-in page says cookies are off or mismatched (Google's CookieMismatch), or a site
-#                                           won't stay signed in: forget("google.com", "google.co.uk"), then sign in again. Only those
-#                                           sites; never cookies("clear"), which signs out of every site
-local()                                   # this page again through the person's country (local prices, a site refusing you)
-# Look
-snapshot("-i") -> str                     # buttons, links, boxes with refs; blank: still loading. snapshot(): the whole tree
-snapshot(interactive=True, urls=True, compact=True, depth=3, selector="#main")   # links' addresses, fewer nodes, one part
-read() -> str                             # the page as readable text; read(url): another page, without leaving this one
-get("text"|"html"|"value"|"box"|"styles", ref) -> str; get("attr", ref, name); get("title"|"url"); get("count", css)
-is_("visible"|"enabled"|"checked", ref) -> str
-screenshot([path], full=False, annotate=False)   # you see it; annotate: [N] labels are refs @eN
-pdf(path)                                 # the page as a PDF
-console(); errors()                       # the page's console messages and script errors
-# Act
-click(ref, new_tab=False); dblclick(ref); hover(ref); focus(ref); check(ref); uncheck(ref); highlight(ref)
-fill(ref, text)                           # clears it first; type(ref, text) adds to what's there
-press(key)                                # "Enter", "Tab", "Escape", "Control+a"; keydown(key); keyup(key)
-keyboard("type"|"inserttext", text)       # type at the current focus, no ref needed
-select(ref, *values)                      # by value or visible label
-scroll("down"|"up"|"left"|"right", [px]); scrollintoview(ref); drag(ref, to_ref)
-upload(file_box_or_upload_button, *files) # files on this computer
-find(by, value, action, [text], name=None, exact=False)   # no ref needed
-#   by: role|text|label|placeholder|alt|title|testid, or first|last (css) and nth (n, css); action: click|fill|type|hover|focus|check|uncheck|text
-#   find("role", "button", "click", name="Save"); find("label", "Email", "fill", "a@b.com"); find("nth", 2, "a", "click")
-click(x, y)                               # a spot in the screenshot you last saw; you see the page after it
-mouse("move", x, y); mouse("down"|"up", "left"); mouse("wheel", dy)
-# Wait
-wait(ref); wait(ms); wait(text="Saved"); wait(url="**/done"); wait(load="load"|"domcontentloaded"|"networkidle"); wait(fn="window.ready")
-# Script
-eval(js) -> str                           # an expression, or (() => { ...; return x })() for steps; JSON.stringify objects.
-#                                           {} means nothing ran (a function written, never called)
-# Tabs, frames, dialogs
-tab() -> str; tab("new", [url]); tab(id); tab("close", [id]); window("new")
-frame(ref | css | "main")                 # refs inside iframes work without it; this scopes snapshots to one
-dialog("accept", [text]); dialog("dismiss"); dialog("status")
-# Page settings
-viewport(w, h); set("device", "iPhone 14"); set("geo", lat, lng); set("offline", "on"|"off"); set("media", "dark"|"light")
-set("headers", json); set("credentials", user, password)   # extra request headers; a site's own browser sign-in box
-cookies(); cookies("set", name, value); storage("local"|"session", [key]); storage("local", "set", key, value)
-record("start", path); record("stop")     # a video of the steps
-# The site's own requests: faster than the page
-calls() -> str; calls(method, path)       # what the page asked its server, and one in full
-send(method, path, [body | "@/work/tmp/x.json"])   # the same request from the signed-in page
-run(script, *args)                        # a browser script kept in a skill
-skill()                                   # the browser tool's own long guide: only for something not here
-# Not here: sessions, installing, proxies, its sign-in vault (Emplio runs the browser; saved logins: emplio.logins.fill)`;
+// Every browser command as a program calls it: sent with the first browser result and by emplio.browser.help(). By hand
+// from pages.ts act
+export const BROWSER_COMMANDS = String.raw`// emplio.browser.<command>(...): one step on this chat's browser, which stays open between programs. ref: "e12" from the
+// page you were shown, or words: 'role=button[name="Save"]', "text=Next", "#id". A step that fails throws and ends the program.
+// After a program that used it you see the page by itself: a small picture, and what's on the screen with refs. So don't end
+// with a read just to look.
+// Go
+open(url, { newTab }); back(); forward(); reload(); close()   // close: the next step starts a fresh browser (sign-ins are kept)
+forget(...sites)          // a sign-in page says cookies are off or mismatched (Google's CookieMismatch), or a site won't stay
+//                           signed in: forget("google.com", "google.co.uk"), then sign in again
+local()                   // this page again through the person's country (local prices, a site refusing you)
+// Act
+press(ref, { double, right, newTab }); press(x, y)   // x, y: a spot in the small picture; press("Enter") and other keys
+fill(ref, value); fill({ e4: "Acme", e5: "Travel", e7: true })   // boxes, lists by their label, ticks: a whole form in one step
+write(text)               // types where the cursor is; write(ref, text) adds to a box
+hover(ref); drag(ref, to_ref); scroll(ref); scroll(2)   // 2 screens down, -1 one up
+upload(file_box_or_its_button, ...files)   // files on the computer: "/work/out/bill.pdf"
+wait("text=Saved"); wait(ref, { gone: true }); wait({ url: "**/done", seconds: 30 }); wait(3)   // 3 seconds; 15 unless said
+dialogs("accept")         // answer the site's OK/Cancel boxes with OK (they get Cancel otherwise)
+// Read (into your program)
+read() -> text; read({ find: "total|due" })   // the whole page with refs; only its lines with those words
+texts("css") -> [text]; links([ref]) -> [{text, url}]; html([ref]); eval("document.title")   // eval: the page's own JavaScript
+picture({ full })         // see the screen, or the whole page, at full size; pdf(path)
+tab() -> [{id, title, url, on}]; tab(id); tab("close", id); size(390, 844); console([words])
+// The site's own requests: faster than its pages
+calls() -> text; calls(method, path)      // what the page asked its server, and one in full
+send(method, path, [body])                // the same request from the signed-in page; gives its data
+// Saved logins: emplio.logins.fill(NAME)`;
 
 export const EZ = `#!/bin/bash
 # A request for the server. Kept in a file, so a pipe (| head -c, | grep) can't cut or drop it; the output
@@ -1059,15 +1038,6 @@ BROWSERHELP
         && curl -fsSL "https://github.com/vercel-labs/agent-browser/releases/download/v0.41.2/agent-browser-$os-$(uname -m | sed -e s/aarch64/arm64/ -e s/x86_64/x64/)$x" -o "$ab.tmp" && chmod +x "$ab.tmp" && mv "$ab.tmp" "$ab" \
         || { echo "emplio browser: installing the browser tool failed" >&2; exit 1; }
     fi
-    # a browser far away is reached through near.py, which saves most of the trips there; straight to it if that doesn't start
-    case "$BROWSER_CDP_URL" in https://*|wss://*)
-      near="$guides/near-$BROWSER_SESSION"
-      near_on() { u="$(cat "$near" 2>/dev/null)"; [ -n "$u" ] || return 1; p="\${u#ws://127.0.0.1:}"; (exec 3<>"/dev/tcp/127.0.0.1/\${p%%/*}") 2>/dev/null; }
-      if [ -f "$W/tmp/.emplio/near.py" ]; then
-        near_on || { mkdir -p "$guides"; nohup python3 "$W/tmp/.emplio/near.py" "$near" </dev/null >/dev/null 2>&1 & for _ in $(seq 1 40); do sleep 0.1; near_on && break; done; }
-        near_on && export BROWSER_CDP_URL="$u"
-      fi ;;
-    esac
     run() { AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" "$ab" --cdp "$BROWSER_CDP_URL" --session "$BROWSER_SESSION" "$@"; }
     # a call to the live browser's pointer (browser-pointer.js); a page that was open before it was set up gets it first
     pointer() {
@@ -1201,21 +1171,14 @@ JS
     # After a step that changes the page, its answer says what changed (a message, a box that opened, a new page), refs
     # included, so no separate look is needed. A page's refs stay the same for what didn't change.
     # ponytail: two extra page reads per step; skip on huge pages if that turns out slow
-    # the page and its address, in one go: the browser is far away, and each command to it is several trips there and back
-    page() {
-      AGENT_BROWSER_CONTENT_BOUNDARIES=1 run snapshot -c > "$1.in" 2>/dev/null; IFS= read -r l < "$1.in"
-      case "$l" in
-        "--- AGENT_BROWSER_PAGE_CONTENT "*" origin="*) l="\${l##* origin=}"; printf '%s\n' "\${l% ---}" > "$1.url"; grep -vE '^--- (END_)?AGENT_BROWSER_PAGE_CONTENT nonce=' "$1.in" > "$1"; rm -f "$1.in" ;;
-        *) mv "$1.in" "$1"; run get url > "$1.url" 2>/dev/null ;;
-      esac
-    }
     mkdir -p "$guides"; look="$guides/look-$BROWSER_SESSION"; acts=
     case "$1" in click|dblclick|fill|type|select|check|uncheck|press|find|upload|dialog|keyboard)
-      [ -n "$shot" ] || { acts=1; [ -s "$look" ] || page "$look"; } ;;
+      [ -n "$shot" ] || { acts=1; [ -s "$look" ] || { run snapshot -c > "$look" 2>/dev/null; run get url > "$look.url" 2>/dev/null; }; } ;;
     esac
-    # what a step that uses no spot on the page is doing, by the live browser's pointer (browser-pointer.js); after the
-    # step (the tool does one thing at a time), so it waits for nothing. None on a screenshot: it would be in the picture.
+    # what a step that uses no spot on the page is doing, by the live browser's pointer (browser-pointer.js); alongside the
+    # step, so it waits for nothing. None on a screenshot: it would be in the picture.
     sw=; case "$1" in snapshot|get|is|read) sw="Reading the page" ;; find) sw="Finding in page" ;; eval) sw="Running a script" ;; scroll|scrollintoview) sw="Scrolling" ;; press|keyboard) sw="Typing" ;; wait) sw="Waiting" ;; esac
+    [ -n "$sw" ] && [ -z "$shot" ] && { pointer "__ezPointerSay('$sw')" >/dev/null 2>&1 & }
     # a failure is also noted for the end of the result (requestsTrailer), since >/dev/null or | tail -1 can hide it
     # (141: | head stopped reading, not a failure)
     e="$(mktemp)"
@@ -1232,20 +1195,20 @@ PY
       AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" EMPLIO_AB="$ab" python3 -c "$py" "$@" 2>"$e"; rc=$?
     else run "$@" 2>"$e"; rc=$?; fi
     if [ "$rc" = 0 ] && [ -n "$acts" ]; then
-      # the live browser's pointer flies to what this step used (browser-pointer.js; a click it feels by itself), after the look
-      pw=; case "$1" in fill|type) pw="'Typing', false" ;; select) pw="'Choosing', true" ;; upload) pw="'Uploading', true" ;; esac
-      sleep 0.3
-      now="$(mktemp)"; page "$now"; url="$(cat "$now.url")"
+      # the live browser's pointer flies to what this step used (browser-pointer.js), alongside the wait for the page to settle
+      pw=; case "$1" in click|dblclick|check|uncheck) pw="'Clicking', true" ;; fill|type) pw="'Typing', false" ;; select) pw="'Choosing', true" ;; upload) pw="'Uploading', true" ;; esac
       [ -n "$pw" ] && { b="$(run get box "$2" 2>/dev/null)" && at="$(echo "$b" | awk -v k="$1" '/^x:/{x=$2} /^y:/{y=$2} /^width:/{w=$2} /^height:/{h=$2} END{if (h == "") exit 1; dx = (k == "fill" || k == "type") && w > 48 ? 24 : w / 2; printf "%d, %d", x + dx, y + h / 2}')" && pointer "__ezPointerTo($at, $pw)"; } >/dev/null 2>&1 &
+      sleep 0.3
+      now="$(mktemp)"; run snapshot -c > "$now" 2>/dev/null
+      url="$(run get url 2>/dev/null)"
       [ "$url" = "$(cat "$look.url" 2>/dev/null)" ] || echo "Now on $url"
       new="$(grep -vxF -f "$look" "$now" | cut -c1-200)"
       n=$(printf '%s\n' "$new" | grep -c .)
       if [ "$n" = 0 ]; then echo "Nothing changed on the page."
       else echo "New on the page:"; printf '%s\n' "$new" | head -25; [ "$n" -gt 25 ] && echo "...and $((n - 25)) more lines: snapshot -i"; fi
-      mv "$now" "$look"; mv "$now.url" "$look.url"
+      mv "$now" "$look"; printf '%s\n' "$url" > "$look.url"
     elif [ "$rc" = 0 ]; then
-      case "$1" in open|goto|navigate|back|forward|reload|tab|pushstate) page "$look" ;; esac
-      [ -n "$sw" ] && [ -z "$shot" ] && { pointer "__ezPointerSay('$sw')" >/dev/null 2>&1 & }
+      case "$1" in open|goto|navigate|back|forward|reload|tab|pushstate) run snapshot -c > "$look" 2>/dev/null; run get url > "$look.url" 2>/dev/null ;; esac
     fi
     [ "$rc" = 0 ] && case "$1 $2" in "set viewport"|"set device") mkdir -p "$guides" && printf '%s\\n' "$@" > "$size" ;; esac
     # Some browser services say yes to a new page size and keep the old one: theirs is fixed when the browser starts.
@@ -1257,6 +1220,8 @@ PY
         *) rm -f "$size"; : > "/tmp/emplio-resize.$EZ_KEY"; req BROWSERSIZE "$3" "$4" "$(run get url 2>/dev/null)" ;;
       esac
     fi
+    # the pointer's calls, for at most a second more: they must never hold a step up
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(jobs -rp)" ] && break; sleep 0.1; done
     cat "$e" >&2
     [ "$rc" = 0 ] && [ -n "$shot" ] && [ -f "$shot" ] && printf 'VIEW:%s\t%s\n' "$EZ_KEY" "$(realpath "$shot")"
     step="$*"; [ "$rc" = 0 ] || [ "$rc" = 141 ] || printf '%s: %s\\n' "\${step:0:80}" "$(head -c 300 "$e")" >> "/tmp/emplio-failed.$EZ_KEY"
@@ -1495,21 +1460,16 @@ function computerChanged(s: Session, box: Box) {
 
 // Rules every chat gets in its system prompt. What's particular to one business lives in its
 // company/AGENT.md, which the owner and the agent edit (see businessInstructions).
-// Code mode: commands as the Python library spells them, so all the AI reads (instructions, help, errors, reminders)
-// is in the language it writes: `emplio db sql "<sql>" --limit 5` → `emplio.db.sql("<sql>", limit=5)`. In backticks the
+// Code mode: commands as a program calls them, so all the AI reads (instructions, help, errors, reminders)
+// is in the language it writes: `emplio db sql "<sql>" --limit 5` → `emplio.db.sql("<sql>", { limit: 5 })`. In backticks the
 // whole command is taken; in plain text only what's clearly part of it (quoted text, <placeholders>, flags, paths, ids).
 const AREAS = new Set(
-  "activity agents apps ask automations browser channels clients contacts db export files hand help history http jobs logins mcp media meetings notes output plan processes projects report search services settings setup sites skills tasks team text threads view web workers".split(
+  "activity agents apps ask automations browser channels clients contacts db export files hand help history http image jobs logins mcp media meetings notes output plan processes projects report search services settings setup sites skills tasks team text threads tools view web workers".split(
     " ",
   ),
 );
 // a command that is its area alone: what follows is its input, not a subcommand
-const LEAVES = new Set(["hand", "ask", "view", "search", "report", "http", "help", "text", "output"]);
-const PY_WORDS = new Set(
-  "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
-    " ",
-  ),
-);
+const LEAVES = new Set(["hand", "ask", "view", "search", "report", "http", "help", "text", "output", "image"]);
 // plain English after an area in prose: not a subcommand
 const PROSE = new Set(
   "a an the to for or and with in on of is it its by as at from then while first before after now this that each all only one your their his her when where which who what".split(
@@ -1519,11 +1479,13 @@ const PROSE = new Set(
 const STOP = new Set(["|", "||", "&&", ";", ">", ">>", "2>&1", "#", "2>/dev/null"]);
 const TOKEN = /"(?:[^"\\\n]|\\.)*"[,.;:)]*|'[^'\n]*'[,.;:)]*|<<-?'?(\w+)'?|<[^<>\n]+>(?:\.\.\.)?[,.;:)]*|\[[^\]\n]+\][,.;:)]*|[^\s`]+/g;
 
-function pyCommand(rest: string, bare: boolean): { code: string; used: number } | null {
+const camel = (flag: string) => flag.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+function jsCommand(rest: string, bare: boolean): { code: string; used: number } | null {
   const tokens = [...rest.matchAll(TOKEN)].map((m) => ({ w: m[0], end: m.index! + m[0].length, heredoc: m[1] }));
   let k = 0;
   const path: string[] = [];
   const parts: string[] = [];
+  const flags: string[] = [];
   let used = 0;
   while (k < tokens.length && path.length < 2 && !(path.length && LEAVES.has(path[0]!))) {
     // in prose: "see emplio plan." ends there; "emplio plan the ..." is the area, then words
@@ -1557,7 +1519,7 @@ function pyCommand(rest: string, bare: boolean): { code: string; used: number } 
           : // optional: [--flag <value>] as flag="<value>", [words] as they are
             w.startsWith("[")
             ? /^\[--([\w-]+)\s*(.*)\]$/.test(w)
-              ? w.replace(/^\[--([\w-]+)\s*(.*)\]$/, (_, f: string, v: string) => `${f.replace(/-/g, "_")}=${v ? value(v) : "True"}`)
+              ? w.replace(/^\[--([\w-]+)\s*(.*)\]$/, (_, f: string, v: string) => `{ ${camel(f)}: ${v ? value(v) : "true"} }`)
               : JSON.stringify(w)
             : /^-?\d+(\.\d+)?$/.test(w)
               ? w
@@ -1574,7 +1536,7 @@ function pyCommand(rest: string, bare: boolean): { code: string; used: number } 
       end -= punct.length;
     }
     // a plain word is prose, unless it's the one word the command takes: last, before a flag, or before a comma or stop
-    const lone = !parts.length && (!!punct || k === tokens.length - 1 || !!tokens[k + 1]?.w.startsWith("--"));
+    const lone = !parts.length && !flags.length && (!!punct || k === tokens.length - 1 || !!tokens[k + 1]?.w.startsWith("--"));
     if (
       bare &&
       !lone &&
@@ -1589,7 +1551,7 @@ function pyCommand(rest: string, bare: boolean): { code: string; used: number } 
     )
       break;
     if (heredoc) {
-      parts.push('input="""..."""');
+      flags.push("input: `...`");
       used = end;
       k++;
       // a usage line's "... SQL": the heredoc's text and its end
@@ -1603,17 +1565,16 @@ function pyCommand(rest: string, bare: boolean): { code: string; used: number } 
       continue;
     }
     if (w.startsWith("--") && w.length > 2) {
-      let flag = w.slice(2).replace(/-/g, "_");
-      if (PY_WORDS.has(flag)) flag += "_";
+      const flag = camel(w.slice(2));
       const next = tokens[k + 1];
       if (!punct && next && !next.w.startsWith("--") && !STOP.has(next.w) && !next.heredoc) {
         const v = next.w.replace(bare ? /[,.;:)!?]+$/ : /$^/, "");
-        parts.push(`${flag}=${value(v)}`);
+        flags.push(`${flag}: ${value(v)}`);
         used = next.end - (next.w.length - v.length);
         k += 2;
         if (v !== next.w) break;
       } else {
-        parts.push(`${flag}=True`);
+        flags.push(`${flag}: true`);
         used = end;
         k++;
       }
@@ -1629,18 +1590,51 @@ function pyCommand(rest: string, bare: boolean): { code: string; used: number } 
     parts.push(value(w));
     used = end;
     k++;
-    if (punct) break;
+    if (punct && w !== "...") break;
   }
+  if (flags.length) parts.push(`{ ${flags.join(", ")} }`);
   // an area alone is the area (\`emplio.apps\`), not a call
   return { code: `emplio.${path.join(".")}${path.length === 1 && !parts.length && path[0] !== "help" ? "" : `(${parts.join(", ")})`}`, used };
 }
 
-export function inPython(text: string) {
-  // a flag on its own (\`--multi\`, \`--to ai\`) as the keyword it becomes
+// A help text's line: emplio clients list [--stage <stage>] [--archived]   every client
+//   → emplio.clients.list({ stage?: "<stage>", archived?: true })   every client
+const USAGE_LINE = /^(usage: +| +)emplio ([a-z][a-z-]*)(?: ([a-z][a-z|-]*))?(?=$| )(.*)$/;
+function usageLine(line: string): string {
+  const m = USAGE_LINE.exec(line);
+  if (!m || !AREAS.has(m[2]!)) return line;
+  const [, lead, area = "", given = "", rest = ""] = m;
+  const leaf = LEAVES.has(area);
+  // the words end where the description starts, two spaces on, or where another command does: "| restore <name>"
+  const [, words = "", other, after = ""] = /^(.*?)(?: \| ([a-z-]+(?: <[^>]+>)?))?((?:\s{2,}|\s\().*)?$/.exec(leaf && given ? ` ${given}${rest}` : rest)!;
+  const args: string[] = [];
+  const options: string[] = [];
+  const named = (flag: string, v: string | undefined, maybe: boolean) => void options.push(`${flag.startsWith("<") ? flag : camel(flag)}${maybe ? "?" : ""}: ${v ? (/^["']/.test(v) ? v : JSON.stringify(v)) : "true"}`);
+  for (const t of words.matchAll(/\[(--[^\]]+)\](?:\.\.\.)?|(--(?:<[^>]+>|[\w-]+))(?: (<[^>]+>|"[^"]*"|'[^']*'))?(?:\.\.\.)?|- <<.*|<<.*|\[([^\]]+)\](\.\.\.)?|"[^"]*"|<[^>]+>(?:\.\.\.)?|\S+/g)) {
+    if (t[1]) for (const one of t[1].split("|")) named(.../^--(<[^>]+>|[\w-]+)\s*(.*)$/.exec(one)!.slice(1, 3) as [string, string], true);
+    else if (t[2]) named(t[2].slice(2), t[3], false);
+    else if (/^(- )?<</.test(t[0]) || t[0] === "-") options.push("input: `...`");
+    else if (t[4] === "options") options.push("...options");
+    else if (t[4]) args.push(t[5] ? `${JSON.stringify(t[4].replace(/^"|"$/g, ""))}, ...` : `[${JSON.stringify(t[4].replace(/^"|"$/g, ""))}]`);
+    else if (t[0].includes("|") && !t[0].startsWith("<")) args.push(t[0].split("|").map((x) => JSON.stringify(x)).join("|"));
+    else if (t[0].endsWith("...") && t[0].length > 3) args.push(`${JSON.stringify(t[0].slice(0, -3))}, ...`);
+    else args.push(t[0] === "..." || t[0].startsWith('"') ? t[0] : JSON.stringify(t[0]));
+  }
+  if (options.length) args.push(`{ ${options.join(", ")} }`);
+  const name = `emplio.${area.replace(/-/g, "_")}`;
+  const more = other ? ` | ${usageLine(`  emplio ${area} ${other}`).trim()}` : "";
+  return `${lead}${name}${given && !leaf ? `.${given.replace(/-/g, "_")}` : ""}(${args.join(", ")})${more}${after}`;
+}
+// and the options listed under it: "  --stage <stage>   one of ..."
+const optionLine = (line: string) => line.replace(/^(options: +| +)--([a-z][\w-]*)(?: (<[^>]+>(?:\|<[^>]+>)*|[^\s<]+(?=\s{2})))?(?=\s{2}|$)/, (_, lead: string, flag: string, v?: string) => `${lead}${camel(flag)}: ${v ? JSON.stringify(v) : "true"}`);
+
+export function inCode(raw: string) {
+  const text = /^(usage: | +)emplio |^(options:)? +--[a-z]/m.test(raw) ? raw.split("\n").map((l) => optionLine(usageLine(l))).join("\n") : raw;
+  // a flag on its own (\`--multi\`, \`--to ai\`) as it's written among the options
   const backticked = text
-    .replace(/`--([a-z][a-z-]*)(?: ([^`\s]+))?`/g, (_, f: string, v?: string) => `\`${f.replace(/-/g, "_")}=${v ? (/^["\d]/.test(v) ? v : JSON.stringify(v)) : "True"}\``)
+    .replace(/`--([a-z][a-z-]*)(?: ([^`\s]+))?`/g, (_, f: string, v?: string) => `\`${camel(f)}: ${v ? (/^["\d]/.test(v) ? v : JSON.stringify(v)) : "true"}\``)
     .replace(/`emplio ([^`\n]+)`/g, (all, rest: string) => {
-    const r = pyCommand(rest, false);
+    const r = jsCommand(rest, false);
     return r ? `\`${r.code}${rest.slice(r.used)}\`` : all;
   });
   let out = "";
@@ -1648,7 +1642,7 @@ export function inPython(text: string) {
   for (const m of backticked.matchAll(/(?<![\w.`/"'-])emplio (?=[a-z])/g)) {
     if (m.index! < at) continue;
     const start = m.index! + m[0].length;
-    const r = pyCommand(backticked.slice(start).split("\n")[0]!, true);
+    const r = jsCommand(backticked.slice(start).split("\n")[0]!, true);
     if (!r) continue;
     out += backticked.slice(at, m.index!) + r.code;
     at = start + r.used;
@@ -1656,66 +1650,67 @@ export function inPython(text: string) {
   return out + backticked.slice(at);
 }
 
-// The commands code uses most, with their inputs and what comes back, so it calls them right the first time instead
+// The commands programs use most, with their inputs and what comes back, so it calls them right the first time instead
 // of asking help() (3% of runs did) or guessing an input. Each is checked against its command's usage text
 // (sandbox.test.ts): change a command's inputs, change its line here. ponytail: by hand, the ~40 most used; the rest
 // are one help() away
 export const commandList = (agent: boolean) =>
   [
-    "```python",
-    "# emplio.<name>: inputs in order ([x] optional), flags as keywords, input= text it reads (a brief, a draft); returns str unless shown",
-    "search(words)  # files, past chats, activity, records, tasks, database at once",
-    "view(file)  # see an image or PDF yourself",
-    "report(summary, input=details); history.search(words, chat=None); history.show(chat, [n])",
-    "# records (rows, never files): each kind has list, show, add, update, and archive and restore (a meeting: remove); \"Field=value\" for the business's own fields; private=\"yes\"|\"no\" (owners and admins)",
-    "clients.list(stage=None, archived=False) -> [{slug, name, stage, handlers, details}]; clients.show(name); clients.add(name, \"Field=value\", stage=None, handler=None, private=None, force=False); clients.update(name, \"Field=value\", stage=, handler=, name=, private=, updated_at=)",
-    "contacts.list(client=None) -> [{slug, name, email, phone, clients}]; contacts.show(name); contacts.add(name, client=None, role=None, email=None, phone=None, title=None, org=None, private=None); contacts.update(name, client=, role=, unlink=, email=, phone=, name=, private=)",
-    "projects.list(client=None, service=None, lead=None, status=None, all=False) -> [{slug, name, client, service, lead, status, dueOn}]; projects.show(name); projects.add(name, client=, service=None, lead=None, start=None, due=None, amount=None, period=None, private=None); projects.update(name, lead=, status=\"active\"|\"on hold\"|\"done\"|\"cancelled\", due=, client=, private=, updated_at=)",
-    "services.list() -> [{slug, name, amount, period, process}]; services.show(name); services.add(name, amount=None, period=None, note=None, process=None, private=None); services.update(name, amount=, period=, note=, process=, private=, updated_at=)",
-    "meetings.list(client=None, project=None, with_=None) -> [{slug, title, on, client, project, team, contacts, others, path}]; meetings.show(meeting); meetings.add(title, date=\"YYYY-MM-DD\", client=None, project=None, people=\"a, b, c\", private=None)  # then write its notes at the path it gives; meetings.update(meeting, title=, date=, client=, project=, people=, private=); meetings.remove(meeting)",
-    "team.list() -> [{name, email, role, title}]; processes.list(); processes.start(name, client=None); processes.private(name, \"yes\"|\"no\")",
+    "```js",
+    "// emplio.<name>: inputs in order, then options in one object ([x] optional; { a, b } all optional); { input } is text it reads (a brief, a draft). Each answers text unless shown",
+    "search(words)  // files, past chats, activity, records, tasks, database at once",
+    "view(file)  // see an image or PDF yourself",
+    "report(summary, { input: details }); history.search(words, { chat }); history.show(chat, [n])",
+    "// records (rows, never files): each kind has list, show, add, update, and archive and restore (a meeting: remove); add and update give {id, path: its notes file, said}; \"Field=value\" for the business's own fields; private: \"yes\"|\"no\" (owners and admins)",
+    "clients.list({ stage, archived }) -> [{slug, name, stage, handlers, details}]; clients.show(name); clients.add(name, \"Field=value\", { stage, handler, private, force }); clients.update(name, \"Field=value\", { stage, handler, name, private, updatedAt })",
+    "contacts.list({ client }) -> [{slug, name, email, phone, clients}]; contacts.show(name); contacts.add(name, { client, role, email, phone, title, org, private }); contacts.update(name, { client, role, unlink, email, phone, name, private })",
+    "projects.list({ client, service, lead, status, all }) -> [{slug, name, client, service, lead, status, dueOn}]; projects.show(name); projects.add(name, { client, service, lead, start, due, amount, period, private }) // client needed; projects.update(name, { lead, status: \"active\"|\"on hold\"|\"done\"|\"cancelled\", due, client, private, updatedAt })",
+    "services.list() -> [{slug, name, amount, period, process}]; services.show(name); services.add(name, { amount, period, note, process, private }); services.update(name, { amount, period, note, process, private, updatedAt })",
+    "meetings.list({ client, project, with }) -> [{slug, title, on, client, project, team, contacts, others, path}]; meetings.show(meeting); meetings.add(title, { date: \"YYYY-MM-DD\", client, project, people: \"a, b, c\", private })  // then write its notes at its path; meetings.update(meeting, { title, date, client, project, people, private }); meetings.remove(meeting)",
+    "team.list() -> [{name, email, role, title}]; processes.list(); processes.start(name, { client, ...its inputs: { \"Due date\": \"2026-12-01\" } }); processes.runs({ client }); processes.set(run, { input: value }); processes.private(name, \"yes\"|\"no\")",
     ...(agent
       ? [
           "files.list(); files.get(id)",
-          "apps.list(); apps.actions(app, [words]); apps.info(action)  # find an action (gmail.send_email), then its input",
-          'apps.run(action, args: dict, account=None) -> the app\'s JSON  # a file: {"file": "/work/tmp/x.pdf"}',
-          "web.search(words, n=8, site=\"a.com,b.com\", since=\"YYYY-MM-DD\", full=False) -> [{title, url, date, text}]; web.answer(question) -> short answer with sources, for a fact try it first; web.read(*urls) -> a page's whole text, only when you need all of it",
-          "db.sql(query) -> [dict] (a change: {changed, last_id}); db.tables() -> [{name, type, rows}]",
-          "tasks.add(title, to=\"ai\"|\"me\"|email, due=\"YYYY-MM-DD[ HH:MM]\", notes=None, client=None, project=None, private=None); tasks.list() -> [{id, title, status, due, assignee}]",
-          "skills.use(name); logins.list(); activity([words], who=None, since=None)",
-          "plan.set(*steps); plan.done(*n); plan.update(n, step); plan.clear()",
+          "apps.list(); apps.actions(app, [words]); apps.info(action)  // find an action (gmail.send_email), then its input",
+          'apps.run(action, { its input }, { account }) -> the app\'s data  // a file: { file: "/work/tmp/x.pdf" }',
+          "web.search(words, { n, site: \"a.com,b.com\", since: \"YYYY-MM-DD\", full }) -> [{title, url, date, text}]; web.answer(question) -> short answer with sources, for a fact try it first; web.read(...urls) -> a page's whole text, only when you need all of it",
+          "db.sql(query) -> [{...}] (a change: {changed, last_id}); db.tables() -> [{name, type, rows}]",
+          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, project, private }); tasks.list() -> [{id, title, status, due, assignee}]",
+          "skills.use(name); logins.list(); activity([words], { who, since })",
+          "plan.set(...steps); plan.done(...n); plan.update(n, step); plan.clear()",
         ]
       : [
-          "ask(question, *answers, multi=False, input=None)  # 2-4 answers to tap, a * before the one you'd pick (\"*Acme\"); none: open question",
-          "hand(agent_or_job_id, input=brief, new=False, description=None)  # finishes after the run",
+          "ask(question, ...answers, { multi, input })  // 2-4 answers to tap, a * before the one you'd pick (\"*Acme\"); none: open question",
+          "hand(agent_or_job_id, { input: brief, new: true, description })  // new: a fresh job; finishes after the program",
           "files.show(name_or_id); files.share(id)",
-          "tasks.add(title, to=\"ai\"|\"me\"|email, due=\"YYYY-MM-DD[ HH:MM]\", notes=None, client=None, project=None, private=None, agent=None, every=\"<cron>\", actions=\"app.action,...\")",
-          "tasks.suggest(title, for_=email, notes=why_and_how, due=None)  # your own idea nobody asked for: they tap Start or Hide",
-          "tasks.list(all=False, who=None, due=False) -> [{id, title, status, due, assignee, agent, waiting_on}]",
-          "tasks.update(id, to=, due=, notes=, status=\"todo\"|\"doing\"|\"waiting\"|\"done\"|\"cancelled\", waiting=); tasks.done(id)",
-          "plan.set(*steps); plan.done(*n); plan.update(n, step); plan.clear()",
-          "threads.show(id); threads.wait(*ids)  # wait: never in a chat with the person",
+          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, project, private, agent, every: \"<cron>\", actions: \"app.action,...\" })",
+          "tasks.suggest(title, { for: email, notes: why_and_how, due })  // your own idea nobody asked for: they tap Start or Hide",
+          "tasks.list({ all, who, due: true }) -> [{id, title, status, due, assignee, agent, waiting_on}]",
+          "tasks.update(id, { to, due, notes, status: \"todo\"|\"doing\"|\"waiting\"|\"done\"|\"cancelled\", waiting }); tasks.done(id)",
+          "plan.set(...steps); plan.done(...n); plan.update(n, step); plan.clear()",
+          "threads.show(id); threads.wait(...ids)  // wait: never in a chat with the person",
           "skills.use(name); skills.find(words); skills.show(owner_repo_skill); skills.add(owner_repo_skill)",
-          "agents.update(name, description=None, level=None, input=new_instructions); agents.archive(name); channels.send(email, message)",
+          "agents.update(name, { description, level, input: new_instructions }); agents.archive(name); channels.send(email, message)",
         ]),
     "```",
   ].join("\n");
 
-// How code mode works, for the top of "Your computer". Every command elsewhere is already written as its Python call
-// (inPython, applied to the whole prompt in chat.ts). Emplio, the manager, runs a command or two; an agent does the work.
+// How code mode works, for the top of "Your computer". Every command elsewhere is already written as its call
+// (inCode, applied to the whole prompt in chat.ts). Emplio, the manager, runs a command or two; an agent does the work.
 const codeModeNote = (name: string, admin: boolean, agent: boolean, seconds: number, background = false) =>
   [
-    `How you work: Python in a session kept for this chat like a notebook (a new session says so). What you'll do again (a check, a retry, a parse), define once as a small general function. Do the work in one run (query, loop, sum, decide in code) and print only what you need.`,
+    `How you work: short JavaScript programs, run at once on Emplio's server. What you declare at the top (const, let, functions) stays for this chat's next programs. What you'll do again (a check, a retry, a parse), define once as a small general function. Do the work in one program (query, loop, sum, decide in code; what doesn't depend on each other in one Promise.all) and console.log only what you need, as it is: \`console.log(rows)\` prints rows compactly, no JSON.stringify or slice; output that's too long is kept for the next program.`,
     commandList(agent || background),
-    `- A wrong name or input raises EmplioError saying what exists; \`print(emplio.<area>.help())\` for the rest. A hand-off, and an action waiting for ${name}'s OK, finish after the run: don't build on them in the same run. Never sh("emplio ...").`,
-    // everyone runs shell commands now and then: without this the manager writes subprocess.run(...) by hand
-    `- Shell: \`sh("cmd")\` returns its output (raises ShellError; check=False to get it anyway); never subprocess. Files with open() or Path.`,
+    `- \`emplio.skills.use(name)\` shows you the skill once the program ends: open it in a program that only looks things up, then act on it in the next.`,
+    `- A call that didn't work throws an error, so one that came back is done: no second look to check it. A wrong name or input throws too saying what exists; \`console.log(await emplio.<area>.help())\` for the rest. A hand-off, and an action waiting for ${name}'s OK, finish after the program: don't build on them in the same one. Never bash("emplio ...").`,
+    `- The computer: \`await bash("cmd")\` gives its output (throws when it fails; { check: false } to get it anyway); files with \`await readFile(path)\`, \`await writeFile(path, text)\`. Text in backticks goes there exactly as you write it. \`now()\` is ${name}'s { date, time, weekday }.`,
     ...(agent
       ? [
-          `- Each emplio call is a server request: many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`emplio.map(fn, items, limit=5)\`; a failure comes back in its place as Failed (falsy, .item, .error).`,
-          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; use one with \`from tools.<area> import <name>\`; \`emplio.tools.show("<area>.<name>")\` shows what it takes and returns without its code. Keep one you wrote: \`emplio.tools.save(fn, area="<area>", risk="safe" | "risky")\`: risky only for a dangerous step no app action covers (submitting, paying, sending or deleting on a site or with a command), since it asks every run; app actions ask by themselves, so a tool that only calls them is safe${admin ? ` (\`bucket="me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a session value that should be an input). Each one step, generic, with a docstring saying what it does and returns; never customer data or keys. One that fails: fix it and save it again.`,
-          `- A run stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous): up to ${FOREGROUND_MAX_S / 60} minutes it waits for it; more, and it runs in the background, up to ${BACKGROUND_MAX_S / 60} minutes. Background: true for work that needn't hold the step (many pages, a big download, OCR, servers): its own process, no session variables, returns at once.`,
-          `- Waiting for something (a status, a file, a reply): \`emplio.wait_until(check, every=10, timeout=300)\` calls check() until it returns something truthy, at most every 5 seconds; give the step a timeout a little longer. Never bare sleeps. Longer than this run can wait: in the background; hours or days: a task or an automation, not a waiting computer.`,
+          `- Python, for spreadsheets, documents, PDFs and data (pandas, openpyxl): \`await python(\`...\`, { data: { rows } })\` runs it on the computer in a session kept for this chat and gives what it prints; data arrives as its variables. Plain sums, dates and text: here, in JavaScript.`,
+          `- Many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`await map(fn, items, { limit: 5 })\`; one that failed comes back in its place as { failed, item, error }.`,
+          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`. Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`: risky only for a dangerous step no app action covers (submitting, paying, sending or deleting on a site or with a command), since it asks every run; app actions ask by themselves, so a tool that only calls them is safe${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. An older skill may show Python: \`from tools.mail import send\` there is \`emplio.tools.mail.send(...)\` here.`,
+          `- A program stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous), up to ${FOREGROUND_MAX_S / 60} minutes. Longer work on the computer (OCR, a big download, a server): \`bash(cmd, { background: true, timeout: 1800 })\` or python(...) the same way, up to ${BACKGROUND_MAX_S / 60} minutes; it returns at once.`,
+          `- Waiting for something (a status, a file, a reply): \`await waitUntil(async () => ..., { every: 10, timeout: 300 })\` until it returns something truthy; give the program a timeout a little longer. Never bare sleeps. Hours or days: a task or an automation, not a waiting program.`,
         ]
       : []),
   ].join("\n");
@@ -1736,7 +1731,7 @@ export function sandboxPrompt(s: Session, agent = false) {
   const background = !!s.background;
   const only = (yes: boolean, text: string) => (yes ? text : "");
   return `## Your computer
-Through the ${py ? "python" : "bash"} tool: a cloud Linux computer, or ${name}'s own Mac or Windows PC while the Emplio app is open there (the note on their message says which). On theirs, work only inside /work unless asked. All ${name}'s chats share it. Do the work rather than telling people how.
+${py ? `Programs run through the code tool; the computer they reach with bash and python is` : "Through the bash tool:"} a cloud Linux computer, or ${name}'s own Mac or Windows PC while the Emplio app is open there (the note on their message says which). On theirs, work only inside /work unless asked. All ${name}'s chats share it. Do the work rather than telling people how.
 
 ${py ? `${codeModeNote(name, admin, agent, s.settings.commandSeconds, background)}\n\n` : ""}Folders, under /work:
 - company/  shared (git): AGENT.md, README.md, goals.md, clients/, contacts/, team/, services/, projects/ (notes only), meetings/, processes/, automations/, knowledge/, skillset/, toolset/, agents/, inbox/
@@ -1749,7 +1744,7 @@ Rules:
 - company/, restricted/ and me/ are saved to git as ${name} after each reply${admin ? "" : "; shared/ after each command (one someone else changed meanwhile is put back: read it again and redo your change)"}. No git there except to restore a file (\`git log -- <path>\`, \`git checkout <commit>~1 -- <path>\`)${admin ? "" : "; company/ keeps no past versions here, so an older version of a shared file is the owner's or an admin's to restore"}.
 ${only(manager, `- AGENT.md: the owner's standing rules for every chat (below; how to do a kind of job is a skill). goals.md: the owner's goals, to work toward, changed only when asked.\n`)}- ${admin ? "inbox/: proposals for the owner, one file per chat (YYYY-MM-DD-<chat id>.md); accepted: move it where it belongs and delete it." : `company/ is read-only here except inbox/ and the notes of the clients ${name} handles and of their projects (and projects ${name} leads): those ${name} changes straight away. New business facts, skill fixes, rules, automations and notes on anything else go in company/inbox/YYYY-MM-DD-<chat id>.md as a proposal (who, what, why); tell ${name} the owner will see it.`}
 ${only(agent, `- Files over 1 MB or binary in those folders are .media pointers: \`emplio media get <file.media>\` puts the file in /work/tmp/media/; \`emplio view <file.media>\` looks at it.
-- Work in /work/tmp/<short-job-name>/, then copy results where they belong. A script you keep is Python (it runs on any computer). Anything worth reusing (script, tool, app) goes in ${admin ? `company/code/<name>/ (me/projects/<name>/ if only for ${name})` : "me/projects/<name>/"}; say where.
+- Work in /work/tmp/<short-job-name>/, then copy results where they belong. ${py ? "Steps you keep are saved tools; a whole program for the computer" : "A script you keep is Python (it runs on any computer). Anything worth reusing (script, tool, app)"} goes in ${admin ? `company/code/<name>/ (me/projects/<name>/ if only for ${name})` : "me/projects/<name>/"}; say where.
 - Files you make go in /work/out/ (the same name again is its next version; text for people: .md; a web page: one self-contained .html): they're stored in Files by themselves and Emplio shows them. A stored one from another chat: \`emplio files get <id>\` copies it here.
 `)}${only(manager && !background, `- out/: the same name again is its next version; text for people .md, a web page one self-contained .html. A job's file: changes go back to that job, never into it yourself. ${name} sees a file only when you show it (\`emplio files show <name or id>\`, after viewing it): only one they asked for (a sheet, a document, a list to keep) or ask to see, once finished, with your answer, and again each time a job changes it; a job's working file (notes, a running report, a log) stays unshown: tell what's in it. Never write its link or path. \`emplio files share <id>\` (a public link) only when asked to share outside the team.${s.channel && s.channel !== "web" ? ` On ${s.channel} they get the file itself.` : ""}
 `)}
@@ -1759,13 +1754,13 @@ Records and notes: the heart of a firm's or agency's work, and what you keep rig
   - a client not in the list comes up: add it (a prospect if not won yet); their people are contacts
   - work bought, once agreed: a project with its service, which starts its process; work only asked about: meeting notes and a proposal task
   - a call or meeting that happened (call notes pasted or forwarded too): a meeting record with everyone in it, then its notes at once, before other work; one still to happen is a task, never "booked" without an invite
-  - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its run (\`emplio processes runs --client <name>\`) and move it: a step done: \`emplio tasks done <the task id on the run>\`; something changed: \`processes set\`; not right or to redo: \`processes back\`; not wanted: \`processes stop\`. Never only note it, hand it off or add new work ("raj got their statements" moves the run)
+  - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its run (\`emplio processes runs --client <name>\`) and move it: a step done: \`emplio tasks done <the task id on the run>\`; something changed: \`processes set\`; not right, or to redo or fix: \`processes back\` with what to fix (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`processes stop\`, not a step done. Never only note it, hand it off or add new work ("raj got their statements" moves the run)
   - work done the same steps every time (onboarding, a yearly filing, a monthly report): start its process with its inputs by name, never its tasks one by one, never hand it off (\`emplio processes start payment-chase --client Northwind --invoice INV-1042 --amount 85000 --due-date 2026-12-01\`); recurring (monthly, for each new client): an automation starts it, never a line in AGENT.md; told how something is done step by step, or doing it a second time: write it as a process
   - a fact a process or schedule needs (a tax number, a fee, a due date): a field on the record, not a note
 - How to do each (stages, fields, meeting notes, a process's inputs, moving a run, writing a process, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(manager, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
 - Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
 - Notes files are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ and restricted/meetings/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients, projects and meetings that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
-- Files with a command: processes/, automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, toolset/, agents/.
+- Files with a command: processes/, automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, agents/, toolset/ (saved tools: ${py ? `\`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`, then call \`emplio.tools.<area>.<name>(...)\`; never a file you write there: it wouldn't be found, or ask first` : "a file per area"}).
 - ${admin ? "Money, pay, HR, legal, the owner's private notes: restricted/; never copied into company/ or me/ or told to a team member." : `Money, pay, HR or legal: never in company/; tell ${name} to take it to the owner.`}
 ${only(manager && !background, `- ${name}'s me/profile.md (who they are) and preferences.md (how they like things), shown below: something lasting they tell you, or a correction, is one short line there in the same reply (change a line rather than repeat; delete what's wrong or to forget). Not one-off details; never shared. Their notes, drafts and anything unsure: me/notes/.\n`)}- Before answering about a client, supplier, price or past decision, once you've read any skill that fits: \`emplio search <words>\` or \`emplio clients show <name>\`, and say where it came from (news about work going: the runs).
 - Records to count or filter go in the database; things for later are tasks.
@@ -1786,7 +1781,7 @@ Apps: ${name}'s accounts are under Connected now. ${bg ? `Not connected or expir
 
 Automations (work on a schedule or when something happens in an app): \`emplio automations list\`. ${background ? "You only suggest them (below), never set one up." : admin ? "Read `emplio automations help` before setting one up or changing one; never by writing files in company/automations/." : "Only the owner or an admin sets them up."}
 
-Tasks: anything to do later, by anyone, is a task: someone asks a teammate or you for something later, or you say you'll follow up: add it then and say so${py ? " (how to do it in notes=)" : `: \`emplio tasks add "Send Acme the revised quote" --to raj@example.com --due 2026-10-25\` (\`--to ai\` yours, \`--to me\` ${name}'s; how to do it in \`--notes\`)`}. Never promise to come back without one. People are reminded once due; yours start by themselves. Done, moved or stuck: update it${py ? "" : " (`emplio tasks done <id>`, `emplio tasks help`)"}.
+Tasks: anything to do later, by anyone, is a task: someone asks a teammate or you for something later, or you say you'll follow up: add it then and say so${py ? " (how to do it in `notes`)" : `: \`emplio tasks add "Send Acme the revised quote" --to raj@example.com --due 2026-10-25\` (\`--to ai\` yours, \`--to me\` ${name}'s; how to do it in \`--notes\`)`}. Never promise to come back without one. People are reminded once due; yours start by themselves. Done, moved or stuck: update it${py ? "" : " (`emplio tasks done <id>`, `emplio tasks help`)"}.
 
 Database (the business's records): \`emplio db sql\` for a quick look-up; building or filling tables is an agent's work.
 `)}${only(agent, `
@@ -1794,7 +1789,7 @@ Apps: ${name}'s accounts through \`emplio apps\` (\`emplio apps help\`). Prefer 
 - \`emplio apps list\` (several accounts: \`--account "<name>"\`). Not connected or expired: carry on without it and say which app in your report.
 - \`emplio apps actions <app> [words]\` finds an action (gmail.send_email), \`emplio apps info <action>\` its input, \`emplio apps run <action> '{"key": "value"}'\`; MCP servers the same, by server name.
 - A file in an action: \`{"file": "/work/tmp/report.xlsx"}\`; files it returns land in /work/tmp/apps/files/. Adding someone to an email doesn't carry earlier attachments: forward it or attach them.
-${py ? "" : "- emplio commands run after the rest of the command, so one command can't feed an emplio result onward: use its output in the next command.\n"}- Git works with GitHub on the connected account (clone, pull, push); never ask for a token. A big clone: \`background: true\`.
+${py ? "" : "- emplio commands run after the rest of the command, so one command can't feed an emplio result onward: use its output in the next command.\n"}- Git works with GitHub on the connected account (clone, pull, push); never ask for a token. A big clone: in the background.
 - Ask before messaging anyone outside the business, moving money or deleting things.
 
 Logins: ${name}'s saved logins are locked away; you see names only (\`emplio logins list\`).
@@ -1810,9 +1805,9 @@ Web: \`emplio web search <words>\`, \`emplio web answer <question>\` (a short an
 
 Pictures: any picture asked for (posts, banners, product shots) is made with \`emplio image "<full description>"\` into /work/out/, never drawn in code (Pillow, SVG); it shows in the chat by itself. How to describe one, use a real logo or photo, pick a shape, and redo one: the pictures skill (\`emplio skills use pictures\`).
 
-Browser: \`emplio browser\` drives ${browserKindFor(s.user.id, cloud.browser.BROWSER_KIND)} that stays open between commands: \`emplio browser open <url>\`, \`emplio browser snapshot -i\` (refs), \`emplio browser click @e3\`. Every browser command, and how to work a site, come with your first browser result; \`emplio browser help\` shows them again.
+Browser: \`emplio browser\` drives ${browserKindFor(s.user.id, cloud.browser.BROWSER_KIND)} that stays open between ${py ? "programs: \`await emplio.browser.open(url)\`; after the program you see the page with refs (e3) for \`press\` and \`fill\`" : "commands: \`emplio browser open <url>\`, \`emplio browser snapshot -i\` (refs), \`emplio browser click @e3\`"}. Every browser command, and how to work a site, come with your first browser result; \`emplio browser help\` shows them again.
 On a site: an app connection first; then the site's own requests (each browser result lists them); page steps only when neither can.
-- Downloads land in ${DOWNLOADS}/. Screenshots: \`emplio browser screenshot\` shows you the page.${bg ? "" : `
+- Downloads land in ${DOWNLOADS}/. ${py ? "" : "Screenshots: \`emplio browser screenshot\` shows you the page."}${bg ? "" : `
 
 ${cloud.computer.previewNote(name)}`}`)}
 Never ask anyone to paste a password or key in chat; if one is pasted, don't repeat it.`;
@@ -1836,12 +1831,24 @@ export function browserGuide(s: Session, commands = false) {
   const name = s.user.name;
   const bg = !!(s.automation || s.task);
   const py = codeMode();
-  const text = `[${!commands ? "" : py ? `Browser commands (\`emplio browser help\` shows them again):\n\`\`\`python\n${BROWSER_COMMANDS}\n\`\`\`\n` : `${BROWSER_SKILL}(\`emplio browser help\` shows this again)\n\n`}How to work a site, fastest first:
+  if (py)
+    return inCode(`[${commands ? `Browser commands (\`emplio browser help\` shows them again):\n\`\`\`js\n${BROWSER_COMMANDS}\n\`\`\`\n` : ""}How to work a site, fastest first:
+1. A browser result lists new calls the page made (\`POST /api/expenses 201 sends {date, amount} returns {id}\`). Repeat them from the signed-in page: \`emplio.browser.calls("POST", "/api/expenses")\` shows one in full; \`await emplio.browser.send("GET", "/api/expenses?page=2")\`, \`send("POST", "/api/expenses", { date, amount })\`. Reading: use send rather than clicking through pages. Saving: do the first on the page, read its call, then send the rest one at a time, stopping at the first failure. Old form sites (\`returns page\`): open the record's form, then \`send("POST", "/invoices/13", "amount=150")\` with only the fields you change. Calls seen before are listed when you open a site.
+- Doing the same thing on a site a second time: make it a function using send, or words for what it presses ('role=button[name="Save"]'), never refs, and keep it as a tool for that site (\`emplio.tools.save(changeDate, { area: "<site>", about, risk: "safe" })\`, "risky" if it submits, pays, sends or deletes); then call it, in a loop for many.
+2. Steps are what a site costs (each program re-reads the chat): all you already know in one program, a failing step stops it: sign in and go on, a whole form and its save.
+3. The same change on several records: one program looping over them, by words (refs change per page), printing each outcome; the first by hand.
+4. A record's own page: open its address (\`links()\` gives them) instead of searching or paging.
+5. Looking for one thing on a long page: \`read({ find: "save|submit" })\`.
+6. One step per program only where the next depends on what appears.
+- Tokens never go in files, skills or messages. After saving, check every record on the site against what you meant. Before anything that can't be undone, check the row.
+- Refs go stale when the page changes: use those of the page you were last shown. No labels, a canvas or a map: press a spot in the small picture, \`press(x, y)\`; too small to read: \`picture()\`.
+- Local prices or a site refusing it: \`local()\`. Tabs persist (\`tab()\`): reuse the one on that site.
+- ${s.channel === "web" && !bg ? `${name} watches it live and can take over. Going round in circles: ask them to click Show Emplio how and do it once.` : `${name} isn't watching it.`} Sign-ins are saved for all their chats: try the site first. A CAPTCHA: wait ~10 s. A login you can't do: ${bg ? "say so in your report" : s.channel === "web" ? `nothing saved: \`emplio logins ask\` first; still stuck: ask ${name} to sign in in the live browser` : `send ${name} the sign-in link (browser.signInLink in the result)`}. Never guess passwords.]`);
+  const text = `[${!commands ? "" : `${BROWSER_SKILL}(\`emplio browser help\` shows this again)\n\n`}How to work a site, fastest first:
 1. A browser result lists new calls the page made (\`POST /api/expenses 201 sends {date, amount} returns {id}\`). Repeat them from the signed-in page: \`emplio browser calls POST /api/expenses\` shows one in full; \`emplio browser send GET "/api/expenses?page=2"\`, \`emplio browser send POST /api/expenses @/work/tmp/x.json\`. Reading: use \`send\` rather than clicking through pages. Saving: do the first on the page, read its call, then \`send\` the rest one at a time, stopping at the first failure. Old form sites (\`returns page\`): open the record's form, then \`emplio browser send POST /invoices/13 'amount=150'\` with only the fields you change. Calls seen before are listed when you open a site.
-${py ? `- Doing the same thing on a site a second time: make it a function using \`emplio.browser.send(...)\` or \`find\` steps, never refs, keep it as a tool for that site (\`emplio.tools.save(change_date, area="<site>", risk="safe")\`, "risky" if it submits, pays, sends or deletes), then call it (\`from tools.<site> import change_date\`; emplio.map for many).
-2. Steps are what a site costs (each re-reads the chat): all you already know in one run, a failing step stops it: sign in and go on, a whole form and its save, a click and the look at what it opened.` : `- Doing the same thing on a site a second time: make it a script in that site's skill (\`emplio browser run <skill folder>/change_date.py INV-12 01-10-2026\`), using \`send\` or \`find\` steps, never refs; then run it per record.
-2. Steps are what a site costs (each re-reads the chat): all you already know in one command, joined with &&: sign in and go on, a whole form and its save, a click and the look at what it opened.`}
-3. The same change on several records: one ${py ? "run looping over them" : "command, a for loop"}, by \`find\` (refs change per page), printing each outcome; the first by hand.
+- Doing the same thing on a site a second time: make it a script in that site's skill (\`emplio browser run <skill folder>/change_date.py INV-12 01-10-2026\`), using \`send\` or \`find\` steps, never refs; then run it per record.
+2. Steps are what a site costs (each re-reads the chat): all you already know in one command, joined with &&: sign in and go on, a whole form and its save, a click and the look at what it opened.
+3. The same change on several records: one command, a for loop, by \`find\` (refs change per page), printing each outcome; the first by hand.
 4. A record's own page: open its address (\`snapshot -i -u\` shows links') instead of searching or paging.
 5. Look for what you need (\`snapshot -i | grep -i save\`); the whole page only on a first look.
 6. One step at a time only where the next depends on what appears.
@@ -1849,7 +1856,7 @@ ${py ? `- Doing the same thing on a site a second time: make it a function using
 - Reading a page or clicking by its refs is usually cheapest; seeing it is fine whenever that's easier (no labels, a canvas or map, a layout to check, refs that keep missing): \`emplio browser screenshot\` shows you the page, \`emplio browser click <x> <y>\` clicks a spot in it and shows you the page after. Refs go stale when the page changes: snapshot again. Before anything that can't be undone, check the row.
 - Local prices or a site refusing it: \`emplio browser local\`, then open again. Tabs persist (\`emplio browser tab\`): reuse the one on that site.
 - ${s.channel === "web" && !bg ? `${name} watches it live and can take over. Going round in circles: ask them to click Show Emplio how and do it once.` : `${name} isn't watching it.`} Sign-ins are saved for all their chats: try the site first. A CAPTCHA: wait ~10 s. A login you can't do: ${bg ? "say so in your report" : s.channel === "web" ? `nothing saved: \`emplio logins ask\` first; still stuck: ask ${name} to sign in in the live browser` : `send ${name} the sign-in link (browser.signInLink in the result)`}. Never guess passwords.]`;
-  return py ? inPython(text) : text;
+  return text;
 }
 
 // A notes file as it goes in every prompt: its start, up to MAX_PROMPT_LINES lines and MAX_PROMPT_CHARS,
@@ -2623,7 +2630,7 @@ export function withRequests(output: string, key: string) {
 export async function toolsCommand(s: Session, args: string[], runner = (command: string) => runBash(s, command, false, s.signal)) {
   const [sub, name, raw] = args;
   if (sub !== "allow" || !name || !TOOL_NAME.test(name)) return "usage: emplio tools allow <area.name> '<json>' (a tool asks this itself before it changes anything: just call the tool)";
-  let input: { args?: unknown[]; kwargs?: Record<string, unknown>; risk?: string };
+  let input: { args?: unknown[]; kwargs?: Record<string, unknown>; risk?: string; js?: boolean };
   try {
     input = JSON.parse(raw ?? "{}");
   } catch {
@@ -2631,6 +2638,10 @@ export async function toolsCommand(s: Session, args: string[], runner = (command
   }
   const [area, fn] = name.split(".") as [string, string];
   const run = async () => {
+    if (input.js) {
+      const done = await codeStep({ ...s, toolOk: name }, `emplio.tools.${name}(...${JSON.stringify(input.args ?? [])})`, EMPLIO, s.signal, true);
+      return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it returned nothing)"}`;
+    }
     const code = `import os\nos.environ["EMPLIO_TOOL_OK"] = ${JSON.stringify(name)}\nfrom emplio._toolset import replay\n_a, _k = replay(${JSON.stringify(raw ?? "{}")})\nfrom tools.${area} import ${fn}\nprint(${fn}(*_a, **_k))`;
     const done = await runner(pythonCommand(s, code, { background: true }));
     return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it printed nothing)"}`;
@@ -3072,7 +3083,7 @@ const OUTPUT_DIR = `${WORK}/tmp/output`;
 const outputUrl = (workspaceId: string, id: string) => `/files/${workspaceId}/${id}/output.txt`;
 
 async function clip(box: Box, s: Session, output: string) {
-  if (output.length <= MAX_OUTPUT) return output;
+  if (output.length <= (s.whole ? 4_000_000 : MAX_OUTPUT)) return output;
   const head = output.slice(0, 2_000);
   const tail = output.slice(-5_000);
   let where: string;
@@ -3083,7 +3094,7 @@ async function clip(box: Box, s: Session, output: string) {
     const path = `${OUTPUT_DIR}/${id}.txt`;
     const quick = "parked" in box;
     if (!quick) await upload(box, path, bytes);
-    where = `The whole output (${output.length.toLocaleString()} characters) is saved${quick ? `: emplio output ${id} puts it in ${path}.` : ` in ${path} (if that file is ever missing: emplio output ${id}).`} Read the part you need with grep, sed -n '100,140p' or head/tail, instead of running the command again.`;
+    where = codeMode() && quick ? `The whole output (${output.length.toLocaleString()} characters) is kept: \`await emplio.output("${id}")\` gives it to a program. Print only the part you need, instead of running it again.` : `The whole output (${output.length.toLocaleString()} characters) is saved${quick ? `: emplio output ${id} puts it in ${path}.` : ` in ${path} (if that file is ever missing: emplio output ${id}).`} Read the part you need with grep, sed -n '100,140p' or head/tail, instead of running the command again.`;
   } catch (error) {
     failedAfter(s, "saving a long output", error);
     where = "The rest couldn't be saved. The command did run, so don't repeat what it changed.";
@@ -3121,22 +3132,20 @@ function failedAfter(s: Session, what: string, error: unknown) {
 }
 
 // `caller`: Emplio or one of its threads, for `emplio hand` and `emplio threads` (what it may start and see)
-// python: the step's code as the AI wrote it, when it may run as a quick step (quick.ts)
-export async function runBash(s: Session, command: string, background = false, signal?: AbortSignal, caller: Caller = EMPLIO, python?: string) {
+export async function runBash(s: Session, command: string, background = false, signal?: AbortSignal, caller: Caller = EMPLIO) {
   let ran: BoxResult;
   try {
-    // one at a time per chat, as in the computer's session: a step sees what the one before it set. What the chat's
-    // quick steps set goes along to the computer's session, once
-    const { quick, before } = python === undefined ? { quick: null, before: "" } : await serialize(`quick:${s.conversationId}`, async () => {
-      const quick = await quickStep(s, python, signal, !!caller.jobId);
-      return { quick, before: quick ? "" : carried(s.conversationId, python) };
-    });
-    ran = quick ?? (await runInBox(s, before ? pythonCommand(s, before + python) : command, background, signal, !!caller.jobId));
+    ran = await runInBox(s, command, background, signal, !!caller.jobId);
   } catch (error) {
     if (signal?.aborted) throw error;
     if (ranIntoFault(s, command, error)) return { exitCode: 0, output: "reported" };
     throw error;
   }
+  return handOffs(s, ran, signal, caller);
+}
+
+// What a step asked of other chats (emplio hand, threads), done once it's over: each answer goes where it was asked
+async function handOffs(s: Session, ran: BoxResult, signal: AbortSignal | undefined, caller: Caller) {
   const { jobCalls, key, ...result } = ran;
   const maker = { admin: isAdmin(s), author: { name: s.user.name, email: s.user.email } };
   for (const [i, args] of (jobCalls ?? []).entries()) {
@@ -3144,15 +3153,15 @@ export async function runBash(s: Session, command: string, background = false, s
       if (signal?.aborted) throw error;
       return { text: `error: this emplio request failed, and may or may not have gone through, so check before repeating it. ${failedAfter(s, "a hand-off", error)}`, started: undefined };
     });
-    result.output =String(result.output ?? "").replace(jobMark(key!, i), () => reply.text);
+    result.output = String(result.output ?? "").replace(jobMark(key!, i), () => reply.text);
     if (reply.started) result.jobs = [...((result.jobs as string[]) ?? []), ...reply.started];
     if (reply.started) s.started?.(reply.started);
   }
   return result;
 }
 
-// A computer that's only reached when something in a quick step really needs it (a file for an app, a big result)
-type LazyBox = Box & { parked: Map<string, string> };
+// A computer that's only reached when something in a program really needs it (bash, a file for an app, a big result)
+type LazyBox = Box & { parked: Map<string, string>; used: () => boolean };
 function lazyBox(s: Session, job: boolean): LazyBox {
   let up: Promise<Box> | undefined;
   // an empty command first: it's then ready as for any command (caught up, attachments there)
@@ -3161,6 +3170,7 @@ function lazyBox(s: Session, job: boolean): LazyBox {
     id: "quick",
     local: !!deviceFor(s.user.id, true),
     parked: new Map(),
+    used: () => !!up,
     run: async (c, o) => (await real()).run(c, o),
     write: async (p, b) => (await real()).write(p, b),
     read: async (p) => (await real()).read(p),
@@ -3200,49 +3210,291 @@ async function searchAll(s: Session, words: string[], ask: (tag: string, words: 
   return [`== Folders on this computer\n${seen.slice(0, 30).join("\n") || "(none)"}`, ...heads.map((h, i) => `== ${h}\n${rest[i]}`), "One kind only: grep the files, emplio history search, emplio activity, emplio tasks search, emplio db search. To filter with pipes: emplio export chats|activity|tasks, emplio db export."].join("\n\n");
 }
 
-// A step that only asks Emplio things, run here (quick.ts) with the same requests and answers as on the computer. Null:
-// it goes to the computer.
-async function quickStep(s: Session, code: string, signal: AbortSignal | undefined, job: boolean): Promise<BoxResult | null> {
-  if (process.env.QUICK_STEPS === "0" || signal?.aborted) return null;
-  // the folders as the computer has them now, or a file just attached: only it knows
-  const folders = /emplio\s*\.\s*(search|skills\s*\.\s*use)\b/.test(code);
-  if (folders && (s.attachments.length || caughtUp.get(replyOf(s))?.size)) return null;
+// The pictures of pages the AI has just seen, by id: for it alone (chat.ts toModelOutput), never kept with the chat
+const pictures = new Map<string, Buffer>();
+export const pictureOf = (id: unknown) => (typeof id === "string" ? pictures.get(id) : undefined);
+const keepPicture = (jpeg: Buffer) => {
+  const id = crypto.randomUUID();
+  pictures.set(id, jpeg);
+  if (pictures.size > 400) pictures.delete(pictures.keys().next().value!);
+  return id;
+};
+
+const LISTS = ["connect", "logins", "asks", "saved", "viewed", "jobs", "downloaded", "stored", "savedToOwners", "notSaved", "notDoneAfterCommand"];
+// what a program's calls leave for the chat beside its output (cards, files, notes), added up
+function join(into: Record<string, unknown>, more: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(more)) {
+    if (v === undefined || ["exitCode", "output", "key", "jobCalls", "pid", "log", "note"].includes(k)) continue;
+    if (LISTS.includes(k)) into[k] = [...((into[k] as unknown[]) ?? []), ...(v as unknown[])];
+    else if (k === "linkedFrom") into[k] = { ...(into[k] as object), ...(v as object) };
+    else into[k] = v;
+  }
+}
+
+const folderOf = (path: string) => (path.startsWith("/") ? path : `${WORK}/${path}`);
+const TYPES: Record<string, string> = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv", txt: "text/plain", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+
+export const SKILL_SHOWN = "(shown to you in full after this program)";
+
+// A step in code mode: the program runs here (code.ts), what it asks of Emplio is answered here, the browser is worked
+// from here (pages.ts), and only bash and Python go to the computer. alone: a program of ours, with none of what the chat
+// has set (a saved tool their person just allowed)
+export async function codeStep(given: Session, js: string, caller: Caller = EMPLIO, signal?: AbortSignal, alone = false): Promise<Record<string, unknown>> {
+  const s: Session = { ...given, reply: replyOf(given), signal };
+  const job = !!caller.jobId;
+  const chat = s.conversationId;
   const began = Date.now();
+  const seconds = s.limit ?? s.settings.commandSeconds;
+  const until = began + seconds * 1000;
   const key = crypto.randomUUID();
   const box = lazyBox(s, job);
+  const who = { workspaceId: s.workspaceId, userId: s.user.id, admin: isAdmin(s) };
+  const author = { name: s.user.name, email: s.user.email };
+  const extra: Record<string, unknown> = {};
+  let onBox = false;
+  let browsed = 0;
+  let print: (text: string) => void = () => {};
+  // skills it opened: shown whole under its output, whatever the program did with them
+  const skills = new Set<string>();
   const line = (tag: string, words: string[]) => `${tag}:${key}\t${tag === "TEAM" ? words.join("\t") : Buffer.from(words.map((w) => `${w}\0`).join("")).toString("base64")}`;
-  const got: Awaited<ReturnType<typeof runEz>>[] = [];
+
+  // one request, answered as the emplio command's are. Null: it's done after the program (a hand-off, something that
+  // waits for their OK)
   const ask = async (tag: string, words: string[]): Promise<string | null> => {
     if (tag === "WORK") return null;
-    if (tag === "SKILLS" && words[0] === "use") return (await skillText(s, words[1] ?? "", key).catch((error) => `error: ${failedAfter(s, "reading a skill", error)}`)) ?? `error: emplio skills use: no skill ${words[1] ?? ""} (emplio skills list shows them)`;
-    if (tag === "SEARCH") return words.length ? searchAll(s, words, async (t, w) => (await ask(t, w)) ?? "").catch((error) => `error: ${failedAfter(s, "searching", error)}`) : "usage: emplio search <words>   (every word, any case)";
+    // the folders as the computer has them, once this reply has worked there
+    const folders = !s.attachments.length && !caughtUp.get(replyOf(s))?.size;
+    if (tag === "SKILLS" && words[0] === "use" && folders) return (await skillText(s, words[1] ?? "", key).catch((error) => `error: ${failedAfter(s, "reading a skill", error)}`)) ?? `error: emplio skills use: no skill ${words[1] ?? ""} (emplio skills list shows them)`;
+    if (tag === "SEARCH" && folders) return words.length ? searchAll(s, words, async (t, w) => (await ask(t, w)) ?? "").catch((error) => `error: ${failedAfter(s, "searching", error)}`) : "usage: emplio search <words>   (every word, any case)";
+    if (tag === "SEARCH" || (tag === "SKILLS" && words[0] === "use")) return onComputer(tag === "SEARCH" ? ["search", ...words] : ["skills", ...words]);
     try {
       const r = await runEz(box, { ...s, live: true, data: true }, line(tag, words), key, job);
-      got.push(r);
+      join(extra, { connect: r.connect, logins: r.logins, asks: r.asks, saved: r.shown, viewed: r.viewed, plan: r.plan });
       let text = [r.output, r.skill].filter(Boolean).join("\n");
       // a big result: the whole of it, not where it was put
       const whole = box.parked.get(/^Result is [\d,]+ characters, saved in full to (\S+?)\.?\s/.exec(text.trim())?.[1] ?? "");
       if (whole && /^\s*[[{"]/.test(whole)) text = whole;
       else for (const [path, t] of box.parked) if (text.includes(path)) await upload(box, path, t);
-      return /^\s*[[{]/.test(text) ? text : inPython(text);
+      return /^\s*[[{]/.test(text) ? text : inCode(text);
     } catch (error) {
       if (error instanceof Deferred) return null;
       if (signal?.aborted) throw error;
       return `error: this emplio request failed, and may or may not have gone through, so check before repeating it. ${failedAfter(s, `emplio ${tag.toLowerCase()}`, error)}`;
     }
   };
-  const ran = await quickRun(s.conversationId, code, { ask, later: line, timezone: await lookups(s).tz, seconds: s.limit ?? s.settings.commandSeconds, signal });
-  if (!ran) return null;
+  const onIt = async (command: string, o: Record<string, unknown> = {}) => {
+    onBox = true;
+    const left = Math.max(1, Math.floor((until - Date.now()) / 1000) - 1);
+    const background = !!o.background;
+    const limit = background ? Math.min(Number(o.timeout) || BACKGROUND_MAX_S, BACKGROUND_MAX_S) : Math.min(Number(o.timeout) || left, left);
+    const r = await runBash({ ...s, limit, whole: true }, command, background, signal, caller);
+    join(extra, r);
+    if (background) return { text: String(r.note ?? r.output ?? ""), code: Number(r.exitCode ?? 0) };
+    return { text: String(r.output ?? "").replace(/^\(no output\)$/, ""), code: Number(r.exitCode ?? 0) };
+  };
+  // a command only the computer's own emplio does (it opens or makes a file there)
+  const onComputer = async (words: string[]) => {
+    const { text, code } = await onIt(`EMPLIO_DATA=1 emplio ${words.map(quote).join(" ")}`);
+    return code && !/^(error|usage):/.test(text.trim()) ? `error: ${text.trim() || `it ended with ${code}`}` : text;
+  };
+  const got = (path: string, text: string) => {
+    const a = answer(text, /\bhelp$/.test(path));
+    if ("error" in a) throw new Error(inCode(a.error));
+    return a.value;
+  };
+  const later = (path: string, tag: string, words: string[]) => {
+    print(line(tag, words));
+    return `(emplio.${path}: its answer comes below, after this program)`;
+  };
+
+  const file = async (path: string) => {
+    const name = basename(path);
+    const bytes = await box.read(folderOf(path)).catch(() => null);
+    if (!bytes) throw new Error(`no file ${path}`);
+    onBox = true;
+    return { name, mimeType: TYPES[name.split(".").at(-1)!.toLowerCase()] ?? "application/octet-stream", buffer: Buffer.from(bytes) };
+  };
+  const view = async (jpeg: Buffer) => {
+    const { url } = await storeFile(s.workspaceId, "page.jpg", "image/jpeg", jpeg);
+    join(extra, { viewed: [{ url, mediaType: "image/jpeg", filename: "page.jpg" }] });
+    return "You see the picture after this program.";
+  };
+  let browserId = "";
+  let known = 0;
+  const browser = async (sub: string, args: unknown[], flags: Record<string, unknown>) => {
+    if (sub === "help") return firstInChat(s), browserGuide(s, true);
+    const no = s.noBrowser ?? browserRefused(s);
+    if (no) throw new Error(inCode(no));
+    if (sub === "close") {
+      await stopBrowser(chat);
+      browserId = "";
+      return "The browser is closed, sign-ins kept.";
+    }
+    if (sub === "forget") return browserForget(chat, { workspaceId: s.workspaceId, userId: s.user.id }, args.map(String));
+    const what = browserStep(sub);
+    // its connection and saved sign-ins go by the site, so by the address it opens
+    const address = args.find((a): a is string => typeof a === "string" && /^(https?:\/\/|[\w-]+(\.[\w-]+)+)/i.test(a));
+    if (!browserId || what === "open" || sub === "local") {
+      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser"), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
+      if (!live) throw new Error("the browser didn't respond (it may be stuck on a page). Try again in a minute, or do this without the browser");
+      await attach(chat, live.id, live.env.BROWSER_CDP_URL!, POINTER);
+      browserId = live.id;
+      extra.browser = s.channel === "web" ? { id: live.id } : { id: live.id, signInLink: signInLink(chat) };
+      known = downloadsOf(chat);
+    }
+    browsed = Date.now();
+    if (sub === "local") {
+      const said = await browserLocal(chat, s.workspaceId, urlOf(chat));
+      await act(chat, "reload", [], {}, { picture: view, pdf: async () => null, file }).catch(() => {});
+      return said;
+    }
+    if (!BROWSER_STEPS.has(what)) throw new Error(`there's no emplio.browser.${sub}. There is: ${[...BROWSER_STEPS].join(", ")}, close, local, forget`);
+    const pdf = async (bytes: Buffer, path: string) => {
+      const to = folderOf(path);
+      onBox = true;
+      await upload(box, to, new Uint8Array(bytes));
+      return to;
+    };
+    return act(chat, sub, args, flags, { picture: view, pdf, file });
+  };
+
+  const host: Host = {
+    emplio: async (path, given) => {
+      const [area = "", sub = ""] = path.split(".");
+      const { args, flags, input } = inputs(path, given);
+      if (area === "browser") return browser(sub || "help", given.filter((x, i) => !(i === given.length - 1 && x && typeof x === "object" && !Array.isArray(x) && !(sub === "fill" && i === 0) && !(sub === "send" && i === 2))), (given.at(-1) && typeof given.at(-1) === "object" ? given.at(-1) : {}) as Record<string, unknown>);
+      if (path === "output") {
+        const bytes = /^[0-9a-f-]{36}$/.test(String(args[0])) && (await readStored(outputUrl(s.workspaceId, String(args[0]))).catch(() => null));
+        if (!bytes) throw new Error("no kept output with that id");
+        return new TextDecoder().decode(bytes);
+      }
+      if (area === "tools") return sub === "remove" ? got(path, await removeTool(who, author, String(args[0] ?? ""))) : got(path, inCode(await toolsAsked(who, sub, args.map(String), !!flags.code)));
+      // a sign-in is typed into the page by the server: what the page shows changes under us
+      if (path === "logins.fill") browsed = Date.now(), touched(chat);
+      const r = request(path, args, flags, input);
+      if (!r) {
+        // the computer's command: the same words, flags after them, and what it reads on its input
+        const words = typed(path, args, flags);
+        if (input === null) return got(path, await onComputer(words));
+        const { text } = await onIt(`printf %s ${quote(Buffer.from(input).toString("base64"))} | base64 -d | EMPLIO_DATA=1 emplio ${words.map(quote).join(" ")}`);
+        return got(path, text);
+      }
+      const text = await ask(r.tag, r.words);
+      if (path === "skills.use" && text && !/^(error|usage):/.test(text)) return skills.add(text), SKILL_SHOWN;
+      return text === null ? later(path, r.tag, r.words) : got(path, text);
+    },
+    bash: async (command, o) => {
+      if (typeof command !== "string" || !command.trim()) throw new Error('bash takes a command: bash("ls /work/out")');
+      const end = `EMPLIO_IN_${crypto.randomUUID().slice(0, 8)}`;
+      const { text, code } = await onIt(typeof o.input === "string" ? `{ ${command}\n} <<'${end}'\n${o.input}\n${end}` : command, o);
+      // grep finding nothing isn't a fault
+      if (code && o.check !== false && !(code === 1 && !text.trim() && /\b(rg|[ef]?grep|diff|test)\b|\[ /.test(command))) throw new Error(`the command ended with ${code}\n${text.slice(-4000)}`);
+      return text;
+    },
+    python: async (code, o) => {
+      const data = o.data && typeof o.data === "object" ? `import json as _j\nglobals().update(_j.loads(${JSON.stringify(JSON.stringify(o.data))}))\n` : "";
+      const { text, code: ended } = await onIt(pythonCommand(s, data + code, { background: !!o.background, restart: !!o.restart }), o);
+      if (ended && o.check !== false) throw new Error(`Python stopped:\n${text.slice(-4000)}`);
+      return text;
+    },
+    readFile: async (path) => (await file(path)).buffer.toString("utf8"),
+    writeFile: async (path, text) => {
+      const to = folderOf(path);
+      const tmp = `${WORK}/tmp/.write-${crypto.randomUUID()}`;
+      await upload(box, tmp, text);
+      const { text: said, code } = await onIt(`mkdir -p ${quote(to.slice(0, to.lastIndexOf("/")))} && cat ${tmp} > ${quote(to)}; rc=$?; rm -f ${tmp}; exit $rc`);
+      if (code) throw new Error(`${path} wasn't written: ${said}`);
+      return to;
+    },
+    mayRun: async (name, args) => {
+      if (s.toolOk === name) return;
+      const words = ["allow", name, JSON.stringify({ args, js: true })];
+      const text = await ask("TOOLS", words);
+      if (text === null) throw new Error(`${later(`tools.${name}`, "TOOLS", words)} It runs by itself once ${s.user.name} allows it`);
+      if (text.trim() !== "allowed") throw new Error(text);
+    },
+    // one saved as Python before: run there, its inputs and what it gives back as JSON
+    tool: async (name, args) => {
+      const [area, fn] = name.split(".") as [string, string];
+      const known = (await toolsAsked(who, "show", [name]).catch(() => "error")).startsWith("error") ? null : name;
+      if (!known) throw new Error(`no saved tool ${name}: emplio.tools.search("<words>") finds them`);
+      const mark = `__${key}__`;
+      const { text, code } = await onIt(
+        pythonCommand(s, `import json as _j, inspect as _i\nfrom tools.${area} import ${fn} as _f\n_a = _j.loads(${JSON.stringify(JSON.stringify(args))})\n_p = list(_i.signature(_f).parameters)\n_k = _a.pop() if _a and isinstance(_a[-1], dict) and _a[-1] and all(k in _p for k in _a[-1]) else {}\n_r = _f(*_a, **_k)\nprint("${mark}" + _j.dumps(_r, default=str, ensure_ascii=False))`),
+      );
+      const at = text.lastIndexOf(mark);
+      const said = (at < 0 ? text : text.slice(0, at)).trim();
+      if (at < 0 || code) throw new Error(`${name} stopped:\n${said.slice(-4000)}`);
+      if (said) print(said);
+      return JSON.parse(text.slice(at + mark.length).split("\n")[0]!);
+    },
+    save: async (name, source, o, session) => {
+      const said = await saveTool(who, author, name, source, o, session);
+      print(said);
+      return said;
+    },
+  };
+
+  const go = async () => {
+    const [row] = alone ? [] : await db.select({ kept: codeSessions.kept }).from(codeSessions).where(eq(codeSessions.conversationId, chat));
+    const before = (row ? JSON.parse(row.kept) : {}) as Kept;
+    const [areas, timezone] = await Promise.all([areasFor(who, js, before), lookups(s).tz]);
+    const ran = await runCode(js, { kept: before, host, seconds: Math.max(1, (until - Date.now()) / 1000), signal, timezone, areas, printer: (p) => (print = p) });
+    const kept = JSON.stringify(ran.kept);
+    if (!alone && kept !== (row?.kept ?? "{}")) await db.insert(codeSessions).values({ conversationId: chat, kept }).onConflictDoUpdate({ target: codeSessions.conversationId, set: { kept, updatedAt: new Date() } });
+    return ran;
+  };
+  // one at a time per chat: a step sees what the one before it set
+  const ran = alone ? await go() : await serialize(`code:${chat}`, go);
+  // hand-offs, and what waits for their OK
   const last = await runEz(box, s, ran.output, key, job);
-  got.push(last);
-  const all = <K extends "connect" | "logins" | "asks" | "shown">(k: K) => got.flatMap((r) => r[k] as unknown[]);
-  const result: BoxResult = { exitCode: ran.exitCode, output: [await clip(box, s, last.output), last.skill].filter(Boolean).join("\n"), jobCalls: last.jobCalls, key };
-  for (const k of ["connect", "logins", "asks"] as const) if (all(k).length) result[k] = all(k);
-  if (all("shown").length) result.saved = all("shown");
-  const plan = got.filter((r) => r.plan).at(-1)?.plan;
-  if (plan) result.plan = plan;
-  if (Date.now() - began >= 1_000) console.log(`quick step in chat ${s.conversationId}: ${((Date.now() - began) / 1000).toFixed(1)}s`);
-  return result;
+  join(extra, { connect: last.connect, logins: last.logins, asks: last.asks, saved: last.shown, viewed: last.viewed, plan: last.plan });
+  const parts = [await clip(box, s, last.output.trimEnd()), last.skill, ...skills];
+  if (browsed && browserId) parts.push(...(await afterBrowser(s, browserId, browsed, box, downloadsOf(chat) > known, extra).catch((error) => (console.error("looking at the page after a step failed", error), []))));
+  for (const k of LISTS) if (Array.isArray(extra[k]) && !(extra[k] as unknown[]).length) delete extra[k];
+  const output = parts.filter(Boolean).join("\n\n") || (ran.exitCode ? "" : "(done; nothing printed)");
+  if (Date.now() - began >= 1_000) console.log(`program in chat ${chat}: ${((Date.now() - began) / 1000).toFixed(1)}s${onBox || box.used() ? ", with the computer" : ""}${browsed ? ", with the browser" : ""}`);
+  // where it ran: shown on its line on a development server only (tool-calls.tsx), kept from the model (toModelOutput)
+  const where = ["Server", ...(onBox || box.used() ? [deviceFor(s.user.id, true) ? "own computer" : "sandbox"] : []), ...(browsed ? ["browser"] : [])].join(" + ");
+  return handOffs(s, { exitCode: ran.exitCode, output, ...extra, where, jobCalls: last.jobCalls, key }, signal, caller);
+}
+
+// What a program that used the browser left there: the page as it is now, the requests it made that can be sent again, what
+// it downloaded, and, the first time in a reply, how to work a site
+const guided = new WeakSet<object>();
+async function afterBrowser(s: Session, browserId: string, since: number, box: Box, downloaded: boolean, extra: Record<string, unknown>): Promise<string[]> {
+  const chat = s.conversationId;
+  const parts: string[] = [];
+  const page = await seen(chat, since - 1);
+  const calls = await newCalls(chat);
+  if (calls?.text) parts.push(calls.text);
+  const first = !s.sitesShown?.size;
+  for (const r of calls?.reports ?? []) {
+    const note = await siteCallsFrom(s.workspaceId, Buffer.from(JSON.stringify(r)).toString("base64"), s.sitesShown ?? new Set(), s.channel === "web" && !!s.watched).catch((error) => (console.error("saving site requests failed", error), null));
+    if (note) parts.push(inCode(note));
+  }
+  if (page && first && !guided.has(s.sitesShown!)) {
+    // told once a reply
+    if (s.sitesShown) guided.add(s.sitesShown);
+    parts.push(browserGuide(s, firstInChat(s)));
+  }
+  const check = await evaluate(chat, PAGE_CHECK).catch(() => null);
+  if (typeof check === "string") {
+    const note = await pageChecked(chat, s.workspaceId, Buffer.from(check).toString("base64")).catch(() => null);
+    if (note) parts.push(note);
+  }
+  if (downloaded || downloadsOf(chat))
+    for (const f of await newDownloads(browserId).catch(() => [])) {
+      const r = await fetch(f.url).catch(() => null);
+      if (!r?.ok) continue;
+      await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
+      join(extra, { downloaded: [`${DOWNLOADS}/${f.name}`] });
+    }
+  if (page) {
+    parts.push(page.text);
+    if (page.jpeg) extra.picture = keepPicture(page.jpeg);
+  }
+  return parts;
 }
 
 type BoxResult = Record<string, unknown> & { jobCalls?: string[][]; key?: string };
