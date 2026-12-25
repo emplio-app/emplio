@@ -35,7 +35,8 @@ const dir = mkdtempSync(join(tmpdir(), "pages-"));
 mkdirSync(join(dir, "Default"));
 mkdirSync(join(dir, "got"));
 writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: join(dir, "got"), prompt_for_download: false } }));
-const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
+// CI's Ubuntu doesn't let Chromium make its sandbox, and it won't start without one; it only opens the page above
+const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
 test("buttons that can't be undone, and ones that only look it", () => {
   for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
   for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
