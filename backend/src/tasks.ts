@@ -84,6 +84,8 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
   const clientRows = ids.length ? await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids)) : [];
   const clientOf = new Map(clientRows.map((c) => [c.id, c]));
   const steps = await stepsOf(rows);
+  const chats = rows.flatMap((t) => t.workConversationId ?? []);
+  const unread = new Set(chats.length ? (await db.select({ id: conversations.id }).from(conversations).where(and(inArray(conversations.id, chats), eq(conversations.unread, true)))).map((c) => c.id) : []);
   return rows.map((t) => withName({
     id: t.id,
     title: t.title,
@@ -101,6 +103,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     // "doing" says it was picked up, not that a run is going now (a run cut off, or set by hand)
     running: working.has(t.id) || (!!t.workConversationId && isReplying(t.workConversationId)),
     replying: !!t.workConversationId && isReplying(t.workConversationId),
+    unread: !!t.workConversationId && unread.has(t.workConversationId),
     chases: t.chases,
     client: (t.clientId && clientOf.get(t.clientId)?.slug) ?? null,
     clientName: (t.clientId && clientOf.get(t.clientId)?.name) ?? null,

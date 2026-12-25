@@ -634,6 +634,8 @@ export type Task = {
   running: boolean;
   // a reply is being written in its own chat this moment
   replying: boolean;
+  // something new in its own chat since they last opened it
+  unread: boolean;
   chases: number;
   // the client it's for (its slug)
   client: string | null;

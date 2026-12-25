@@ -3410,7 +3410,8 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       input.code = "";
       if (!code.trim()) throw new Error("the box was left empty");
       if (!(await put(code.trim()))) throw new Error("the page has moved on, so it couldn't be typed: look at the page and ask again");
-      return "It's typed in its box; go on.";
+      unsent.set(chat, urlOf(chat));
+      return "It's typed in its box, not sent: press the page's own button for it (Verify, Login, Submit) next, then wait. Leaving the page loses it.";
     };
     held = { what: "the code", go, ask: () => approve(s, "browser.type_code", input, { box: { label, ...(picture && { picture }) }, own: { title: label, readOnly: false, appName: site, alwaysAsk: true, run: go } }) };
     throw new Error(`${s.user.name} is asked for it once this program ends`);
@@ -3465,6 +3466,10 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       wanted = "";
       throw new Error(`not pressed: "${box}" is still empty, and the sign-in would fail. If only ${s.user.name} can give it, ask with emplio.browser.code(ref, { picture }); then press`);
     }
+    // the same for a code of theirs that's typed and not sent: they'd be asked for another. Told once
+    const typedOn = unsent.get(chat);
+    if (what === "open" || what === "press" || what === "key" || what === "click") unsent.delete(chat);
+    if (what === "open" && typedOn && typedOn === urlOf(chat)) throw new Error(`not opened: the code ${s.user.name} gave is typed on this page and not sent, and leaving loses it. Press its button first (Verify, Login, Submit) and wait for the next page`);
     if (what === "fill" || what === "write" || sub === "code") wanted = "";
     if (sub === "code") return holdCode(String(args[0] ?? ""), flags);
     if (!BROWSER_STEPS.has(what)) throw new Error(`there's no emplio.browser.${sub}. There is: ${[...BROWSER_STEPS].join(", ")}, close, local, forget`);
@@ -3604,6 +3609,8 @@ async function takeDownloads(browserId: string, box: Box, extra: Record<string, 
 // What a program that used the browser left there: the page as it is now, the requests it made that can be sent again, what
 // it downloaded, and, the first time in a reply, how to work a site
 const guided = new WeakSet<object>();
+// chats with a code typed in from their card and nothing pressed since: the page it's on
+const unsent = new Map<string, string>();
 async function afterBrowser(s: Session, browserId: string, since: number, box: Box, downloaded: boolean, extra: Record<string, unknown>): Promise<string[]> {
   const chat = s.conversationId;
   const parts: string[] = [];
