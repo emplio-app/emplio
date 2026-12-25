@@ -17,7 +17,7 @@ const chatTransport = new WebSocketChatTransport({
 });
 onSignInChange.add(() => chatTransport.close());
 import { onCall, typedOnCall, useCall } from "@/components/chat/voice-call";
-import { HistoryIcon,
+import {
   ArrowDownIcon,
   ArrowUpIcon,
   MicIcon,
@@ -33,6 +33,7 @@ import { HistoryIcon,
   TriangleAlertIcon,
   XIcon,
   ArrowLeftIcon,
+  RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -78,6 +79,8 @@ import { type Channels, channelsQueryKey } from "@/components/chat/channels-dial
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { haptic } from "@/lib/haptics";
 import { lastPage } from "@/lib/last-page";
+import { canStop, stateOf, useStop } from "@/lib/recent";
+import { RecentOnPhone } from "@/components/chat/recent";
 
 // The server words the common failures for people (chat.ts replyError); anything else (a browser's "Failed to
 // fetch", a JSON body) gets the general line.
@@ -87,7 +90,7 @@ import {
   approvalsQueryKey,
   api,
   API_URL,
-  conversationsQueryKey,
+  conversationsQueryKey, tasksQueryKey,
   onSignInChange,
   useConversations,
   useMe,
@@ -275,6 +278,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // nor is a task's own chat: its task says it. An answered card sets Emplio off again there by itself
   const { data: allTasks } = useTasks();
   const work = allTasks?.find((t) => t.workConversationId === id);
+  const { dialog: stopJobDialog, stopTask, again } = useStop();
   const change = summary ? `${summary.updatedAt}|${summary.running}` : work && `${work.updatedAt}|${work.replying}`;
   const seen = useRef(change);
   // bumped on every send: a load that started before it would wipe the sent message off the screen (a queued
@@ -759,7 +763,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const stopAll = () => {
     stop();
     // the server keeps going on its own unless told; this also saves what the agent changed so far
-    void api(`/conversations/${id}/stop`, {}).catch(() => {});
+    void api(`/conversations/${id}/stop`, {}).then(() => queryClient.invalidateQueries({ queryKey: tasksQueryKey }), () => {});
     if (!queue.length) return;
     setInput((current) => [...queue.map((q) => q.text), current].filter(Boolean).join("\n\n"));
     attachments.restore(queue.flatMap((q) => q.files));
@@ -1058,7 +1062,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       [RESUMED_PREFIX, "Picked up after a restart"],
       [AUTOMATION_PREFIX, "Automation started"],
       [TEST_DONE_PREFIX, "Automation tested"],
-      [TASK_PREFIX, "Task started"],
+      [TASK_PREFIX, "Started"],
       [FROM_EMPLIO + KEEP_TOOLS_PREFIX, "Saving steps to reuse next time"],
     ];
     // and a skill review's note of what it saved, as one line
@@ -1302,6 +1306,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       above={
         <>
           {stopDialog}
+          {stopJobDialog}
           {/* what's still going, however far up it was asked: each opens its chat */}
           {busyJobs.length > 0 && (
             <div className="mb-2 flex flex-col gap-1">
@@ -1392,6 +1397,15 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   )}
                 </div>
               </>
+            ) : work && !work.assigneeId ? (
+              // one of Emplio's jobs: what, for whom, and how it's going
+              <div className="flex min-w-0 flex-col justify-center px-1 leading-tight">
+                <h1 className="truncate font-sans text-sm font-medium tracking-normal" title={work.title}>
+                  {work.title}
+                  {work.clientName && <span className="font-normal text-muted-foreground"> · {work.clientName}</span>}
+                </h1>
+                <p className={cn("truncate text-xs", stateOf(work).state === "needs" ? "text-warning" : "text-muted-foreground")}>{stateOf(work).label}</p>
+              </div>
             ) : empty || !liveTitle ? (
               <h1 className="truncate px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{task ? "Task" : "New chat"}</h1>
             ) : (
@@ -1410,10 +1424,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 </Badge>
               )}
               <BrowserChip />
-              {!job && !work && (
-                <Button variant="ghost" size="sm" className="text-muted-foreground max-md:h-10" nativeButton={false} render={<Link href="/chats" />}>
-                  <HistoryIcon />
-                  All chats
+              {work && canStop(work) && (
+                <Button variant="outline" size="sm" className="max-md:h-10" onClick={() => stopTask(work)}>
+                  <SquareIcon className="size-3 fill-current" />
+                  Stop
                 </Button>
               )}
             </div>
@@ -1431,11 +1445,13 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     <p className="text-center text-sm text-muted-foreground sm:text-base">
                       {task.assigneeId
                         ? `For ${task.assigneeName}. Ask Emplio anything about it here.`
-                        : task.dueAt
+                        : task.dueAt && task.status === "todo"
                           ? `Emplio starts on this when it's due, ${new Date(task.dueAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.`
-                          : "Emplio starts on this soon."}
+                          : task.status === "todo" && !task.job
+                            ? "Emplio starts on this soon."
+                            : "Emplio is starting…"}
                     </p>
-                    {!task.assigneeId && task.status === "todo" && (
+                    {!task.assigneeId && task.status === "todo" && !task.running && (
                       <Button size="sm" disabled={startTask.isPending || startTask.isSuccess} onClick={() => startTask.mutate(task.id)}>
                         {startTask.isSuccess ? "Starting…" : "Start now"}
                       </Button>
@@ -1460,6 +1476,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                         </Button>
                       ))}
                     </div>
+                    <RecentOnPhone />
                   </div>
                 </div>}
               </div>
@@ -1561,6 +1578,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <>
                     {!job && !onCall() && !barItems.length && <Offers messages={messages} />}
                     {work?.job && (work.status === "done" || work.status === "review") && !busy && <DoAgain task={work} />}
+                    {work?.status === "cancelled" && !busy && !work.replying && (
+                      <Button variant="outline" className="mb-2 h-10 rounded-full bg-card" disabled={again.isPending} onClick={() => again.mutate(work)}>
+                        <RotateCcwIcon />
+                        Start again
+                      </Button>
+                    )}
                     {messageBox}
                   </>
                 )}

@@ -58,7 +58,7 @@ export function SearchResults({ query, onOpen }: { query: string; onOpen: () => 
   });
 
   if (q.length < 2 || hits.isPending || records.isPending)
-    return <p className="px-4 py-6 text-sm text-muted-foreground">{q.length < 2 ? "Type to search clients, projects and your chats." : "Searching…"}</p>;
+    return <p className="px-4 py-6 text-sm text-muted-foreground">{q.length < 2 ? "Type to search clients and your chats." : "Searching…"}</p>;
   if (!hits.data?.length && !records.data?.length)
     return <p className="px-4 py-6 text-sm text-muted-foreground">Nothing found for &quot;{q}&quot;.</p>;
   return (

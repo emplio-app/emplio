@@ -23,6 +23,9 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - **Take over** the browser and Emplio waits; **Give back** and it goes on from there.
 - When a website sends you a code or shows a picture to read, a card on Home and in the chat asks for it and Emplio types it in. The code isn't kept. A sign-in or an app Emplio needs is asked for the same way.
 - An OK that waited too long, or through an update, can be picked up again with one tap: **Carry on**.
+- **Start** takes you to the job, to watch it work. A job is a chat: its name, the client and how it's going are at the top.
+- **Stop** a job for good, from its page or from Doing. It moves to Done, marked Stopped, with **Start again**.
+- **Recent**: your chats and jobs together, newest first, under the menu. On a phone, tap the round button.
 - A job's chat shows the work as it happens after you answer a card there, and a job put off till later stays under Doing with the day it tries again.
 - Searching your chats looks only at what was said, one result per chat.
 - You stay signed in while Emplio updates or your internet drops.

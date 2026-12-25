@@ -2,7 +2,7 @@
 
 import type { Automation, SavedJob, Task } from "@emplio/shared";
 import { CreditMeter } from "@cloud/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -11,7 +11,6 @@ import { toast } from "sonner";
 import { AutomationsDialog } from "@/components/chat/automations-dialog";
 import { PageAsk } from "@/components/chat/composer";
 import { WelcomeDialog } from "@/components/chat/first-run";
-import { useConfirm } from "@/components/confirm";
 import { StartJobDialog, useCurrentClients, useTaken } from "@/components/home/job-dialogs";
 import { Need } from "@/components/home/need";
 import { Heading, many, Nothing, row, TextButton } from "@/components/home/rows";
@@ -25,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, tasksQueryKey, useAutomations, useConversations, useMe, useSavedJobs, useTasks, useWorking, type Working } from "@/lib/api";
 import { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
+import { stateOf, useStop } from "@/lib/recent";
 import { dayText, daysAway } from "@/lib/when";
 
 const TABS = [
@@ -38,7 +38,8 @@ const TABS = [
 export function HomePage() {
   const router = useRouter();
   const needs = useNeeds();
-  const doing = useDoing();
+  const stops = useStop();
+  const doing = useDoing(stops);
   const asked = useSearchParams().get("tab");
   // opens on what needs them, else on what they can start, and stays there once the last of it is done
   const [first, setFirst] = useState<string>();
@@ -80,6 +81,7 @@ export function HomePage() {
           </TabsContent>
         </Tabs>
       </div>
+      {stops.dialog}
       <WelcomeDialog settled={false} />
     </div>
   );
@@ -111,7 +113,7 @@ function Start() {
   const [auto, setAuto] = useState(false);
   const run = useMutation({
     mutationFn: (a: Automation) => api(`/automations/${encodeURIComponent(a.name)}/run`, {}),
-    onSuccess: () => toast("It's running", { action: { label: "Open", onClick: () => router.push("/home?tab=doing") } }),
+    onSuccess: () => router.push("/home?tab=doing"),
     onError: (e) => toast.error(e.message),
   });
   if (!jobs.data) return <Loading />;
@@ -160,7 +162,7 @@ function Start() {
   );
 }
 
-// A job to start, right where it's listed: what it asks for is a dialog over the page, and once it runs they stay here
+// A job to start, right where it's listed: what it asks for is a dialog over the page, and once it runs they're taken to it
 export function JobRow({ job, repeats, client }: { job: SavedJob; repeats?: string; client?: string }) {
   const [open, setOpen] = useState(false);
   const mine = new Set(useNeeds().tasks.map((t) => t.id));
@@ -226,14 +228,14 @@ export function useOpenTask() {
   };
 }
 
-type Item = { id: string; title: string; about: string; at: string; open: () => void; step?: string | null; progress?: number | null; stop?: Working };
+type Item = { id: string; title: string; about: string; at: string; open: () => void; step?: string | null; progress?: number | null; stop: () => void };
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
 
 // everything Emplio is on now: jobs and tasks started, chats it's replying in, and its agents
-function useDoing(): Item[] {
+function useDoing({ stopTask, stopChat, stopWork }: ReturnType<typeof useStop>): Item[] {
   const router = useRouter();
   const openTask = useOpenTask();
   // one nothing has touched for days isn't running: it's on the Tasks page. A job is only ever here, one put off till later too
@@ -242,27 +244,18 @@ function useDoing(): Item[] {
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
   return [
-    ...tasks.map((t) => ({ id: t.id, title: t.clientName ?? t.title, about: t.clientName ? t.title : "", step: t.status === "todo" ? (t.dueAt ? `Tries again ${dayText(t.dueAt).replace(/^To/, "to")}` : "Starting") : (t.step ?? "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t) })),
-    ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`) })),
+    ...tasks.map((t) => ({ id: t.id, title: t.title, about: t.clientName ?? "", step: t.status === "todo" ? stateOf(t).label : (t.step ?? "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t), stop: () => stopTask(t) })),
+    ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`), stop: () => stopChat(c) })),
     ...working
       .filter((w) => !inTasks.has(w.chatId))
-      .map((w) => ({ id: w.id, title: w.name, about: w.by ? `Started by ${w.by}` : "", at: w.startedAt, open: () => w.chatId && router.push(`/chat/${w.chatId}`), stop: w })),
+      .map((w) => ({ id: w.id, title: w.name, about: w.by ? `Started by ${w.by}` : "", at: w.startedAt, open: () => w.chatId && router.push(`/chat/${w.chatId}`), stop: () => stopWork(w) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 function Doing({ items }: { items: Item[] }) {
-  const queryClient = useQueryClient();
-  const [dialog, confirm] = useConfirm();
-  const stop = useMutation({
-    mutationFn: (w: Working) => api(`/jobs/${w.id}/stop`, {}),
-    onSuccess: (_, w) => toast.success(`Stopped: ${w.name}`),
-    onError: (e) => toast.error(e.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["working"] }),
-  });
   if (!items.length) return <Nothing title="Nothing is running">Pick something from Start.</Nothing>;
   return (
     <>
-      {dialog}
       {items.map((i) => (
         <div key={i.id} className={row}>
           <button type="button" onClick={i.open} className="min-w-0 flex-1 cursor-pointer text-left">
@@ -274,13 +267,9 @@ function Doing({ items }: { items: Item[] }) {
             {i.step && <span className="line-clamp-2 text-muted-foreground">{i.step}</span>}
             {i.progress != null && <Progress value={i.progress} className="mt-2" aria-label="Progress" />}
           </button>
-          {i.stop ? (
-            <Button variant="secondary" className="h-11 px-4 text-base font-semibold" onClick={() => confirm({ title: `Stop "${i.title}"?`, description: "Emplio stops this now, along with anything it started. Work already finished stays.", action: "Stop", onConfirm: () => stop.mutate(i.stop!) })}>
-              Stop
-            </Button>
-          ) : (
-            <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
+          <Button variant="secondary" className="h-11 px-4 text-base font-semibold" aria-label={`Stop: ${i.title}`} onClick={i.stop}>
+            Stop
+          </Button>
         </div>
       ))}
     </>
@@ -289,11 +278,13 @@ function Doing({ items }: { items: Item[] }) {
 
 function Done() {
   const openTask = useOpenTask();
+  const { again } = useStop();
   const { data } = useTasks();
   const [shown, setShown] = useState(20);
   if (!data) return <Loading />;
   const at = (t: Task) => t.doneAt ?? t.updatedAt;
-  const all = data.filter((t) => !t.assigneeId && t.status === "done").sort((a, b) => at(b).localeCompare(at(a)));
+  // stopped ones too, to start again
+  const all = data.filter((t) => !t.assigneeId && (t.status === "done" || (t.status === "cancelled" && !!t.workConversationId))).sort((a, b) => at(b).localeCompare(at(a)));
   if (!all.length) return <Nothing title="Nothing finished yet">Finished jobs stay here.</Nothing>;
   const days = Map.groupBy(all.slice(0, shown), (t) => dayText(at(t)));
   return (
@@ -302,7 +293,13 @@ function Done() {
         <section key={day}>
           <Heading>{day}</Heading>
           {tasks.map((t) => (
-            <Line key={t.id} title={t.title} about={[t.clientName, new Date(at(t)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(", ")} onOpen={() => void openTask(t)} />
+            <Line key={t.id} title={t.title} about={[t.status === "cancelled" && "Stopped", t.clientName, new Date(at(t)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · ")} onOpen={() => void openTask(t)}>
+              {t.status === "cancelled" && (
+                <Button variant="secondary" className="h-11 px-4 text-base font-semibold" aria-label={`Start again: ${t.title}`} disabled={again.isPending && again.variables?.id === t.id} onClick={() => again.mutate(t, { onSuccess: () => void openTask(t) })}>
+                  Start again
+                </Button>
+              )}
+            </Line>
           ))}
         </section>
       ))}

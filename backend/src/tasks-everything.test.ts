@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
-import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -85,4 +85,17 @@ test("a suggestion from before goes after a few days or once its time has passed
   await chase();
   expect((await get(old.id)).status).toBe("cancelled");
   expect((await get(late.id)).status).toBe("cancelled");
+});
+
+test("stopped is for good: it isn't tried again by itself, only when they write in its chat or start it", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "todo", job: "ready:gstr1", dueAt: new Date(Date.now() - 60_000), workConversationId: chat });
+  await updateTask(who, t.id, { status: "cancelled" });
+  await startDueTasks();
+  await cardAnswered(chat, true);
+  expect((await get(t.id)).status).toBe("cancelled");
+  expect(await reopen(chat)).toBe(true);
+  expect((await get(t.id)).status).toBe("doing");
+  expect(await reopen(chat)).toBe(false);
 });

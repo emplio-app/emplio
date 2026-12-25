@@ -243,7 +243,8 @@ export function BrowserChip({ className = "" }: { className?: string }) {
       className={`${browser.url && !browser.url.includes("/device-live/") ? "max-lg:hidden" : ""} ${className}`}
     >
       {browser.url ? <LiveDot /> : <GlobeIcon className="size-3.5 text-muted-foreground" />}
-      {browser.reopening ? "Opening…" : "Live browser"}
+      {/* a phone's bar has room for the picture only: the name of the job matters more */}
+      <span className="max-md:sr-only">{browser.reopening ? "Opening…" : "Live browser"}</span>
     </Button>
   );
 }

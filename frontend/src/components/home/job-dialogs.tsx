@@ -133,9 +133,8 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
     onSuccess: ({ tasks }) => {
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       done();
-      toast(tasks.length > 1 ? `${job.name}: ${tasks.length} running` : `${job.name} is running`, {
-        action: { label: "Open", onClick: () => router.push(tasks.length === 1 && tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home?tab=doing") },
-      });
+      // straight to it, to watch it work; several are a list
+      router.push(tasks.length === 1 && tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home?tab=doing");
     },
   });
   const problem = start.error && <p className="pb-2 text-destructive">{start.error.message}</p>;
