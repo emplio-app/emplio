@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { conversations, jobs, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
-import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, listTasks, pickUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -98,4 +98,16 @@ test("stopped is for good: it isn't tried again by itself, only when they write 
   expect(await reopen(chat)).toBe(true);
   expect((await get(t.id)).status).toBe("doing");
   expect(await reopen(chat)).toBe(false);
+});
+
+test("one put off till tomorrow that asks them something needs them now; one a restart cut off isn't left as doing", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "todo", job: "ready:gstr1", dueAt: new Date(Date.now() + 86_400_000), workConversationId: chat });
+  await cardAsked(chat, "sign in to the site", "answer");
+  expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "your answer: sign in to the site" });
+  await cardAnswered(chat);
+  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: chat, role: "user", parts: [{ type: "text", text: "Try again" }], createdAt: new Date(Date.now() - 3_600_000) });
+  await pickUp(await get(t.id));
+  expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "a fix: it was cut off" });
 });

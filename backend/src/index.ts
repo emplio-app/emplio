@@ -39,7 +39,7 @@ import { resumeCutOff } from "./resume";
 import { channelRoutes } from "./channels";
 import { telegram } from "./channels/telegram";
 import { whatsapp, whatsappRoutes } from "./channels/whatsapp";
-import { startTasks, taskRoutes } from "./tasks";
+import { resumeTasks, startTasks, taskRoutes } from "./tasks";
 import { clientRoutes } from "./clients";
 import { noteRoutes } from "./notes";
 import { savedJobRoutes } from "./saved-jobs";
@@ -132,6 +132,7 @@ const expire = () => void expireAsking().catch((error) => console.error("expirin
 expire();
 setInterval(expire, 3_600_000);
 await resumeCutOff();
+await resumeTasks();
 startHeartbeat();
 startTasks();
 // paid work measured after the fact (credit.ts): computer time once a box sleeps, browsers once they've stopped
