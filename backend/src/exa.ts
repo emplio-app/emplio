@@ -168,7 +168,7 @@ async function askWeb(args: string[], spend: (usd: number) => void, data = false
       case "read": {
         if (!words.length) break;
         const { results, statuses } = paid(spend, await read(key, words.slice(0, 10), 100_000, "fresh" in opts));
-        const failed = (statuses ?? []).filter((s) => s.status !== "success").map((s) => `${s.id}: couldn't read it (${s.error?.tag ?? s.status})`);
+        const failed = (statuses ?? []).filter((s) => s.status !== "success").map((s) => `${s.id}: couldn't read it (${s.error?.tag ?? s.status}). A page that builds itself as it loads needs a browser`);
         // whole pages: a long result is saved and previewed like any long output (clip in sandbox.ts)
         const pages = results.map((r) => `# ${r.title ?? r.url}\n${r.url}${r.publishedDate ? ` · ${day(r.publishedDate)}` : ""}\n\n${r.text ?? ""}`);
         return [...pages, ...failed].join("\n\n---\n\n") || "Nothing came back.";

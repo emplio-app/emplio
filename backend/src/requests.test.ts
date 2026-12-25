@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answer, inputs, request, typed } from "./requests";
-import { EZ, inCode } from "./sandbox";
+import { EZ, inCode, skillShown } from "./sandbox";
 
 // Calls as a program makes them. The computer's own command, typed with the same words, must become the same request
 const CALLS: [string, ...unknown[]][] = [
@@ -64,6 +64,14 @@ test("an error raises, data comes as data, words as they are", () => {
   expect(answer("Added.\n", false)).toEqual({ value: "Added.\n" });
   const m = "added 2026-11-10-kickoff\t2026-11-10\tKickoff\nnotes: /work/company/meetings/2026-11-10-kickoff.md (write them there)";
   expect(answer(m, false)).toEqual({ value: { id: "2026-11-10-kickoff", slug: "2026-11-10-kickoff", path: "/work/company/meetings/2026-11-10-kickoff.md", said: m } });
+});
+
+test("a skill saved in the old ways reads in today's", () => {
+  const old = skillShown("SKILL:k1\n# Reading\n1. `ez web read <url>` first.\n2. `ez browser`:\n   t = new_tab(\"https://a.com\")\nSKILL:k1\n");
+  expect(old).toContain("1. `emplio.web.read(");
+  expect(old).not.toMatch(/\bez |SKILL:/);
+  expect(old).toContain("are from before");
+  expect(skillShown("# Reading\nAn ez way: `emplio web read <url>`")).toBe('# Reading\nAn ez way: `emplio.web.read("<url>")`');
 });
 
 test("help is in the words a program writes", () => {

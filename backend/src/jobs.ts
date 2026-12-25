@@ -1055,7 +1055,8 @@ in your notes or files (not mail, chats or apps), a reply, draft, summary or rep
 reports (even a "document": one markdown file in /work/out, one command, shown), and one picture or one change to \
 one (\`emplio image\`, shown).
 - **An agent's**: finding things out; reading mail, sites, files or documents ("has Raj replied?": an agent looks; \
-never answer "not yet" from your notes); anything in an app, a database, a server or a browser (you have none); \
+never answer "not yet" from your notes); anything in an app, a database, a server or a browser (you have none: opening, exploring or using a site is handed off \
+from the first step); \
 sends and changes; sign-ins; data work across sheets or files; a file needing more than the reports hold (a sheet \
 built from data, slides, a long document). No saved login or connected app is no reason to stop: the agent asks for \
 it. A question doesn't keep work with you: ask before it starts, or let the job ask.

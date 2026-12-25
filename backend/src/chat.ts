@@ -102,9 +102,13 @@ export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|
 export const OWN_LIMIT = 8;
 // Why a command Emplio runs in a reply to a person isn't run, or null (the evals replay this). The browser is the
 // agents': browsing by hand filled Emplio's chat with pages on its dearer model and broke off mid-site.
-// Only the command itself, not a heredoc's text: a brief may well say "use emplio browser".
-export const refusal = (command: string, nth: number): string | null =>
-  /\bemplio browser\b/.test(command.split("<<")[0]!) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
+// Only the command itself, not a brief's text (after << or in emplio.hand(...)): it may well say "use emplio browser".
+// Nor one it installs for itself (Dec 25: a minute of pip and apt before it handed the site over).
+const OWN_BROWSER = /\b(pip3?|npm|npx|bunx?|apt(-get)?|brew|playwright)\b[^\n;&|]*\b(playwright|puppeteer|selenium|chromium|chrome|firefox)\b/;
+export const refusal = (command: string, nth: number): string | null => {
+  const [own = ""] = command.split(/<<|\bemplio hand \(/);
+  return /\b(emplio|ez) browser\b/.test(own) || OWN_BROWSER.test(own) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
+};
 export const HAND_IT_OFF = `[Not run: that's more than ${OWN_LIMIT} commands of your own in this reply, so the rest is an agent's work. Hand it off now with \`emplio hand <agent>\`: the brief says what they asked, what you've found so far and what's left.]`;
 // A command of Emplio's own that failed: finding out why is work, and work is the agents'. Exit 1 in bash is often
 // grep finding nothing; in a program it's an error.
@@ -573,7 +577,7 @@ export const bashInput = z.object({
 
 // The code tool, in code mode (sandbox.ts codeMode), in place of bash
 export const CODE_DESCRIPTION =
-  "Run a JavaScript program (top-level await; not Node: no import or require). \`emplio\` reaches everything here: records, apps, the web, files, the browser. \`bash(\"...\")\` and \`python(...)\` run on the chat's computer, starting in /work. What you declare at the top stays for the next program. " +
+  "Run a JavaScript program (top-level await; not Node: no import or require). \`emplio\` reaches everything here: records, apps, the web, files. \`bash(\"...\")\` and \`python(...)\` run on the chat's computer, starting in /work. What you declare at the top stays for the next program. " +
   "Only what you console.log comes back (cut to the last 8000 characters), and the value of a last line that's an expression. An error stops it there; what ran before it is done.";
 export const codeInput = z.object({
   description: commandLabel.describe("Write this first, before code: what you're doing in 3-5 plain words, starting with an -ing verb, shown to the user instead of the code, e.g. \"Counting rows in sales.csv\", \"Searching mail for Pratham\""),

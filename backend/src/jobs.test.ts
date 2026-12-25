@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { FROM_EMPLIO, runRef, splitRef, type Approval, type AskCard } from "@emplio/shared";
 import { eq } from "drizzle-orm";
-import { failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
+import { asCommand, failed, HAND_IT_OFF, notCounted, OWN_LIMIT, refusal, remindAt } from "./chat";
 import { db } from "./db";
 import { conversations, jobs, messages, users, workspaceMembers, workspaces } from "./db/schema";
 import { agentNudge, cardsIn, expireAsking, openAsks, RULES, closeTo, EMPLIO, jobReply, jobsCommand, nudged, RESTARTED, CARRY_ON, recordedLine, SAVE_TOOL, reportGoes, reportsNote, runEnd, runSpan, saving, savedTool, threadsNote, untoldNote, untoldReports, reportsDue, jobCard, UPDATE_PART, thisWork, freshAllowed } from "./jobs";
@@ -113,6 +113,12 @@ test("Emplio has no browser, but a brief may mention it; past OWN_LIMIT of its o
   expect(refusal("emplio browser open https://x.example", 1)).toBeTruthy();
   expect(refusal("emplio logins list; emplio browser snapshot -i", 1)).toBeTruthy();
   expect(refusal("emplio hand \"Price Checker\" <<'EOF'\nOpen it with emplio browser\nEOF", 1)).toBeNull();
+  expect(refusal(asCommand('emplio.hand("Price Checker", { input: `They said: "use emplio browser please"` })'), 0)).toBeNull();
+  // the old name, from a skill saved before the rename; and one it would install for itself
+  expect(refusal(asCommand("await bash(`ez browser <<'EOF'\nnew_tab()\nEOF`)"), 1)).toBeTruthy();
+  expect(refusal("pip install -q playwright; python3 -m playwright install chromium", 1)).toBeTruthy();
+  expect(refusal("sudo apt-get install -y -q chromium", 1)).toBeTruthy();
+  expect(refusal("pip install -q openpyxl; echo chrome", 1)).toBeNull();
   expect(refusal("python go.py", OWN_LIMIT)).toBeNull();
   expect(refusal("python go.py", OWN_LIMIT + 1)).toBe(HAND_IT_OFF);
   // handing off, asking and setting up are never counted, so they're never refused (nth 0)
