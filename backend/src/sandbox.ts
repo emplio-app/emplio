@@ -182,8 +182,9 @@ const BOX_VERSION = "2";
 // (its help is a printed list: no browser needed)
 export const usesBrowser = (command: string) => /\b(emplio|ez)["']?[\s,.]+["']?browser\b(?![\s.]+help\b)/.test(command);
 
-// Why this chat can't have its browser now, if it can't
+// Why this chat can't have its browser now, if it can't. Asked wherever one would start: a command, a program, a saved tool
 function browserRefused(s: Session) {
+  if (s.noBrowser) return s.noBrowser;
   // background rounds never drive a browser: slow and costly, and nobody is there for a sign-in or code
   if (s.background) return `error: background rounds don't use the browser. Add a task for it instead: \`emplio tasks add "<what to check on the site>" --to ai --due <when>\`.`;
   // the person is showing Emplio something in this browser: hands off until it reaches Emplio
@@ -3202,6 +3203,13 @@ async function skillText(s: Session, name: string, key: string) {
   }
   return null;
 }
+// A skill as a program's writer needs it: commands as calls, and ez, the old name, as emplio. The first browser took
+// Python (new_tab, js(...)); skills saved then still teach it
+export function skillShown(raw: string) {
+  const text = raw.replace(/^SKILL:\S+\n?/gm, "").replace(/\bez (?=([a-z]+)\b)/g, (all, area: string) => (AREAS.has(area) ? "emplio " : all));
+  const old = /\bemplio browser\b[^\n]*<<|\b(new_tab|activate_tab|goto_url)\(/.test(text);
+  return `${inCode(text).trimEnd()}${old ? "\n\n[This skill's browser steps are from before and don't run: same steps, with emplio.browser's commands. Whoever does them puts the working ones in the skill.]" : ""}`;
+}
 async function searchAll(s: Session, words: string[], ask: (tag: string, words: string[]) => Promise<string>) {
   const q = words.join(" ");
   const shared = isAdmin(s) ? null : await sharedWith(s.workspaceId, s.user.id);
@@ -3329,9 +3337,9 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
   let browserId = "";
   let known = 0;
   const browser = async (sub: string, args: unknown[], flags: Record<string, unknown>) => {
-    if (sub === "help") return firstInChat(s), browserGuide(s, true);
-    const no = s.noBrowser ?? browserRefused(s);
+    const no = browserRefused(s);
     if (no) throw new Error(inCode(no));
+    if (sub === "help") return firstInChat(s), browserGuide(s, true);
     if (sub === "close") {
       await stopBrowser(chat);
       browserId = "";
@@ -3386,7 +3394,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
         return got(path, text);
       }
       const text = await ask(r.tag, r.words);
-      if (path === "skills.use" && text && !/^(error|usage):/.test(text)) return skills.add(text), SKILL_SHOWN;
+      if (path === "skills.use" && text && !/^(error|usage):/.test(text)) return skills.add(skillShown(text)), SKILL_SHOWN;
       return text === null ? later(path, r.tag, r.words) : got(path, text);
     },
     bash: async (command, o) => {
@@ -3524,8 +3532,10 @@ async function runInBox(s: Session, command: string, background: boolean, signal
   // never waited on for long: a wedged browser (a page that hangs) left every later step of the chat waiting here for
   // good, even steps that don't use it (Dec 9). Those go on without it; one that needs it is told
   let browserStuck = "";
+  // a brief handed off (after <<) may mention the browser
+  const drives = usesBrowser(s.noBrowser ? command.split("<<")[0]! : command);
   const browser =
-    (usesBrowser(command) || (codeMode() && browserOpen(s.conversationId))) && !(usesBrowser(command) && browserRefused(s))
+    (drives || (codeMode() && browserOpen(s.conversationId))) && !(drives && browserRefused(s))
       ? await Promise.race([
           attachBrowser(s, command),
           new Promise<undefined>((done) => setTimeout(done, BROWSER_ATTACH_MS)),
@@ -3575,7 +3585,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       for (const f of takeShown(s.conversationId)) await upload(box, `${WORK}/tmp/${f.name}`, f.text);
       step("attachments");
 
-      const refused = (usesBrowser(command) && browserRefused(s)) || (usesBrowser(command) && browserStuck);
+      const refused = drives && (browserRefused(s) || browserStuck);
       if (refused) return { box, switched, browserId: undefined, result: { exitCode: 1, output: refused } as BoxResult };
 
       // a command that drives the browser gets this chat's browser, started on first use
