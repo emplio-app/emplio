@@ -81,8 +81,8 @@ test("a contact's own fields: typed, named in history, cleared when the field go
 
 test("a private client, its projects and its only contacts are left out for staff", async () => {
   const staff = { ...who, role: "member" as const };
-  const c = await addClient(who, { name: `Initech ${tag}`, stage: "prospect" });
-  const open = await addClient(who, { name: `Hooli ${tag}`, stage: "prospect" });
+  const c = await addClient(who, { name: `Initech ${tag}`, stage: "prospect", private: false });
+  const open = await addClient(who, { name: `Hooli ${tag}`, stage: "prospect", private: false });
   if (!c.ok || !open.ok) throw new Error("clients");
   const only = await addContact(who, { name: `Bill Lumbergh ${tag}`, clients: [{ client: c.client.slug }] });
   const both = await addContact(who, { name: `Peter Gibbons ${tag}`, clients: [{ client: c.client.slug }, { client: open.client.slug }] });
@@ -130,7 +130,7 @@ test("a private client, its projects and its only contacts are left out for staf
 test("sharing a client again shares only what went private with it; staff don't see private lines in its history", async () => {
   const staff = { ...who, role: "member" as const };
   expect(seesPrivate({ workspaceId: ws!.id })).toBe(false);
-  const c = await addClient(who, { name: `Globex ${tag}`, stage: "prospect" });
+  const c = await addClient(who, { name: `Globex ${tag}`, stage: "prospect", private: false });
   if (!c.ok) throw new Error(c.error);
   const own = await addProject(who, { name: "Merger", client: c.client.slug, private: true });
   const taken = await addProject(who, { name: "Audit", client: c.client.slug });
@@ -146,6 +146,24 @@ test("sharing a client again shares only what went private with it; staff don't 
   // shared again: the one private on its own stays private
   await db.update(clients).set({ private: false }).where(eq(clients.id, c.client.id));
   expect((await listProjects(staff, { clientId: c.client.id })).map((p) => p.name)).toEqual(["Audit"]);
+});
+
+test("a new client is seen by the people on it and the owner; whoever on the team adds one is on it", async () => {
+  const [ana] = await db.insert(users).values({ email: `ana-${tag}@example.com`, name: `Ana ${tag}` }).returning();
+  const [tom] = await db.insert(users).values({ email: `tom-${tag}@example.com`, name: `Tom ${tag}` }).returning();
+  await db.insert(workspaceMembers).values([ana!, tom!].map((u) => ({ workspaceId: ws!.id, userId: u.id, role: "member" as const })));
+  const as = (u: { id: string }) => ({ workspaceId: ws!.id, userId: u.id, role: "member" as const });
+  const given = await addClient(who, { name: `Umbrella ${tag}`, stage: "prospect", handlers: [ana!.email] });
+  const own = await addClient(as(tom!), { name: `Wonka ${tag}`, stage: "prospect" });
+  const nobody = await addClient(who, { name: `Tyrell ${tag}`, stage: "prospect" });
+  if (!given.ok || !own.ok || !nobody.ok) throw new Error("clients");
+  const names = async (v: Parameters<typeof listClients>[0]) => (await listClients(v)).map((c) => c.id).filter((id) => [given, own, nobody].some((r) => r.client.id === id)).sort();
+  expect(await names(as(ana!))).toEqual([given.client.id]);
+  expect(await names(as(tom!))).toEqual([own.client.id]);
+  expect((await names(who)).length).toBe(3);
+  // only the owner or an admin shares one with the whole team
+  expect((await addClient(as(tom!), { name: `Cyberdyne ${tag}`, stage: "prospect", private: false })).ok).toBe(false);
+  await db.delete(users).where(inArray(users.id, [ana!.id, tom!.id]));
 });
 
 test("a team member who handles a private client sees it, its projects, contacts and tasks; others don't", async () => {

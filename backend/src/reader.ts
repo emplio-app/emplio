@@ -1,12 +1,12 @@
 // Readers: once a thread Emplio handed to an agent (jobs.ts) has been quiet for a while (READ_AFTER minutes), a cheap model
-// reads what's new in it for what it teaches, straight into the agent's LESSONS.md, so its next thread starts knowing it.
+// reads what's new in it for what it teaches, straight into the agent's LESSONS.md, so its next thread starts knowing it (not a shared agent's: everyone would read it).
 // People's own chats are never read for anyone else: what they say there stays theirs unless they say to share it.
 // What's due is kept in the database (conversations.readDueAt), so a restart forgets nothing.
 import { generateText, type UIMessage } from "ai";
 import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { personFor } from "./automations";
 import { db } from "./db";
-import { changeLessons, findAgent, LESSON_RULE, lessonsNow } from "./agents";
+import { bucketOf, changeLessons, findAgent, LESSON_RULE, lessonsNow } from "./agents";
 import { conversations, jobs, messages } from "./db/schema";
 import { modelForJob } from "./models";
 import { settingsFor } from "./settings";
@@ -82,7 +82,8 @@ export function lessonChanges(reply: string, current: number) {
 async function learn(chat: typeof conversations.$inferSelect, slug: string, person: NonNullable<Awaited<ReturnType<typeof personFor>>>, fresh: UIMessage[]) {
   // the job ran for chat.userId, so its agent is one of theirs (a restricted one only if they're an admin)
   const agent = await findAgent(chat.workspaceId, slug, { userId: chat.userId, admin: person.role !== "member" });
-  if (!agent) return;
+  // nothing widens by itself: an agent the whole team shares doesn't learn from one person's work
+  if (!agent || bucketOf(agent) === "company") return;
   const author = { name: person.userName, email: person.userEmail };
   const current = await lessonsNow(chat.workspaceId, agent);
   const settings = await settingsFor(chat.workspaceId);

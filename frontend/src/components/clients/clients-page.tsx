@@ -38,6 +38,7 @@ import {
   WorkflowIcon,
   ChevronDownIcon,
   LockIcon,
+  XIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -373,7 +374,7 @@ export function ClientsPage() {
                     <span className="grid min-w-0 flex-1 gap-1">
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-sm font-medium">
-                          <Named name={c.name} private={c.private} />
+                          {c.name}
                         </span>
                         {showStage(c) && <StagePill stage={c.stage} category={c.stageCategory} />}
                       </span>
@@ -629,6 +630,7 @@ function ClientDetails({ data, onOpenTask }: { data: ClientPageData; onOpenTask:
   // the answer has the new updatedAt: kept at once, so a second change right after isn't refused as stale
   const keep = (out: Client) => qc.setQueryData<ClientPageData>(pageKey(c.slug), (old) => old && { ...old, client: out });
   const update = useSaveRecord((body: ClientInput) => api<Client>(`/clients/${c.slug}`, { ...body, updatedAt: c.updatedAt }, "PATCH"), { done: keep });
+  const forget = useSaveRecord((id: string) => api(`/notes/${id}/undo`, {}));
   const archive = useSaveRecord((withWork: boolean) => api<Client>(`/clients/${c.slug}/archive`, { withWork }), { done: (out) => (keep(out), toast(`Archived ${c.name}`)) });
   const restore = useSaveRecord(() => api<Client>(`/clients/${c.slug}/restore`, {}), { done: (out) => (keep(out), toast(`${c.name} is back`)) });
   const purge = useSaveRecord(() => api(`/clients/${c.slug}`, undefined, "DELETE"), { done: () => (toast(`Deleted ${c.name}`), router.replace("/clients")) });
@@ -775,11 +777,26 @@ function ClientDetails({ data, onOpenTask }: { data: ClientPageData; onOpenTask:
               <Label className="self-start pt-2 font-normal text-muted-foreground">Handled by</Label>
               <HandlerPicker clientName={c.name} team={team} value={c.handlers.map((h) => h.id)} disabled={!admin} onChange={(handlers) => update.mutate({ handlers })} />
               <Details kind="client" details={c.details} onSave={(details) => update.mutate({ details })} />
-              <PrivateSwitch on={c.private} what="Only owners, admins and the people who handle it see this client, its projects and the contacts who are only here." onChange={(on) => update.mutate({ private: on })} />
+              <PrivateSwitch on={c.private} what="On: only the people who handle this client, owners and admins see it, with its projects and contacts. Off: the whole team does." onChange={(on) => update.mutate({ private: on })} />
             </div>
           </Card>
 
           <ClientContacts c={c} contacts={data.contacts} />
+
+          {data.known.length > 0 && (
+            <Card title="Good to know" count={data.known.length}>
+              <ul className="grid">
+                {data.known.map((n) => (
+                  <li key={n.id} className="flex items-start gap-2 px-2 py-1 text-sm">
+                    <span className="min-w-0 flex-1 break-words">{n.text}</span>
+                    <Button variant="ghost" size="icon-xs" aria-label={`Forget: ${n.text}`} className="shrink-0 text-muted-foreground pointer-coarse:size-9" onClick={() => forget.mutate(n.id)}>
+                      <XIcon />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {data.meetings.length > 0 && (
             <Card title="Meetings" count={data.meetings.length}>

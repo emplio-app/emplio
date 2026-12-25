@@ -256,6 +256,9 @@ export const isHidden = (m: { parts: { type: string }[] }) => m.parts.some((p) =
 export const WORKERS_DONE_PREFIX = "[Workers done] ";
 // A reply a server restart cut off, carried on once it's back (resume.ts); shown as "Picked up after a restart".
 export const RESUMED_PREFIX = "[Resumed] ";
+// Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
+export type Note = { id: string; text: string; place: string; at: string };
+
 // A note the old background skill review left in chats of what it saved; still shown as a "Learned" line.
 export const LEARNED_PREFIX = "[Learned] ";
 // An automation's or task's instructions to the agent; shown as "Automation started" / "Task started".
@@ -885,6 +888,8 @@ export type ClientPage = {
   // paths start with their folder: company/meetings/...
   meetings: { path: string; title: string; date: string | null }[];
   notes: { path: string; title: string }[];
+  // what Emplio was told to remember about them
+  known: Note[];
   history: HistoryEntry[];
 };
 

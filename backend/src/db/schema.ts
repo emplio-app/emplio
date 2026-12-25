@@ -1,6 +1,6 @@
 import type { ProcessInput, RunInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
 import { sql, type SQL } from "drizzle-orm";
-import { type AnyPgColumn, bigint, boolean, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
@@ -479,6 +479,26 @@ export const madeFiles = pgTable(
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.workspaceId, t.updatedAt), index().on(t.conversationId, t.name), index().using("gin", t.search), uniqueIndex().on(t.url)],
+);
+
+// What Emplio was told to remember, one line each (notes.ts). About a client: whoever may see that client. Someone's own
+// (userId): only them. Neither: the whole team's.
+export const notes = pgTable(
+  "notes",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    clientId: uuid().references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid().references(() => users.id, { onDelete: "cascade" }),
+    text: text().notNull(),
+    // who said it, and where
+    byId: uuid().references(() => users.id, { onDelete: "set null" }),
+    conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
+    // undone or taken out: kept, never read again
+    removedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.workspaceId, t.clientId), index().on(t.conversationId), check("notes_one_place", sql`${t.clientId} is null or ${t.userId} is null`)],
 );
 
 // What a reader saw in a stretch of someone's chat, for the background agent (reader.ts). Outlives the chat.
