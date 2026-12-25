@@ -10,6 +10,8 @@ import { post, wroteFromPhone } from "./channels";
 import { generateReply, lastWords } from "./chat";
 import { db } from "./db";
 
+export const RESUMED = `${RESUMED_PREFIX}The server restarted while you were replying, so your reply was cut off; a command running then was stopped. Carry on from where you stopped, without redoing what's done. Don't mention the restart unless something was lost.`;
+
 // older than this, they've moved on: picking it up would only surprise them
 const WITHIN = "30 minutes";
 
@@ -22,6 +24,8 @@ export async function resumeCutOff() {
     where kind in ('message', 'reply') and conversation_id is not null and created_at > now() - ${WITHIN}::interval
       -- a job's chat carries on through its job (jobs.ts markOrphanedJobs), so it isn't told twice
       and conversation_id not in (select id from conversations where kind = 'job')
+      -- so does the chat of a task being worked on (tasks.ts resumeTasks)
+      and conversation_id not in (select work_conversation_id from tasks where status = 'doing' and assignee_id is null and work_conversation_id is not null)
     order by conversation_id, created_at desc
   `);
   for (const c of rows) {
@@ -40,7 +44,7 @@ async function resume(c: { conversationId: string; workspaceId: string; userId: 
     parts: [
       {
         type: "text",
-        text: `${RESUMED_PREFIX}The server restarted while you were replying, so your reply was cut off; a command running then was stopped. Carry on from where you stopped, without redoing what's done. Don't mention the restart unless something was lost.`,
+        text: RESUMED,
       },
     ],
   };

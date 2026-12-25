@@ -12,7 +12,7 @@ import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
+import { RESUMED_PREFIX, TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
 import { record } from "./activity";
 import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
@@ -22,10 +22,11 @@ import { isReplying, notify } from "./live";
 import { heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
-import { clients, conversations, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { clients, conversations, jobs, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { findClient, labelChat, listClients, oneClientChat } from "./clients";
 import { handles, stale, visibleProject } from "./records";
 import { listTeam } from "./team";
+import { RESUMED } from "./resume";
 
 type Who = { workspaceId: string; userId: string; role: Role };
 type Row = typeof tasks.$inferSelect;
@@ -474,8 +475,9 @@ export const isSavedJob = async (chatId: string) => !!(await db.query.tasks.find
 const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
 const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
 export async function cardAsked(chatId: string, what: string, kind: "ok" | "answer" = "ok") {
+  // one put off till later too: talked about in its chat meanwhile, it asks them now
   const waitingOn = `${kind === "ok" ? OK : ANSWER}${what}`.slice(0, 300);
-  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), inArray(tasks.status, ["doing", "waiting"])));
+  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), inArray(tasks.status, OPEN)));
 }
 // answered: a card tapped, or they wrote in its chat (`wrote`: whatever it waited on, they're on it now): back to
 // being worked on
@@ -630,6 +632,22 @@ export async function repliedIn(chatId: string, person: { userId: string; userNa
   notify(person.userId, ["tasks"]);
 }
 
+// Tasks a restart (a deploy) or a crash cut off mid-work: nothing works on them, so they'd say "doing" for good. Each
+// carries on by itself, once; cut off again, or hours later, it waits on the person, with Try again.
+// ponytail: one server, so anything doing at startup is dead
+export async function resumeTasks() {
+  for (const t of await db.select().from(tasks).where(and(isNull(tasks.assigneeId), eq(tasks.status, "doing"), isNotNull(tasks.workConversationId)))) await pickUp(t).catch((error) => console.error("picking up a cut-off task failed", t.id, error));
+}
+export async function pickUp(t: Row) {
+  const chatId = t.workConversationId!;
+  // an agent it handed to carries on by itself (jobs.ts markOrphanedJobs) and reports back there
+  if (await db.query.jobs.findFirst({ where: and(eq(jobs.conversationId, chatId), eq(jobs.status, "working")), columns: { id: true } })) return;
+  const last = await db.query.messages.findFirst({ where: and(eq(messages.conversationId, chatId), eq(messages.role, "user")), orderBy: desc(messages.createdAt) });
+  const tried = (last?.parts as { text?: string }[] | undefined)?.some((p) => p.text?.startsWith(RESUMED_PREFIX));
+  if (last && !tried && Date.now() - last.createdAt.getTime() < 30 * 60_000) return void work(t, !!t.job && !t.repeatKey, RESUMED).catch((error) => console.error("task run failed", t.id, error));
+  await ended(t.id, chatId, "a fix: it was cut off");
+}
+
 // What the AI is told when one of its tasks starts (work, above); the evals send the same words.
 export function taskMessage(o: { id: string; title: string; asker: string; due: string | null; run: number; notes: string | null; here: boolean; mainChat: string | null; handTo: string | null; agent: string | null }) {
   return [
@@ -647,7 +665,7 @@ export function taskMessage(o: { id: string; title: string; asker: string; due: 
       : "Do it now. Then update the task:",
     `- finished: \`emplio tasks done ${o.id}\``,
     `- needs a person (a decision, an OK, a reply): \`emplio tasks update ${o.id} --status waiting --waiting "<who and what>"\``,
-    `- can't be done yet: \`emplio tasks update ${o.id} --status todo --due <when to try again>\` (it starts again then)`,
+    `- only time will help (a reply due, a site that's down): \`emplio tasks update ${o.id} --status todo --due <when to try again>\` (it starts again then). Stuck on anything ${o.asker} could settle: ask them now instead`,
     `End with one line of under 12 simple words for ${o.asker}: the result, or what they must decide. Nothing new since the last run: say so in under 12 simple words.`,
   ].join("\n");
 }
