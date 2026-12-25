@@ -352,7 +352,7 @@ export function AnswerBar({
                   variant={main || on ? "default" : "outline"}
                   aria-pressed={c.multi ? on : undefined}
                   onClick={() => (c.multi ? toggle(o) : changes(o) ? setMode("change") : answer(o))}
-                  className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm"
+                  className="h-auto min-h-11 max-w-full shrink rounded-3xl px-4 py-2 text-left text-[0.95rem] whitespace-normal pointer-fine:min-h-9 pointer-fine:px-3.5 pointer-fine:py-1.5 pointer-fine:text-sm"
                 >
                   {on && <CheckIcon />}
                   {changes(o) && <PencilIcon />}
@@ -363,7 +363,7 @@ export function AnswerBar({
             })}
             {/* a typed answer, shown when they come back to it */}
             {!c.multi && answers[c.id] && !options.includes(answers[c.id]!) && (
-              <Button onClick={() => answer(answers[c.id]!)} className="h-11 rounded-full px-4 text-[0.95rem] pointer-fine:h-9 pointer-fine:px-3.5 pointer-fine:text-sm">
+              <Button onClick={() => answer(answers[c.id]!)} className="h-auto min-h-11 max-w-full shrink rounded-3xl px-4 py-2 text-left text-[0.95rem] whitespace-normal pointer-fine:min-h-9 pointer-fine:px-3.5 pointer-fine:py-1.5 pointer-fine:text-sm">
                 <CheckIcon />
                 {answers[c.id]}
               </Button>

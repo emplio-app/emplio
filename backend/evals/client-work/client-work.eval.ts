@@ -1,5 +1,5 @@
 // Runs Emplio's own instructions (../emplio.ts) for a made-up firm (./firm.ts) over every case and marks which door
-// the client work went through: a task, a process started, a schedule, a client or its details, a process written,
+// the client work went through: a task, a job started, a schedule, a client or its details, a job saved,
 // or nothing (a question). `bun run eval evals/client-work` in backend; see ../README.md.
 import { MODEL_SETS } from "@emplio/shared";
 import { Eval } from "braintrust";
@@ -42,7 +42,8 @@ async function work({ business, chat }: Input, name: string): Promise<Said> {
 Eval<Input, Said, Case["expect"]>("Emplio", {
   experimentName: process.env.EVAL_EXPERIMENT || "client-work",
   data: async () =>
-    (await (await import("./cases")).cases()).map((c) => ({ input: { business: c.business, chat: c.chat }, expected: c.expect, metadata: { name: c.name, category: c.category, source: c.source }, tags: [c.category] })),
+    // EVAL_CASES=name|name: only those cases
+    (await (await import("./cases")).cases()).filter((c) => !process.env.EVAL_CASES || process.env.EVAL_CASES.split("|").includes(c.name)).map((c) => ({ input: { business: c.business, chat: c.chat }, expected: c.expect, metadata: { name: c.name, category: c.category, source: c.source }, tags: [c.category] })),
   task: (input, { metadata }) => work(input, (metadata as { name: string }).name),
   scores: scorers,
   trialCount: Number(process.env.EVAL_TRIALS) || 3,

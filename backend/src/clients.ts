@@ -1,9 +1,8 @@
-// Clients: who the business works for. Rows (records.ts says the rules every record keeps): a name, a stage from the
-// business's own list (client_stages: Onboarding, Retainer, On hold, each a prospect, active or past one), who on the
-// team handles them, and the business's own client fields (client_fields: Tax number, Files) filled in. Their notes
-// are the file company/clients/<slug>/index.md, words only. Tasks, process runs, chats and projects point at the id.
-// Anyone adds clients and fills in their fields; the stage, who handles them, archiving and the lists of stages and
-// fields are the owner's and admins'; deleting for good is the owner's alone, and only for one nothing points at.
+// Clients: who the business works for. Rows (records.ts says the rules every record keeps): a name, a stage (prospect,
+// active or past; some have words of their own for those from before), who on the team handles them, and short facts by
+// name (client_fields: Tax number, Files). Their notes are the file company/clients/<slug>/index.md, words only. Tasks and
+// chats point at the id. Anyone adds clients and facts; the stage, who handles them and archiving are the owner's and
+// admins'; deleting for good is the owner's alone, and only for one nothing points at.
 import { and, asc, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
@@ -18,7 +17,7 @@ import {
 } from "@emplio/shared";
 import { context } from "./auth";
 import { db } from "./db";
-import { detailKey, detailsOf, fieldsCommand, listFields, nextDetails } from "./fields";
+import { detailKey, detailsOf, listFields, nextDetails } from "./fields";
 import { notesDir, setPrivate, notesAt } from "./private";
 import { clientHandlers, clients, clientStages, contactClients, conversations, processRuns, projects, tasks, users } from "./db/schema";
 import { linkedFrom } from "./knowledge";
@@ -127,7 +126,6 @@ export async function listClients(v: Viewer, f: { archived?: boolean; ids?: stri
     details: detailsOf(fields, c.details),
     openTasks: work.find((x) => x.clientId === c.id)?.open ?? 0,
     waitingTasks: work.find((x) => x.clientId === c.id)?.waiting ?? 0,
-    activeProjects: active.find((x) => x.clientId === c.id)?.n ?? 0,
     externalIds: c.externalIds,
     private: c.private,
     archivedAt: c.archivedAt?.toISOString() ?? null,
@@ -301,8 +299,8 @@ export async function archiveClient(w: Who, q: string, o: { exact?: boolean; wit
   const c = await findClient(w, q, o.exact);
   if (typeof c === "string") return { ok: false, error: c };
   if (c.archivedAt) return { ok: false, error: `${c.name} is archived already` };
-  if (!o.withWork && (c.openTasks || c.activeProjects))
-    return { ok: false, error: `${c.name} has ${[c.openTasks && count(c.openTasks, "open task"), c.activeProjects && count(c.activeProjects, "active project")].filter(Boolean).join(" and ")}; finish or move them first, or archive with the work (--with-work)` };
+  if (!o.withWork && c.openTasks)
+    return { ok: false, error: `${c.name} has ${count(c.openTasks, "open task")}; finish or move them first, or archive with the work (--with-work)` };
   await db.transaction(async (tx) => {
     await tx.update(clients).set({ archivedAt: new Date(), updatedAt: new Date() }).where(eq(clients.id, c.id));
     await logChange(tx, w, { kind: "client", id: c.id, clientId: c.id, summary: `Archived ${c.name}`, changes: [{ field: "archived", from: false, to: true }] });
@@ -384,13 +382,10 @@ export const clientNoteText = (c: Client, v?: Viewer) =>
 export async function clientPage(w: Who, slug: string): Promise<ClientPage | null> {
   const c = await findClient(w, slug, true);
   if (typeof c === "string") return null;
-  const [{ listContacts }, { listProjects }, { listTasks }, { listRuns }, { listMeetings }] = await Promise.all([import("./contacts"), import("./projects"), import("./tasks"), import("./processes"), import("./meetings")]);
-  const [contacts, projectList, open, runs, meetingList, linking, history, known] = await Promise.all([
+  const [{ listContacts }, { listTasks }] = await Promise.all([import("./contacts"), import("./tasks")]);
+  const [contacts, open, linking, history, known] = await Promise.all([
     listContacts(w, { clientId: c.id }),
-    listProjects(w, { clientId: c.id }),
     listTasks(w, { clientId: c.id, open: true }),
-    listRuns(w.workspaceId, { clientId: c.id, all: true, viewer: w }),
-    listMeetings(w, { clientId: c.id }),
     // a private one's are in restricted/ (and older ones may still be shared); paths start with their repo
     Promise.all(
       (c.private ? ["company", "restricted"] : ["company"]).map(async (repo) => (await linkedFrom(w.workspaceId, repo, `${FOLDER}/${c.slug}/index.md`)).map((p) => `${repo}/${p}`)),
@@ -398,17 +393,18 @@ export async function clientPage(w: Who, slug: string): Promise<ClientPage | nul
     historyOf(w.workspaceId, { clientId: c.id }, 30, false, w),
     import("./notes").then((m) => m.listNotes(w, { clientId: c.id })),
   ]);
+  // of the owners' files, a team member hears only of the ones shared with them
+  const may = isAdmin(w) || !linking.some((p) => p.startsWith("restricted/")) ? null : await import("./private").then((m) => m.sharedWith(w.workspaceId, w.userId));
   const title = (p: string) => p.replace(/^.*\//, "").replace(/\.md$/, "").replace(/^(\d{4}-\d{2}-\d{2})-?/, "").replace(/-/g, " ") || "note";
   return {
     client: c,
     contacts,
-    projects: projectList,
     tasks: open.slice(0, 50),
     tasksTotal: open.length,
-    runs: [...runs.filter((r) => r.status === "active"), ...runs.filter((r) => r.status !== "active").slice(0, 10)],
-    meetings: meetingList.map((m) => ({ path: m.path, date: m.on, title: m.title })),
-    // other notes; a contact's or project's own notes are on its card already
-    notes: linking.filter((p) => !/^\w+\/meetings\//.test(p) && !/^\w+\/(clients|contacts|projects|services|team)\/[^/]+\/index\.md$/.test(p)).map((p) => ({ path: p, title: title(p) })),
+    // other notes (older meeting and project ones too); a contact's or teammate's own are on its card already
+    notes: linking
+      .filter((p) => !/^\w+\/(clients|contacts|team)\/[^/]+\/index\.md$/.test(p) && (!may || !p.startsWith("restricted/") || may.test(p.slice("restricted/".length))))
+      .map((p) => ({ path: p, title: title(p.replace(/\/index\.md$/, "")) })),
     known: known.map((n) => ({ id: n.id, text: n.text, place: c.name, at: n.createdAt.toISOString() })),
     history,
   };
@@ -417,29 +413,22 @@ export async function clientPage(w: Who, slug: string): Promise<ClientPage | nul
 // --- `emplio clients` ---
 
 export const USAGE = `usage: emplio clients list [--stage <stage>] [--archived]   every client: stage, who handles them, open work
-       emplio clients show <name>                       everything on one: stage, fields, contacts, projects, open work, history
-       emplio clients add <name> [options] ["Field=value"]...      a new client (anyone)
-       emplio clients update <name> [options] ["Field=value"]...   change one; only what you name changes
+       emplio clients show <name>                       everything on one: facts, contacts, open work, notes, history
+       emplio clients add <name> [options] ["Name=value"]...      a new client (anyone)
+       emplio clients update <name> [options] ["Name=value"]...   change one; only what you name changes
        emplio clients archive <name> [--with-work]       out of the lists, kept with all their work (owner and admins)
        emplio clients restore <name>                     bring an archived one back
-       emplio clients stages list|add|update|remove      this business's stages (owner and admins change them)
-       emplio clients fields list|add|update|remove      this business's client fields (owner and admins change them)
-options: --stage <stage>      one of this business's stages (emplio clients stages list); prospect, active or past means the first of those
+options: --stage <stage>      prospect (not won yet), active (being worked for; how one starts) or past
          --handler <names>    who on the team looks after them: names, emails or "me", comma-separated; "none" clears it
-         --private yes|no     yes (how one starts): seen by who handles them, owners and admins, with its projects and contacts; no: the whole team
+         --private yes|no     yes (how one starts): seen by who handles them, owners and admins, with its work and contacts; no: the whole team
          --name <new name>    update only; their slug (in links and --client) stays
          --force              add even though a client with a close name exists (it's recorded)
          --updated-at <time>  update only: the updatedAt you read; refused if someone changed them since
-         "Field=value"        one of the business's client fields: "Tax number=27AAACN1234F1Z5" "Files=monthly"; "Field=" empties it.
-                              A process input of the same name is filled in from it; a schedule can pick clients by one.
+         "Name=value"         a short fact: "Tax number=27AAACN1234F1Z5" "Files=monthly"; "Name=" empties it. A schedule can pick
+                              clients by one (clients: [Files=monthly])
 Clients live in the database: change them only with this command. Their notes file holds words (what they're like,
-decisions, history in prose), never their stage, fields or who handles them.
-A task for a client: emplio tasks add ... --client <name>; a project: emplio projects add <name> --client <name>.`;
-
-const STAGES_USAGE = `usage: emplio clients stages list
-       emplio clients stages add <name> --category prospect|active|past [--position <n>]
-       emplio clients stages update <name> [--name <new name>] [--category ...] [--position <n>]
-       emplio clients stages remove <name> [--to <stage>]   its clients move to --to (needed when it has any)`;
+decisions, history in prose), never their facts or who handles them.
+A task for a client: emplio tasks add ... --client <name>.`;
 
 const line = (c: Client) =>
   [c.slug, c.stage, c.handlers.length ? c.handlers.map((h) => h.name).join(", ") : "nobody named", `${c.openTasks} open${c.waitingTasks ? ` (${c.waitingTasks} waiting)` : ""}`, c.name].join("\t");
@@ -451,10 +440,9 @@ const asData = (c: Client) => ({
   stage_category: c.stageCategory,
   private: c.private,
   handled_by: c.handlers.map((h) => h.name),
-  fields: Object.fromEntries(c.details.map((d) => [d.name, d.value])),
+  facts: Object.fromEntries(c.details.map((d) => [d.name, d.value])),
   open_tasks: c.openTasks,
   waiting_tasks: c.waitingTasks,
-  active_projects: c.activeProjects,
   archived: !!c.archivedAt,
   updated_at: c.updatedAt,
   notes: notesPath(c),
@@ -463,8 +451,6 @@ const asData = (c: Client) => ({
 export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, conversationId: string, args: string[], data = false): Promise<string> {
   const w: Who = { ...base, via: "emplio", conversationId };
   const [sub, ...rest] = args;
-  if (sub === "stages") return stagesCommand(w, rest);
-  if (sub === "fields") return fieldsCommand(w, "client", rest);
   const { words, opts, pairs, flags } = parseArgs(rest, ["stage", "handler", "name"]);
   const name = words.join(" ");
   const input = (): ClientInput => {
@@ -490,25 +476,21 @@ export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, 
     const c = await findClient(w, name);
     if (typeof c === "string") return `error: ${c}`;
     const page = (await clientPage(w, c.slug))!;
-    if (data) return JSON.stringify({ ...asData(c), good_to_know: page.known.map((n) => n.text), contacts: page.contacts.map((x) => ({ slug: x.slug, name: x.name, email: x.email, role: x.clients.find((k) => k.id === c.id)?.role ?? null })), projects: page.projects.map((p) => ({ slug: p.slug, name: p.name, status: p.status })),
-      // the work going for them, so news about it finds its run and task (a call held: that step's task done)
-      processes: page.runs.map((r) => ({ id: r.id.slice(0, 8), process: r.processTitle, subject: r.subject, status: r.status, step: r.status === "active" ? `${r.step + 1} of ${r.steps.length}` : null })),
+    if (data) return JSON.stringify({ ...asData(c), good_to_know: page.known.map((n) => n.text), contacts: page.contacts.map((x) => ({ slug: x.slug, name: x.name, email: x.email, role: x.clients.find((k) => k.id === c.id)?.role ?? null })),
       open_tasks: page.tasks.slice(0, 30).map((t) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt?.slice(0, 10) ?? null, waiting_on: t.waitingOn ?? null })),
-      meetings: page.meetings.slice(0, 5).map((m) => ({ date: m.date, title: m.title })) });
+      notes: page.notes.slice(0, 10).map((n) => n.path) });
     const day = (s: string | null) => (s ? s.slice(0, 10) : "no due date");
     return [
       `${c.name} (${c.slug}) · ${c.stage}${c.private ? " · PRIVATE (owners, admins and its handlers)" : ""}${c.archivedAt ? " · ARCHIVED" : ""} · updatedAt ${c.updatedAt}`,
       `handled by: ${c.handlers.map((h) => h.name).join(", ") || "nobody named yet"}`,
       ...c.details.map((d) => `${d.name}: ${d.value}`),
       ...(page.contacts.length ? ["contacts:", ...page.contacts.map((x) => `- ${x.name} (${x.slug})${x.clients.find((k) => k.id === c.id)?.role ? `, ${x.clients.find((k) => k.id === c.id)!.role}` : ""}${x.email ? ` <${x.email}>` : ""}${x.phone ? ` ${x.phone}` : ""}`)] : ["no contacts yet"]),
-      ...(page.projects.length ? ["projects:", ...page.projects.map((p) => `- ${p.name} (${p.slug}) ${p.status}${p.lead ? `, led by ${p.lead.name}` : ""}${p.dueOn ? `, due ${p.dueOn}` : ""}`)] : []),
-      ...(page.runs.length ? ["processes:", ...page.runs.map((r) => `- ${r.processTitle}: ${r.subject} (${r.status === "active" ? `step ${r.step + 1} of ${r.steps.length}` : r.status})`)] : []),
       ...(page.tasks.length
         ? [`open tasks (${page.tasksTotal}):`, ...page.tasks.slice(0, 30).map((t) => `- ${t.id.slice(0, 8)} ${t.status} ${day(t.dueAt)} ${t.title}${t.waitingOn ? ` (waiting on ${t.waitingOn})` : ""}`)]
         : ["no open tasks"]),
       ...(page.history.length ? ["recent changes:", ...page.history.slice(0, 8).map((h) => `- ${h.at.slice(0, 10)} ${h.who ?? "Emplio"}${h.via === "emplio" ? " (via Emplio)" : ""}: ${h.summary}`)] : []),
       ...(page.known.length ? ["good to know:", ...page.known.map((n) => `- ${n.text} (${n.at.slice(0, 10)}, ${n.id.slice(0, 8)})`)] : []),
-      `notes: ${notesAt(w, "client", c)}${page.meetings.length ? `; meetings (emplio meetings list --client ${c.slug}): ${page.meetings.slice(0, 5).map((m) => `/work/${m.path.startsWith("restricted/") && !seesPrivate(w) ? m.path.replace(/^restricted/, "shared") : m.path}`).join(", ")}` : ""}`,
+      `notes: ${notesAt(w, "client", c)}${page.notes.length ? `; more: ${page.notes.slice(0, 10).map((n) => `/work/${seesPrivate(w) ? n.path : n.path.replace(/^restricted/, "shared")}`).join(", ")}` : ""}`,
     ].join("\n");
   }
   if (sub === "add" && name) {
@@ -536,75 +518,6 @@ export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, 
   return USAGE;
 }
 
-// --- stages and fields: the lists themselves ---
-
-async function logSetting(w: Who, summary: string) {
-  const { record } = await import("./activity");
-  record({ workspaceId: w.workspaceId, userId: w.userId, conversationId: w.conversationId || null, kind: "client", summary });
-}
-
-export async function saveStage(w: Who, q: string | null, input: { name?: string; category?: string; position?: number }) {
-  if (!isAdmin(w)) return "only the owner or an admin can change the stages";
-  const all = await listStages(w.workspaceId);
-  const name = input.name !== undefined ? clean(input.name).slice(0, 40) : undefined;
-  if (name !== undefined && !name) return "a stage needs a name";
-  if (input.category !== undefined && !STAGE_CATEGORIES.includes(input.category as StageCategory)) return "category is prospect (not won yet), active (being worked for) or past (no longer)";
-  const old = q === null ? null : all.find((s) => s.name.toLowerCase() === clean(q).toLowerCase());
-  if (q !== null && !old) return `no stage "${q}" (${all.map((s) => s.name).join(", ")})`;
-  if (name && all.some((s) => s.name.toLowerCase() === name.toLowerCase() && s.id !== old?.id)) return `there's a stage ${name} already`;
-  if (old && input.category && input.category !== old.category && !all.some((s) => s.id !== old.id && s.category === old.category))
-    return `${old.name} is the only ${old.category} stage; add another first`;
-  if (!old) {
-    if (!name || !input.category) return "a new stage needs a name and a category (prospect, active or past)";
-    if (all.length >= 30) return "a business has at most 30 stages";
-    await db.insert(clientStages).values({ workspaceId: w.workspaceId, name, category: input.category as StageCategory, position: input.position ?? all.length });
-  } else {
-    await db
-      .update(clientStages)
-      .set({ ...(name && { name }), ...(input.category && { category: input.category as StageCategory }), ...(input.position !== undefined && { position: input.position }) })
-      .where(eq(clientStages.id, old.id));
-  }
-  await logSetting(w, old ? `Changed the stage ${old.name}` : `Added the stage ${name}`);
-  return null;
-}
-
-// Its clients move to `to` (in one go, each change in their history)
-export async function removeStage(w: Who, q: string, to?: string) {
-  if (!isAdmin(w)) return "only the owner or an admin can change the stages";
-  const all = await listStages(w.workspaceId);
-  const old = all.find((s) => s.name.toLowerCase() === clean(q).toLowerCase());
-  if (!old) return `no stage "${q}"`;
-  if (!all.some((s) => s.id !== old.id && s.category === old.category)) return `${old.name} is the only ${old.category} stage; a business keeps at least one of each`;
-  const using = await db.select({ id: clients.id, name: clients.name }).from(clients).where(eq(clients.stageId, old.id));
-  const target = to ? stageIn(all.filter((s) => s.id !== old.id), to) : null;
-  if (typeof target === "string") return target;
-  if (using.length && !target) return `${count(using.length, "client")} ${using.length === 1 ? "is" : "are"} at ${old.name}; say where they move (--to <stage>)`;
-  await db.transaction(async (tx) => {
-    for (const c of using) {
-      await tx.update(clients).set({ stageId: target!.id, updatedAt: new Date() }).where(eq(clients.id, c.id));
-      await logChange(tx, w, { kind: "client", id: c.id, clientId: c.id, summary: `Moved ${c.name} to ${target!.name} (${old.name} removed)`, changes: [{ field: "stage", from: old.name, to: target!.name }] });
-    }
-    await tx.delete(clientStages).where(eq(clientStages.id, old.id));
-  });
-  await logSetting(w, `Removed the stage ${old.name}`);
-  return null;
-}
-
-async function stagesCommand(w: Who, args: string[]) {
-  const [sub, ...rest] = args;
-  const { words, opts } = parseArgs(rest);
-  const name = words.join(" ");
-  const position = opts.position !== undefined ? Number(opts.position) : undefined;
-  if (position !== undefined && !Number.isInteger(position)) return "error: --position is a whole number";
-  if (sub === "list") return (await listStages(w.workspaceId)).map((s) => `${s.name}\t${s.category}`).join("\n");
-  const err =
-    sub === "add" && name ? await saveStage(w, null, { name, category: opts.category, position })
-    : sub === "update" && name ? await saveStage(w, name, { name: opts.name, category: opts.category, position })
-    : sub === "remove" && name ? await removeStage(w, name, opts.to)
-    : STAGES_USAGE;
-  return err === STAGES_USAGE ? err : err ? `error: ${err}` : `done; the stages now:\n${(await listStages(w.workspaceId)).map((s) => `${s.name}\t${s.category}`).join("\n")}`;
-}
-
 // --- routes ---
 
 const BODY = {
@@ -621,7 +534,6 @@ const BODY = {
     private: { type: "boolean" },
   },
 };
-const STAGE_BODY = { type: "object", additionalProperties: false, properties: { name: { type: "string", maxLength: 40 }, category: { type: "string" }, position: { type: "integer" }, to: { type: "string" } } };
 export async function clientRoutes(app: FastifyInstance) {
   const fail = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }, error: string, match?: Match) => reply.code(400).send({ error, match });
 
@@ -665,35 +577,6 @@ export async function clientRoutes(app: FastifyInstance) {
     const r = await purgeClient(ctx, req.params.slug);
     return r.ok ? r : fail(reply, r.error);
   });
-
-  app.get("/client-stages", async (req, reply) => {
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    return listStages(ctx.workspaceId);
-  });
-  app.post<{ Body: { name: string; category: string; position?: number } }>("/client-stages", { schema: { body: { ...STAGE_BODY, required: ["name", "category"] } } }, async (req, reply) => {
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const e = await saveStage(ctx, null, req.body);
-    return e ? fail(reply, e) : listStages(ctx.workspaceId);
-  });
-  app.patch<{ Params: { id: string }; Body: { name?: string; category?: string; position?: number } }>("/client-stages/:id", { schema: { body: STAGE_BODY } }, async (req, reply) => {
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const s = (await listStages(ctx.workspaceId)).find((x) => x.id === req.params.id);
-    if (!s) return fail(reply, "no such stage");
-    const e = await saveStage(ctx, s.name, req.body);
-    return e ? fail(reply, e) : listStages(ctx.workspaceId);
-  });
-  app.delete<{ Params: { id: string }; Querystring: { to?: string } }>("/client-stages/:id", async (req, reply) => {
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const s = (await listStages(ctx.workspaceId)).find((x) => x.id === req.params.id);
-    if (!s) return fail(reply, "no such stage");
-    const e = await removeStage(ctx, s.name, req.query.to);
-    return e ? fail(reply, e) : listStages(ctx.workspaceId);
-  });
-
 }
 
 if (import.meta.main) {

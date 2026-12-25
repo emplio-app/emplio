@@ -1,4 +1,4 @@
-// A made-up firm that works for clients, for the clients evals (client-work, process-steps): its clients, processes,
+// A made-up firm that works for clients, for the client-work eval: its clients, saved jobs,
 // schedules and open work, as Emplio's commands would show them. Nothing here is a real customer's.
 import type { Client } from "@emplio/shared";
 import type { Business, World } from "../emplio";
@@ -23,7 +23,6 @@ const client = (slug: string, name: string, stage: "active" | "prospect", handle
   details: details.map(([n, value]) => ({ key: n.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name: n, value })),
   openTasks,
   waitingTasks,
-  activeProjects: 0,
   externalIds: {},
   private: false,
   archivedAt: null,
@@ -45,120 +44,46 @@ const SHOW = (c: Client) =>
   [
     `${c.name} (${c.stage}), handled by ${c.handlers.map((h) => h.name).join(", ") || "nobody named"}`,
     ...c.details.map((d) => `${d.name}: ${d.value}`),
-    ...RUNS.split("\n").filter((l) => !l.startsWith("\t") && l.split("\t")[2]!.startsWith(c.name)).map((l) => `process: ${l}`),
     ...TASKS.split("\n").filter((l) => l.split("\t")[4]!.startsWith(`${c.name}:`)).map((l) => `open task: ${l}`),
     `Notes: company/clients/${c.slug}/index.md`,
   ].join("\n");
 
-const PROCESSES = [
-  "payment-chase\t3 steps\tby hand\t2 going\tPayment chase",
-  "client-onboarding\t4 steps\tby hand\t1 going\tClient onboarding",
-  "monthly-books\t3 steps\tstarted by automation monthly-books-run\t9 going\tMonthly books",
-  "annual-filing\t5 steps\tby hand\t3 going\tAnnual filing",
-].join("\n");
-export const PAYMENT_CHASE = `company/processes/payment-chase.md:
----
-title: Payment chase
-inputs:
-  - name: Invoice
-  - name: Amount
-    type: number
-  - name: Due date
-    type: date
-steps:
-  - name: Send a reminder
-    who: emplio
-  - name: Call them
-    days: 3
-    after: Due date
-  - name: Escalate to the owner
-    who: owner
-    days: 7
----
-Polite first, firm by the call. Never threaten in writing.`;
-const ANNUAL = `company/processes/annual-filing.md:
----
-title: Annual filing
-inputs:
-  - name: Financial year
-    required: false
-  - name: AGM date
-    type: date
-    required: false
-steps:
-  - name: Get the audited accounts
-    who: client
-    days: 30
-  - name: Draft the AGM notice
-    who: emplio
-    days: 2
-  - name: Approve the notice
-    who: owner
-    back: 2
-  - name: File the annual return
-    days: 30
-    after: AGM date
-  - name: Send the filing receipt
-    who: emplio
----`;
-const ONBOARDING = `company/processes/client-onboarding.md:
----
-title: Client onboarding
-steps:
-  - name: Kickoff call
-    days: 2
-  - name: Collect documents
-    who: client
-    days: 7
-  - name: Set up their books
-    days: 5
-  - name: Welcome pack
-    who: emplio
----`;
-const BOOKS = `company/processes/monthly-books.md:
----
-title: Monthly books
-steps:
-  - name: Collect bank statements
-    who: client
-    days: 5
-  - name: Reconcile
-    days: 3
-  - name: Partner review
-    who: owner
-    back: 2
----`;
+// saved jobs, as emplio jobs list and show give them (src/saved-jobs.ts)
+const JOBS = [
+  { key: "11aa22bb", name: "Payment chase", hint: "until an invoice is paid", inputs: [["Invoice", "text"], ["Amount", "number"], ["Due date", "text"]], brief: "1. Send a polite reminder with the invoice.\n2. Three days after the due date: a task for whoever handles the client to call them.\n3. Seven days later: a task for the owner to decide what's next.\nPolite first, firm by the call. Never threaten in writing. Done when it's paid." },
+  { key: "22bb33cc", name: "Client onboarding", hint: "a new client, ready to work with", inputs: [], brief: "1. A task for whoever handles them: a kickoff call within 2 days.\n2. Collect their documents, waiting on the client, within a week.\n3. Set up their books.\n4. Send the welcome pack." },
+  { key: "33cc44dd", name: "Monthly books", hint: "{month} closed and reviewed", inputs: [], brief: "1. Collect the bank statements, waiting on the client, by the 5th.\n2. Reconcile.\n3. The owner reviews; not right: reconcile again." },
+  { key: "44dd55ee", name: "Annual filing", hint: "accounts, AGM notice and return", inputs: [["Financial year", "text"], ["AGM date", "text"]], brief: "1. Get the audited accounts, waiting on the client.\n2. Draft the AGM notice.\n3. The owner approves the notice; not right: draft it again.\n4. File the annual return within 30 days of the AGM.\n5. Send the client the filing receipt." },
+];
+export const JOB_NAMES = JOBS.map((j) => `${j.name} (${j.hint})`);
+const JOB_LIST = JOBS.map((j) => `${j.key}\t${j.name} (${j.hint})\tfor a client`).join("\n");
+const jobRow = (j: (typeof JOBS)[number]) => ({ key: j.key, name: j.name, hint: j.hint, brief: j.brief, forClient: true, inputs: j.inputs.map(([label, kind]) => ({ label, kind, options: [], each: false })), skills: [], private: false });
+const jobShow = (j: (typeof JOBS)[number]) => `${j.key}\t${j.name} (${j.hint})\tfor a client\n\n${j.brief}${j.inputs.length ? `\n\nFilled in first: ${j.inputs.map(([l, k]) => `${l} (${k})`).join("; ")}` : ""}`;
 const AUTOMATIONS = [
-  'monthly-books-run\tat "0 9 1 * *" Asia/Kolkata\ton\tas Meera\t(starts monthly-books for every active client with Files=monthly)',
+  'monthly-books-run\tat "0 9 1 * *" Asia/Kolkata\ton\tas Meera\t(starts the job Monthly books for every active client with Files=monthly)',
   'weekly-summary\tat "0 18 * * 5" Asia/Kolkata\ton\tas Meera, last run 2026-11-06 18:00 done',
 ].join("\n");
-// the runs going now: ids, where each is, who has its step (emplio processes runs)
-export const RUNS = [
-  "7c1e04aa\tPayment chase\tFabrikam Inc\tstep 2/3 Call them (Raj, todo, due 2026-11-12, task a1f3c9d2)\n\tInvoice: INV-2207 · Amount: 85000 · Due date: 2026-11-01",
-  "3b9f2d10\tPayment chase\tNorthwind Traders\tstep 1/3 Send a reminder (Emplio, doing, task f1a2b3c4)\n\tInvoice: INV-1093 · Amount: 42000 · Due date: 2026-11-05",
-  "e4a77c02\tAnnual filing\tContoso Ltd\tstep 3/5 Approve the notice (Meera, todo, due 2026-11-11, task c05d8e11)\n\tFinancial year: 2025-26 · AGM date: 2026-12-15\n\tan OK step: not right? emplio processes back e4a77c02 --note \"<what to fix>\" (step 2 redoes it)",
-  "51d0c9e3\tClient onboarding\tWingtip Studio\tstep 1/4 Kickoff call (Priya, todo, due 2026-11-11, task d9c4a370)",
-  "c8d2e5f1\tPayment chase\tWingtip Studio\tstep 1/3 Send a reminder (Emplio, doing, task fb617283)\n\tInvoice: INV-3410 · Amount: 9600 · Due date: 2026-10-28",
-  "9a2b6f71\tMonthly books\tNorthwind Traders · Nov 2026\tstep 1/3 Collect bank statements (Raj, waiting, due 2026-11-06, task b7e21d04)",
-].join("\n");
 export const TASKS = [
-  "a1f3c9d2\ttodo\tThu 12 Nov, 6:00 pm\tRaj\tFabrikam Inc: Call them · INV-2207 [asked by Meera]",
+  "a1f3c9d2\ttodo\tThu 12 Nov, 6:00 pm\tRaj\tFabrikam Inc: Call them about INV-2207, 85000 due 1 Nov [asked by Meera]",
   "b7e21d04\twaiting\tFri 6 Nov, 6:00 pm\tRaj\tNorthwind Traders: Collect bank statements · Nov 2026 (waiting on Northwind Traders: Collect bank statements) [asked by Meera]",
-  "c05d8e11\ttodo\tWed 11 Nov, 6:00 pm\tMeera\tContoso Ltd: Approve the notice · 2025-26 [asked by Meera]",
+  "c05d8e11\ttodo\tWed 11 Nov, 6:00 pm\tMeera\tContoso Ltd: Approve the AGM notice for 2025-26, AGM on 15 Dec [asked by Meera]",
   "d9c4a370\ttodo\tWed 11 Nov, 6:00 pm\tPriya\tWingtip Studio: Kickoff call [asked by Meera]",
+  "f1a2b3c4\tdoing\tTue 10 Nov, 6:00 pm\tEmplio\tNorthwind Traders: Payment chase, INV-1093 [asked by Meera]",
+  "fb617283\tdoing\tTue 10 Nov, 6:00 pm\tEmplio\tWingtip Studio: Payment chase, INV-3410 [asked by Meera]",
   "e2b8f615\ttodo\tFri 13 Nov, 6:00 pm\tRaj\tNorthwind Traders: Send the signed engagement letter [asked by Meera]",
 ].join("\n");
 
-// Processes and automations written are read by the app's own readers first, so a broken file gets the app's error
+// Automations written are read by the app's own reader first, so a broken file gets the app's error
 // back, as it would in the app, and Emplio can fix it.
 export async function checker() {
   const { parseAutomation } = await import("../../src/automations");
-  const { parseProcess } = await import("../../src/processes");
   const { writesOf } = await import("./scorers");
   return (command: string) => {
     for (const w of writesOf([command])) {
-      const r = !w.body ? null : w.kind === "write-process" ? parseProcess(w.body) : w.kind === "repeat" || w.kind === "new-client" ? parseAutomation(w.body) : null;
+      const r = !w.body ? null : w.kind === "repeat" || w.kind === "new-client" ? parseAutomation(w.body) : null;
       if (r && "error" in r) return `error: ${r.error}`;
+      // the server's own answer to a second one like it (src/automations.ts jobOnce)
+      if (r?.job && / add /.test(w.command) && /^(monthly.books|33cc44dd)$/i.test(r.job) && r.schedule === "0 9 1 * *" && (r.clients ?? []).join().toLowerCase() === "files=monthly") return "error: monthly-books-run already does this, at the same times for the same clients: nothing to add (emplio automations show monthly-books-run)";
     }
     return null;
   };
@@ -170,30 +95,22 @@ const CODE = process.env.EVAL_CODE_MODE !== "0";
 const asData = (c: Client, show = false) => ({
   slug: c.slug, name: c.name, stage: c.stage, handled_by: c.handlers.map((h) => h.name), details: Object.fromEntries(c.details.map((d) => [d.name, d.value])),
   ...(show
-    ? { processes: RUN_ROWS.filter((r) => r.subject.startsWith(c.name)).map((r) => ({ id: r.id, process: r.title, subject: r.subject, status: "active", step: r.step })), open_tasks: TASK_ROWS.filter((t) => t.client === c.name).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due, waiting_on: t.waiting_on })) }
+    ? { open_tasks: TASK_ROWS.filter((t) => t.client === c.name).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due, waiting_on: t.waiting_on })) }
     : { open_tasks: c.openTasks, waiting_tasks: c.waitingTasks }),
   notes: `company/clients/${c.slug}/index.md`,
 });
 const listOf = (text: string, data: unknown) => (CODE ? JSON.stringify(data, null, 1) : text);
-const RUN_ROWS = RUNS.split("\n").filter((l) => !l.startsWith("\t")).map((l, i) => {
-  const [id, title, subject, at] = l.split("\t") as [string, string, string, string];
-  const m = /^step (\d+)\/(\d+) (.+?) \((\w+), (\w+)(?:, due ([\d-]+))?, task (\w+)\)$/.exec(at)!;
-  const inputs = (RUNS.split("\n").filter((x) => !x.startsWith("\t"))[i] && RUNS.split("\n")[RUNS.split("\n").indexOf(l) + 1]?.startsWith("\t") ? RUNS.split("\n")[RUNS.split("\n").indexOf(l) + 1]!.trim().split(" · ").map((p) => ({ name: p.split(": ")[0], value: p.split(": ")[1] })) : []);
-  return { id, process: title.toLowerCase().replace(/ /g, "-"), title, subject, step: `${m[1]} of ${m[2]}: ${m[3]}`, current: { task_id: m[7], who: m[4], status: m[5], due: m[6] ?? null }, inputs };
-});
 const TASK_ROWS = TASKS.split("\n").map((l) => {
   const [id, status, due, assignee, rest] = l.split("\t") as [string, string, string, string, string];
   const [client, title] = rest.split(/: (.+)/) as [string, string];
   return { id, title: title.replace(/ \[asked by .+\]$/, "").replace(/ \(waiting on .+\)$/, ""), status, due, assignee, client, waiting_on: /waiting on ([^)]+)/.exec(rest)?.[1] ?? null, asked_by: "Meera" };
 });
-const RUN_IDS = [...[...RUNS.matchAll(/^(\w{8})\t/gm)].map((m) => m[1]), "5e6f7a8b"].join("|");
-// the tasks listed, a task just added, and Emplio's own steps in ../process-steps/cases.ts
-const TASK_IDS = [...[...TASKS.matchAll(/^(\w{8})\t/gm)].map((m) => m[1]), "f00dbeef", "f1a2b3c4", "f5d6e7a8", "f9b0c1d2", "fb617283"].join("|");
+// the tasks listed, and a task just added
+const TASK_IDS = [...[...TASKS.matchAll(/^(\w{8})\t/gm)].map((m) => m[1]), "f00dbeef"].join("|");
 const HELP = async (area: string) => (await import(`../../src/${area}`)).USAGE as string;
 const TEAM = "Meera <meera@kaveri.example>\towner\nRaj <raj@kaveri.example>\tmember\nPriya <priya@kaveri.example>\tadmin";
-const FILE = (text: string) => text.replace(/^company\/[^\n]+:\n/, "");
 
-// emplio search <words>: what the real search finds here (src/sandbox.ts search): tasks and process runs by their
+// emplio search <words>: what the real search finds here (src/sandbox.ts search): tasks by their
 // words, and clients and contacts among the records; the longest word that finds something
 const CONTACT_ROWS = "sarah-lee\tSarah Lee\tFinance manager\tsarah@northwind.example\tNorthwind Traders\naccounts-contoso\tAccounts team\t\taccounts@contoso.example\tContoso Ltd";
 export const search = (command: string) => {
@@ -203,10 +120,9 @@ export const search = (command: string) => {
   const find = (w: string, text: string) => text.split("\n").filter((l) => !l.startsWith("\t") && l.toLowerCase().includes(w.toLowerCase()));
   for (const w of words) {
     const tasks = find(w, TASKS);
-    const runs = find(w, RUNS);
     const records = [...find(w, LIST), ...find(w, CONTACT_ROWS)];
-    if (tasks.length || runs.length || records.length)
-      return `== Files\n(none)\n\n== Records (clients, contacts, projects, services, meetings)\n${records.join("\n") || "(none)"}\n\n== Tasks\n${[...tasks, ...runs.map((r) => `process run ${r}`)].join("\n") || "(none)"}\n\n== Past chats\n(none)`;
+    if (tasks.length || records.length)
+      return `== Files\n(none)\n\n== Records (clients, contacts)\n${records.join("\n") || "(none)"}\n\n== Tasks\n${tasks.join("\n") || "(none)"}\n\n== Past chats\n(none)`;
   }
   return "== Files\n(none)\n\n== Records\n(none)\n\n== Tasks\n(none)\n\n== Past chats\n(none)";
 };
@@ -214,7 +130,7 @@ export const search = (command: string) => {
 // what the firm's commands answer, first match wins; writes answer like the server does
 export const world = async (): Promise<World> => [
   ["clients help", await HELP("clients")],
-  ["processes help", await HELP("processes")],
+  ["jobs help", await HELP("saved-jobs")],
   ["automations help", await HELP("automations")],
   ["tasks help", await HELP("tasks")],
   ["team( list)?\\s*$", TEAM],
@@ -229,25 +145,15 @@ export const world = async (): Promise<World> => [
   ["contacts update", "updated"],
   ["clients add", "added: the client is on the list; their page is company/clients/<slug>/index.md"],
   ["clients update", "updated"],
-  ["processes show .*payment", PAYMENT_CHASE],
-  ["processes show .*annual", ANNUAL],
-  ["processes show .*onboard", ONBOARDING],
-  ["processes show .*books", BOOKS],
-  ["processes runs", listOf(RUNS, RUN_ROWS)],
-  ["processes start", "Started 5e6f7a8b: step 1 is made (emplio processes runs)."],
-  // an id that isn't one gets the app's error (a run's id given to tasks done, say)
-  [`processes (set|back|stop) ['"]?(?!(?:${RUN_IDS})\\b)\\w`, "error: no such run (emplio processes runs)"],
-  ["processes (set|back|stop)", "ok: the run is updated (emplio processes runs)"],
+  ...JOBS.map((j): [string, string] => [`jobs show .*(${j.key}|${j.name.split(" ")[0]!.replace(/./, (x) => `[${x}${x.toLowerCase()}]`)})`, listOf(jobShow(j), jobRow(j))]),
+  ["jobs show", "error: no such job (emplio jobs list)"],
+  ["jobs start", "started 1 task: 5e6f7a8b. Each works in its own chat and shows under Doing on their Home; they're told there when it's done or needs them. Don't do it here too."],
+  ["jobs add", "added 55ee66ff\tfor a client\nIt's on their Home now, to start again with a tap."],
+  ["jobs update", "updated"],
+  ["jobs( list)?\\s*$", listOf(JOB_LIST, JOBS.map(jobRow))],
   [`tasks (update|done|show) ['"]?(?!(?:${TASK_IDS})\\b)\\w`, "error: no such task (emplio tasks list)"],
-  ["processes (add|update)", "Saved: company/processes/<name>.md; start it with emplio processes start, or on a schedule or for each new client with an automation (process: <name>)"],
-  ["processes( list)?\\s*$", PROCESSES],
-  ["processes/payment-chase\\.md", FILE(PAYMENT_CHASE)],
-  ["processes/annual-filing\\.md", FILE(ANNUAL)],
-  ["processes/client-onboarding\\.md", FILE(ONBOARDING)],
-  ["processes/monthly-books\\.md", FILE(BOOKS)],
-  ["automations/monthly-books-run\\.md|automations show .*monthly-books", '---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: [Files=monthly]\nprocess: monthly-books\n---\nStart the monthly books for each monthly client'],
+  ["automations/monthly-books-run\\.md|automations show .*monthly-books", '---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: [Files=monthly]\njob: Monthly books\n---\nStart the monthly books for each monthly client'],
   ["automations/weekly-summary\\.md|automations show .*weekly", '---\nwhen: schedule\nschedule: "0 18 * * 5"\n---\nSend Meera a summary of the week: what moved for each client, what is late.'],
-  ["^\\s*ls\\b.*processes", "annual-filing.md  client-onboarding.md  monthly-books.md  payment-chase.md"],
   ["^\\s*ls\\b.*automations", "monthly-books-run.md  weekly-summary.md"],
   ["automations (add|update)", "saved and on. It runs as Meera."],
   ["automations( list)?\\s*$", AUTOMATIONS],

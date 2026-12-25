@@ -1,5 +1,5 @@
 // A run's answers by category, then each failed try: `bun evals/client-work/report.ts .evals/client-work.jsonl`
-// (also for process-steps). Reads what EVAL_DUMP kept (bun run evals keeps it in .evals/<name>.jsonl).
+// Reads what EVAL_DUMP kept (bun run evals keeps it in .evals/<name>.jsonl).
 export {};
 type Row = { name: string; category: string; marks: Record<string, number | null>; commands: string[]; text: string };
 const rows = (await Bun.file(process.argv[2]!).text()).trim().split("\n").map((l) => JSON.parse(l) as Row);

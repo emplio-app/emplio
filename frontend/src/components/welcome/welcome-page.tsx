@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { SAY_TEXT } from "@/components/chat/attachments";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,16 +92,9 @@ export function WelcomePage() {
       } catch {}
       if (!skip) {
         await api("/setup/redo", {});
-        const facts = [
-          picked && picked.id !== "other" && `We do ${picked.label.toLowerCase()} work for clients.`,
-          website.trim() && `Our website: ${website.trim()}`,
-          country !== "India" && `We're in ${country === "Other" ? "a country outside India (ask me which)" : country}.`,
-        ].filter(Boolean);
-        try {
-          // a job picked on the homepage before signing up goes first; the setup is offered after it
-          const job = sessionStorage.getItem(SAY_TEXT);
-          sessionStorage.setItem(SAY_TEXT, job ? [job, ...facts].join("\n\n") : ["Let's do the setup.", ...facts].join("\n\n"));
-        } catch {}
+        // kept for the whole team; a job picked on the homepage before signing up is then done first, in its own chat
+        const facts = [website.trim() && `The business's website is ${website.trim()}`, country !== "India" && country !== "Other" && `The business is in ${country}.`];
+        for (const text of facts) if (text) await api("/notes", { text, company: true });
       }
       const chat = "/chat";
       router.replace((await afterWelcome(country, chat)) ?? chat);

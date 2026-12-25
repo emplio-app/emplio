@@ -48,11 +48,7 @@ import { tasksCommand } from "./tasks";
 import { clientsCommand } from "./clients";
 import { listNotes, notesCommand } from "./notes";
 import { contactsCommand } from "./contacts";
-import { projectsCommand } from "./projects";
-import { servicesCommand } from "./services";
-import { meetingsCommand } from "./meetings";
 import { searchRecords } from "./records-search";
-import { processesCommand, syncProcesses } from "./processes";
 import { jobsCommand as savedJobsCommand } from "./saved-jobs";
 import { previewSkill, skillsCommand } from "./skill-store";
 import { agentsCommand, TOOL_NAME } from "./agents";
@@ -955,7 +951,7 @@ usage() {
   echo "       emplio apps                                    this person's apps (Gmail, Calendar, Zoho, ...): emplio apps help"
   echo "       emplio mcp                                     the business's MCP servers (more tools: Notion, Linear, its own): emplio mcp help"
   echo "       emplio automations                             things that run on their own (on a schedule, on an app event): emplio automations help"
-  echo "       emplio search <words>                          one search over the files here, past chats, activity, records (clients, contacts, projects, services, meetings), tasks and the database"
+  echo "       emplio search <words>                          one search over the files here, past chats, activity, records (clients, contacts), tasks and the database"
   echo "       emplio export chats|activity|tasks [file]     all of one kind as JSON lines in a file, to grep, jq and pipe"
   echo "       emplio history                                 search and read this person's past chats: emplio history help"
   echo "       emplio activity [words]                        what's been done in this business, by whom and when: emplio activity help"
@@ -963,13 +959,9 @@ usage() {
   echo "       emplio db                                      the business's own SQL database: emplio db help"
   echo "       emplio plan                                    the checklist the person sees for a job of several steps: emplio plan help"
   echo "       emplio tasks                                   tasks for people and for you, with due dates: emplio tasks help"
-  echo "       emplio clients                                 who the business works for: stage, who handles them, their fields: emplio clients help"
+  echo "       emplio clients                                 who the business works for: who handles them, facts, open work: emplio clients help"
   echo "       emplio contacts                                people at clients (and elsewhere), with their role: emplio contacts help"
-  echo "       emplio projects                                one client buying one service: lead, status, dates, fee: emplio projects help"
-  echo "       emplio services                                what the business sells, its price and process: emplio services help"
-  echo "       emplio meetings                                meetings: when, with which client or project, who was in it: emplio meetings help"
   echo "       emplio jobs                                    kinds of work to start again with a tap (ready-made and saved): emplio jobs help"
-  echo "       emplio processes                               work done the same steps every time (onboarding, filings, hiring): emplio processes help"
   echo "       emplio files                                   everything you've made (from out/), in any chat: emplio files help"
   echo "       emplio skills                                  read one whole (use <name>), or find and install skills others wrote: emplio skills help"
   echo "       emplio logins                                  saved passwords and keys, used by name: emplio logins help"
@@ -1304,7 +1296,7 @@ PY
     req HIST search "$@"
     echo; echo "== Activity"
     req ACT "$@"
-    echo; echo "== Records (clients, contacts, projects, services, meetings)"
+    echo; echo "== Records (clients, contacts)"
     req CLIENT search "$@"
     echo; echo "== Tasks"
     req TASK search "$@"
@@ -1339,15 +1331,11 @@ PY
   tasks)
     shift
     req TASK "$@" ;;
-  clients|contacts|projects|services|meetings|notes)
+  clients|contacts|notes)
     req CLIENT "$@" ;;
   jobs)
     shift
     req JOBS "$@" ;;
-  processes)
-    shift
-    case "$1" in add|update) [ "$3" = - ] && set -- "$1" "$2" "$(cat)" ;; esac
-    req PROC "$@" ;;
   files)
     shift
     req FILES "$@" ;;
@@ -1480,7 +1468,7 @@ function computerChanged(s: Session, box: Box) {
 // is in the language it writes: `emplio db sql "<sql>" --limit 5` → `emplio.db.sql("<sql>", { limit: 5 })`. In backticks the
 // whole command is taken; in plain text only what's clearly part of it (quoted text, <placeholders>, flags, paths, ids).
 const AREAS = new Set(
-  "activity agents apps ask automations browser channels clients contacts db export files hand help history http image jobs logins mcp media meetings notes output plan processes projects report search services settings setup sites skills tasks team text threads tools view web workers".split(
+  "activity agents apps ask automations browser channels clients contacts db export files hand help history http image jobs logins mcp media notes output plan report search settings setup sites skills tasks team text threads tools view web workers".split(
     " ",
   ),
 );
@@ -1677,13 +1665,10 @@ export const commandList = (agent: boolean) =>
     "search(words)  // files, past chats, activity, records, tasks, database at once",
     "view(file)  // see an image or PDF yourself",
     "report(summary, { input: details }); history.search(words, { chat }); history.show(chat, [n])",
-    "// records (rows, never files): each kind has list, show, add, update, and archive and restore (a meeting: remove); add and update give {id, path: its notes file, said}; \"Field=value\" for the business's own fields; private: \"yes\"|\"no\" (owners and admins)",
-    "clients.list({ stage, archived }) -> [{slug, name, stage, handlers, details}]; clients.show(name); clients.add(name, \"Field=value\", { stage, handler, private, force }); clients.update(name, \"Field=value\", { stage, handler, name, private, updatedAt })",
+    "// records (rows, never files): each kind has list, show, add, update, and archive and restore; add and update give {id, path: its notes file, said}; \"Name=value\" for a short fact (\"Tax number=27AA...\"); private: \"yes\"|\"no\" (owners and admins)",
+    "clients.list({ stage, archived }) -> [{slug, name, stage, handlers, details}]; clients.show(name); clients.add(name, \"Name=value\", { stage, handler, private, force }); clients.update(name, \"Name=value\", { stage, handler, name, private, updatedAt })",
     "contacts.list({ client }) -> [{slug, name, email, phone, clients}]; contacts.show(name); contacts.add(name, { client, role, email, phone, title, org, private }); contacts.update(name, { client, role, unlink, email, phone, name, private })",
-    "projects.list({ client, service, lead, status, all }) -> [{slug, name, client, service, lead, status, dueOn}]; projects.show(name); projects.add(name, { client, service, lead, start, due, amount, period, private }) // client needed; projects.update(name, { lead, status: \"active\"|\"on hold\"|\"done\"|\"cancelled\", due, client, private, updatedAt })",
-    "services.list() -> [{slug, name, amount, period, process}]; services.show(name); services.add(name, { amount, period, note, process, private }); services.update(name, { amount, period, note, process, private, updatedAt })",
-    "meetings.list({ client, project, with }) -> [{slug, title, on, client, project, team, contacts, others, path}]; meetings.show(meeting); meetings.add(title, { date: \"YYYY-MM-DD\", client, project, people: \"a, b, c\", private })  // then write its notes at its path; meetings.update(meeting, { title, date, client, project, people, private }); meetings.remove(meeting)",
-    "team.list() -> [{name, email, role, title}]; processes.list(); processes.start(name, { client, ...its inputs: { \"Due date\": \"2026-12-01\" } }); processes.runs({ client }); processes.set(run, { input: value }); processes.private(name, \"yes\"|\"no\")",
+    "team.list() -> [{name, email, role, title}]",
     "jobs.list() -> [{key, name, hint, brief, forClient, inputs, skills}]; jobs.start(job, { client: \"a,b\", note, ...what's filled in: { \"Amount due\": 500 } }); jobs.add(name, { brief, hint, group, fill: \"Amount (number); Files (file)\", skills, own: \"yes\", private: \"yes\" }); jobs.update(job, { brief, ... })  // saved jobs, on their Home",
     ...(agent
       ? [
@@ -1692,7 +1677,7 @@ export const commandList = (agent: boolean) =>
           'apps.run(action, { its input }, { account }) -> the app\'s data  // a file: { file: "/work/tmp/x.pdf" }',
           "web.search(words, { n, site: \"a.com,b.com\", since: \"YYYY-MM-DD\", full }) -> [{title, url, date, text}]; web.answer(question) -> short answer with sources, for a fact try it first; web.read(...urls) -> a page's whole text, only when you need all of it",
           "db.sql(query) -> [{...}] (a change: {changed, last_id}); db.tables() -> [{name, type, rows}]",
-          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, project, private }); tasks.list() -> [{id, title, status, due, assignee}]",
+          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, private }); tasks.list() -> [{id, title, status, due, assignee}]",
           "skills.use(name); logins.list(); activity([words], { who, since })",
           "plan.set(...steps); plan.done(...n); plan.update(n, step); plan.clear()",
         ]
@@ -1700,8 +1685,7 @@ export const commandList = (agent: boolean) =>
           "ask(question, ...answers, { multi, input })  // 2-4 answers to tap, a * before the one you'd pick (\"*Acme\"); none: open question",
           "hand(agent_or_job_id, { input: brief, new: true, description })  // new: a fresh job; finishes after the program",
           "files.show(name_or_id); files.share(id)",
-          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, project, private, agent, every: \"<cron>\", actions: \"app.action,...\" })",
-          "tasks.suggest(title, { for: email, notes: why_and_how, due })  // your own idea nobody asked for: they tap Start or Hide",
+          "tasks.add(title, { to: \"ai\"|\"me\"|email, due: \"YYYY-MM-DD[ HH:MM]\", notes, client, private, agent, every: \"<cron>\", actions: \"app.action,...\" })",
           "tasks.list({ all, who, due: true }) -> [{id, title, status, due, assignee, agent, waiting_on}]",
           "tasks.update(id, { to, due, notes, status: \"todo\"|\"doing\"|\"waiting\"|\"done\"|\"cancelled\", waiting }); tasks.done(id)",
           "plan.set(...steps); plan.done(...n); plan.update(n, step); plan.clear()",
@@ -1751,37 +1735,37 @@ export function sandboxPrompt(s: Session, agent = false) {
 ${py ? `Programs run through the code tool; the computer they reach with bash and python is` : "Through the bash tool:"} a cloud Linux computer, or ${name}'s own Mac or Windows PC while the Emplio app is open there (the note on their message says which). On theirs, work only inside /work unless asked. All ${name}'s chats share it. Do the work rather than telling people how.
 
 ${py ? `${codeModeNote(name, admin, agent, s.settings.commandSeconds, background)}\n\n` : ""}Folders, under /work:
-- company/  shared (git): AGENT.md, README.md, goals.md, clients/, contacts/, team/, services/, projects/ (notes only), meetings/, processes/, automations/, knowledge/, skillset/, toolset/, agents/, inbox/
-${admin ? "- restricted/  finance, HR, owner notes, private clients' notes, admins-only toolset/ (git). Admins only.\n" : `- shared/  the private things shared with ${name} (the notes of private clients they handle, their projects and contacts, and of their private meetings): a copy of the owner's files, brought fresh at each reply; changes go back after each command\n`}- me/  ${name}'s own (git): profile.md, preferences.md, notes/, skillset/, toolset/
+- company/  shared (git): AGENT.md, README.md, clients/, contacts/, team/ (notes only), automations/, knowledge/, skillset/, toolset/, agents/, inbox/
+${admin ? "- restricted/  finance, HR, owner notes, private clients' notes, admins-only toolset/ (git). Admins only.\n" : `- shared/  the private things shared with ${name} (the notes of private clients they handle, and of their contacts): a copy of the owner's files, brought fresh at each reply; changes go back after each command\n`}- me/  ${name}'s own (git): profile.md, preferences.md, notes/, skillset/, toolset/
 - in/  files attached in ${name}'s chats (a document's words beside it in <name>.txt)
 - out/  files you make, stored in Files
 - tmp/  scratch shared by ${name}'s chats (earlier work's files are there); lost when the computer is replaced
 
 Rules:
 - company/, restricted/ and me/ are saved to git as ${name} after each reply${admin ? "" : "; shared/ after each command (one someone else changed meanwhile is put back: read it again and redo your change)"}. No git there except to restore a file (\`git log -- <path>\`, \`git checkout <commit>~1 -- <path>\`)${admin ? "" : "; company/ keeps no past versions here, so an older version of a shared file is the owner's or an admin's to restore"}.
-${only(manager, `- AGENT.md: the owner's standing rules for every chat (below; how to do a kind of job is a skill). goals.md: the owner's goals, to work toward, changed only when asked.\n`)}- ${admin ? "inbox/: proposals for the owner, one file per chat (YYYY-MM-DD-<chat id>.md); accepted: move it where it belongs and delete it." : `company/ is read-only here except inbox/ and the notes of the clients ${name} handles and of their projects (and projects ${name} leads): those ${name} changes straight away. New business facts, skill fixes, rules, automations and notes on anything else go in company/inbox/YYYY-MM-DD-<chat id>.md as a proposal (who, what, why); tell ${name} the owner will see it.`}
+${only(manager, `- AGENT.md: the owner's standing rules for every chat (below; how to do a kind of job is a skill).\n`)}- ${admin ? "inbox/: proposals for the owner, one file per chat (YYYY-MM-DD-<chat id>.md); accepted: move it where it belongs and delete it." : `company/ is read-only here except inbox/ and the notes of the clients ${name} handles: those ${name} changes straight away. New business facts, skill fixes, rules, automations and notes on anything else go in company/inbox/YYYY-MM-DD-<chat id>.md as a proposal (who, what, why); tell ${name} the owner will see it.`}
 ${only(agent, `- Files over 1 MB or binary in those folders are .media pointers: \`emplio media get <file.media>\` puts the file in /work/tmp/media/; \`emplio view <file.media>\` looks at it.
 - Work in /work/tmp/<short-job-name>/, then copy results where they belong. ${py ? "Steps you keep are saved tools; a whole program for the computer" : "A script you keep is Python (it runs on any computer). Anything worth reusing (script, tool, app)"} goes in ${admin ? `company/code/<name>/ (me/projects/<name>/ if only for ${name})` : "me/projects/<name>/"}; say where.
 - Files you make go in /work/out/ (the same name again is its next version; text for people: .md; a web page: one self-contained .html): they're stored in Files by themselves and Emplio shows them. A stored one from another chat: \`emplio files get <id>\` copies it here.
 `)}${only(manager && !background, `- out/: the same name again is its next version; text for people .md, a web page one self-contained .html. A job's file: changes go back to that job, never into it yourself. ${name} sees a file only when you show it (\`emplio files show <name or id>\`, after viewing it): only one they asked for (a sheet, a document, a list to keep) or ask to see, once finished, with your answer, and again each time a job changes it; a job's working file (notes, a running report, a log) stays unshown: tell what's in it. Never write its link or path. \`emplio files share <id>\` (a public link) only when asked to share outside the team.${s.channel && s.channel !== "web" ? ` On ${s.channel} they get the file itself.` : ""}
 `)}
 Records and notes: the heart of a firm's or agency's work, and what you keep right on your own, in the same reply, without being asked.
-- Records live in the database, never files: clients, contacts, projects, services, meetings, tasks, the team${only(agent, ", the business's own tables (`emplio db`)")}. Read and change them only with their command; change only what you name and what was said. A refusal says what to do: do that, never work around it. Any but the team can be private${admin ? " (\`--private yes\`). A client starts private: only who handles it, owners and admins see it, and its projects, meetings, tasks and notes follow it: change only the client" : ` (owners and admins decide). A client starts private: only who handles it, owners and admins see it; ${name} sees the ones that are theirs`}.
+- Records live in the database, never files: clients, contacts, tasks, the team${only(agent, ", the business's own tables (`emplio db`)")}. Read and change them only with their command; change only what you name and what was said. A refusal says what to do: do that, never work around it. Any but the team can be private${admin ? " (\`--private yes\`). A client starts private: only who handles it, owners and admins see it, and its tasks and notes follow it: change only the client" : ` (owners and admins decide). A client starts private: only who handles it, owners and admins see it; ${name} sees the ones that are theirs`}.
 - When each one happens:
   - a client not in the list comes up: add it (a prospect if not won yet); their people are contacts
-  - work bought, once agreed: a project with its service, which starts its process; work only asked about: meeting notes and a proposal task
-  - a call or meeting that happened (call notes pasted or forwarded too): a meeting record with everyone in it, then its notes at once, before other work; one still to happen is a task, never "booked" without an invite
-  - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its run (\`emplio processes runs --client <name>\`) and move it: a step done: \`emplio tasks done <the task id on the run>\`; something changed: \`processes set\`; not right, or to redo or fix: \`processes back\` with what to fix (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`processes stop\`, not a step done. Never only note it, hand it off or add new work ("raj got their statements" moves the run)
-  - work done the same steps every time (onboarding, a yearly filing, a monthly report): start its process with its inputs by name, never its tasks one by one, never hand it off (\`emplio processes start payment-chase --client Northwind --invoice INV-1042 --amount 85000 --due-date 2026-12-01\`); recurring (monthly, for each new client): an automation starts it, never a line in AGENT.md; told how something is done step by step, or doing it a second time: write it as a process
+  - work agreed with a client: what was agreed (the work, the fee, who leads it, the dates) as facts on the client, and tasks for what's next; work only asked about: their notes and a proposal task
+  - a call or meeting that happened (call notes pasted or forwarded too): the date, who was there, what was said and decided, in the client's notes file at once, before other work, and a task for each next step; one still to happen is a task, never "booked" without an invite
+  - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its open task (\`emplio clients show <name>\` lists them) and change that one: done: \`emplio tasks done <id>\`; a new date or amount: \`emplio tasks update\`; not right, or to redo or fix: \`emplio tasks update <id> --status todo --notes "<what to fix>"\` (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`--status cancelled\`. Never only note it, hand it off or add new work ("raj got their statements" finishes the task that waits for them)
+  - told how a kind of work is done step by step: save it as a job, its steps in order in the brief, with who does each and by when. Recurring (monthly, for each new client): an automation starts the job (\`job:\` in \`emplio automations help\`), never a line in AGENT.md
   - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Not when it's a question, or part of what you're doing
   - work finished that will plainly come again, for another client or month: save it as a job, in the same reply (\`emplio jobs add "Monthly report" --brief "<what to do and what a complete result has, for any client>"\`), with what a person must fill in first and the skill it uses; one line tells them it's on Home. About pay or anything private: \`--private yes\`. Never a one-off, a question or a reminder
-  - a fact a process or schedule needs (a tax number, a fee, a due date): a field on the record, not a note
-- How to do each (stages, fields, meeting notes, a process's inputs, moving a run, writing a process, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(manager, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
+  - a short fact work or a schedule needs (a tax number, a fee, how often they file): on the client (\`emplio clients update Northwind "Tax number=27AAACN1234F1Z5"\`), not a note
+- How to do each (facts, meeting notes, moving work on, writing a job, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these${only(manager, "; it's yours as well as your agents', and doesn't count toward your two commands")}. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
 - Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
-- Notes files are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ and restricted/meetings/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients, projects and meetings that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
-- Files with a command: processes/, automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, agents/, toolset/ (saved tools: ${py ? `\`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`, then call \`emplio.tools.<area>.<name>(...)\`; never a file you write there: it wouldn't be found, or ask first` : "a file per area"}).
+- Notes files are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
+- Files with a command: automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, agents/, toolset/ (saved tools: ${py ? `\`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`, then call \`emplio.tools.<area>.<name>(...)\`; never a file you write there: it wouldn't be found, or ask first` : "a file per area"}).
 - ${admin ? `Money, pay, HR, legal, the owner's private notes: restricted/; never copied into company/ or me/ or told to a team member. To let one of them see a page there, ${name} picks them on that page in Knowledge.` : `Money, pay, HR or legal: never in company/; tell ${name} to take it to the owner.`}
-${only(manager && !background, `- ${name}'s me/profile.md (who they are) and preferences.md (how they like things), shown below: something lasting they tell you, or a correction, is one short line there in the same reply (change a line rather than repeat; delete what's wrong or to forget). Not one-off details; never shared. Their notes, drafts and anything unsure: me/notes/.\n`)}- Before answering about a client, supplier, price or past decision, once you've read any skill that fits: \`emplio search <words>\` or \`emplio clients show <name>\`, and say where it came from (news about work going: the runs).
+${only(manager && !background, `- ${name}'s me/profile.md (who they are) and preferences.md (how they like things), shown below: something lasting they tell you, or a correction, is one short line there in the same reply (change a line rather than repeat; delete what's wrong or to forget). Not one-off details; never shared. Their notes, drafts and anything unsure: me/notes/.\n`)}- Before answering about a client, supplier, price or past decision, once you've read any skill that fits: \`emplio search <words>\` or \`emplio clients show <name>\`, and say where it came from (news about work going: its task).
 - Records to count or filter go in the database; things for later are tasks.
 
 Skills (listed below): how the business (company/skillset/<name>/${admin ? "" : ", owner or admins only"}) or ${name} (me/skillset/<name>/) does a recurring job: SKILL.md plus the ${py ? "tools it names" : "scripts"}. Emplio's own (emplio/skillset/<name>/, read-only) make decks, documents, spreadsheets, PDFs, charts and Google Docs, Sheets and Slides: always use one for those.
@@ -2007,7 +1991,7 @@ async function catchUp(box: Box, s: Session, r: Repo) {
 }
 
 // What a team member may change in company/: inbox/ (proposals for the owner), and the notes of the clients they
-// handle, of those clients' projects, of the projects they lead and of their own meetings (records.ts meetingOf). Their private ones are in shared/ instead.
+// handle (and the project and meeting notes from before those went on the client: records.ts meetingOf). Their private ones are in shared/ instead.
 // Once per reply. A regex both for the box's check (grep -E) and the server's (pushBundle): plain groups only.
 const writable = new WeakMap<object, Promise<RegExp>>();
 const writableFor = (s: Session): Promise<RegExp> =>
@@ -2056,8 +2040,7 @@ export async function syncShared(box: Box, s: Session) {
 }
 
 // A team member's changes in shared/, saved to the owners' copy as them. Refused (and put back as the owners' copy
-// is) for a file someone changed since it was brought, or one they may no longer change (a new meeting's notes are
-// theirs once its row is: emplio meetings add). ponytail: text notes only; a file over 1 MB is refused (big files go in in/ through the owner)
+// is) for a file someone changed since it was brought, or one they may no longer change. ponytail: text notes only; a file over 1 MB is refused (big files go in in/ through the owner)
 export async function saveShared(box: Box, s: Session): Promise<{ saved: string[]; refused: { path: string; why: string }[] }> {
   const none = { saved: [], refused: [] };
   if (isAdmin(s)) return none;
@@ -2487,7 +2470,6 @@ async function pushRepos(box: Box, s: Session, made: { r: Repo; status: string }
     // automations/ files may have changed: the rows that run them follow
     if (pushed && r.dir === "company") {
       void syncAutomations(s.workspaceId).catch((error) => console.error("syncing automations failed", error));
-      void syncProcesses(s.workspaceId).catch((error) => console.error("syncing processes failed", error));
     }
   }
   // ponytail: an unpushed commit stays in the box and goes out with the next command; write true conflicts to inbox/ later
@@ -2604,7 +2586,7 @@ export const requestsTrailer = (key: string, more = "") =>
 // then they're asked for after it, as before.
 const afterMark = (key: string) => `AFTER:${key}`;
 // notes changed since the last save that link nothing yet: Emplio hears it, to link what they're about
-const UNLINKED = `{ git -C ${WORK}/company diff --name-only --no-renames HEAD -- knowledge meetings clients contacts team services projects; git -C ${WORK}/company ls-files -o --exclude-standard -- knowledge meetings clients contacts team services projects; } 2>/dev/null | grep '\\.md$' | while IFS= read -r f; do [ -f "${WORK}/company/$f" ] && ! grep -qF '[[' "${WORK}/company/$f" && echo "UNLINKED:$f"; done`;
+const UNLINKED = `{ git -C ${WORK}/company diff --name-only --no-renames HEAD -- knowledge clients contacts team; git -C ${WORK}/company ls-files -o --exclude-standard -- knowledge clients contacts team; } 2>/dev/null | grep '\\.md$' | while IFS= read -r f; do [ -f "${WORK}/company/$f" ] && ! grep -qF '[[' "${WORK}/company/$f" && echo "UNLINKED:$f"; done`;
 // a member's: what they may change in company/ (writableFor), and whether shared/ has changes to save
 export const afterTrailer = (key: string, member: boolean, may?: RegExp) =>
   `printf '\\n%s\\n' '${afterMark(key)}'; cat ${OUT_SEEN} 2>/dev/null || true; echo '${SEP}'; ${LIST_OUT} || true; echo '${SEP}'; ${OPEN_OUT} || true; echo '${SEP}'; ` +
@@ -2890,21 +2872,14 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       const args = Buffer.from(line.slice(`JOBS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       lines.push(await askFirst(s, "jobs", args, () => savedJobsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, args, s.data)));
     }
-    else if (line.startsWith(`PROC:${key}\t`)) {
-      const args = Buffer.from(line.slice(`PROC:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      const who = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, userEmail: s.user.email, role: s.role };
-      lines.push(await askFirst(s, "processes", args, () => processesCommand(who, args, () => catchUp(box, s, reposFor(s)[0]!), s.data)));
-    }
     else if (line.startsWith(`CLIENT:${key}\t`)) {
       const args = Buffer.from(line.slice(`CLIENT:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       const [kind, ...rest] = args;
       if (kind === "notes") lines.push(await notesCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role, via: "emplio", conversationId: s.conversationId }, rest, !!s.watched));
       else if (kind === "search") lines.push(await searchRecords({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, rest));
       else {
-        const run = kind === "contacts" ? contactsCommand : kind === "projects" ? projectsCommand : kind === "services" ? servicesCommand : kind === "meetings" ? meetingsCommand : clientsCommand;
+        const run = kind === "contacts" ? contactsCommand : clientsCommand;
         lines.push(await askFirst(s, kind ?? "clients", rest, () => run({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, rest, s.data)));
-        // a meeting just added is theirs to write notes for, in this reply
-        if (kind === "meetings") writable.delete(replyOf(s));
       }
     }
     else if (line.startsWith(`LOGIN:${key}\t`)) {
@@ -3015,24 +2990,17 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
 
 // `emplio ask <question> [answer]...`: a card in the chat; the answer comes back as the person's next message,
 // so nothing waits here. Only where someone is there to answer.
-// Removing, archiving or deleting a client, contact, project, service, meeting, process, stage or field, and making
+// Removing, archiving or deleting a client, contact or job, and making
 // one private or shared, always waits for the person's Allow, whatever "Just do it" says (adding and editing don't).
 // An automation's run does it when the automation lists it (emplio.clients_archive) and an owner or admin allowed that.
 // What the card says, or null when the command needs no OK.
 export function recordAsk(kind: string, args: string[]): string | null {
   const [sub = "", ...rest] = args;
-  const one = ({ clients: "client", contacts: "contact", projects: "project", services: "service", meetings: "meeting", processes: "process", jobs: "job" } as Record<string, string>)[kind] ?? kind;
-  if (sub === "stages" || sub === "fields") {
-    const [op, ...more] = rest;
-    const name = parseArgs(more).words.join(" ");
-    return op === "remove" && name ? `Remove the ${one} ${sub === "stages" ? "stage" : "field"} ${name}` : null;
-  }
+  const one = ({ clients: "client", contacts: "contact", jobs: "job" } as Record<string, string>)[kind] ?? kind;
   const { words, opts, flags } = parseArgs(rest);
   const name = words.join(" ");
   if (!name) return null;
-  if (sub === "archive" || sub === "remove" || sub === "delete") return `${kind === "meetings" || kind === "processes" || kind === "jobs" ? "Delete" : "Archive"} the ${one} ${name}`;
-  if (kind === "processes")
-    return sub === "private" ? (/^(no|false|off|0)$/i.test(words[1] ?? "") ? `Share the process ${words[0]} with everyone` : `Make the process ${words[0]} private`) : null;
+  if (sub === "archive" || sub === "remove" || sub === "delete") return `${kind === "jobs" ? "Delete" : "Archive"} the ${one} ${name}`;
   const priv = sub === "update" ? privateOf(opts, flags) : undefined;
   return priv === undefined ? null : priv ? `Make the ${one} ${name} private` : `Share the ${one} ${name} with everyone`;
 }
@@ -3240,7 +3208,7 @@ async function searchAll(s: Session, words: string[], ask: (tag: string, words: 
     const dir = f.repo.startsWith("me-") ? "me" : f.repo === "restricted" && shared ? "shared" : f.repo;
     return dir === "shared" && !shared!.test(f.path) ? [] : [`${WORK}/${dir}/${f.path}:${f.line}:${f.text}`.slice(0, 300)];
   });
-  const heads = ["Saved files (emplio files get <id or name> copies one here)", "Past chats", "Activity", "Records (clients, contacts, projects, services, meetings)", "Tasks", "Database", "Close spellings"];
+  const heads = ["Saved files (emplio files get <id or name> copies one here)", "Past chats", "Activity", "Records (clients, contacts)", "Tasks", "Database", "Close spellings"];
   return [`== Folders on this computer\n${seen.slice(0, 30).join("\n") || "(none)"}`, ...heads.map((h, i) => `== ${h}\n${rest[i]}`), "One kind only: grep the files, emplio history search, emplio activity, emplio tasks search, emplio db search. To filter with pipes: emplio export chats|activity|tasks, emplio db export."].join("\n\n");
 }
 
@@ -3833,7 +3801,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       if (!isAdmin(s))
         await after("checking what this person may change", async () => {
           const rejected = ended?.rejected ?? tagged((await exec(box, scopeScript(await writableFor(s)))).result, "REJECTED");
-          if (rejected.length) out.rejected = { paths: rejected, reason: "only the owner or an admin can change these (yours: inbox/ and the notes of the clients and projects you handle); reverted: put it in inbox/ as a proposal" };
+          if (rejected.length) out.rejected = { paths: rejected, reason: "only the owner or an admin can change these (yours: inbox/ and the notes of the clients you handle); reverted: put it in inbox/ as a proposal" };
         });
       // their changes to private notes (shared/) go back to the owners' copy now, so the next one to read them has them
       if (!isAdmin(s) && (ended?.shared === undefined || ended.shared.trim()))
@@ -3850,7 +3818,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
       const unlinked = ended?.unlinked?.filter((p) => !toldLinks.get(replyOf(s))?.has(`unlinked:${p}`)) ?? [];
       if (unlinked.length) {
         unlinked.forEach((p) => (toldLinks.get(replyOf(s)) ?? toldLinks.set(replyOf(s), new Set()).get(replyOf(s))!).add(`unlinked:${p}`));
-        out.notesWithoutLinks = { paths: unlinked, note: "these link to nothing yet: before you finish, link each with [[ ]] to the clients, services, projects, people or other notes it's about (a note beside it counts)" };
+        out.notesWithoutLinks = { paths: unlinked, note: "these link to nothing yet: before you finish, link each with [[ ]] to the clients, people or other notes it's about (a note beside it counts)" };
       }
       // Emplio hears it: the command ran, so it isn't one to repeat
       if (notDone.length) out.notDoneAfterCommand = notDone;

@@ -1,4 +1,4 @@
-import type { JobInput, ProcessInput, RunInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
+import type { JobInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
 import { sql, type SQL } from "drizzle-orm";
 import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
@@ -365,6 +365,9 @@ export const processRuns = pgTable(
   },
   (t) => [index().on(t.workspaceId, t.process, t.status), index().on(t.clientId), index().on(t.projectId), uniqueIndex().on(t.workspaceId, t.repeatKey)],
 );
+// what a process asked for when it started, and what was given (older ones: processes are saved jobs now)
+export type ProcessInput = { name: string; key: string; type: "text" | "number" | "date" | "choice"; required: boolean; options?: string[] };
+export type RunInput = ProcessInput & { value: string | null };
 export type ProcessStepDef = { name: string; who: string; how?: string; days?: number; after?: number | "start"; afterInput?: string; back?: number };
 
 // One per file in the company repo's automations/ folder: the file (git) is the source, this row is

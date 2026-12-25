@@ -11,12 +11,10 @@ evals/
   emplio.ts                 Emplio as the evals run it: the app's own instructions for a made-up business, and a
                             stand-in computer that answers commands without running them
   next-step-card/           the card under a reply (src/next-step.ts)
-  client-work/              a firm's client work through the right door: a task, a process started with its inputs,
-                            an automation (schedule or each new client), a client or its details, a process written
-                            (src/sandbox.ts clients and processes rules; firm.ts is the made-up firm both use)
-  process-steps/            work inside a process already going: set, send back, stop, finish a step, Emplio's own
-                            steps (src/tasks.ts taskMessage, src/processes.ts stepNotes)
-  client-records/           an agency's records kept right: meetings and their notes, contacts, projects, services,
+  client-work/              a firm's client work through the right door: a task, a saved job started with what was said,
+                            an automation (schedule or each new client), a client or its details, a job saved, news
+                            about work going (src/sandbox.ts clients and jobs rules; firm.ts is the made-up firm)
+  client-records/           an agency's records kept right: what was said on a call, contacts, what was agreed, prices,
                             privacy, long pasted call notes; the reply judged for truth (firm.ts is a made-up agency)
   hand-off/                 does it do the work itself or hand it off, and to whom (src/jobs.ts MANAGER_PROMPT)
   job-report/               a job at the end of its work: checks before calling it done, reports what's true in the

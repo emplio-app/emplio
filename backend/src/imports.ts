@@ -274,7 +274,7 @@ const sortingNotes = (ctx: Ctx, label: string, dir: string, chats: number) => `$
   chats ? `, and ${chats} of their old ${label} chats are saved as their archived chats (\`emplio history search <words>\` finds them; skim them only for what the files don't already say)` : ""
 }.
 Sort it the way you sort anything you learn:
-- The business's clients, their people, projects, services it sells and past meetings: records, not loose files. Look first (\`emplio clients list\`, \`emplio contacts list\` and the like; \`emplio search <name>\`), then add what's missing (\`emplio clients add "<name>"\`, \`emplio contacts add\`, \`emplio projects add\`, \`emplio services add\`, \`emplio meetings add\`; each one's help has the options) and put what was known about each in the notes file the command gives.
+- The business's clients and their people: records, not loose files. Look first (\`emplio clients list\`, \`emplio contacts list\`; \`emplio search <name>\`), then add what's missing (\`emplio clients add "<name>"\`, \`emplio contacts add\`; each one's help has the options). What was known about each, the work for them and past meetings with them: the notes file the command gives. What the business sells, with prices: company/knowledge/services-and-prices.md.
 - Everything else about the business (people at work, suppliers, prices, decisions, how work is done): company/knowledge/, one file per person or topic.
 - Either way: add to what's already there instead of making duplicates, and mark each line "(from ${label}, <date if known>)".
 - About ${ctx.userName}: me/profile.md; how they like things done (including tone and rules from persona or instruction files like SOUL.md, AGENTS.md or custom instructions): me/preferences.md. Never company/AGENT.md.

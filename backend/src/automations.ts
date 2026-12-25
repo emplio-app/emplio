@@ -7,7 +7,7 @@
 // - manual:   only when someone runs it (Run in the app, `emplio automations run`)
 // - new client: each client added as active, or won (a prospect made active)
 // A run makes tasks (tasks.ts makeTask, the one way any task is made) when it's for clients, for each new client, or
-// names who: does it: one task per client (or one), or a process started for each (process:). Otherwise a run is a new chat, as whoever last saved the file (with their apps), with the prompt (and the event)
+// names who: does it: one task per client (or one). Otherwise a run is a new chat, as whoever last saved the file (with their apps), with the prompt (and the event)
 // as its first message. Every run is recorded in automation_runs.
 // ponytail: runs aren't capped; a burst of events starts that many chats (queue per business if it bites)
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -37,6 +37,7 @@ import { ensureWebhook } from "./integrations/composio";
 import { AppsError } from "./integrations/types";
 import { DEFAULT_ZONE, timezoneOf } from "./time";
 import { cloud } from "./cloud";
+import { listTeam } from "./team";
 import { JOB_MINUTES, reportsDue, wake } from "./jobs";
 
 const REPO = "company";
@@ -87,13 +88,11 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   if (clients && when !== "schedule") return { error: "clients: only goes with when: schedule (when: new client is for each new one)" } as const;
   const due = s.due === undefined ? null : s.due;
   const perClient = !!clients || when === "new client";
-  if (s.process !== undefined && (typeof s.process !== "string" || !perClient))
-    return { error: "process: goes with clients: or when: new client (start that process for each of them)" } as const;
+  if (s.process !== undefined) return { error: "process: is now job: (a saved job's id or name, emplio jobs list)" } as const;
   // job: a saved job to start each time (saved-jobs.ts), for each client or once
-  if (s.job !== undefined && (typeof s.job !== "string" || !s.job.trim() || s.process !== undefined || s.who !== undefined || s.agent !== undefined || s.for !== undefined))
-    return { error: "job: is a saved job's id or name (emplio jobs list), without process:, who:, agent: or for:" } as const;
+  if (s.job !== undefined && (typeof s.job !== "string" || !s.job.trim() || s.who !== undefined || s.agent !== undefined || s.for !== undefined))
+    return { error: "job: is a saved job's id or name (emplio jobs list), without who:, agent: or for:" } as const;
   if (s.who !== undefined && (typeof s.who !== "string" || !s.who.trim())) return { error: "who: is handler, owner, a person's name or email, or an agent's name" } as const;
-  if (s.who !== undefined && s.process !== undefined) return { error: "who: goes with a task; a process's steps say who does each" } as const;
   if (due !== null && (!Number.isInteger(due) || (due as number) < 0 || (due as number) > 400)) return { error: "due: must be a number of days, like 30" } as const;
   // for: someone on the team the run is for: it runs as them, so it sees only what they may see, and comes to them
   if (s.for !== undefined && (typeof s.for !== "string" || !s.for.trim())) return { error: "for: is a person on the team, by email" } as const;
@@ -123,7 +122,6 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
     actions: [...new Set(actions as string[])],
     clients: clients ? (clients as string[]).map((c) => c.trim()) : null,
     dueDays: makesTasks ? ((due as number | null) ?? (perClient ? 7 : 1)) : null,
-    process: typeof s.process === "string" ? s.process : null,
     job: typeof s.job === "string" ? s.job.trim() : null,
     who,
     for: typeof s.for === "string" ? s.for.trim().toLowerCase() : null,
@@ -146,8 +144,28 @@ export function periodOf(schedule: string, timezone: string, at = new Date()) {
 // Runs that make tasks rather than a chat (for clients, for each new client, or with who:).
 export const makesTasks = (row: Pick<Row, "clients" | "when" | "who" | "job">) => !!row.clients || row.when === "new client" || !!row.who || !!row.job;
 
-// One run that makes work: for each client it's for (clients:, or just the new one), or once, either a go of its process
-// or one task (the first line its title, the rest how; who: does it, else whoever handles the client, or the agent
+// who: in words, as who does it: handler (of the client), owner, emplio, a person by name or email, or one of Emplio's
+// agents. Someone no longer there: fallback, with a line saying so.
+const memberNamed = (team: { id: string; name: string | null; email: string }[], q: string) => {
+  const s = q.trim().toLowerCase();
+  return team.find((m) => m.email.toLowerCase() === s || m.name?.toLowerCase() === s) ?? team.find((m) => m.name?.toLowerCase().split(/\s+/)[0] === s);
+};
+async function assign(workspaceId: string, who: string, handlerId: string | null | undefined, fallback: string | null) {
+  const w = who.trim().toLowerCase();
+  if (w === "emplio") return { assigneeId: null, agent: null, missing: "" };
+  if (w === "handler" || w === "client") return { assigneeId: handlerId ?? fallback, agent: null, missing: "" };
+  if (w === "owner") {
+    const [o] = await db.select({ id: workspaceMembers.userId }).from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "owner")));
+    return { assigneeId: o?.id ?? fallback, agent: null, missing: "" };
+  }
+  const m = memberNamed(await listTeam(workspaceId), who);
+  if (m) return { assigneeId: m.id, agent: null, missing: "" };
+  const a = await findAgent(workspaceId, who, { admin: true });
+  if (a) return { assigneeId: null, agent: a.slug, missing: "" };
+  return { assigneeId: fallback, agent: null, missing: `(${who} was to do this, but nobody by that name is on the team now.)` };
+}
+
+// One run that makes work: for each client it's for (clients:, or just the new one), or once: its saved job, or one task (the first line its title, the rest how; who: does it, else whoever handles the client, or the agent
 // named), due dueDays later, titled with the period on a schedule. Never twice for one client and period. Every task
 // is made by makeTask (tasks.ts), as any task is.
 async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: unknown; client?: string } = {}) {
@@ -163,7 +181,6 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
   const period = row.when === "schedule" ? periodOf(row.schedule!, row.timezone ?? DEFAULT_ZONE) : null;
   // what stops a second one: per client and period, or per new client; a task on an event or by hand isn't kept from repeating
   const keyOf = (slug: string) => (o.client ? `${row.name}/new/${o.client}` : period ? `${row.name}/${slug}/${period}` : undefined);
-  const { assign, startRun } = await import("./processes");
   const { makeTask } = await import("./tasks");
   const [title, ...rest] = row.prompt.split("\n");
   const how = [rest.join("\n").trim(), ...(o.event === undefined ? [] : [`The event that started it:\n\`\`\`json\n${clip(JSON.stringify(o.event, null, 2), 20_000)}\n\`\`\``])].filter(Boolean).join("\n\n");
@@ -176,10 +193,6 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
         const { startJob } = await import("./saved-jobs");
         // the prompt under its first line is what to add to the job each time
         made += (await startJob(as!, row.job, { clients: c ? [c.slug] : [], note: how }, { repeatKey: keyOf })).length;
-        continue;
-      }
-      if (row.process) {
-        if (await startRun({ workspaceId: row.workspaceId, userId: row.userId }, row.process, { client: c?.slug, period, repeatKey: keyOf(c?.slug ?? "-") })) made++;
         continue;
       }
       const a = row.agent ? { assigneeId: null, agent: row.agent, missing: "" } : await assign(row.workspaceId, row.who ?? "handler", c?.handlers.find((h) => h.id)?.id, row.userId);
@@ -200,13 +213,13 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
       error = (e as Error).message;
     }
   }
-  const what = row.process ? `started ${row.process}` : row.job ? "started its job" : "made a task";
+  const what = row.job ? "started its job" : "made a task";
   await db.insert(automationRuns).values({ workspaceId: row.workspaceId, automationId: row.id, name: row.name, reason, status: error && !made ? "failed" : "done", error, finishedAt: new Date() });
   record({ workspaceId: row.workspaceId, userId: row.userId, kind: "automation", summary: `"${row.name}" ${what} ${made} time${made === 1 ? "" : "s"}${period ? ` (${period})` : ""}${error ? `; ${error}` : ""}` });
   // the person behind it hears of a round for many clients, or of one that failed; a single task speaks for itself
-  const name = row.process ? `"${row.process}"` : `**${title!.trim()}**`;
+  const name = `**${title!.trim()}**`;
   if (error && !made) await post(row.workspaceId, row.userId, `**Automation "${row.name}"** failed: ${error}`).catch(() => {});
-  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.process || row.job ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.process || row.job ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on Home.`).catch(() => {});
+  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.job ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.job ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on Home.`).catch(() => {});
 }
 
 // A client added at, or moved into, an active stage from a prospect one (clients.ts): the automations for each new client, for them.
@@ -527,7 +540,6 @@ export async function listAutomations(workspaceId: string): Promise<Automation[]
     nextRunAt: a.enabled && !a.error ? (a.nextRunAt?.toISOString() ?? null) : null,
     lastRun: runs.find((r) => r.name === a.name) ?? null,
     clients: a.clients,
-    process: a.process,
     job: a.job,
     who: a.who,
   })));
@@ -627,6 +639,24 @@ export async function readAutomation(workspaceId: string, name: string) {
   return text;
 }
 
+// The same job at the same times for the same clients is set up once: a second would do all of it twice
+type Starts = Pick<Row, "when" | "schedule" | "trigger" | "clients">;
+export const sameStart = (a: Starts, b: Starts) => {
+  const all = (x: Starts) => JSON.stringify([x.when, x.schedule?.trim().split(/\s+/).join(" ") ?? null, x.trigger ?? null, (x.clients ?? []).map((c) => c.toLowerCase()).sort()]);
+  return all(a) === all(b);
+};
+async function jobOnce(who: Ctx, a: Starts & { job: string | null }) {
+  const { jobKey, JobError } = await import("./saved-jobs");
+  try {
+    const key = await jobKey(who, a.job!);
+    for (const other of await db.select().from(automations).where(and(eq(automations.workspaceId, who.workspaceId), eq(automations.enabled, true))))
+      if (other.job && !other.error && sameStart(a, other) && (await jobKey(who, other.job).catch(() => null)) === key)
+        throw new AutomationError(`${other.name} already does this, at the same times for the same clients: nothing to add (emplio automations show ${other.name})`);
+  } catch (error) {
+    throw error instanceof JobError ? new AutomationError(error.message) : error;
+  }
+}
+
 // Create (mode add), change (update) or either (put) an automation's file, as this person, then sync and
 // return it, with what's wrong if it can't run.
 export async function saveAutomation(who: Ctx, name: string, text: string, mode: "add" | "update" | "put") {
@@ -638,6 +668,7 @@ export async function saveAutomation(who: Ctx, name: string, text: string, mode:
   const parsed = parseAutomation(text, await timezoneOf(who.userId));
   // refuse broken settings up front instead of committing them
   if ("error" in parsed) throw new AutomationError(parsed.error!);
+  if (mode === "add" && parsed.job) await jobOnce(who, parsed);
   const author = { name: who.userName, email: who.userEmail };
   await writeFile(who.workspaceId, REPO, path, text.endsWith("\n") ? text : `${text}\n`, `${exists ? "Edited" : "Added"} automation ${name}\n\nBy ${who.userName}`, author);
   await syncAutomations(who.workspaceId);
@@ -1058,15 +1089,14 @@ timezone: Asia/Kolkata             # for schedule; leave out for the clock of wh
 clients: [Files=monthly]           # schedule only: once for each client: all, names, or a detail (emplio clients help)
 job: Monthly report                # instead: starts this saved job each run (emplio jobs list), for each of the clients: or once;
                                    #   the prompt is its name, and under it only what to add to the job
-process: monthly-books             # with clients: or when: new client: start that process for each (its steps are tasks)
 who: Sarah                         # instead: a task for them each run (handler: whoever looks after the client, the
                                    #   default with clients; owner; a person; an agent); left out: you do it in a chat
 due: 7                             # days each task has (default 7 per client, 1 otherwise)
 enabled: true
 ---
 The prompt: what to do each time, as you'd tell a new employee. The event (the email, ...) is added below it.
-With who:, clients: or process:, a run makes tasks instead of a chat: the first line is each task's title, the rest
-how to do it. Every timed or event start lives in an automation: a process file never says when it starts.
+With who:, clients: or job:, a run makes tasks instead of a chat: the first line is each task's title, the rest
+how to do it.
 
 Setting one up so it runs well:
 - Find the event with emplio automations triggers <app> [words] and its settings with emplio automations trigger <trigger>.
@@ -1117,7 +1147,7 @@ export async function automationsCommand(who: Ctx, args: string[], caughtUp: () 
         await caughtUp();
         const state = a.error ? `saved, but it can't run yet: ${a.error}` : a.enabled ? "saved and on" : "saved, turned off";
         const allowed = (await ask?.(a)) ?? "";
-        const test = !a.error && chat && a.when !== "new client" && !a.clients && !a.process && !a.who ? `\n${TEST_IT(name, a.when === "trigger")}` : "";
+        const test = !a.error && chat && a.when !== "new client" && !a.clients && !a.job && !a.who ? `\n${TEST_IT(name, a.when === "trigger")}` : "";
         return `${name}: ${state}. It's company/automations/${name}.md and runs as ${a.owner?.name}.${allowed ? `\n${allowed}` : ""}${test}`;
       }
       case "on":
@@ -1135,7 +1165,7 @@ export async function automationsCommand(who: Ctx, args: string[], caughtUp: () 
       case "run": {
         if (!name) break;
         const started = await runAutomation(who, name);
-        if ("perClient" in started) return "Done: its tasks are added (emplio tasks list --all; a process's first steps: emplio processes runs); a client who already had one this period isn't given another.";
+        if ("perClient" in started) return "Done: its tasks are added (emplio tasks list --all); a client who already had one this period isn't given another.";
         return started.conversationId
           ? `Started: it runs in its own chat, "Automation: ${name}". Check how it went with emplio automations history ${name}.`
           : "error: it has nobody to run as.";
