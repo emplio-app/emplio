@@ -3381,7 +3381,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site });
       return `Pressed "${first.button}" on ${first.site}.`;
     };
-    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "what the page says": first.about } : { on: first.page }, { own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
+    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
   };
   // a code only they can read goes from their card straight into the page
   const holdCode = async (ref: string, o: Record<string, unknown>) => {
