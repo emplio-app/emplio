@@ -161,6 +161,9 @@ export type Approval = {
   oneOff?: boolean;
   // its text fields can be changed before allowing (app actions: an email's body, a message)
   editable?: boolean;
+  // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
+  // Allow. It comes back as input.code, which isn't kept. picture: what's to be read, as a data address
+  box?: { label: string; picture?: string };
   // skipped: they wrote a message instead of answering
   decision?: "once" | "always" | "deny" | "timeout" | "skipped";
   // how the action went once it was allowed; text: why it failed; output: what it gave back (cut at 4000 characters)

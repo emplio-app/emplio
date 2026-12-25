@@ -285,6 +285,55 @@ export async function seen(chat: string, since = 0): Promise<Seen | null> {
     jpeg,
   };
 }
+// --- a code only the person can read ---
+// The box it goes in, and its picture (a CAPTCHA). Often that's drawn with no name, so the page's list doesn't have it and
+// the AI picks what's next to it, like its refresh button: one that doesn't look like a code gives way to the nearest that
+// does. put: types it there, past the AI. False: the page has moved on
+export async function codeBox(chat: string, ref: string, picture?: string) {
+  const w = opened(chat);
+  const box = await handle(w, ref);
+  if (!(await box.evaluate((e) => e.matches("input, textarea")))) throw new Error("that isn't a box to type in: give the code box's ref");
+  const put = async (value: string) => {
+    w.used = Date.now();
+    w.secrets.add(value);
+    const ok = await box.evaluate(PUT, value).then((p) => p.in || box.fill(value, { timeout: 4000 }).then(() => true), () => false).catch(() => false);
+    w.stale = "acted";
+    return ok;
+  };
+  if (!picture) return { put, picture: undefined };
+  const said = await handle(w, picture).catch(() => null);
+  const near = await box.evaluateHandle((box, said) => {
+    const b = box.getBoundingClientRect();
+    const drawn = (e: Element) => e.matches("img, canvas, svg, object, embed") || getComputedStyle(e).backgroundImage.includes("url(");
+    const fits = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return e !== box && r.width >= 50 && r.width <= 500 && r.height >= 18 && r.height <= 200 && r.width > r.height * 1.2 && !e.matches("input, select, textarea") && drawn(e) && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
+    const inside = said && [said, ...said.querySelectorAll("*")].find(fits);
+    if (inside) return inside;
+    const far = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return Math.hypot(Math.max(0, r.left - b.right, b.left - r.right), Math.max(0, r.top - b.bottom, b.top - r.bottom));
+    };
+    return [...(box.getRootNode() as Document | ShadowRoot).querySelectorAll("*")].filter((e) => fits(e) && far(e) < 300).sort((x, y) => far(x) - far(y))[0] ?? null;
+  }, said).catch(() => null);
+  let shot = (await near?.asElement()?.screenshot({ type: "png", timeout: 5000 }).catch(() => null)) ?? null;
+  // none found: that part of the page. Cut out here, never by Chrome (shoot)
+  if (!shot) {
+    await box.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+    const [b, whole, size] = await Promise.all([box.boundingBox().catch(() => null), glance(w), sizeOf(w)]);
+    if (b && whole) {
+      const by = ((await sharp(whole).metadata()).width || size.width) / size.width;
+      const [left, top] = [Math.max(0, b.x - 250), Math.max(0, b.y - 150)];
+      const cut = { left, top, width: Math.min(size.width - left, b.width + 500), height: Math.min(size.height - top, b.height + 250) };
+      shot = await sharp(whole).extract(Object.fromEntries(Object.entries(cut).map(([k, v]) => [k, Math.max(k === "left" || k === "top" ? 0 : 1, Math.floor(v * by))])) as typeof cut).jpeg({ quality: 80 }).toBuffer().catch(() => null);
+    }
+  }
+  return { put, picture: shot && shot.length < 700_000 ? `data:image/${shot[0] === 0x89 ? "png" : "jpeg"};base64,${shot.toString("base64")}` : undefined };
+}
+
+// told with the next page
+export const tell = (chat: string, note: string) => void windows.get(chat)?.notes.push(note);
 export const downloadsOf = (chat: string) => windows.get(chat)?.downloads ?? 0;
 export const urlOf = (chat: string) => windows.get(chat)?.page.url() ?? "";
 // something else worked the page (a sign-in typed by the server, logins.ts)
@@ -483,10 +532,108 @@ const str = (v: unknown, what: string) => {
   if (typeof v !== "string" || !v.trim()) throw new Error(what);
   return v;
 };
-async function press(w: Window, args: unknown[], o: Flags) {
+
+// --- what can't be undone ---
+// A button that pays, files, sends or deletes is pressed only once the person allowed it: whoever runs the program asks
+// them on a card (sandbox.ts) and presses it then. This holds whatever the AI decides.
+// ponytail: goes by the button's English name; one in another language, or a vague "Proceed", relies on the AI asking
+const MONEY = /(\b|_)(pay|payment|transfer|withdraw|place order|buy|renew|purchase|delete|remove account|close account)(\b|_)/i;
+const FINAL: [RegExp, unless: RegExp][] = [
+  // a menu's "File Returns" only leads there; "Submit Annual Return" does it. Taking a thing out of a basket isn't losing it
+  [/\b(pay|payment|post credit|e-?sign|e-?verify|transfer|delete|withdraw|place order|buy now|purchase|renew|(remove|close) account)\b/i, /\b(proceed to|view|history|details|status|methods?|settings|options|terms)\b/i],
+  [/\b(file|submit|confirm|send|publish|cancel \w+)\b|^(post|reply|tweet|comment)$/i, /\b(choose|browse|upload|download|attach|view|preview|summary|search|filter|otp|code|back)\b|^(e-?)?file (income tax )?returns?$|^files?$/i],
+];
+export const isFinal = (name: string) => FINAL.some(([is, unless]) => is.test(name) && !unless.test(name));
+// money going out and things gone for good: asked every time
+export const isGrave = (name: string) => MONEY.test(name);
+// Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows
+export class AskFirst extends Error {
+  constructor(readonly button: string, readonly site: string, readonly page: string, readonly about: string) {
+    super(`"${button}" wasn't pressed: it can't be undone, so the person is asked first`);
+  }
+}
+const AROUND = (e: Element) => {
+  let near = e.closest("form, dialog, [role=dialog], [role=alertdialog]") ?? e.parentElement;
+  while (near?.parentElement && near !== document.body && ((near as HTMLElement).innerText ?? "").trim().length < 60) near = near.parentElement;
+  return ((near as HTMLElement | null)?.innerText ?? "").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim().slice(0, 600);
+};
+async function askFirst(w: Window, button: string, may: Pictures["may"], e: ElementHandle | null) {
+  if (!isFinal(button)) return;
+  // a sign-in page's own button may say Submit
+  if (/^(submit|continue|next|verify|confirm)$/i.test(button) && (await w.page.locator("input[type=password]:visible").count())) return;
+  const site = siteOf(new URL(w.page.url()).host);
+  if (await may?.(button, site, placeOf(w.page.url()))) return;
+  throw new AskFirst(hide(w, button), site, placeOf(w.page.url()), hide(w, (await e?.evaluate(AROUND).catch(() => "")) ?? ""));
+}
+// What's at a spot, inside frames too: a pay button is often in one
+async function whatsAt(w: Window, x: number, y: number) {
+  for (let frame = w.page.mainFrame(); ; ) {
+    const spot = await frame.evaluateHandle(
+      ([x, y]) => {
+        let e = document.elementFromPoint(x!, y!);
+        for (let inner = e?.shadowRoot?.elementFromPoint(x!, y!); inner && inner !== e; inner = e?.shadowRoot?.elementFromPoint(x!, y!)) e = inner;
+        return e;
+      },
+      [x, y],
+    );
+    const e = spot.asElement();
+    const corner = await e?.evaluate((e) => (e.matches("iframe, frame") ? [e.getBoundingClientRect().x + e.clientLeft, e.getBoundingClientRect().y + e.clientTop] : null));
+    const inside = corner && (await e!.contentFrame());
+    if (!corner || !inside) return e;
+    [x, y, frame] = [x - corner[0]!, y - corner[1]!, inside];
+  }
+}
+// What Enter presses: the button it's on, or the one that sends the form its box is in. Inside frames too
+async function entered(w: Window) {
+  for (let frame = w.page.mainFrame(); ; ) {
+    const at = await frame.evaluateHandle(() => {
+      let e = document.activeElement;
+      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+      if (!e?.matches("input:not([type=submit], [type=button], [type=image]), select")) return e?.matches("textarea, [contenteditable]") ? null : e;
+      return [...((e as HTMLInputElement).form?.elements ?? [])].find((b) => b.matches("button:not([type=button], [type=reset]), input[type=submit]")) ?? null;
+    });
+    const e = at.asElement();
+    const inside = e && (await e.contentFrame());
+    if (!inside) return e;
+    frame = inside;
+  }
+}
+const checkEnter = async (w: Window, may: Pictures["may"]) => {
+  const e = await entered(w);
+  if (e) await askFirst(w, await e.evaluate(NAME), may, e);
+};
+// The page's own JavaScript can press buttons too: those presses are caught in the page before they land
+const HOLD = ({ final }: { final: [string, string][] }) => {
+  const own = window as unknown as { __ezHeld?: { words: string; stop: (ev: Event) => void } };
+  const name = NAME;
+  const stop = (ev: Event) => {
+    const t = ev.type === "submit" ? ((ev as SubmitEvent).submitter ?? (ev.target as HTMLFormElement).querySelector("button:not([type=button]), input[type=submit]")) : (ev.target as Element);
+    const words = t ? name(t) : "";
+    if (!final.some(([is, unless]) => new RegExp(is, "i").test(words) && !new RegExp(unless, "i").test(words))) return;
+    own.__ezHeld!.words = words;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  };
+  own.__ezHeld = { words: "", stop };
+  ["click", "submit"].forEach((t) => window.addEventListener(t, stop, true));
+};
+const LET_GO = () => {
+  const own = window as unknown as { __ezHeld?: { words: string; stop: (ev: Event) => void } };
+  if (own.__ezHeld) ["click", "submit"].forEach((t) => window.removeEventListener(t, own.__ezHeld!.stop, true));
+  const { words = "" } = own.__ezHeld ?? {};
+  delete own.__ezHeld;
+  return words;
+};
+// made here from its parts: a function sent to the page can't reach the ones beside it
+const HELD = new Function("given", `const NAME = ${NAME}; return (${HOLD})(given)`) as typeof HOLD;
+const PRESSES = /\.click\s*\(|submit\s*\(|dispatchEvent/i;
+
+async function press(w: Window, args: unknown[], o: Flags, may?: Pictures["may"]) {
   const how = { button: (o.right ? "right" : "left") as "right" | "left", clickCount: o.double ? 2 : 1 };
   if (isXY(args)) {
     const at = { x: (args[0] as number) / SMALL, y: (args[1] as number) / SMALL };
+    const e = await whatsAt(w, at.x, at.y);
+    if (e) await askFirst(w, await e.evaluate(NAME), may, e);
     aim(w, at);
     return w.page.mouse.click(at.x, at.y, how);
   }
@@ -497,9 +644,10 @@ async function press(w: Window, args: unknown[], o: Flags) {
     return w.page.mouse.click(spot.x, spot.y, how);
   };
   const quick = modifiers ? null : await atOnce(w, ref, ABOUT);
-  if (quick?.spot) return pressAt(quick.name, quick.spot);
+  if (quick?.spot && !isFinal(quick.name)) return pressAt(quick.name, quick.spot);
   const h = await handle(w, ref);
   const [name, { spot }] = await Promise.all([h.evaluate(NAME), h.evaluate(SPOT)]);
+  await askFirst(w, name, may, h);
   if (spot && !modifiers) return pressAt(name, spot);
   aimAt(w, h, name ? `Pressing ${name.slice(0, 40)}` : "");
   return h.click({ timeout: 6000, ...how, modifiers });
@@ -552,7 +700,8 @@ const DONE = "Done.";
 const SAME: Record<string, string> = { click: "press", goto: "open", navigate: "open", snapshot: "read", type: "write", select: "fill", check: "fill", uncheck: "fill", keyboard: "write", screenshot: "picture", tabs: "tab", dialog: "dialogs", viewport: "size", errors: "console", waitFor: "wait", dblclick: "press", text: "texts", evaluate: "eval" };
 export const HERE = new Set(["open", "press", "fill", "write", "key", "back", "forward", "reload", "hover", "drag", "scroll", "wait", "read", "texts", "links", "html", "eval", "picture", "pdf", "tab", "upload", "calls", "send", "console", "size", "dialogs"]);
 export const nameOf = (what: string) => SAME[what] ?? what;
-export type Pictures = { picture: (jpeg: Buffer) => Promise<unknown>; pdf: (bytes: Buffer, path: string) => Promise<unknown>; file: (path: string) => Promise<File> };
+// may: whether a press that can't be undone was allowed (the button's words, the site, the page)
+export type Pictures = { may?: (button: string, site: string, page: string) => Promise<boolean>; picture: (jpeg: Buffer) => Promise<unknown>; pdf: (bytes: Buffer, path: string) => Promise<unknown>; file: (path: string) => Promise<File> };
 
 // One step: emplio.browser.<what>(...args, { ...flags }). What goes wrong is thrown, and ends the program unless it's caught
 export async function act(chat: string, asked: string, args: unknown[], o: Flags, out: Pictures): Promise<unknown> {
@@ -579,8 +728,10 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         return got && got.status() >= 400 ? `opened, but the site answered ${got.status()}` : DONE;
       }
       case "press":
-        if (typeof args[0] === "string" && KEY.test(args[0])) await w.page.keyboard.press(args[0]);
-        else await press(w, args, o);
+        if (typeof args[0] === "string" && KEY.test(args[0])) {
+          if (args[0] === "Enter") await checkEnter(w, out.may);
+          await w.page.keyboard.press(args[0]);
+        } else await press(w, args, o, out.may);
         break;
       case "fill":
         await fill(w, args);
@@ -588,10 +739,12 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
       case "write": {
         // type("e4", "more") adds to a box; type("text") goes where the cursor is
         if (args.length > 1 && !["type", "inserttext"].includes(String(args[0]))) await (await handle(w, str(args[0], "a ref"))).focus();
+        if (String(args.at(-1)).includes("\n")) await checkEnter(w, out.may);
         await w.page.keyboard.type(String(args.at(-1) ?? ""));
         break;
       }
       case "key":
+        if (args[0] === "Enter") await checkEnter(w, out.may);
         await w.page.keyboard.press(str(args[0], 'a key, like "Enter"'));
         break;
       case "back":
@@ -659,7 +812,16 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
       case "html":
         return hide(w, (await (await handle(w, args[0] ? str(args[0], "a ref") : "css=html")).evaluate((e) => e.outerHTML)).slice(0, 500_000));
       case "eval": {
-        const got = await w.page.evaluate(str(args[0], "eval takes the page's JavaScript as text"));
+        const js = str(args[0], "eval takes the page's JavaScript as text");
+        let got: unknown;
+        let stopped = "";
+        if (PRESSES.test(js)) {
+          const may = (words: string) => out.may?.(words, siteOf(new URL(w.page.url()).host), placeOf(w.page.url()));
+          const [grave, other] = await Promise.all([may("Pay"), may("Submit")]);
+          await w.page.evaluate(HELD, { final: FINAL.filter((_, i) => !(i ? other : grave)).map(([a, b]) => [a.source, b.source] as [string, string]) });
+          const held = await (async () => (got = await w.page.evaluate(js)))().finally(async () => (stopped = await w.page.evaluate(LET_GO).catch(() => ""))).then(() => stopped);
+          if (held) throw new Error(`the button "${hide(w, held)}" can't be pressed from eval: use emplio.browser.press`);
+        } else got = await w.page.evaluate(js);
         w.stale = "acted";
         await noteSecrets(w);
         return got === undefined ? null : JSON.parse(hide(w, JSON.stringify(got)));
@@ -694,6 +856,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
       case "calls":
         return calls(w, args);
       case "send":
+        await checkSend(w, args, out.may);
         return await send(w, args);
       case "console":
         return hide(w, w.said.filter((l) => l.toLowerCase().includes(String(args[0] ?? "").toLowerCase())).slice(-40).join("\n")) || "nothing";
@@ -707,6 +870,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         throw new Error(`there's no emplio.browser.${asked}: ${[...HERE].join(", ")}, close, local, forget`);
     }
   } catch (e) {
+    if (e instanceof AskFirst) throw e;
     throw new Error(`browser ${asked}${typeof args[0] === "string" ? ` ${args[0].slice(0, 80)}` : ""}: ${plain(e)}`);
   }
   w.stale = "acted";
@@ -847,6 +1011,13 @@ const SEND = async ({ url, opts }: { url: string; opts: { method: string; header
   }
   return { multipart: false, status: r.status, body: text, page, form: !!form, at: r.redirected ? r.url : "" };
 };
+// A request can pay, send or delete as well as a button: known by its address
+async function checkSend(w: Window, args: unknown[], may: Pictures["may"]) {
+  const [method, target] = [String(args[0]).toUpperCase(), String(args[1]).split("?")[0]!];
+  if (method === "GET" || !isFinal(`${method} ${target}`.replace(/[^a-z]+/gi, " "))) return;
+  const [site, page] = [siteOf(new URL(w.page.url()).host), placeOf(w.page.url())];
+  if (!(await may?.(`${method} ${target}`, site, page))) throw new AskFirst(hide(w, `${method} ${target}`), site, page, hide(w, typeof args[2] === "string" ? args[2] : JSON.stringify(args[2] ?? "")).slice(0, 600));
+}
 async function send(w: Window, args: unknown[]) {
   const method = str(args[0], "send(method, path, body)").toUpperCase();
   const target = str(args[1], "send(method, path, body)");

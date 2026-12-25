@@ -431,8 +431,12 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
   useEffect(() => {
     if (!live || !hidePointer) return;
     hidePointer(inControl);
+    if (!inControl) return;
+    // Emplio waits while it's theirs; said again and again, so a closed tab gives it back (backend browser-show.ts)
+    const timer = setInterval(() => hidePointer(true), 10_000);
     return () => {
-      if (inControl) hidePointer(false);
+      clearInterval(timer);
+      hidePointer(false);
     };
   }, [live, hidePointer, inControl]);
   // a click on the page while only watching: say how to use it, for a few seconds
@@ -508,11 +512,11 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
               <Button
                 variant={control ? "default" : "outline"}
                 onClick={() => takeControl(!control)}
-                title={control ? "Stop controlling" : "Take control"}
+                title={control ? "Give back to Emplio" : "Take over"}
                 className={`transition-shadow max-sm:size-10 max-sm:px-0 ${nudged ? "ring-2 ring-primary/50 ring-offset-2 ring-offset-background" : ""}`}
               >
                 {control ? <EyeIcon className="size-3.5 max-sm:size-4" /> : <MousePointerClickIcon className="size-3.5 max-sm:size-4" />}
-                <span className="max-sm:sr-only">{control ? "Stop controlling" : "Take control"}</span>
+                <span className="max-sm:sr-only">{control ? "Give back to Emplio" : "Take over"}</span>
               </Button>
               {/* one X, then ask: people read it as "close this panel", but it used to end the browser too */}
               <Button size="icon" variant="ghost" onClick={() => setClosing(true)} className="max-sm:size-10" aria-label="Close">
@@ -547,7 +551,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
         </p>
       ) : control && (
         <p className="shrink-0 border-b bg-warning/10 px-4 py-2 text-xs text-warning">
-          You&apos;re in control. Finish what you need (a login, a code, a CAPTCHA), then tell Emplio to carry on.
+          It&apos;s yours. Emplio is waiting: give it back when you&apos;re done.
         </p>
       )}
       <div className="group relative min-h-0 flex-1 bg-muted p-2 lg:p-3">
@@ -588,7 +592,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
                 className="rounded-full"
               >
                 <MousePointerClickIcon className="size-3.5" />
-                Take control
+                Take over
               </Button>
             </div>
           </div>

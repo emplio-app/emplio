@@ -30,7 +30,7 @@ import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
 import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { went } from "./pages";
-import { hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
+import { giveBrowser, hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
 import { recordUploads } from "./made";
 import { listTeam } from "./team";
@@ -49,7 +49,7 @@ import { allowedIn, personFor } from "./automations";
 import { agentsList } from "./agents";
 import { describeMentions } from "./mentions";
 import { clientNote, labelFromMentions } from "./clients";
-import { AGENTS_HEADING, EMPLIO, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
+import { AGENTS_HEADING, cardAnswered as agentTold, EMPLIO, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
 import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
@@ -1623,11 +1623,12 @@ export async function chatRoutes(app: FastifyInstance) {
     return (await went(req.params.id, Number(req.query.after) || 0)) ?? { size: null, path: [] };
   });
 
-  // the person has the mouse (Take control, Show Emplio how): Emplio's pretend pointer stays away
+  // the person has the mouse (Take control, Show Emplio how): Emplio's pretend pointer stays away, and its steps wait
   app.post<{ Params: { id: string }; Body: { hidden?: boolean } }>("/conversations/:id/browser/pointer", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    if (giveBrowser(req.params.id, !!req.body?.hidden)) void agentTold(req.params.id, `${ctx.userName} has given the browser back. Carry on from the page as it is now, without redoing what's done, and report as usual.`).catch((error) => console.error("going on after a takeover failed", error));
     await hidePointer(req.params.id, !!req.body?.hidden);
     return { ok: true };
   });

@@ -16,7 +16,7 @@ import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
 import { type Host, runCode } from "./code";
-import { nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, newCalls, seen, touched, urlOf } from "./pages";
+import { AskFirst, codeBox, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, newCalls, seen, touched, urlOf } from "./pages";
 import type { Kept } from "./kept";
 import { answer, inputs, request, typed } from "./requests";
 import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
@@ -25,7 +25,7 @@ import { computersApiBase, deviceFor, localBox, notify, whenLive, type Conn } fr
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
 import { BrowserGone, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, startedFor, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
-import { isShowing, takeShown } from "./browser-show";
+import { isShowing, isTheirs, stoppedFor, takeShown } from "./browser-show";
 import { timezoneOf } from "./time";
 import { http, loginsCommand } from "./logins";
 import { setupCommand } from "./setup";
@@ -34,7 +34,7 @@ import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type P
 import { appsCommand } from "./integrations";
 import { askToAllow, automationsCommand, syncAutomations, MESSAGE_TEAM } from "./automations";
 import { exportRows, historyCommand } from "./search";
-import { approve, Deferred } from "./approvals";
+import { approve, Deferred, mustAsk } from "./approvals";
 import type { FastifyInstance } from "fastify";
 import { mcpCommand, mcpViaApps } from "./mcp";
 import { dbCommand } from "./database";
@@ -55,7 +55,7 @@ import { searchRecords } from "./records-search";
 import { processesCommand, syncProcesses } from "./processes";
 import { previewSkill, skillsCommand } from "./skill-store";
 import { agentsCommand, TOOL_NAME } from "./agents";
-import { siteCallsFrom, sitesCommand } from "./site-calls";
+import { siteCallsFrom, siteOf, sitesCommand } from "./site-calls";
 import { filesCommand, getMade, recordMade, uploadRead, uploadUnread, type Saved } from "./made";
 import { linkedFrom } from "./knowledge";
 import type { Bill } from "./credit";
@@ -857,6 +857,9 @@ local()                   // this page again through the person's country (local
 press(ref, { double, right, newTab }); press(x, y)   // x, y: a spot in the small picture; press("Enter") and other keys
 fill(ref, value); fill({ e4: "Acme", e5: "Travel", e7: true })   // boxes, lists by their label, ticks: a whole form in one step
 write(text)               // types where the cursor is; write(ref, text) adds to a box
+code(ref, { picture })    // a box only they can fill: a code sent to them, or a CAPTCHA (picture: its ref). They get a card and what they
+//                           type goes straight in. A press that pays, sends, files or deletes gets their card by itself: just press it.
+//                           Either way the program ends there and you go on once they've answered
 hover(ref); drag(ref, to_ref); scroll(ref); scroll(2)   // 2 screens down, -1 one up
 upload(file_box_or_its_button, ...files)   // files on the computer: "/work/out/bill.pdf"
 wait("text=Saved"); wait(ref, { gone: true }); wait({ url: "**/done", seconds: 30 })   // for one thing, 15 seconds at most unless said.
@@ -1801,7 +1804,7 @@ ${py ? "" : "- emplio commands run after the rest of the command, so one command
 - Ask before messaging anyone outside the business, moving money or deleting things.
 
 Logins: ${name}'s saved logins are locked away; you see names only (\`emplio logins list\`).
-- Saved: on the sign-in page, \`emplio logins fill <NAME>\` types each field and presses Enter; if the page hasn't moved on, press the button yourself. ${bg ? "A code sent to their phone: stop and say so." : "A code sent to their phone or email: ask for it."}
+- Saved: on the sign-in page, \`emplio logins fill <NAME>\` types each field and presses Enter; if the page hasn't moved on, press the button yourself. ${bg ? "A code sent to their phone: stop and say so." : py && s.channel === "web" ? "A code sent to their phone or email: \`emplio.browser.code(ref)\` asks them for it and types it in." : "A code sent to their phone or email: ask for it."}
 - An API key: \`emplio http <url> -H "Authorization: Bearer {{NAME}}"\`. Never read, print or copy a value.${bg ? "" : `
 - Nothing saved and the site isn't signed in: ask for the login first, with no choice of ways: \`emplio logins ask <NAME> --site <site> --fields "Email,Password"\` (a private box; then you sign in from now on). They sign in themselves in the browser only if they say no, or the site has only "Continue with Google".`}
 
@@ -1851,7 +1854,7 @@ export function browserGuide(s: Session, commands = false) {
 - Tokens never go in files, skills or messages. After saving, check every record on the site against what you meant. Before anything that can't be undone, check the row.
 - Refs go stale when the page changes: use those of the page you were last shown. No labels, a canvas or a map: press a spot in the small picture, \`press(x, y)\`; too small to read: \`picture()\`.
 - Local prices or a site refusing it: \`local()\`. Tabs persist (\`tab()\`): reuse the one on that site.
-- ${s.channel === "web" && !bg ? `${name} watches it live and can take over. Going round in circles: ask them to click Show Emplio how and do it once.` : `${name} isn't watching it.`} Sign-ins are saved for all their chats: try the site first. A CAPTCHA: \`sleep(10)\`. A login you can't do: ${bg ? "say so in your report" : s.channel === "web" ? `nothing saved: \`emplio logins ask\` first; still stuck: ask ${name} to sign in in the live browser` : `send ${name} the sign-in link (browser.signInLink in the result)`}. Never guess passwords.]`);
+- ${s.channel === "web" && !bg ? `${name} watches it live and can take over. Going round in circles: ask them to click Show Emplio how and do it once.` : `${name} isn't watching it.`} Sign-ins are saved for all their chats: try the site first. A CAPTCHA: \`sleep(10)\`${s.channel === "web" && !bg ? "; one to be read: \`code(ref, { picture })\`" : ""}. A login you can't do: ${bg ? "say so in your report" : s.channel === "web" ? `nothing saved: \`emplio logins ask\` first; still stuck: ask ${name} to sign in in the live browser` : `send ${name} the sign-in link (browser.signInLink in the result)`}. Never guess passwords.]`);
   const text = `[${!commands ? "" : `${BROWSER_SKILL}(\`emplio browser help\` shows this again)\n\n`}How to work a site, fastest first:
 1. A browser result lists new calls the page made (\`POST /api/expenses 201 sends {date, amount} returns {id}\`). Repeat them from the signed-in page: \`emplio browser calls POST /api/expenses\` shows one in full; \`emplio browser send GET "/api/expenses?page=2"\`, \`emplio browser send POST /api/expenses @/work/tmp/x.json\`. Reading: use \`send\` rather than clicking through pages. Saving: do the first on the page, read its call, then \`send\` the rest one at a time, stopping at the first failure. Old form sites (\`returns page\`): open the record's form, then \`emplio browser send POST /invoices/13 'amount=150'\` with only the fields you change. Calls seen before are listed when you open a site.
 - Doing the same thing on a site a second time: make it a script in that site's skill (\`emplio browser run <skill folder>/change_date.py INV-12 01-10-2026\`), using \`send\` or \`find\` steps, never refs; then run it per record.
@@ -3336,16 +3339,65 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
   };
   let browserId = "";
   let known = 0;
+  // A press that can't be undone (pages.ts askFirst): the program stops there, and once it has ended they're asked on a
+  // card, which presses it when they allow it. May run unasked: "Just do it" and "Always allow" for that site, and what an
+  // automation was set up to do; money going out and things gone for good are asked about every time
+  let held: { what: string; ask: () => Promise<string | null>; go: () => Promise<string> } | null = null;
+  const pressing = (site: string) => `browser.press_on_${site}`;
+  const may = async (button: string, site: string) => !isGrave(button) && !s.testRun && (!!s.automation || !(await mustAsk(s, pressing(site))));
+  const pages = { picture: view, pdf: async () => null, file };
+  const holdPress = (first: AskFirst, sub: string, args: unknown[], flags: Record<string, unknown>) => {
+    const go = async () => {
+      await ours();
+      if (urlOf(chat).replace(/^https?:\/\//, "").split(/[?#]/)[0] !== first.page) throw new Error(`the page has changed since, so "${first.button}" wasn't pressed`);
+      await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site });
+      return `Pressed "${first.button}" on ${first.site}.`;
+    };
+    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), { on: first.page, ...(first.about && { "what the page says": first.about }) }, { own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
+  };
+  // a code only they can read goes from their card straight into the page
+  const holdCode = async (ref: string, o: Record<string, unknown>) => {
+    if (s.channel !== "web") throw new Error("their code box shows only in the app: ask for the code with emplio.ask, then fill it in");
+    const label = String(o.label ?? (o.picture ? "Type what the picture says" : "Type the code")).slice(0, 80);
+    const { put, picture } = await codeBox(chat, ref, typeof o.picture === "string" ? o.picture : undefined);
+    const site = siteOf(new URL(urlOf(chat)).host);
+    const input = { code: "" };
+    const go = async () => {
+      const { code } = input;
+      input.code = "";
+      if (!code.trim()) throw new Error("the box was left empty");
+      if (!(await put(code.trim()))) throw new Error("the page has moved on, so it couldn't be typed: look at the page and ask again");
+      return "It's typed in its box; go on.";
+    };
+    held = { what: "the code", go, ask: () => approve(s, "browser.type_code", input, { box: { label, ...(picture && { picture }) }, own: { title: label, readOnly: false, appName: site, alwaysAsk: true, run: go } }) };
+    throw new Error(`${s.user.name} is asked for it once this program ends`);
+  };
+  let went = false;
+  const askHeld = async () => {
+    const why = await held!.ask();
+    if (why) return why;
+    return held!.go().then((said) => ((went = true), (browsed = Date.now()), `[${s.user.name} answered. ${said} The program ended there: go on from the page as it is now.]`), (error: Error) => `error: ${s.user.name} answered, but ${error.message}`);
+  };
+  // they took over the browser: wait until they give it back
+  const ours = async () => {
+    if (!isTheirs(chat)) return;
+    while (isTheirs(chat) && !signal?.aborted && Date.now() < until - 3_000) await Bun.sleep(300);
+    if (isTheirs(chat)) stoppedFor(chat);
+    if (isTheirs(chat)) throw new Error(`${s.user.name} has taken over the browser and still has it, so nothing was done. Say in a few words that you'll go on when they're done, and end your reply: you're woken when they give it back`);
+    tell(chat, `[${s.user.name} had the browser and gave it back: the page may be another one now, or changed. Go by what it shows.]`);
+  };
   const browser = async (sub: string, args: unknown[], flags: Record<string, unknown>) => {
     const no = browserRefused(s);
     if (no) throw new Error(inCode(no));
     if (sub === "help") return firstInChat(s), browserGuide(s, true);
+    if (held) throw new Error(`the browser waits: ${s.user.name} is asked about ${held.what} once this program ends`);
     if (sub === "close") {
       await stopBrowser(chat);
       browserId = "";
       return "The browser is closed, sign-ins kept.";
     }
     if (sub === "forget") return browserForget(chat, { workspaceId: s.workspaceId, userId: s.user.id }, args.map(String));
+    await ours();
     const what = browserStep(sub);
     // its connection and saved sign-ins go by the site, so by the address it opens
     const address = args.find((a): a is string => typeof a === "string" && /^(https?:\/\/|[\w-]+(\.[\w-]+)+)/i.test(a));
@@ -3362,6 +3414,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await act(chat, "reload", [], {}, { picture: view, pdf: async () => null, file }).catch(() => {});
       return said;
     }
+    if (sub === "code") return holdCode(String(args[0] ?? ""), flags);
     if (!BROWSER_STEPS.has(what)) throw new Error(`there's no emplio.browser.${sub}. There is: ${[...BROWSER_STEPS].join(", ")}, close, local, forget`);
     const pdf = async (bytes: Buffer, path: string) => {
       const to = folderOf(path);
@@ -3369,7 +3422,10 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await upload(box, to, new Uint8Array(bytes));
       return to;
     };
-    return act(chat, sub, args, flags, { picture: view, pdf, file });
+    return act(chat, sub, args, flags, { picture: view, pdf, file, may }).catch((error) => {
+      if (error instanceof AskFirst) holdPress(error, sub, args, flags);
+      throw error;
+    });
   };
 
   const host: Host = {
@@ -3384,7 +3440,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       }
       if (area === "tools") return sub === "remove" ? got(path, await removeTool(who, author, String(args[0] ?? ""))) : got(path, inCode(await toolsAsked(who, sub, args.map(String), !!flags.code)));
       // a sign-in is typed into the page by the server: what the page shows changes under us
-      if (path === "logins.fill") browsed = Date.now(), touched(chat);
+      if (path === "logins.fill") await ours(), (browsed = Date.now()), touched(chat);
       const r = request(path, args, flags, input);
       if (!r) {
         // the computer's command: the same words, flags after them, and what it reads on its input
@@ -3464,13 +3520,15 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
   const last = await runEz(box, s, ran.output, key, job);
   join(extra, { connect: last.connect, logins: last.logins, asks: last.asks, saved: last.shown, viewed: last.viewed, plan: last.plan });
   const parts = [await clip(box, s, last.output.trimEnd()), last.skill, ...skills];
+  if (held) parts.push(await askHeld());
   if (browsed && browserId) parts.push(...(await afterBrowser(s, browserId, browsed, box, downloadsOf(chat) > known, extra).catch((error) => (console.error("looking at the page after a step failed", error), []))));
   for (const k of LISTS) if (Array.isArray(extra[k]) && !(extra[k] as unknown[]).length) delete extra[k];
   const output = parts.filter(Boolean).join("\n\n") || (ran.exitCode ? "" : "(done; nothing printed)");
   if (Date.now() - began >= 1_000) console.log(`program in chat ${chat}: ${((Date.now() - began) / 1000).toFixed(1)}s${onBox || box.used() ? ", with the computer" : ""}${browsed ? ", with the browser" : ""}`);
   // where it ran: shown on its line on a development server only (tool-calls.tsx), kept from the model (toModelOutput)
   const where = ["Server", ...(onBox || box.used() ? [deviceFor(s.user.id, true) ? "own computer" : "sandbox"] : []), ...(browsed ? ["browser"] : [])].join(" + ");
-  return handOffs(s, { exitCode: ran.exitCode, output, ...extra, where, jobCalls: last.jobCalls, key }, signal, caller);
+  // stopped only for their OK, and they gave it
+  return handOffs(s, { exitCode: went ? 0 : ran.exitCode, output, ...extra, where, jobCalls: last.jobCalls, key }, signal, caller);
 }
 
 // What a program that used the browser left there: the page as it is now, the requests it made that can be sent again, what
