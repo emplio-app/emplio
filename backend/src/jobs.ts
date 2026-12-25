@@ -17,7 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
-import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, isCommandPart, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks, users } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
@@ -73,7 +73,7 @@ export const RESTARTED =
 // (a write by hand next to a skill that only reads) would never keep that part. Its answer is a line, not the report.
 export const SAVE_TOOL =
   KEEP_TOOLS_PREFIX +
-  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp (python3 /work/tmp/…) is gone after this job: read it and save its code as a tool. Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
+  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, { area: "<what it\'s about>", about: "<what it does. What it returns.>", risk }), risk "safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.accountName(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp is gone after this job: save what it did as a function (python(...) inside it for what needs Python). Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
   NOTHING_TO_KEEP +
   '" Not the report again.';
 // No nudge for this piece of work: it was the nudge's own run (also when a restart or the step limit cut that run in
@@ -102,7 +102,7 @@ export const savedTool = (msgs: { role: string; parts: unknown }[]) => {
     .some((p) => {
       const code = p.input?.code ?? p.input?.command ?? "";
       const out = typeof p.output?.output === "string" ? p.output.output : "";
-      const wrote = /\.write_text\(|\.write\(|open\([^)]*['"][wa]['"]/.test(code) && /toolset\/\w+\.py/.test(code);
+      const wrote = /writeFile\(|\.write_text\(|\.write\(|open\([^)]*['"][wa]['"]/.test(code) && /toolset\/\w+\.(py|js)/.test(code);
       return /^Saved tool [a-z][a-z0-9_]*\.\w+ \(/m.test(out) || wrote;
     });
 };
@@ -559,7 +559,7 @@ function actionsIn(msgs: ChatMessages): Action[] {
     m.role !== "assistant"
       ? []
       : (m.parts as unknown as (Bash & { input?: { command?: string } })[])
-          .filter((p) => p.type === "tool-bash" || p.type === "tool-python")
+          .filter((p) => isCommandPart(p.type))
           .map((p) => ({
             id: p.toolCallId,
             description: p.input?.description ?? "…",

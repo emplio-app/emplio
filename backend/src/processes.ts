@@ -117,7 +117,7 @@ export function parseProcess(text: string): Parsed | { error: string } {
   return { title, for: forWhat, inputs, steps, about: m[2]!.trim() };
 }
 
-// "Due date" → due-date: what an input is passed as (--due-date; due_date= from Python, made --due-date)
+// "Due date" → due-date: what an input is passed as (--due-date; dueDate in a program, made --due-date)
 export const inputKey = (name: string) =>
   name
     .trim()
@@ -663,7 +663,7 @@ export const USAGE = `usage: emplio processes list                              
        emplio processes set <run> --<input> <value>...         change what was filled in (a part payment, a new date; "" empties)
        emplio processes back <run> --note "<what to fix>"      an OK step not OK: back to the step it names
        emplio processes stop <run>                             stop one; its open step is cancelled
-An input is passed by its name, lowercase with dashes: Due date is --due-date (in Python, due_date=).
+An input is passed by its name, lowercase with dashes: Due date is --due-date (in a program, dueDate).
 A process file:
   ---
   title: Annual filing

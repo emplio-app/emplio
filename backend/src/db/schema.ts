@@ -221,6 +221,14 @@ export const channelLinks = pgTable(
   (t) => [primaryKey({ columns: [t.channel, t.address] }), index().on(t.userId)],
 );
 
+// What a chat's programs have declared, by name, as source (kept.ts): there for its next one, after a restart too
+export const codeSessions = pgTable("code_sessions", {
+  conversationId: uuid().primaryKey().references(() => conversations.id, { onDelete: "cascade" }),
+  // JSON text, not jsonb: a value may hold characters jsonb refuses
+  kept: text().notNull(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
 export const messages = pgTable(
   "messages",
   {

@@ -1,0 +1,120 @@
+// What every program finds in the room when it starts (code.ts runs this in front of it, sealed in: no files, no network).
+// __h and __s are the only ways out: what the server answers later, and at once.
+const __isRows = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => x && typeof x === "object" && !Array.isArray(x));
+// a value as it's printed: rows one to a line, half the length of one value to a line
+const __text = (v) => {
+  if (v === undefined) return "";
+  if (typeof v === "string") return v;
+  if (v instanceof Error) return v.name + ": " + v.message;
+  if (v instanceof Map || v instanceof Set) v = [...v];
+  try {
+    if (__isRows(v)) return "[\n" + v.map((x) => " " + JSON.stringify(x)).join(",\n") + "\n]";
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.values(v).some(__isRows))
+      return "{\n" + Object.entries(v).map(([k, x]) => " " + JSON.stringify(k) + ": " + __text(typeof x === "string" ? JSON.stringify(x) : x)).join(",\n") + "\n}";
+    const s = JSON.stringify(v, null, 1);
+    return s === undefined ? String(v) : s.length < 120 ? JSON.stringify(v) : s;
+  } catch {
+    return String(v);
+  }
+};
+const __all = [];
+// What's called answers later. One nobody waited for is waited for at the end, and its error still ends the program
+const __later = (p) => {
+  const one = { p, seen: false };
+  __all.push(one);
+  p.then(() => {}, () => {});
+  const seen = (f) => (...a) => ((one.seen = true), p[f](...a));
+  return { then: seen("then"), catch: seen("catch"), finally: seen("finally") };
+};
+const __call = (what, ...args) => __later(__h.call(what, args));
+// a value that isn't there would otherwise go on as nothing, or as a file called "undefined"
+const __there = (what, args) => {
+  const at = args.findIndex((v, i) => v === undefined && !(i > 0 && i === args.length - 1));
+  if (at >= 0) throw new TypeError(what + ": input " + (at + 1) + " is undefined: what you took it from hasn't got it, so print that and look");
+};
+const __host = {
+  text: __text,
+  sources: () => ({}),
+  settled: async (over) => {
+    for (const one of __all) if (!one.seen && !over) await one.p;
+    await Promise.allSettled(__all.map((x) => x.p));
+  },
+};
+const print = (...a) => void __s.print(a.map(__text).join(" "));
+const console = { log: print, info: print, warn: print, error: print, debug: print, table: print, dir: print };
+// text in backticks for bash, Python or a file: taken as it's written, backslashes too
+const __asIs = (s, ...v) => s.raw.map((t, i) => t.replaceAll("\\`", "`").replaceAll("\\$" + "{", "$" + "{") + (i < v.length ? __text(v[i]) : "")).join("");
+const __locale = (v, how, ...a) =>
+  typeof v === "number" || typeof v === "bigint" || v instanceof Date ? __s.locale(v instanceof Date ? { date: v.getTime() } : { number: Number(v) }, how, a) : v[how](...a);
+const Intl = {
+  NumberFormat: class {
+    constructor(...a) { this.a = a; }
+    format(n) { return __s.locale({ number: Number(n) }, "toLocaleString", this.a); }
+  },
+  DateTimeFormat: class {
+    constructor(...a) { this.a = a; }
+    format(d) { return __s.locale({ date: new Date(d ?? Date.now()).getTime() }, "toLocaleDateString", this.a); }
+    resolvedOptions() { return { timeZone: __s.now().timeZone }; }
+  },
+};
+const now = () => __s.now();
+const sleep = (seconds) => __call("sleep", seconds);
+const setTimeout = (f, ms = 0) => void sleep(ms / 1000).then(() => f());
+const fetch = () => { throw new Error("no fetch here: emplio.web.read(url) reads a page, emplio.browser works a site, and bash has curl"); };
+const bash = (command, o) => (__there("bash", [command]), 0) || __call("bash", command, o ?? {});
+const sh = bash;
+const python = (code, o) => (__there("python", [code]), 0) || __call("python", code, o ?? {});
+const readFile = (path) => (__there("readFile", [path]), 0) || __call("readFile", path);
+const writeFile = (path, text) => (__there("writeFile", [path, text, 0]), 0) || __call("writeFile", path, __text(text));
+const waitUntil = async (check, o) => {
+  if (typeof check !== "function") [check, o] = [o, check];
+  const { every = 10, timeout = 300 } = o ?? {};
+  for (const end = Date.now() + timeout * 1000; ; ) {
+    const got = await check();
+    if (got) return got;
+    if (Date.now() + every * 1000 > end) throw new Error("waited " + timeout + " seconds and it still isn't so");
+    await sleep(Math.max(5, every));
+  }
+};
+const map = async (f, items, o) => {
+  if (typeof f !== "function") [f, items] = [items, f];
+  const all = [...items], out = new Array(all.length);
+  let next = 0;
+  const one = async () => {
+    while (next < all.length) {
+      const i = next++;
+      try { out[i] = await f(all[i], i); } catch (e) { out[i] = { failed: true, item: all[i], error: String(e?.message ?? e) }; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(typeof o === "number" ? o : (o?.limit ?? 5), all.length) }, one));
+  return out;
+};
+// what Emplio answers with reads as what it holds in `${client}` and String(client) too, not "[object Object]"
+const __said = (v) => {
+  for (const x of v && typeof v === "object" ? [v, ...Object.values(v)] : [])
+    if (x && typeof x === "object" && Object.isExtensible(x)) Object.defineProperty(x, "toString", { value: () => __text(x), enumerable: false, writable: true, configurable: true });
+  return v;
+};
+const __tools = {};
+// emplio.map(...) and the like are the room's own
+const __mine = { map, sh, bash, python, print, sleep, waitUntil, wait_until: waitUntil, now, readFile, writeFile };
+const __do = (path, args) => {
+  if (path.length === 1 && __mine[path[0]]) return __mine[path[0]](...args);
+  if (path.join(".") === "tools.save" && typeof args[0] === "function") {
+    const { area, risk } = args[1] ?? {}, run = args[0];
+    // this program can call it too, not only the next one
+    return __later(__h.call("save", [run.name, String(run), args[1] ?? {}, __host.sources()]).then((v) => ((__tools[area] ??= {})[run.name] = { run, risky: risk !== "safe" }, v)));
+  }
+  if (path[0] === "tools" && path.length === 3) {
+    const name = path[1] + "." + path[2], f = __tools[path[1]]?.[path[2]];
+    return f ? __later((async () => (f.risky && (await __h.call("mayRun", [name, args])), f.run(...args)))()) : __call("tool", name, args);
+  }
+  __there("emplio." + path.join("."), args);
+  return __later(__h.call("emplio", [path.join("."), args]).then(__said));
+};
+const __node = (path) =>
+  new Proxy(() => {}, {
+    get: (_, k) => (typeof k !== "string" || ["then", "toJSON", "prototype", "constructor"].includes(k) ? undefined : __node([...path, k])),
+    apply: (_, __, args) => __do(path, args),
+  });
+const emplio = __node([]);

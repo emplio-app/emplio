@@ -6,13 +6,13 @@ description: Clients, contacts, projects, services, meetings, processes and thei
 # Client work
 
 The records are what the team sees and works from. Get them right in the same reply, without being asked.
-Every command's help has every option (`emplio clients help`, `emplio processes help`, ...). In Python the same
+Every command's help has every option (`emplio clients help`, `emplio processes help`, ...). In a program the same
 commands are `emplio.clients.update(...)`, `emplio.processes.start(...)` and so on.
 
 ## Records, all kinds
 
 - Change only what you name and what was said: a new lead on a project isn't the client's new handler.
-- A stage, fee or lead: `show` first, then pass its `--updated-at`, so you don't overwrite someone else's change.
+- A stage, fee or lead: `show` first, then pass the time it was last changed (`--updated-at <its updatedAt>`), so you don't overwrite someone else's change.
 - "did you mean ...?" on add is usually the same one: use it. `--force` only when you know it's another.
 - Facts a process or schedule needs are fields, never notes: `emplio clients update Northwind "Tax number=27AAACN1234F1Z5"`
   (`emplio clients fields list`; contacts, projects and services have fields too).
@@ -73,7 +73,7 @@ fetch them.
 | A step done (a kickoff or review call held too, even without notes) | `emplio tasks done <the task id on the run, not the run's>`; after a call, ask what came of it |
 | Something changed (amount, date) | `emplio processes set <run> --amount 60000` |
 | Not right (a draft waiting on an OK), or asked to redo or fix it | `emplio processes back <run> --note "<what to fix>"`. That is the redo: whoever has the step redoes it, you included; don't look for the draft |
-| Not wanted any more | `emplio processes stop <run>` (cancels its open tasks) |
+| All of it over: paid in full, not wanted any more | `emplio processes stop <run>` (cancels its open tasks; don't mark a step done first) |
 
 **Writing one.** Told how something is done step by step, or doing the same steps a second time: write it as a
 process (`emplio processes add <name>`, `emplio processes help`) with who does each step and when it's due; say so in

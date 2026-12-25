@@ -64,7 +64,7 @@ export async function createFile(workspaceId: string, repo: string, path: string
   indexLater(workspaceId, repo);
 }
 
-type Author = { name: string; email: string };
+export type Author = { name: string; email: string };
 
 // The files in one folder of main (not recursive), with their blob sha; empty when the folder isn't there.
 export async function listFolder(workspaceId: string, repo: string, path: string): Promise<{ name: string; sha: string }[]> {

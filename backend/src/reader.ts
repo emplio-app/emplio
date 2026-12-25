@@ -5,6 +5,7 @@
 import { generateText, type UIMessage } from "ai";
 import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { personFor } from "./automations";
+import { isCommandPart } from "./chat";
 import { db } from "./db";
 import { bucketOf, changeLessons, findAgent, LESSON_RULE, lessonsNow } from "./agents";
 import { conversations, jobs, messages } from "./db/schema";
@@ -35,7 +36,7 @@ export function transcript(history: UIMessage[]) {
     .map((m) => {
       const parts = m.parts.flatMap((p) => {
         if (p.type === "text" && p.text.trim()) return [clip(p.text.trim(), 4000)];
-        if (p.type !== "tool-bash" && p.type !== "tool-python") return [];
+        if (!isCommandPart(p.type)) return [];
         const t = p as { input?: { command?: string; code?: string }; output?: { output?: string; exitCode?: number }; errorText?: string };
         const out = t.output?.output ?? t.errorText ?? "";
         return [`$ ${clip(t.input?.command ?? t.input?.code ?? "", 1000)}${t.output?.exitCode ? `  (exit ${t.output.exitCode})` : ""}\n${clip(out, 1000)}`];

@@ -1,0 +1,76 @@
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as pages from "./pages";
+
+// needs a Chrome on this machine: skipped where there's none
+const CHROME = [process.env.CHROMIUM_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
+const got: string[] = [];
+const site = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/api/expenses" && req.method === "POST") {
+      const b = (await req.json()) as { amount: number };
+      got.push(`${b.amount} ${req.headers.get("x-auth")}`);
+      return Response.json({ id: got.length, amount: b.amount });
+    }
+    if (u.pathname === "/save") return new Response(`<title>Saved</title><p>${await req.text()}</p>`, { headers: { "content-type": "text/html" } });
+    return new Response(`<title>Expenses</title><h1>Expenses</h1>
+<label>Amount <input id=a></label><label>Type <select id=t><option>Food<option>Travel</select></label><label><input type=checkbox id=c> Paid</label>
+<label>Password <input type=password id=p></label>
+<button onclick="fetch('/api/expenses',{method:'POST',headers:{'content-type':'application/json','x-auth':'k1'},body:JSON.stringify({amount:+a.value,type:t.value})}).then(r=>r.json()).then(d=>{o.textContent='Saved '+d.amount+' '+t.value+' '+c.checked})">Save</button>
+<button onclick="if(confirm('Sure?'))o.textContent='gone'">Delete</button><p id=o>nothing yet</p><input type=file id=f onchange="o.textContent=this.files[0].name">
+<form method=post action=/save><input type=hidden name=code value=z9><input name=city></form><div style="height:3000px"></div><a href="/far">Far link</a>`, { headers: { "content-type": "text/html" } });
+  },
+});
+const dir = mkdtempSync(join(tmpdir(), "pages-"));
+const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
+afterAll(async () => {
+  await pages.detach("t");
+  chrome?.kill();
+  await chrome?.exited;
+  void site.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent again", async () => {
+  const at = join(dir, "DevToolsActivePort");
+  for (let i = 0; i < 100 && !existsSync(at); i++) await Bun.sleep(100);
+  await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "");
+  const pictures: unknown[] = [];
+  const out = { picture: async (j: Buffer) => pictures.push(j.length), pdf: async () => null, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
+  const act = (what: string, args: unknown[] = [], o = {}) => pages.act("t", what, args, o, out);
+  expect(await act("open", [`http://127.0.0.1:${site.port}/`])).toBe("Done.");
+  const page = String(await act("read"));
+  const ref = (name: string) => page.match(new RegExp(`"${name}"[^\\n]*?\\[ref=(\\w+)\\]`))![1]!;
+  await act("fill", [{ [ref("Amount")]: "450", [ref("Type")]: "Travel", [ref("Paid")]: true, [ref("Password")]: "hunter2222" }]);
+  await act("press", [ref("Save")]);
+  await act("wait", ["text=Saved 450 Travel true"]);
+  expect(got).toEqual(["450 k1"]);
+  const seen = (await pages.seen("t"))!;
+  expect(seen.jpeg!.length).toBeGreaterThan(1000);
+  expect(seen.text).toContain('button "Save"');
+  expect(seen.text).not.toContain("hunter2222");
+  expect(seen.text).not.toContain("Far link");
+  const calls = (await pages.newCalls("t"))!;
+  expect(calls.text).toContain("POST /api/expenses 200 sends {amount text, type text} returns {id text, amount text}".replaceAll(" text", ""));
+  expect(await act("send", ["POST", "/api/expenses", { amount: 70 }])).toEqual({ id: 2, amount: 70 });
+  expect(got[1]).toBe("70 k1");
+  expect((await pages.newCalls("t"))!.text).toBe("");
+  expect(await act("send", ["POST", "/save", "city=Pune"])).toContain("code=z9&city=Pune");
+  // OK is pressed only when told to
+  await act("press", ["text=Delete"]);
+  expect((await pages.seen("t"))!.text).toContain("Cancel was pressed");
+  await act("dialogs", ["accept"]);
+  await act("click", ['role=button[name="Delete"]']);
+  expect(await act("texts", ["#o"])).toEqual(["gone"]);
+  await act("upload", ["#f", "/work/bill.txt"]);
+  expect(await act("eval", ["o.textContent"])).toBe("bill.txt");
+  expect(await act("links")).toEqual([{ text: "Far link", url: `http://127.0.0.1:${site.port}/far` }]);
+  await act("picture");
+  expect(pictures.length).toBe(1);
+  await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
+  await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
+}, 60_000);

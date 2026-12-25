@@ -20,14 +20,15 @@ type Saved = { id?: string; url: string; filename: string; mediaType?: string };
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
-// a step the agent ran on its computer: a bash command, or Python in code mode
-export const isStep = (type: string) => type === "tool-bash" || type === "tool-python";
+// a step the agent ran: a program in code mode (Python in chats from before), or a bash command
+export const isStep = (type: string) => type === "tool-code" || type === "tool-bash" || type === "tool-python";
 
 type BashPart = {
-  // code mode's steps are Python (input.code) where bash's are commands
-  type: "tool-bash" | "tool-python";
+  // a program is input.code, a bash command input.command
+  type: "tool-code" | "tool-bash" | "tool-python";
   toolCallId: string;
   state: string;
   input?: { description?: string; command?: string; code?: string; background?: boolean };
@@ -56,6 +57,8 @@ type BashPart = {
     messagesFromPerson?: { id: string; text: string }[];
     // how long it took (chat.ts); older replies don't have it
     ms?: number;
+    // where it ran (sandbox.ts runBash)
+    where?: string;
   };
   errorText?: string;
   preliminary?: boolean;
@@ -474,7 +477,7 @@ const foundNothing = (p: BashPart) =>
 
 // Code in its colours, like an editor shows it (shiki, loaded the first time a step is opened). Plain text until then.
 // shiki escapes the code itself, so its HTML is safe to put in; globals.css .shiki-tokens picks the light or dark colour.
-function Coloured({ code, lang }: { code: string; lang: "python" | "bash" }) {
+function Coloured({ code, lang }: { code: string; lang: "javascript" | "python" | "bash" }) {
   const { data: html } = useQuery({
     queryKey: ["coloured", lang, code],
     queryFn: async () =>
@@ -527,6 +530,12 @@ function ToolCall({
               {p.input?.command ?? "…"}
             </code>
           )}
+          {/* for testing: where each step ran and how long it took, on a development server only */}
+          {process.env.NODE_ENV === "development" && p.output?.where && (
+            <Badge variant={p.output.where.startsWith("Server") ? "secondary" : "outline"} className="shrink-0">
+              {p.output.where}{p.output.ms !== undefined && ` · ${(p.output.ms / 1000).toFixed(1)}s`}
+            </Badge>
+          )}
           {p.output?.pid && (
             <span className="text-xs">background · pid {p.output.pid}</span>
           )}
@@ -544,7 +553,7 @@ function ToolCall({
           {p.input?.description && command && (
             <span className="mb-2 block text-foreground">
               {p.type === "tool-bash" && "$ "}
-              <Coloured code={command} lang={p.type === "tool-python" ? "python" : "bash"} />
+              <Coloured code={command} lang={p.type === "tool-code" ? "javascript" : p.type === "tool-python" ? "python" : "bash"} />
             </span>
           )}
           {running

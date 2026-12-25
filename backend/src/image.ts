@@ -8,7 +8,7 @@ export const IMAGE_USAGE = `usage: emplio image <what to draw> [--out <file.png>
          --out <file>       where to save it (default /work/out/image-<time>.png)
          --from <image>     a picture to start from or change (a logo, a product photo); several allowed
          --ratio <w:h>      shape: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 5:4, 21:9 (default: the model's choice)
-From Python: emplio.image("<description>", from_="/work/out/logo.png", ratio="4:5") (from_ with an underscore; a list for several).
+In a program: emplio.image("<description>", { from: "/work/out/logo.png", ratio: "4:5" }) (a list for several).
 Describe it fully: subject, style, colours, any words to show. A logo or photo that must appear goes in --from, never drawn
 in code. It's shown to you and in the chat by itself.`;
 
@@ -35,12 +35,12 @@ export async function imageCommand(
     const a = args[i]!;
     if (a === "--out") out = args[++i] ?? "";
     else if (a === "--from") {
-      // from Python, a list comes as JSON: from_=["a.png", "b.png"]
+      // from a program, a list may come as JSON
       const v = args[++i] ?? "";
       from.push(...(v.startsWith("[") ? (JSON.parse(v) as string[]) : [v]));
     } else if (a === "--ratio") ratio = args[++i] ?? "";
     // a misspelt option (frm=, source=) would otherwise end up as words in the description, and the picture never sent
-    else if (a.startsWith("--")) return `error: no option ${a}. ${a.includes("fr") ? "A starting picture is --from (from_= in Python). " : ""}emplio image help`;
+    else if (a.startsWith("--")) return `error: no option ${a}. ${a.includes("fr") ? "A starting picture is --from. " : ""}emplio image help`;
     else words.push(a);
   }
   const prompt = words.join(" ").trim();

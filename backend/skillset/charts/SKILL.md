@@ -7,12 +7,14 @@ description: Make clean, on-brand charts (column, bar, line, area, stacked, donu
 
 One call makes a chart in the business's brand colours and fonts (from brand.md), as a PNG to show or put in a deck or document, and an SVG.
 
-```python
+```js
+await python(`
 import sys; sys.path.insert(0, "/work/emplio/skillset/charts")
 from chart import chart
 r = chart("column", ["Apr", "May", "Jun", "Jul"], {"Fees": [120000, 145000, 98000, 160000]},
           title="July fees are the best month yet", unit="inr", highlight="Jul", source="Zoho Books", out="/work/out/fees-by-month")
 print(r["problems"])
+`)
 ```
 Or write the same fields to a JSON file: `python3 /work/emplio/skillset/charts/chart.py spec.json`.
 
