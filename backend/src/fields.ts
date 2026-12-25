@@ -41,6 +41,19 @@ export function fieldValue(f: Pick<ClientField, "name" | "type" | "options">, ra
   return v;
 }
 
+// Why a name can't be one of these facts, if it can't
+export function notFact(raw: string, kind: FieldKind): string | null {
+  const key = detailKey(raw);
+  if (!key) return `"${raw}" isn't a fact's name`;
+  // the record's own facts have their own options (--amount, --email, --lead): never a field of the same name
+  const own = /^(name|amount|price|fee|period|email|e-mail|phone|mobile|title|role|org|lead|status|stage|handler|handlers|client|service|project|start|due|date|private|people|note)$/.exec(key);
+  if (own) return `"${clean(raw)}" isn't a fact: use --${own[1] === "price" || own[1] === "fee" ? "amount" : own[1] === "e-mail" ? "email" : own[1] === "mobile" ? "phone" : own[1] === "handlers" ? "handler" : own[1]} (emplio ${kind}s help)`;
+  // words aren't a field: what was said, decided or noted goes in the notes file
+  if (/^(notes?|comments?|remarks?|summary|history|updates?|log|status-notes?|description|meeting-notes?)$/.test(key))
+    return `"${clean(raw)}" isn't a fact: notes are words, in the ${kind}'s notes file (its show gives the path)`;
+  return null;
+}
+
 // The details after the changes given (by a fact's name or key; "" or null empties one). A name not there yet is added.
 export async function nextDetails(tx: Tx, w: Who, kind: FieldKind, fields: ClientField[], old: Record<string, string>, given: Record<string, string | null>) {
   const out = { ...old };
@@ -51,12 +64,8 @@ export async function nextDetails(tx: Tx, w: Who, kind: FieldKind, fields: Clien
     let f = fields.find((x) => x.key === key || detailKey(x.name) === key);
     if (!f) {
       if (!clean(v)) continue;
-      // the record's own facts have their own options (--amount, --email, --lead): never a field of the same name
-      const own = /^(name|amount|price|fee|period|email|e-mail|phone|mobile|title|role|org|lead|status|stage|handler|handlers|client|service|project|start|due|date|private|people|note)$/.exec(key);
-      if (own) return { error: `"${clean(raw)}" isn't a fact: use --${own[1] === "price" || own[1] === "fee" ? "amount" : own[1] === "e-mail" ? "email" : own[1] === "mobile" ? "phone" : own[1] === "handlers" ? "handler" : own[1]} (emplio ${kind}s help)` };
-      // words aren't a field: what was said, decided or noted goes in the notes file
-      if (/^(notes?|comments?|remarks?|summary|history|updates?|log|status-notes?|description|meeting-notes?)$/.test(key))
-        return { error: `"${clean(raw)}" isn't a fact: notes are words, in the ${kind}'s notes file (its show gives the path)` };
+      const no = notFact(raw, kind);
+      if (no) return { error: no };
       if (fields.length >= MAX) return { error: `a business has at most ${MAX} kinds of fact about a ${kind}: use one there is` };
       const [row] = await tx
         .insert(clientFields)

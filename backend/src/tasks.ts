@@ -12,7 +12,7 @@ import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { TASK_PREFIX, TASK_STATUSES, type NextStep, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
+import { TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
 import { record } from "./activity";
 import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
@@ -63,12 +63,26 @@ async function agentNames(rows: Row[], workspaceId: string) {
   return names;
 }
 
+// where Emplio is with the ones it's on: the step it's doing, and how far through its checklist (plan.ts)
+async function stepsOf(rows: Row[]) {
+  const chats = rows.flatMap((t) => (!t.assigneeId && (t.status === "doing" || t.status === "waiting") && t.workConversationId ? [t.workConversationId] : []));
+  const plans = chats.length ? await db.select({ id: conversations.id, plan: conversations.plan }).from(conversations).where(and(inArray(conversations.id, chats), isNotNull(conversations.plan))) : [];
+  return new Map(
+    plans.flatMap(({ id, plan }) => {
+      if (!plan?.length) return [];
+      const now = plan.find((s) => s.status === "doing") ?? plan.find((s) => s.status === "todo");
+      return [[id, { step: now?.text ?? null, progress: Math.round((plan.filter((s) => s.status === "done").length / plan.length) * 100) }] as const];
+    }),
+  );
+}
+
 async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
   const names = new Map((await listTeam(workspaceId)).map((m) => [m.id, m.name ?? m.email]));
   const agents = await agentNames(rows, workspaceId);
   const ids = [...new Set(rows.flatMap((t) => (t.clientId ? [t.clientId] : [])))];
   const clientRows = ids.length ? await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids)) : [];
   const clientOf = new Map(clientRows.map((c) => [c.id, c]));
+  const steps = await stepsOf(rows);
   return rows.map((t) => withName({
     id: t.id,
     title: t.title,
@@ -94,6 +108,8 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
     summary: t.summary,
+    step: steps.get(t.workConversationId ?? "")?.step ?? null,
+    progress: steps.get(t.workConversationId ?? "")?.progress ?? null,
     assigneeName: t.assigneeId ? (names.get(t.assigneeId) ?? "(left the team)") : AI,
   }));
 }
@@ -353,9 +369,10 @@ function report(workspaceId: string, userId: string, line: string, from: string,
 
 // The Tasks page's "Needs you" cards: what one of Emplio's tasks waiting on the person (or done, for a check) asks,
 // and the buttons to answer: the card kept on its chat's last reply, written once by the card writer (chat.ts noteCard)
-export async function taskAsk(w: Who, id: string): Promise<NextStep | null> {
+export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[] }> {
+  const none = { card: null, asks: [], logins: [] };
   const t = await find(w, id);
-  if (!t || !mayChange(w, t) || t.assigneeId || !t.workConversationId || (t.status !== "waiting" && t.status !== "review")) return null;
+  if (!t || !mayChange(w, t) || t.assigneeId || !t.workConversationId || (t.status !== "waiting" && t.status !== "review")) return none;
   const [last] = await db
     .select({ id: messages.id, parts: messages.parts, nextStep: messages.nextStep, userId: conversations.userId })
     .from(messages)
@@ -363,10 +380,17 @@ export async function taskAsk(w: Who, id: string): Promise<NextStep | null> {
     .where(and(eq(messages.conversationId, t.workConversationId), eq(messages.role, "assistant")))
     .orderBy(desc(messages.createdAt))
     .limit(1);
-  if (!last) return null;
-  if (last.nextStep) return last.nextStep.card;
+  if (!last) return none;
+  // questions it put on a card (emplio ask) are shown as they were asked
+  const asks = (last.parts as { output?: { asks?: AskCard[] } }[]).flatMap((p) => p.output?.asks ?? []);
+  // and the sign-ins it needs that aren't saved yet
+  const wanted = [...new Map((last.parts as { output?: { logins?: SaveLoginCard[] } }[]).flatMap((p) => p.output?.logins ?? []).map((l) => [l.name, l])).values()];
+  const saved = wanted.length ? await (await import("./logins")).listLogins(w) : [];
+  const logins = wanted.filter((l) => !loginSaved(l, saved));
+  if (asks.length || logins.length) return { card: null, asks, logins };
+  if (last.nextStep) return { card: last.nextStep.card, asks, logins };
   const text = (last.parts as { type: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
-  return text ? noteCard(t.workspaceId, last.userId, t.workConversationId, last.id, `Task "${t.title}": ${text}`) : null;
+  return { card: text ? await noteCard(t.workspaceId, last.userId, t.workConversationId, last.id, `Task "${t.title}": ${text}`) : null, asks, logins };
 }
 
 // A tap or a few words on one of those cards: the task carries on in its own chat, told what they said. Not an OK it
@@ -384,7 +408,7 @@ export async function answerTask(w: Who, id: string, text: string) {
     .returning();
   if (!claimed) return { ok: false as const, error: "it's already being worked on or finished" };
   const who = await db.query.users.findFirst({ where: eq(users.id, w.userId), columns: { name: true } });
-  void work(claimed, false, `${who?.name ?? "They"} answered from Tasks: "${text}". Carry on with the task.`).catch((error) => console.error("task run failed", t.id, error));
+  void work(claimed, false, t.requesterId === w.userId ? text : `${who?.name ?? "They"}: ${text}`).catch((error) => console.error("task run failed", t.id, error));
   return { ok: true as const, task: await one(claimed) };
 }
 
@@ -420,11 +444,13 @@ export async function startTask(w: Who, id: string) {
 // person until it's answered (Needs input), and the card waits in that chat
 const OK = "your OK: ";
 const ANSWER = "your answer: ";
+// a go of a saved job has this chat to itself
+export const isSavedJob = async (chatId: string) => !!(await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId), isNotNull(tasks.job)), columns: { id: true } }));
 const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
 const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
 export async function cardAsked(chatId: string, what: string, kind: "ok" | "answer" = "ok") {
   const waitingOn = `${kind === "ok" ? OK : ANSWER}${what}`.slice(0, 300);
-  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), eq(tasks.status, "doing")));
+  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), inArray(tasks.status, ["doing", "waiting"])));
 }
 // answered: a card tapped, or they wrote in its chat (`wrote`: whatever it waited on, they're on it now): back to
 // being worked on
@@ -443,6 +469,7 @@ export async function carryOn(chatId: string, workspaceId: string, text: string)
     .where(and(ownTask(chatId), eq(tasks.workspaceId, workspaceId), eq(tasks.status, "waiting"), onThem))
     .returning();
   if (claimed) void work(claimed, true, text).catch((error) => console.error("task run failed", claimed.id, error));
+  return !!claimed;
 }
 
 // The result reaches the person straight away only when it needs them (it's waiting on someone, or it failed) or
@@ -869,6 +896,12 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (typeof i === "string") return i;
     if (!Object.keys(i).length) return USAGE;
     if (i.status === "done") i.status = await finished(words[0]);
+    const now = await find(w, words[0]);
+    // its card is up (an OK, a code, a question): what the task waits on stays the card's, so Home shows it and the answer
+    // carries the task on. Emplio's own words for it would hide it
+    if (now?.status === "waiting" && i.status === "waiting" && [OK, ANSWER].some((x) => now.waitingOn?.startsWith(x))) delete i.waitingOn;
+    // a saved job's notes are how to do it: something to remember for the next try goes after them
+    if (now?.job && now.notes && i.notes && !i.notes.includes(now.notes)) i.notes = `${now.notes}\n\n${i.notes}`;
     const r = await updateTask(w, words[0], i, conversationId);
     return r.ok ? `updated ${show(r.task)}` : `error: ${r.error}`;
   }
@@ -922,7 +955,7 @@ export async function taskRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/tasks/:id/ask", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    return { card: await taskAsk(ctx, req.params.id) };
+    return taskAsk(ctx, req.params.id);
   });
 
   app.post<{ Params: { id: string }; Body: { text: string } }>(

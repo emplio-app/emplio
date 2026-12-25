@@ -1043,6 +1043,12 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
   return { text: USAGE };
 }
 
+// What it's told instead in a saved job's own chat, which does the work itself (chat.ts doer)
+export const DOER_PROMPT = `## How to get work done
+This chat is one job's own: do all of it here yourself, start to end, the browser included. Hand nothing to an agent.
+More than two steps: keep a checklist (\`emplio plan\`), each step in a few plain words, so they see how far it is.
+Get as far as you can before asking, and ask only for what you can't go on without: not for what a site, a file or the record shows, nor where a code will be sent. A sign-in is asked for on its own card, never as a question.`;
+
 // What Emplio is told about delegating (added to its system prompt; threads get it too).
 export const MANAGER_PROMPT = `## How to get work done
 You are the manager: work out what the person wants, plan it, hand the doing to your agents, check what comes back \
@@ -1280,7 +1286,8 @@ export async function jobRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const rows = (await workingIn(ctx.workspaceId)).filter((r) => manages(ctx) || r.userId === ctx.userId);
-    return rows.map((r) => ({ id: r.id, name: r.name, agent: agentName(r.agent) ?? "Emplio", status: r.status, chatId: r.chatId, by: r.userId === ctx.userId ? null : r.by, startedAt: r.startedAt.toISOString() }));
+    // asks: the questions its card has, to answer from Home
+    return Promise.all(rows.map(async (r) => ({ ...(r.status === "asking" && r.chatId && { asks: openAsks(await loadMessages(r.chatId)) }), id: r.id, name: r.name, agent: agentName(r.agent) ?? "Emplio", status: r.status, chatId: r.chatId, by: r.userId === ctx.userId ? null : r.by, startedAt: r.startedAt.toISOString() })));
   });
   app.post<{ Params: { id: string } }>("/jobs/:id/stop", { schema: { params } }, async (req, reply) => {
     const ctx = await context(req, reply);

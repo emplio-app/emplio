@@ -13,11 +13,15 @@ import {
   type ClientInput,
   type ClientPage,
   type ClientStage,
+  type FoundClient,
+  type ReadClient,
   type StageCategory,
 } from "@emplio/shared";
 import { context } from "./auth";
 import { db } from "./db";
-import { detailKey, detailsOf, listFields, nextDetails } from "./fields";
+import { fromPicture, fromSheets, MAX_CLIENTS, byHand, readTyped, tidy, Unreadable } from "./client-read";
+import { detailKey, detailsOf, fieldValue, listFields, nextDetails, notFact } from "./fields";
+import { tooMany } from "./rate";
 import { notesDir, setPrivate, notesAt } from "./private";
 import { clientHandlers, clients, clientStages, contactClients, conversations, processRuns, projects, tasks, users } from "./db/schema";
 import { linkedFrom } from "./knowledge";
@@ -175,7 +179,8 @@ async function handlerIds(w: Who, asked: string[]) {
 const becameActive = (workspaceId: string, slug: string) =>
   void import("./automations").then((a) => a.forNewClient(workspaceId, slug)).catch((error) => console.error("new-client automations failed", slug, error));
 
-export async function addClient(w: Who, input: ClientInput): Promise<Result> {
+// known: one they work with already, brought in from their list: what runs for each new client doesn't
+export async function addClient(w: Who, input: ClientInput, { known = false } = {}): Promise<Result> {
   const name = clean(input.name).slice(0, 200);
   if (!slugOf(name)) return { ok: false, error: "a client needs a name" };
   const [stages, fields, current, archived] = await Promise.all([listStages(w.workspaceId), listFields(w.workspaceId, "client"), listClients(w.workspaceId), listClients(w.workspaceId, { archived: true })]);
@@ -219,8 +224,56 @@ export async function addClient(w: Who, input: ClientInput): Promise<Result> {
     return row!;
   });
   if (typeof made === "string") return { ok: false, error: made };
-  if (stage.category === "active") becameActive(w.workspaceId, slug);
+  if (stage.category === "active" && !known) becameActive(w.workspaceId, slug);
   return { ok: true, client: await one(w.workspaceId, made.id) };
+}
+
+// The ones they looked over after client-read.ts found them, with who's there. One already there only gains what it's
+// missing and loses nothing. Several at once are clients they already have, so nothing meant for a new client starts.
+// ponytail: one by one, each reading the list again; a single insert if someone brings in thousands
+export async function addClients(w: Who, list: ReadClient[]) {
+  const { addContact, listContacts, updateContact } = await import("./contacts");
+  const facts = new Map((await listFields(w.workspaceId, "client")).map((f) => [f.key, f]));
+  const problems: string[] = [];
+  let added = 0;
+  for (const c of list) {
+    const have = [...(await listClients(w)), ...(await listClients(w, { archived: true }))].find((x) => x.name.toLowerCase() === c.name.toLowerCase());
+    if (have?.archivedAt) {
+      problems.push(`${have.name} is a past client: bring them back from there`);
+      continue;
+    }
+    // a fact it can't keep (a word where a number goes) is left out, not the client
+    const details = Object.fromEntries(
+      Object.entries(c.details).filter(([k, v]) => {
+        const f = facts.get(detailKey(k));
+        return !notFact(k, "client") && !have?.details.some((d) => d.key === detailKey(k)) && (!f || typeof fieldValue(f, v) === "string");
+      }),
+    );
+    const r = !have ? await addClient(w, { name: c.name, details, force: true }, { known: list.length > 1 }) : Object.keys(details).length ? await updateClient(w, have.slug, { details }, true) : null;
+    if (r && !r.ok) {
+      problems.push(`${c.name}: ${r.error}`);
+      continue;
+    }
+    if (!have) added++;
+    const client = r?.ok ? r.client : have!;
+    if (!(c.contact || c.phone || c.email)) continue;
+    const there = await listContacts(w, { clientId: client.id });
+    const digits = (p: string | null) => (p ?? "").replace(/\D/g, "").slice(-10);
+    if (there.some((p) => (c.phone ? digits(p.phone) === digits(c.phone) : c.email ? p.email === c.email : p.name.toLowerCase() === c.contact!.toLowerCase()))) continue;
+    const who = { name: c.contact ?? c.name, phone: c.phone, email: c.email };
+    const p = await addContact(w, { ...who, clients: [{ client: client.slug }] });
+    if (p.ok) continue;
+    // the same person at another client of theirs is one person at both; just a like name is someone else
+    const same = p.match && !p.match.archived ? (await listContacts(w)).find((x) => x.slug === p.match!.slug) : undefined;
+    const e =
+      same && ((c.phone && digits(same.phone) === digits(c.phone)) || (c.email && same.email === c.email))
+        ? await updateContact(w, same.slug, { clients: [...same.clients.map((k) => ({ client: k.slug, role: k.role })), { client: client.slug }] }, true)
+        : p.match
+          ? await addContact(w, { ...who, clients: [{ client: client.slug }], force: true })
+          : p;
+    if (!e.ok) problems.push(`${c.name}: ${e.error}`);
+  }
+  return { added, problems };
 }
 
 const cleanIds = (old: Record<string, string>, given: Record<string, string | null> | undefined) => {
@@ -553,6 +606,50 @@ export async function clientRoutes(app: FastifyInstance) {
     const r = await addClient(ctx, req.body);
     return r.ok ? r.client : fail(reply, r.error, r.match);
   });
+  // look in a photo, a sheet's rows or typed words, and say who's there. Nothing is added yet
+  const text = (maxLength: number) => ({ type: ["string", "null"], maxLength });
+  app.post<{ Body: { text?: string; sheets?: string[][][]; file?: string } }>(
+    "/clients/read",
+    {
+      bodyLimit: 20 * 1024 * 1024,
+      schema: { body: { type: "object", minProperties: 1, maxProperties: 1, additionalProperties: false, properties: { text: { type: "string", maxLength: 200_000 }, sheets: { type: "array", maxItems: 8, items: { type: "array", maxItems: 2100, items: { type: "array", maxItems: 100, items: { type: "string", maxLength: 2000 } } } }, file: { type: "string" } } } },
+    },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      if (tooMany(`read:${ctx.workspaceId}`, 60, 3_600_000)) return reply.code(429).send({ error: "That's a lot of files. Try again in an hour." });
+      const { heldBack } = await import("./channels");
+      const paused = await heldBack(ctx.workspaceId);
+      const { text: said, sheets, file } = req.body;
+      // typed names can still go in without a plan
+      if (paused && said === undefined) return fail(reply, paused);
+      const bill = { workspaceId: ctx.workspaceId, userId: ctx.userId };
+      try {
+        const { list, plain } = said !== undefined ? (paused ? { list: byHand(said), plain: false } : await readTyped(said, bill)) : { list: sheets ? await fromSheets(sheets, bill) : await fromPicture(Buffer.from(file!, "base64"), bill), plain: false };
+        if (!list.length) return reply.code(422).send({ error: said === undefined ? "I couldn't find any clients in that. Try a clearer photo, or type the names." : "I couldn't find a client in that. Type their names." });
+        const have = new Set((await listClients(ctx)).map((c) => c.name.toLowerCase()));
+        return { clients: list.map((c) => ({ ...c, already: have.has(c.name.toLowerCase()) })) satisfies FoundClient[], plain };
+      } catch (e) {
+        if (e instanceof Unreadable) return reply.code(422).send({ error: e.message });
+        req.log.error(e);
+        return reply.code(502).send({ error: "I couldn't read that just now. Try again, or type the names." });
+      }
+    },
+  );
+  app.post<{ Body: { clients: ReadClient[] } }>(
+    "/clients/many",
+    {
+      bodyLimit: 5 * 1024 * 1024,
+      schema: { body: { type: "object", required: ["clients"], properties: { clients: { type: "array", minItems: 1, maxItems: MAX_CLIENTS, items: { type: "object", required: ["name"], properties: { name: { type: "string", maxLength: 200 }, contact: text(200), phone: text(60), email: text(254), details: { type: "object", maxProperties: 20, additionalProperties: { type: "string", maxLength: 300 } } } } } } } },
+    },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      const list = tidy(req.body.clients);
+      if (!list.length) return fail(reply, "Type a client's name.");
+      return addClients(ctx, list);
+    },
+  );
   app.patch<{ Params: { slug: string }; Body: ClientInput }>("/clients/:slug", { schema: { body: BODY } }, async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;

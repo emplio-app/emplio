@@ -7,7 +7,7 @@
 // allowed (automations.ts); anything else is refused.
 // Each ask is a row (the approvals table): the card, their answer and how the action went. The screens read that;
 // Emplio reads only what its command returned (chat.ts toModelOutput), so to it an allowed action just ran.
-import { actionTitle, isRisky, type AllowedAction, type Approval } from "@emplio/shared";
+import { CARD_DONE_PREFIX, actionTitle, isRisky, type AllowedAction, type Approval } from "@emplio/shared";
 import { generateId } from "ai";
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -28,7 +28,7 @@ import type { Session } from "./sandbox";
 const WAIT_MS = 10 * 60_000;
 const VALID_MS = 24 * 60 * 60_000;
 
-type Waiting = { workspaceId: string; userId: string; conversationId: string; showIn: string | null; card: Approval; edited?: (note: string) => void; decide: (d: NonNullable<Approval["decision"]>) => void };
+type Waiting = { workspaceId: string; userId: string; conversationId: string; showIn: string | null; card: Approval; edited?: (note: string) => void; hear: (said: string) => void; decide: (d: NonNullable<Approval["decision"]>) => void };
 // ponytail: in memory, so a server restart drops pending asks (their rows are closed at the next start, approvalRoutes);
 // fine for one server
 const waiting = new Map<string, Waiting>();
@@ -169,6 +169,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     keepLater();
     return `Asked ${s.user.name} on a card to allow ${card.title}. If they tap Allow it's done then and you'll see it in this chat; the card stays up for ${VALID_MS / 3_600_000} hours. Say in a few words that it's waiting for their OK; don't ask it again.`;
   }
+  let said = "";
   const decision = await new Promise<NonNullable<Approval["decision"]>>((resolve) => {
     const done = (d: NonNullable<Approval["decision"]>) => {
       clearTimeout(timer);
@@ -178,7 +179,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     const timer = setTimeout(() => done("timeout"), WAIT_MS);
     // Stop pressed: counts as no
     s.signal?.addEventListener("abort", () => done("deny"), { once: true });
-    waiting.set(card.id, { workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card, edited: editable, decide: done });
+    waiting.set(card.id, { workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card, edited: editable, hear: (t) => (said = t), decide: done });
   });
   if (decision === "timeout") {
     keepLater();
@@ -191,6 +192,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (decision === "once" || decision === "always") return null;
   if (decision === "skipped")
     return `error: ${s.user.name} sent a message instead of answering the card, so ${card.title} (${action}) wasn't done and the card is gone. Their message comes next: go by it. A typed yes can't OK it: if they want it done, run it again (changed as they asked) and say in a few words to tap Allow on the new card.`;
+  if (decision === "deny" && said) return `error: ${s.user.name} didn't allow ${card.title} (${action}) as it is; nothing was done. What they said: "${said}". Do as they say: if it's to go out changed, run it again with the change, which asks them on a new card.`;
   return decision === "deny"
     ? `error: ${s.user.name} said no to ${card.title} (${action}); nothing was done. They pressed no on purpose: something in it (the wording, who it goes to, the account, the timing) isn't what they want. Don't retry it unchanged or do it another way; politely ask what to change, and read their earlier messages for what they asked for.`
     : `error: ${action} wasn't run.`;
@@ -250,25 +252,26 @@ async function applyEdits(card: Approval, next: unknown, name: string) {
   return `${name} edited the card before allowing it, so ${card.title} was done with their version, not your draft. What they changed:\n${changed.join("\n")}`;
 }
 
-export async function decide(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>): Promise<boolean | string> {
+export async function decide(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>, said = ""): Promise<boolean | string> {
   // "Always allow" also OKs the other open cards for the same action, as a new ask of it wouldn't show a card
   const card = (waiting.get(id) ?? later.get(id))?.card;
   const same =
     decision === "always" && card && !card.oneOff
       ? [...waiting, ...later].filter(([k, c]) => k !== id && c.workspaceId === workspaceId && c.userId === userId && c.card.action === card.action && !c.card.oneOff).map(([k]) => k)
       : [];
-  const done = await decideOne(id, workspaceId, userId, decision, changes);
+  const done = await decideOne(id, workspaceId, userId, decision, changes, said);
   for (const k of same) void decideOne(k, workspaceId, userId, "once").catch(() => {});
   return done;
 }
 
-async function decideOne(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>): Promise<boolean | string> {
+async function decideOne(id: string, workspaceId: string, userId: string, decision: NonNullable<Approval["decision"]>, changes?: Record<string, unknown>, said = ""): Promise<boolean | string> {
   const w = waiting.get(id);
   const mine = (c?: { workspaceId: string; userId: string }) => c?.workspaceId === workspaceId && c.userId === userId;
   const card = mine(w) ? w!.card : mine(later.get(id)) ? later.get(id)!.card : undefined;
   const note = (card?.editable || card?.box) && changes && decision !== "deny" ? await applyEdits(card, changes, await nameOf(userId)) : "";
   if (w && w.workspaceId === workspaceId && w.userId === userId) {
     if (note) w.edited?.(note);
+    if (said) w.hear(said);
     w.decide(decision);
     void import("./tasks").then((t) => t.cardAnswered(w.showIn ?? w.conversationId)).catch(() => {});
     return true;
@@ -299,16 +302,17 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
         );
   const name = await nameOf(userId);
   const told = `${name} has now answered the Allow card for ${l.card.title} (${l.card.action}) that you stopped waiting on: ${
-    decision === "deny" ? "they said no, so it wasn't done. Don't retry it unchanged or do it another way." : text.startsWith("Done") ? `they allowed it and it was done.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
+    decision === "deny" ? (said ? `they didn't allow it as it is, so it wasn't done. What they said: "${said}". Do as they say: if it's to go out changed, run it again with the change.` : "they said no, so it wasn't done. Don't retry it unchanged or do it another way.") : text.startsWith("Done") ? `they allowed it and it was done.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
   }\nCarry on from where you stopped, without redoing what's done, and report as usual.`;
   // in the chat, so the AI employee knows how it went; an agent's chat: the agent carries on, and its report goes up as usual
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
   // a task's chat whose run had ended: the task carries on there from this
   void cardAnswered(l.conversationId, told)
     .then(async (job) => {
-      if (!job) await postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] });
       const tasks = await import("./tasks");
-      await (job ? tasks.cardAnswered(l.showIn ?? l.conversationId) : tasks.carryOn(l.conversationId, workspaceId, told));
+      if (job) await tasks.cardAnswered(l.showIn ?? l.conversationId);
+      // said here only when nothing carries on: a task's own next words say it
+      else if (!(await tasks.carryOn(l.conversationId, workspaceId, CARD_DONE_PREFIX + told))) await postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] });
     })
     .then(() => notify(userId, ["chats"]))
     .catch(() => {});
@@ -333,14 +337,14 @@ export async function approvalRoutes(app: FastifyInstance) {
     return rows.reverse().map((r): Approval => ({ ...r.card, ...(r.decision && { decision: r.decision }), ...(r.result && { result: r.result }) }));
   });
 
-  // the person answering a card in their chat
-  app.post<{ Params: { id: string }; Body: { decision: string; input?: Record<string, unknown> } }>(
+  // the person answering a card in their chat, or on Home. said: with a no, what to change, in their words
+  app.post<{ Params: { id: string }; Body: { decision: string; input?: Record<string, unknown>; said?: string } }>(
     "/approvals/:id",
-    { schema: { body: { type: "object", required: ["decision"], properties: { decision: { enum: ["once", "always", "deny"] }, input: { type: "object" } } } } },
+    { schema: { body: { type: "object", required: ["decision"], properties: { decision: { enum: ["once", "always", "deny"] }, input: { type: "object" }, said: { type: "string", maxLength: 4000 } } } } },
     async (req, reply) => {
       const ctx = await context(req, reply);
       if (!ctx) return;
-      const done = await decide(req.params.id, ctx.workspaceId, ctx.userId, req.body.decision as "once" | "always" | "deny", req.body.input);
+      const done = await decide(req.params.id, ctx.workspaceId, ctx.userId, req.body.decision as "once" | "always" | "deny", req.body.input, req.body.said?.trim());
       if (!done) return reply.code(404).send({ error: "This request has expired. Ask again in the chat." });
       return { ok: true, ...(typeof done === "string" && { result: done }) };
     },

@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 import { toast } from "sonner";
 
@@ -64,6 +64,7 @@ import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
 import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
 import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
+import { loginKey, savedWords, useLogins } from "@/components/logins/save-login";
 import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
 import { aboutOpen, ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
@@ -680,6 +681,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     last?.role === "assistant" && status === "ready"
       ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : []))
       : [];
+  const savedLogins = useLogins().data;
+  // sign-ins it asked for in its last reply, not saved yet
+  const openLogins =
+    last?.role === "assistant" && savedLogins
+      ? [...new Map(last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { logins?: SaveLoginCard[] } }).output?.logins ?? []) : [])).map((l) => [l.name, l])).values()].filter((l) => !loginSaved(l, savedLogins))
+      : [];
   // what's waiting on the person, one at a time above the chat box: OKs always; a question or next step while they
   // aren't typing or waiting on a reply (typing is answering; a running reply may change it)
   const quiet = !input && !attachments.items.length && !quotes.length && !busy && !queue.length;
@@ -700,16 +707,25 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
           }]
         : [],
     ),
+    ...(status === "ready"
+      ? openLogins.map((l, i) => ({
+          kind: "login" as const,
+          key: loginKey(l),
+          card: l,
+          // told once nothing else is asked: the answer to a question carries on too
+          done: () => void (i === openLogins.length - 1 && !openAsks.length && handlers.current.sendText(savedWords(l))),
+        }))
+      : []),
     ...(quiet && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
-    ...(quiet && !openAsks.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
+    ...(quiet && !openAsks.length && !openLogins.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
   // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
   // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
   const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
   const inBar = useMemo(
-    () => Object.assign(new Set(lastAsks.map((c) => c.id)), { showing: quiet && !!openAsks.length }),
+    () => Object.assign(new Set([...lastAsks.map((c) => c.id), ...openLogins.map(loginKey)]), { showing: quiet && !!openAsks.length }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [quiet, openAsks.length, lastAsks.map((c) => c.id).join()],
+    [quiet, openAsks.length, lastAsks.map((c) => c.id).join(), openLogins.map(loginKey).join()],
   );
   useEffect(() => {
     if (hadAsks.current && !barItems.length) setCardRoom(0);
@@ -1027,6 +1043,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         new Date(at(message)!).getTime() - new Date(at(prev) ?? 0).getTime() > 3_600_000)
         ? when(new Date(at(message)!))
         : null;
+    // how a card went, told to the task that waited on it: the card says it already
+    if (message.role === "user" && text.startsWith(CARD_DONE_PREFIX)) return null;
     // instructions for the agent (a check-in, an automation, a task) or jobs' late reports: just say what happened
     const DIVIDERS = [
       [CHECK_IN_PREFIX, "Check-in"],

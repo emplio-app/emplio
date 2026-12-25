@@ -12,16 +12,19 @@ import { AutomationsDialog } from "@/components/chat/automations-dialog";
 import { PageAsk } from "@/components/chat/composer";
 import { WelcomeDialog } from "@/components/chat/first-run";
 import { useConfirm } from "@/components/confirm";
-import { StartJobDialog } from "@/components/home/job-dialogs";
-import { NeedsYou } from "@/components/tasks/needs-you";
+import { StartJobDialog, useCurrentClients, useTaken } from "@/components/home/job-dialogs";
+import { Need } from "@/components/home/need";
+import { Heading, many, Nothing, row, TextButton } from "@/components/home/rows";
 import { everyWords } from "@/lib/every-words";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Progress } from "@/components/ui/progress";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, tasksQueryKey, useAutomations, useConversations, useMe, useSavedJobs, useTasks, useWorking, type Working } from "@/lib/api";
 import { useNeeds } from "@/lib/needs";
+import { cn } from "@/lib/utils";
 import { dayText, daysAway } from "@/lib/when";
 
 const TABS = [
@@ -57,7 +60,7 @@ export function HomePage() {
         <Tabs value={tab} onValueChange={(t: string) => router.replace(`/home?tab=${t}`, { scroll: false })} className="gap-1">
           <TabsList variant="line" data-tip="home-tabs" data-tip-side="bottom" className="h-12! w-full justify-between border-b p-0">
             {TABS.map(([t, label]) => (
-              <TabsTrigger key={t} value={t} className="h-12 px-1 text-[0.95rem] after:bottom-[-1px]! after:bg-primary!">
+              <TabsTrigger key={t} value={t} className="h-12 px-1 text-base font-semibold after:bottom-[-1px]! after:bg-primary!">
                 {label}
                 {count[t] ? <span className={t === "need" ? "min-w-5 rounded-full bg-warning px-1.5 text-center text-xs leading-5 text-background" : "text-muted-foreground"}>{count[t]}</span> : null}
               </TabsTrigger>
@@ -70,7 +73,7 @@ export function HomePage() {
             <Doing items={doing} />
           </TabsContent>
           <TabsContent value="need">
-            <Needs />
+            {needs.ready ? <Need needs={needs} doing={doing.length} /> : <Loading />}
           </TabsContent>
           <TabsContent value="done">
             <Done />
@@ -82,20 +85,12 @@ export function HomePage() {
   );
 }
 
-const Nothing = ({ title, children }: { title: string; children?: React.ReactNode }) => (
-  <div className="grid gap-1 py-14 text-center">
-    <p className="font-medium">{title}</p>
-    {children && <p className="text-sm text-muted-foreground">{children}</p>}
-  </div>
-);
-const Heading = ({ children }: { children: React.ReactNode }) => <h2 className="pt-5 pb-1 font-sans text-sm font-medium tracking-normal text-muted-foreground">{children}</h2>;
-
 function Line({ title, about, onOpen, children }: { title: string; about?: React.ReactNode; onOpen: () => void; children?: React.ReactNode }) {
   return (
-    <div className="flex min-h-16 items-center gap-3 border-b py-2.5 last:border-b-0">
+    <div className={row}>
       <button type="button" onClick={onOpen} className="min-w-0 flex-1 cursor-pointer text-left">
-        <span className="block truncate font-medium">{title}</span>
-        {about && <span className="block truncate text-sm text-muted-foreground">{about}</span>}
+        <span className="block text-lg leading-snug font-semibold break-words">{title}</span>
+        {about && <span className="block truncate text-muted-foreground">{about}</span>}
       </button>
       {children ?? <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
     </div>
@@ -133,7 +128,7 @@ function Start() {
       {others.map((a) => (
         <Line key={a.name} title={(a.prompt.split("\n")[0] ?? a.name).replace(/^#+\s*/, "")} about={`↻ ${repeats(a)}`} onOpen={() => (owner ? setAuto(true) : undefined)}>
           {owner && (
-            <Button variant="outline" className="h-10 px-4" disabled={run.isPending && run.variables?.name === a.name} onClick={() => run.mutate(a)}>
+            <Button className="h-11 px-5 text-base font-semibold" disabled={run.isPending && run.variables?.name === a.name} onClick={() => run.mutate(a)}>
               Start
             </Button>
           )}
@@ -147,12 +142,12 @@ function Start() {
             return (
               // the first one open, so there's something to start in sight
               <Collapsible key={g} defaultOpen={g === groups[0]} className="border-b last:border-b-0">
-                <CollapsibleTrigger className="group flex min-h-16 w-full cursor-pointer items-center gap-3 py-2.5 text-left">
+                <CollapsibleTrigger className="group flex min-h-18 w-full cursor-pointer items-center gap-3 py-3 text-left">
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{g}</span>
-                    <span className="block truncate text-sm text-muted-foreground">{inside.map((j) => j.name).join(", ")}</span>
+                    <span className="block text-lg leading-snug font-semibold">{g}</span>
+                    <span className="block truncate text-muted-foreground">{inside.map((j) => j.name).join(", ")}</span>
                   </span>
-                  <span className="text-sm text-muted-foreground">{inside.length}</span>
+                  <span className="text-muted-foreground">{inside.length}</span>
                   <ChevronDownIcon className="size-5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="mb-3 border-l-2 pl-4">{inside.map(row)}</CollapsibleContent>
@@ -165,19 +160,50 @@ function Start() {
   );
 }
 
+// A job to start, right where it's listed: what it asks for is a dialog over the page, and once it runs they stay here
 export function JobRow({ job, repeats, client }: { job: SavedJob; repeats?: string; client?: string }) {
   const [open, setOpen] = useState(false);
-  const due = job.dueOn && daysAway(job.dueOn) >= 0 && daysAway(job.dueOn) <= 14 ? `Due ${dayText(job.dueOn)}` : "";
-  const about = [due, job.hint, repeats && `↻ ${repeats}`].filter(Boolean).join(" · ");
+  const mine = new Set(useNeeds().tasks.map((t) => t.id));
+  const taken = useTaken(job);
+  const clients = useCurrentClients() ?? [];
+  // what's on now, to go to: the row itself is for starting another
+  const on = (useTasks().data ?? []).filter((t) => t.job === job.key && !t.assigneeId && ["todo", "doing", "waiting", "review"].includes(t.status) && !(t.status === "todo" && t.dueAt && daysAway(t.dueAt) > 0) && (!client || t.client === client));
+  const need = on.filter((t) => mine.has(t.id)).length;
+  const all = on.length > 0 && need === on.length;
+  const whom = client ? [client] : clients.map((c) => c.slug);
+  // nobody left to start it for; one that isn't for a client can always be started
+  const left = !job.forClient || !whom.length || whom.some((c) => !taken.has(c));
+  const days = job.dueOn ? daysAway(job.dueOn) : -1;
+  const soon = left && days >= 0 && days <= 3;
+  const about = [left && days >= 0 && days <= 14 && `Due ${dayText(job.dueOn!)}`, left || client ? job.hint : "Running or done for everyone", repeats && `↻ ${repeats}`].filter(Boolean).join(". ");
   return (
-    <div className="flex min-h-16 items-center gap-3 border-b py-2.5 last:border-b-0">
-      <Link href={`/jobs/${encodeURIComponent(job.key)}`} className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{job.name}</span>
-        {about && <span className="block truncate text-sm text-muted-foreground">{about}</span>}
-      </Link>
-      <Button variant="outline" className="h-10 px-4" aria-label={`Start: ${job.name}`} onClick={() => setOpen(true)}>
-        Start
-      </Button>
+    <div className={cn(row, "py-4 last:border-b-0")}>
+      <div className="min-w-0 flex-1">
+        <button type="button" onClick={() => setOpen(true)} className="block w-full cursor-pointer text-left">
+          <span className="block text-lg leading-snug font-semibold break-words">{job.name}</span>
+          {about && <span className={cn("block", soon ? "font-medium text-warning" : "text-muted-foreground")}>{about}</span>}
+        </button>
+        {on.length > 0 && (
+          <Link
+            href={on.length === 1 && on[0]!.workConversationId ? `/chat/${on[0]!.workConversationId}` : `/home?tab=${all ? "need" : "doing"}`}
+            className={cn("relative mt-1 inline-flex items-center gap-1 font-medium after:absolute after:-inset-x-2 after:-inset-y-2.5", all ? "text-warning" : "text-primary")}
+          >
+            {all ? `${need} ${need === 1 ? "needs" : "need"} you` : `${on.length} running`}
+            <ChevronRightIcon className="size-4" />
+          </Link>
+        )}
+      </div>
+      {left ? (
+        <Button onClick={() => setOpen(true)} className="h-11 px-5 text-base font-semibold" aria-label={`Start: ${job.name}`}>
+          Start
+        </Button>
+      ) : (
+        whom.some((c) => taken.get(c) !== "Already running") && (
+          <Button variant="secondary" onClick={() => setOpen(true)} className="h-11 px-4 text-base font-semibold" aria-label={`Do it again: ${job.name}`}>
+            Do it again
+          </Button>
+        )
+      )}
       <StartJobDialog job={job} client={client} open={open} onOpenChange={setOpen} />
     </div>
   );
@@ -200,7 +226,7 @@ export function useOpenTask() {
   };
 }
 
-type Item = { id: string; title: string; about: string; at: string; open: () => void; stop?: Working };
+type Item = { id: string; title: string; about: string; at: string; open: () => void; step?: string | null; progress?: number | null; stop?: Working };
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
@@ -216,11 +242,11 @@ function useDoing(): Item[] {
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
   return [
-    ...tasks.map((t) => ({ id: t.id, title: t.title, about: [t.clientName, t.status === "todo" ? "Starting" : ago(t.updatedAt)].filter(Boolean).join(" · "), at: t.updatedAt, open: () => void openTask(t) })),
+    ...tasks.map((t) => ({ id: t.id, title: t.clientName ?? t.title, about: t.clientName ? t.title : "", step: t.step ?? (t.status === "todo" ? "Starting" : "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t) })),
     ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`) })),
     ...working
       .filter((w) => !inTasks.has(w.chatId))
-      .map((w) => ({ id: w.id, title: w.name, about: [ago(w.startedAt), w.by && `started by ${w.by}`].filter(Boolean).join(" · "), at: w.startedAt, open: () => w.chatId && router.push(`/chat/${w.chatId}`), stop: w })),
+      .map((w) => ({ id: w.id, title: w.name, about: w.by ? `Started by ${w.by}` : "", at: w.startedAt, open: () => w.chatId && router.push(`/chat/${w.chatId}`), stop: w })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 }
 
@@ -238,52 +264,26 @@ function Doing({ items }: { items: Item[] }) {
     <>
       {dialog}
       {items.map((i) => (
-        <Line key={i.id} title={i.title} about={i.about} onOpen={i.open}>
-          {i.stop && (
-            <Button
-              variant="outline"
-              className="h-10 px-4"
-              onClick={() => confirm({ title: `Stop "${i.title}"?`, description: "Emplio stops this now, along with anything it started. Work already finished stays.", action: "Stop", onConfirm: () => stop.mutate(i.stop!) })}
-            >
+        <div key={i.id} className={row}>
+          <button type="button" onClick={i.open} className="min-w-0 flex-1 cursor-pointer text-left">
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 text-lg leading-snug font-semibold break-words">{i.title}</span>
+              <span className="shrink-0 text-sm text-muted-foreground">{ago(i.at)}</span>
+            </span>
+            {i.about && <span className="block text-muted-foreground">{i.about}</span>}
+            {i.step && <span className="line-clamp-2 text-muted-foreground">{i.step}</span>}
+            {i.progress != null && <Progress value={i.progress} className="mt-2" aria-label="Progress" />}
+          </button>
+          {i.stop ? (
+            <Button variant="secondary" className="h-11 px-4 text-base font-semibold" onClick={() => confirm({ title: `Stop "${i.title}"?`, description: "Emplio stops this now, along with anything it started. Work already finished stays.", action: "Stop", onConfirm: () => stop.mutate(i.stop!) })}>
               Stop
             </Button>
+          ) : (
+            <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
           )}
-        </Line>
+        </div>
       ))}
     </>
-  );
-}
-
-function Needs() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const { tasks, chats, agents, count, ready } = useNeeds();
-  const change = useMutation({
-    mutationFn: ({ id, ...body }: { id: string; status?: Task["status"]; dueAt?: string }) => api<Task>(`/tasks/${id}`, body, "PATCH"),
-    onError: (e) => toast.error(e.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
-  });
-  const done = (t: Task) => {
-    change.mutate({ id: t.id, status: "done" });
-    toast("Marked done", { description: t.title, action: { label: "Undo", onClick: () => change.mutate({ id: t.id, status: t.status }) } });
-  };
-  const tomorrow = () => new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA");
-  if (!ready) return <Loading />;
-  if (!count) return <Nothing title="All clear">Nothing needs you right now.</Nothing>;
-  return (
-    <div className="grid gap-4 pt-4">
-      {tasks.length > 0 && <NeedsYou bare items={tasks} onDone={done} onTomorrow={(t) => change.mutate({ id: t.id, dueAt: tomorrow() })} onDetails={(t) => router.push(`/tasks?task=${t.id}`)} />}
-      {chats.length + agents.length > 0 && (
-        <div>
-          {chats.map((c) => (
-            <Line key={c.id} title={c.title} about="Needs your OK" onOpen={() => router.push(`/chat/${c.id}`)} />
-          ))}
-          {agents.map((w) => (
-            <Line key={w.id} title={w.name} about="Needs your answer" onOpen={() => router.push(`/chat/${w.chatId}`)} />
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -302,14 +302,12 @@ function Done() {
         <section key={day}>
           <Heading>{day}</Heading>
           {tasks.map((t) => (
-            <Line key={t.id} title={t.title} about={[t.clientName, new Date(at(t)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · ")} onOpen={() => void openTask(t)} />
+            <Line key={t.id} title={t.title} about={[t.clientName, new Date(at(t)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(", ")} onOpen={() => void openTask(t)} />
           ))}
         </section>
       ))}
       {all.length > shown && (
-        <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => setShown(shown + 30)}>
-          Show older
-        </Button>
+        <TextButton onClick={() => setShown(shown + 30)}>Show older</TextButton>
       )}
     </>
   );

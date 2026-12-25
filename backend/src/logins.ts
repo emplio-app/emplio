@@ -17,7 +17,8 @@ import { context } from "./auth";
 import { devtools, openBrowser } from "./browser";
 import { isDeviceBrowser } from "./device-browser";
 import { db } from "./db";
-import { clients, connections, logins } from "./db/schema";
+import { codeMode } from "./sandbox";
+import { clients, connections, logins, tasks } from "./db/schema";
 import { onepassword, onePasswordItems, onePasswordValues } from "./integrations/own/onepassword";
 import { decrypt, encrypt } from "./secrets";
 
@@ -42,6 +43,7 @@ const toLogin = (r: Row, client: Login["client"] = null): Login => ({
   fields: r.fields,
   usedAt: r.usedAt?.toISOString() ?? null,
   createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
   client,
 });
 
@@ -199,6 +201,18 @@ const FOCUS = (label: string | null, single: boolean) => `(() => {
   return String(name).trim().replace(/\\s+/g, " ").slice(0, 60) || "box";
 })()`;
 
+// Runs in the page after a login is typed: what else the form still wants (a picture's letters, often drawn only once the
+// user name is in), or false. Enter with it empty fails the sign-in, and some sites lock the account after a few.
+const STILL_EMPTY = `(() => {
+  const mine = [...document.querySelectorAll("[data-ez-filled]")];
+  if (!mine.length) return false;
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.disabled && !e.readOnly && getComputedStyle(e).visibility !== "hidden"; };
+  const about = (e) => [e.getAttribute("aria-label"), ...[...(e.labels ?? [])].map((l) => l.textContent), e.placeholder, e.name, e.id].filter(Boolean);
+  const forms = mine.map((e) => e.form).filter(Boolean);
+  const left = [...document.querySelectorAll("input")].find((e) => ["text", "tel", "number", "password"].includes(e.type) && !e.value && !e.dataset.ezFilled && seen(e) && (forms.includes(e.form) || /captcha|characters|letters|security code/i.test(about(e).join(" "))));
+  return left ? String(about(left)[0] ?? "another box").trim().replace(/\\s+/g, " ").slice(0, 80) : false;
+})()`;
+
 type Cdp = Awaited<ReturnType<typeof devtools>>;
 // Where a login's boxes can be: the page and the frames in it on the same site (Apple's sign-in sits in an
 // idmsa.apple.com frame on appstoreconnect.apple.com). Frames of other sites never get a saved login typed into them.
@@ -272,6 +286,7 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
     let tab = here[0]!.t;
     let sessionId = here[0]!.sessionId;
     let filled: string[] = [];
+    let left: string | false = false;
     for (const x of here) {
       const frames = await framesOnSite(cdp, x.sessionId, row.site);
       const inFrames = async (expression: string) => {
@@ -297,6 +312,11 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
         filled = done;
         tab = x.t;
         sessionId = x.sessionId;
+        if (!pick) {
+          // the page gets a moment to draw it
+          await Bun.sleep(700);
+          left = (await inFrames(STILL_EMPTY)) as string | false;
+        }
         break;
       }
     }
@@ -305,12 +325,12 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
       return `error: found no box for ${row.kind === "key" || pick ? "it; the page has several boxes, so click into the right one first" : `${missed.join(", ")} on ${siteOf(tab.url)}; go to the sign-in page, or click into a box and use emplio logins fill ${nameOf(name)} "<field>"`}`;
     // the page's own Enter in the box typed last: submits the form or moves to the next step. Not with `field`,
     // where the other boxes may still be empty.
-    if (!pick)
+    if (!pick && !left)
       for (const type of ["keyDown", "keyUp"])
         await cdp.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" && { text: "\r" }) }, sessionId);
     await row.used();
     record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "connection", summary: `Filled ${nameOf(name)} on ${row.site}` });
-    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
+    return `filled ${filled.join(", ")} on ${siteOf(tab.url)}${missed.length && !pick ? ` (no box yet for ${missed.join(", ")}: press Next, then fill again)` : ""}${left ? `. Not signed in yet: "${left}" is still empty. If it's letters in a picture or a code sent to them, ask for it on its own card (${codeMode() ? "emplio.browser.code(ref, { picture })" : "emplio ask"}); then press the sign-in button` : pick ? ". Now press the sign-in or next button yourself." : ", then pressed Enter. Look at the page: if it hasn't moved on, press the sign-in or next button yourself."}${isDeviceBrowser(live.id) ? MAC_SIGN_IN : ""}`;
   } finally {
     cdp.close();
   }
@@ -410,13 +430,15 @@ export async function loginsCommand(w: Who, conversationId: string, channel: str
   }
   if (sub === "ask" && words[0] && rest.includes("--site") && site) {
     const kind: LoginKind = rest.includes("--key") ? "key" : "login";
-    const card: SaveLoginCard = { name: nameOf(words[0]), kind, site: siteOf(site), ...(kind === "login" ? { fields: fields.length ? fields : DEFAULT_LOGIN_FIELDS } : {}) };
+    const card: SaveLoginCard = { name: nameOf(words[0]), kind, site: siteOf(site), ...(kind === "login" ? { fields: fields.length ? fields : DEFAULT_LOGIN_FIELDS } : {}), askedAt: new Date().toISOString() };
     if (!card.name || !card.site) return USAGE;
     if (channel && channel !== "web") {
       const q = new URLSearchParams({ save: card.name, site: card.site, kind: card.kind, ...(card.fields ? { fields: card.fields.join(",") } : {}) });
       return `Send them this private link to save it (they sign in to the web app first): ${phoneAppUrl()}/logins?${q}. Once they say it's saved, use it.`;
     }
-    return { text: `A "Save ${card.kind === "key" ? "key" : "login"} for ${card.site}" button is now in the chat. Once they say it's saved, use it.`, card };
+    const [job] = await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(tasks).innerJoin(clients, eq(clients.id, tasks.clientId)).where(eq(tasks.workConversationId, conversationId)).limit(1);
+    if (job) card.client = job;
+    return { text: `A "Save ${card.kind === "key" ? "key" : "login"} for ${card.site}" button is now in the chat. Nothing else to do meanwhile: end your reply in a few words, without repeating it. Once they say it's saved, use it.`, card };
   }
   if (sub === "fill" && words[0]) return fill(w, conversationId, words[0], words[1]);
   if (sub === "remove" && words[0]) return (await removeLogin(w, words[0])) ? "removed" : `error: nothing saved as ${nameOf(words[0])}`;
