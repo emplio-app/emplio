@@ -979,7 +979,7 @@ export function HandlerPicker({
               {picked.map((m) => (
                 <ComboboxChip key={m.id}>{m.name ?? m.email}</ComboboxChip>
               ))}
-              <ComboboxChipsInput aria-label={`Who looks after ${clientName}`} placeholder={picked.length ? "Add someone" : disabled ? "Nobody yet" : "Pick someone"} />
+              <ComboboxChipsInput aria-label={clientName === "this page" ? "Who else sees this page" : `Who looks after ${clientName}`} placeholder={picked.length ? "Add someone" : disabled ? "Nobody yet" : "Pick someone"} />
             </>
           )}
         </ComboboxValue>

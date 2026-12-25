@@ -509,6 +509,17 @@ export const notes = pgTable(
   (t) => [index().on(t.workspaceId, t.clientId), index().on(t.conversationId), check("notes_one_place", sql`${t.clientId} is null or ${t.userId} is null`)],
 );
 
+// Who else sees a page of the owners' folder (restricted/): it, or the folder at this path (private.ts sharedWith)
+export const pagePeople = pgTable(
+  "page_people",
+  {
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    path: text().notNull(),
+    userId: uuid().notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.path, t.userId] })],
+);
+
 // What a reader saw in a stretch of someone's chat, for the background agent (reader.ts). Outlives the chat.
 export const chatNotes = pgTable(
   "chat_notes",

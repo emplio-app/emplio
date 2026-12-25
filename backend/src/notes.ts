@@ -42,6 +42,9 @@ async function saidIn(conversationId: string, userId: string) {
     .filter((t) => !t.startsWith(BRIEF_PREFIX) && !t.startsWith(REPORT_PREFIX));
 }
 
+// one line, and no password in it
+export const keepable = (text: string) => text.length <= MAX && !SECRET.test(text);
+
 type Saved = { ok: true; note: Note; why?: string } | { ok: false; error: string };
 // `watched`: the person is in this chat now (sandbox.ts Session)
 export async function saveNote(w: Who, i: { text: string; client?: string; company?: boolean; from?: string; watched?: boolean }): Promise<Saved> {

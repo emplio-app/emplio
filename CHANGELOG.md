@@ -16,6 +16,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - When a website sends you a code or shows a picture to read, a card in the chat asks for it and Emplio types it in. The code isn't kept.
 - On your phone, a small live picture in the chat shows the website Emplio is working on. Tap it to see it all, take over, tap and type.
 - Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
+- A page in the owners' folder (pay, HR) can be opened to one person: pick them on the page in Knowledge.
 - An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
 - Set up a daily summary for a teammate and it shows only what they're allowed to see.
 - Settings, Schedule: "Background rounds" is now "Briefs and reports", on or off.
@@ -26,6 +27,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - Automations: `for: <email>` runs as that teammate and can't list actions. `team.message` is listed for prompts that use `channels send`, and checked by `messageTeam` (sandbox.ts). The migration allows it on automations that were already on.
 - Clients are `private` from the start, and become so when their first handler is set. Run `bun scripts/assigned-clients.ts --apply` once after updating, for the ones already there.
 - New `notes` table and `emplio notes add|list|remove` (`notes.ts`): the server decides what may leave Me (`theirs`). `GET /conversations/:id/notes`, `POST /notes/:id/undo`.
+- New `page_people` table: who else sees a page or folder of `restricted/` (`private.ts` `sharedWith`). Run `bun scripts/fold-notes.ts --apply` once after updating to copy what's in clients' notes files onto the clients as notes.
 - Agents the whole team shares no longer learn from one person's threads.
 - Code mode is JavaScript now, one tool, `code`: every program runs on the server, sealed (`code.ts`, `code-room.js`, QuickJS through `run`), and only `bash(...)` and `python(...)` go to the computer. `requests.ts` answers `emplio.*`; plain values and functions are kept between programs (`code_sessions`). `CODE_MODE=0` still gives the command line.
 - The browser is worked from the server too (`pages.ts`, playwright-core over CDP). It waits for what was pressed and for the page's own data, not for trackers; `wait(5)` ends as soon as the page is still, `sleep(5)` is 5 seconds. Opening one does its parts at once (line, cookies, saved data, connection), and words are found and pressed or filled in one visit to the page. Emplio's mouse is drawn by the app over the live browser, no longer inside the website, and the page no longer jumps small for a moment each time Emplio looks at it.

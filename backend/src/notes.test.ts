@@ -4,6 +4,9 @@ import { addClient } from "./clients";
 import { db } from "./db";
 import { conversations, messages, users, workspaceMembers, workspaces } from "./db/schema";
 import { listNotes, notesCommand, removeNote, saveNote, theirs } from "./notes";
+import { linesOf } from "./notes-file";
+import { ensureRepo, writeFiles } from "./gitea";
+import { pagePeopleOf, setPagePeople, sharedWith } from "./private";
 
 const tag = crypto.randomUUID().slice(0, 8);
 const [ws] = await db.insert(workspaces).values({ name: `notes-test-${tag}` }).returning();
@@ -57,4 +60,26 @@ test("no passwords, and the command keeps an = in the note", async () => {
   expect((await saveNote(who, { text: "Portal password is hunter2" })).ok).toBe(false);
   expect(await notesCommand(who, ["add", "Q1 = April to June"], true)).toStartWith("saved to Me");
   expect(await notesCommand(who, ["list"], true)).toContain("Q1 = April to June");
+});
+
+test("a client's old notes file, as lines that stand by themselves", () => {
+  const text = "---\nname: Northwind\n---\n# Northwind\nFamily firm, **careful** with money.\n\n## Billing\n- Pays on the 5th\n- [x] Told [[contacts/asha]]\nWe agreed:\n\n| a | b |\n\n## Notes\n1. Never calls\n---\n```\ncode\n```\n";
+  expect(linesOf(text)).toEqual(["Family firm, careful with money.", "Billing: Pays on the 5th", "Billing: Told contacts/asha", "Never calls"]);
+});
+
+// needs the local git server
+test.skipIf(!process.env.GITEA_TOKEN)("a page of the owners' folder is seen by the people put on it, and nobody else", async () => {
+  await ensureRepo(ws!.id, "restricted", "test");
+  await writeFiles(ws!.id, "restricted", [{ path: "pay/2026.md", content: "x" }, { path: "pay-old/x.md", content: "x" }, { path: "clients/acme/index.md", content: "x" }], "test", { name: "t", email: "t@example.com" });
+  expect(await setPagePeople(as(ana!), "pay", [ana!.id])).toHaveProperty("error");
+  expect(await setPagePeople(who, "clients/acme", [ana!.id])).toHaveProperty("error");
+  expect(await setPagePeople(who, "nothing/there.md", [ana!.id])).toHaveProperty("error");
+  expect(await setPagePeople(who, "pay/2026.md", [crypto.randomUUID()])).toHaveProperty("error");
+  expect(await setPagePeople(who, "restricted/pay", [ana!.id])).toEqual({ people: [{ id: ana!.id, name: "ana" }] });
+  const [hers, his] = await Promise.all([sharedWith(ws!.id, ana!.id), sharedWith(ws!.id, tom!.id)]);
+  expect(["pay/2026.md", "pay-old/x.md", "clients/acme/index.md"].map(hers.test)).toEqual([true, false, false]);
+  expect(his.test("pay/2026.md")).toBe(false);
+  expect(await pagePeopleOf(as(ana!), "pay")).toBeNull();
+  await setPagePeople(who, "pay", []);
+  expect((await sharedWith(ws!.id, ana!.id)).test("pay/2026.md")).toBe(false);
 });

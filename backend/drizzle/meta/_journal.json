@@ -253,6 +253,13 @@
       "when": 1798179432285,
       "tag": "20261225061712_code_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798196946097,
+      "tag": "20261225110906_page_people",
+      "breakpoints": true
     }
   ]
 }
