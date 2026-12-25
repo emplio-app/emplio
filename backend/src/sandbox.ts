@@ -2889,7 +2889,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       else {
         lines.push(reply.text);
         logins.push(reply.card);
-        void import("./tasks").then((t) => t.cardAsked(s.conversationId, `sign in to ${reply.card.site}`, "answer")).catch((error) => console.error("marking the task waiting failed", error));
+        await import("./tasks").then((t) => t.cardAsked(s.conversationId, `sign in to ${reply.card.site}`, "answer")).catch((error) => console.error("marking the task waiting failed", error));
       }
     }
     else if (line.startsWith(`SETUP:${key}\t`)) {
@@ -2915,7 +2915,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
       else {
         asks.push(reply);
         // in a task's own chat: the question waits there, and the task on them (tasks.ts)
-        void import("./tasks").then((t) => t.cardAsked(s.conversationId, reply.question, "answer")).catch((error) => console.error("marking the task waiting failed", error));
+        await import("./tasks").then((t) => t.cardAsked(s.conversationId, reply.question, "answer")).catch((error) => console.error("marking the task waiting failed", error));
         lines.push("Asked; the card with your question and its answers is in the chat. End your reply now, without repeating the question (a few words at most): their answer comes as their next message.");
       }
     }
@@ -2982,6 +2982,9 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
         return undefined;
       })
     : undefined;
+  // an app to connect, and nothing else asked: a task's own chat waits for that, on Home too
+  const app = cards[0];
+  if (app && !asks.length && !logins.length) await import("./tasks").then((t) => t.cardAsked(s.conversationId, `connect ${app.name}`, "answer")).catch((error) => console.error("marking the task waiting failed", error));
   // ponytail: a skill past MAX_SKILL is cut off there; split it into reference files if one ever gets that long
   const skill = whole.join("\n");
   return { output: lines.join("\n"), skill: skill.length > MAX_SKILL ? `${skill.slice(0, MAX_SKILL)}\n[... cut at ${MAX_SKILL.toLocaleString()} characters]` : skill, viewed, connect: cards, logins, asks, shown,
@@ -3017,7 +3020,16 @@ const ASK_MAX = 110;
 export function ask(s: Pick<Session, "automation" | "task" | "notify" | "user">, input: string[]): AskCard | string {
   // what came on stdin (the emplio script puts it first)
   const text = input[0] === "--text" ? input[1]?.trim() : undefined;
-  const args = input[0] === "--text" ? input.slice(2) : input;
+  // answers named in a program ({ options: ["Yes", "No"] }) come as a flag and a JSON list: the same as given one by one
+  const args = (input[0] === "--text" ? input.slice(2) : input).flatMap((a) => {
+    if (/^--(options|answers|choices)$/.test(a)) return [];
+    if (!/^\[.*\]$/s.test(a.trim())) return [a];
+    try {
+      return (JSON.parse(a) as unknown[]).map(String);
+    } catch {
+      return [a];
+    }
+  });
   const multi = args.includes("--multi");
   const [question, ...options] = args.filter((a) => a !== "--multi");
   if (s.automation || !s.notify)
@@ -3026,6 +3038,8 @@ export function ask(s: Pick<Session, "automation" | "task" | "notify" | "user">,
   // a leading * marks the answer Emplio would pick: shown first on the card, and what a swipe right takes
   const starred = options.findIndex((o) => o.trim().startsWith("*"));
   const answers = [...new Set(options.map((o) => o.trim().replace(/^\*\s*/, "")).filter(Boolean))];
+  // a yes-or-no question asked with nothing to tap
+  if (!answers.length && /^(ok(ay)? to|shall|should|can|may|do|does|did|is|are|was|were|has|have|will)\b/i.test(question.trim()) && !/\bor\b/i.test(question)) answers.push("Yes", "No");
   const pick = starred >= 0 ? answers.indexOf(options[starred]!.trim().replace(/^\*\s*/, "")) : -1;
   // people skim: a paragraph of a question goes unanswered
   if (question.trim().length > ASK_MAX || (question.match(/\?(?=\s|$)/g)?.length ?? 0) > 1 || /\n|\(\d\)/.test(question.trim()))

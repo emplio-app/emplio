@@ -9,6 +9,10 @@ const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 export const messageText = (parts: SQL | ReturnType<typeof jsonb>): SQL =>
   sql`regexp_replace(jsonb_path_query_array(${parts}, '$[*] ? (@.type == "text").text')::text || ' ' || jsonb_path_query_array(${parts}, '$[*].input.command')::text || ' ' || jsonb_path_query_array(${parts}, '$[*].output.output')::text, '\\\\[nrt"]', ' ', 'g')`;
 
+// only what the person and Emplio said, for people's own search: no commands or what they printed
+export const saidText = (parts: SQL | ReturnType<typeof jsonb>): SQL =>
+  sql`regexp_replace(jsonb_path_query_array(${parts}, '$[*] ? (@.type == "text").text')::text, '\\\\[nrt"]', ' ', 'g')`;
+
 export const users = pgTable("users", {
   id: uuid().primaryKey().defaultRandom(),
   email: text().notNull().unique(),

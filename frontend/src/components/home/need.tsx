@@ -1,6 +1,6 @@
 "use client";
 
-import type { Approval, AskCard, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
+import type { Approval, AskCard, ConnectCard as App, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
 import Link from "next/link";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Allow, Options, Questions, Quiet, Reply, Round, Small, Title, wide } from "@/components/chat/answer-bar";
 import { stillWaiting } from "@/components/chat/approval-card";
 import { imageHref } from "@/components/chat/attachments";
+import { ChatSendContext, ConnectCard } from "@/components/chat/connect-card";
 import { FileTypeIcon, kindOf as fileKind } from "@/components/files/file-viewer";
 import { many } from "@/components/home/rows";
 import { savedWords, SignInBoxes, signInTitle } from "@/components/logins/save-login";
@@ -22,6 +23,8 @@ import { cn } from "@/lib/utils";
 import { dayText, daysAway } from "@/lib/when";
 
 const OK = "your OK: ";
+// it stopped without finishing or asking (backend tasks.ts): what it said last, and carry on or call it done
+const STOPPED = /^a (look from|fix:)/;
 type Kind = "ok" | "answer" | "check" | "mine";
 const ICONS: Record<Kind, LucideIcon> = { ok: SendIcon, answer: MessageCircleQuestionMarkIcon, check: SearchCheckIcon, mine: ListTodoIcon };
 // lead: whose it is, else what it is. below: what it is, under a client's name
@@ -49,6 +52,8 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
   // stays on what's open: something newer coming in on top never shuts a card they're typing in
   const [open, setOpen] = useState<string>();
   const [id, setId] = useState<string>();
+  // they've tapped or answered one: until then the page stays where it opened
+  const [moved, setMoved] = useState(false);
   const [key, group] = groups.find(([k]) => k === open) ?? groups[0] ?? [];
   if (!key || !group) return <AllDone doing={doing} />;
   const at = Math.max(0, group.findIndex((i) => i.id === id));
@@ -60,10 +65,11 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
       <One
         key={`${item.id} ${item.at}`}
         item={item}
-        leave={(back) => setGone(({ [item.id]: _, ...rest }) => (back ? rest : { ...rest, [item.id]: item.at }))}
+        bring={moved}
+        leave={(back) => (setMoved(true), setGone(({ [item.id]: _, ...rest }) => (back ? rest : { ...rest, [item.id]: item.at })))}
         more={
           g.length > 1 && (
-            <Button variant="ghost" type="button" className="-mr-2 h-11 shrink-0 gap-0.5 px-3 text-sm font-medium text-muted-foreground" aria-label="Next client" onClick={() => setId(g[(at + 1) % g.length]!.id)}>
+            <Button variant="ghost" type="button" className="-mr-2 h-11 shrink-0 gap-0.5 px-3 text-sm font-medium text-muted-foreground" aria-label="Next client" onClick={() => (setMoved(true), setId(g[(at + 1) % g.length]!.id))}>
               {at + 1} of {g.length}
               <ChevronRightIcon className="size-4" />
             </Button>
@@ -71,7 +77,7 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
         }
       />
     ) : (
-      <Button key={k} variant="ghost" className="h-auto min-h-18 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-3 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setOpen(k), setId(g[0]!.id))}>
+      <Button key={k} variant="ghost" className="h-auto min-h-18 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-3 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
         <Icon item={g[0]!} className="bg-secondary text-muted-foreground" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-lg leading-snug font-semibold">{g.length > 1 ? many(g.length, "client") : g[0]!.lead}</span>
@@ -92,12 +98,13 @@ const Icon = ({ item, className }: { item: Item; className?: string }) => {
   );
 };
 
-function One({ item, leave, more }: { item: Item; leave: (back?: boolean) => void; more: React.ReactNode }) {
+function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: (back?: boolean) => void; more: React.ReactNode }) {
   const router = useRouter();
   const qc = useQueryClient();
   // one opened low in the list comes up from behind the bottom bar
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView({ block: "nearest" }), []);
+  // (void: newer browsers hand back a promise, which isn't a clean-up)
+  useEffect(() => void (bring && box.current?.scrollIntoView({ block: "nearest" })), [bring]);
   const { task, agent, kind } = item;
   // it leaves at once; what didn't get through comes back
   const send = useMutation({
@@ -119,13 +126,15 @@ function One({ item, leave, more }: { item: Item; leave: (back?: boolean) => voi
     if (chat) router.push(`/chat/${chat}`);
   };
   const approvals = useQuery({ queryKey: [...approvalsQueryKey, item.chat], queryFn: () => api<Approval[]>(`/conversations/${item.chat}/approvals`), enabled: kind === "ok" && !!item.chat });
-  const ask = useQuery({ queryKey: ["task-ask", item.id, item.at], queryFn: () => api<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[] }>(`/tasks/${item.id}/ask`), enabled: kind === "answer" && !!task, staleTime: Infinity });
+  const ask = useQuery({ queryKey: ["task-ask", item.id, item.at], queryFn: () => api<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[]; connects: App[] }>(`/tasks/${item.id}/ask`), enabled: kind === "answer" && !!task, staleTime: Infinity });
   const files = useQuery({ queryKey: ["made", "chat", item.chat], queryFn: () => api<MadeFile[]>(`/made?chat=${item.chat}`), enabled: kind !== "mine" && !!item.chat });
 
   const approval = approvals.data?.find(stillWaiting);
   const asks = agent ? agent.asks : ask.data?.asks;
   const card = ask.data?.card;
   const login = ask.data?.logins[0];
+  const app = ask.data?.connects[0];
+  const failed = !!task?.waitingOn?.startsWith("a fix:");
   const waiting = (kind === "ok" && !!item.chat && approvals.isPending) || (kind === "answer" && !!task && ask.isPending);
   const title = (text: string) => (
     <div className="flex items-start gap-2">
@@ -162,9 +171,10 @@ function One({ item, leave, more }: { item: Item; leave: (back?: boolean) => voi
             <Allow key={approval.id} approval={approval} more={more} typed decide={(decision, input, said) => send.mutate(() => api(`/approvals/${approval.id}`, { decision, ...(input !== undefined && { input }), ...(said && { said }) }))} />
           ) : (
             <>
-              {title(`${task?.waitingOn?.slice(OK.length) || "It"} is still waiting`)}
-              <Button className={wide} onClick={() => void open()}>
-                Open the chat
+              {/* the card ran out, or went with a server restart: Emplio picks it up and asks on a new one */}
+              {title(task ? `${task.waitingOn?.slice(OK.length) || "It"} is still waiting` : "Still waiting")}
+              <Button className={wide} onClick={() => (task ? tell("Carry on from where you stopped") : void open())}>
+                {task ? "Carry on" : "Open the chat"}
               </Button>
             </>
           )
@@ -173,6 +183,25 @@ function One({ item, leave, more }: { item: Item; leave: (back?: boolean) => voi
             {title(signInTitle(login))}
             {/* told once nothing else is asked: the answer to a question carries on too */}
             <SignInBoxes key={login.name} card={login} done={() => (asks?.length || ask.data!.logins.length > 1 ? void ask.refetch() : tell(savedWords(login)))} />
+          </>
+        ) : app ? (
+          <>
+            {title(`Connect ${app.name}`)}
+            <ChatSendContext.Provider value={tell}>
+              <ConnectCard key={app.app} card={app} />
+            </ChatSendContext.Provider>
+            <Reply hint="Or type a reply" tell={tell} />
+          </>
+        ) : kind === "answer" && !asks?.length && !card && STOPPED.test(task?.waitingOn ?? "") ? (
+          <>
+            {title(failed ? "Something went wrong" : "What next?")}
+            {!failed && task?.summary && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task.summary}</p>}
+            <Files of={files.data} />
+            <Button className={wide} onClick={() => tell(failed ? "Try again" : "Carry on")}>
+              {failed ? "Try again" : "Carry on"}
+            </Button>
+            <Quiet onClick={done}>Mark done</Quiet>
+            <Reply hint="Or type a reply" tell={tell} />
           </>
         ) : kind === "answer" ? (
           <>

@@ -9,7 +9,7 @@ import { isCommandPart } from "./chat";
 import { db } from "./db";
 import { query as activityRows, record } from "./activity";
 import { listTasks } from "./tasks";
-import { conversations, messageText, messages, users } from "./db/schema";
+import { conversations, messageText, messages, saidText, users } from "./db/schema";
 import { dayIn, timezoneOf } from "./time";
 import { stopBrowser } from "./browser";
 
@@ -25,10 +25,11 @@ export const toQuery = (words: string) => {
 const mine = (who: Who) => and(eq(conversations.userId, who.userId), eq(conversations.workspaceId, who.workspaceId));
 
 // Messages matching every word, newest first, with the matches in **bold**. `chat`: only that chat (its
-// id or the first 8 characters of it).
-export async function searchMessages(who: Who, words: string, chat?: string, limit = 20): Promise<SearchHit[]> {
+// id or the first 8 characters of it). `said`: only in what was said, not commands or what they printed.
+export async function searchMessages(who: Who, words: string, chat?: string, limit = 20, said = false): Promise<SearchHit[]> {
   const query = toQuery(words);
   if (!query) return [];
+  const text = (said ? saidText : messageText)(sql`${messages.parts}`);
   const rows = await db
     .select({
       conversationId: messages.conversationId,
@@ -36,7 +37,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
       messageId: messages.id,
       role: messages.role,
       createdAt: messages.createdAt,
-      snippet: sql<string>`ts_headline('simple', ${messageText(sql`${messages.parts}`)}, to_tsquery('simple', ${query}), 'MaxFragments=2, MaxWords=24, MinWords=8, StartSel=**, StopSel=**')`,
+      snippet: sql<string>`ts_headline('simple', ${text}, to_tsquery('simple', ${query}), 'MaxFragments=2, MaxWords=24, MinWords=8, StartSel=**, StopSel=**')`,
       // its place in the chat, for `emplio history show <chat> <n>`
       // every match, not just the ones shown
       total: sql<number>`(count(*) over ())::int`,
@@ -48,6 +49,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
       and(
         mine(who),
         sql`${messages.search} @@ to_tsquery('simple', ${query})`,
+        said ? sql`to_tsvector('simple', ${text}) @@ to_tsquery('simple', ${query})` : undefined,
         chat ? sql`${conversations.id}::text like ${`${chat.toLowerCase().replace(/[^0-9a-f-]/g, "")}%`}` : undefined,
       ),
     )
@@ -57,7 +59,7 @@ export async function searchMessages(who: Who, words: string, chat?: string, lim
 }
 
 // The sidebar's search box: chats whose title matches come first (no message, empty snippet), then
-// matching messages from the other chats.
+// matching messages from the other chats, the newest of each.
 export async function searchChats(who: Who, words: string): Promise<SearchHit[]> {
   const query = toQuery(words);
   if (!query) return [];
@@ -68,12 +70,12 @@ export async function searchChats(who: Who, words: string): Promise<SearchHit[]>
       .where(and(mine(who), sql`to_tsvector('simple', ${conversations.title}) @@ to_tsquery('simple', ${query})`))
       .orderBy(desc(conversations.updatedAt))
       .limit(10),
-    searchMessages(who, words),
+    searchMessages(who, words, undefined, 50, true),
   ]);
   const ids = new Set(titled.map((c) => c.conversationId));
   return [
     ...titled.map((c) => ({ conversationId: c.conversationId, title: c.title, messageId: "", role: "user" as const, createdAt: c.updatedAt.toISOString(), snippet: "", n: 0 })),
-    ...found.filter((h) => !ids.has(h.conversationId)),
+    ...found.filter((h) => !ids.has(h.conversationId) && ids.add(h.conversationId)).slice(0, 20),
   ];
 }
 

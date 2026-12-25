@@ -180,7 +180,7 @@ function AddFact({ onAdd }: { onAdd: (name: string, value: string) => void }) {
       }}
     >
       <Input aria-label="Fact" placeholder="Fee" value={name} onChange={(e) => setName(e.target.value)} className="h-10 min-w-0 flex-2" />
-      <Input aria-label="Value" placeholder="$1,200 a month" value={value} onChange={(e) => setValue(e.target.value)} className="h-10 min-w-0 flex-3" />
+      <Input aria-label="Value" placeholder="1,200 a month" value={value} onChange={(e) => setValue(e.target.value)} className="h-10 min-w-0 flex-3" />
       <Button type="submit" variant="outline" className="h-10" disabled={!name.trim() || !value.trim()}>
         Add
       </Button>

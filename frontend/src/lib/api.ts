@@ -26,7 +26,7 @@ export async function api<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error ?? data.message ?? "Something went wrong"), { match: data.match as Match | undefined });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? data.message ?? "Something went wrong"), { match: data.match as Match | undefined, status: res.status });
   return data as T;
 }
 // a record a new one looks like (backend records.ts Match): the app offers to open it, or add anyway
@@ -130,7 +130,10 @@ export function useMe() {
     queryKey: meQueryKey,
     queryFn: async () => {
       // 401 = logged out, not an error
-      const me = await api<MeResponse>("/auth/me").catch(() => null);
+      const me = await api<MeResponse>("/auth/me").catch((e: { status?: number }) => {
+        if (e.status === 401) return null;
+        throw e;
+      });
       // Signed out and back in (as anyone) without a page load: the open chat connection still carries the old,
       // deleted sign-in, so every message would fail. Drop it; the next message opens one with the new sign-in.
       const id = me?.user.id ?? null;
@@ -138,6 +141,9 @@ export function useMe() {
       signedInAs = id;
       return me;
     },
+    // the server restarting or no internet isn't signed out: what's on the screen stays, and it asks again until it hears
+    retry: true,
+    retryDelay: (n) => Math.min(1000 * 2 ** n, 5000),
   });
 }
 
