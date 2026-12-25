@@ -12,7 +12,7 @@ import * as storage from "./storage";
 // A ready-made job (saved-jobs.ts). {month}, {year}, {quarter} and {fy} in its words are the month the work is about: the
 // one before it's due. day: the day of the month it's due (months: only those; days: another day in that month).
 // filing: may be done late, so it stays this month's when the day has passed
-export type ReadyMade = { key: string; group: string; name: string; hint: string; brief: string; inputs?: JobInput[]; skills?: string[]; monthly?: boolean; day?: number; days?: Record<number, number>; months?: number[]; filing?: boolean };
+export type ReadyMade = { key: string; group: string; name: string; hint: string; brief: string; inputs?: JobInput[]; skills?: string[]; monthly?: boolean; day?: number; days?: Record<number, number>; months?: number[]; filing?: boolean; homeOnly?: boolean };
 
 type Who = { workspaceId: string; userId: string; role: "owner" | "admin" | "member" };
 

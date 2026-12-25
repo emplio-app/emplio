@@ -5,7 +5,7 @@ import { addClient } from "./clients";
 import { cloud } from "./cloud";
 import { db } from "./db";
 import { conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
-import { addJob, briefFor, forMonth, jobsCommand, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
+import { addJob, briefFor, forMonth, jobsCommand, jobsNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
 
 // against the local database, with no model
 const tag = crypto.randomUUID().slice(0, 8);
@@ -100,4 +100,10 @@ test("starting one from a chat says who it's for, or whom to pick from", async (
   const open = await startAsk(boss, ["start", "Bank letters"]);
   expect(open.clients).toEqual([]);
   expect(open.pick.map((p) => p.slug)).toContain(c.client.slug);
+});
+
+test("a job for any piece of work is on Home, not in what a chat can start", async () => {
+  cloud.jobPacks.accounting!.push({ key: "any", group: "Everyday", name: "Do anything", hint: "", brief: "Ask what.", homeOnly: true });
+  expect(await names(boss)).toContain("Do anything");
+  expect(await jobsNote(boss)).not.toContain("Do anything");
 });
