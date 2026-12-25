@@ -45,7 +45,7 @@ export const system = (b: Business, round: boolean | string) => [
     rules: agentRules(b.firm ? { ...ctx, workspaceName: b.firm.name } : ctx, typeof round === "string" ? round : round ? HEARTBEAT : undefined),
     computer: sandboxPrompt(
       // "task": src/tasks.ts TASK, not imported, so the evals don't load the database
-      round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, thinker: true, background: true, watched: false } : session,
+      round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, background: true, watched: false } : session,
     ),
     team: ["- Meera <meera@kaveri.example>, owner", "- Raj <raj@kaveri.example>, member", "- Priya <priya@kaveri.example>, admin"],
     connected: "- Gmail (meera@kaveri.example)\n- Google Sheets\n- Zoho Books\n- WhatsApp Business",

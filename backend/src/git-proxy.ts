@@ -116,7 +116,7 @@ export async function gitAfter(token: string, s: Session) {
   for (const r of c.refused.values()) {
     const h = HOSTS[r.host]!;
     if (r.connected) notes.push(`git: no connected ${h.name} account can reach ${r.repo}. If another account owns it, connect that one (emplio apps add ${h.app}); otherwise check the name.`);
-    else if (s.automation || s.thinker || s.task) notes.push(`git: ${r.repo} is private or doesn't exist, and no ${h.name} account is connected. Say in your last message that ${h.name} needs connecting.`);
+    else if (s.automation || s.task) notes.push(`git: ${r.repo} is private or doesn't exist, and no ${h.name} account is connected. Say in your last message that ${h.name} needs connecting.`);
     else {
       const reply = await appsCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, ["add", h.app], async () => "");
       if (typeof reply === "string") notes.push(reply);

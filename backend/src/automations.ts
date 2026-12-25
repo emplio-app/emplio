@@ -42,6 +42,8 @@ import { JOB_MINUTES, reportsDue, wake } from "./jobs";
 const REPO = "company";
 const FOLDER = "automations";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// messaging someone else on the team from a run (sandbox.ts messageTeam): listed and allowed like an app action
+export const MESSAGE_TEAM = "team.message";
 const ACTION = /^[a-z0-9_]+\.[a-z0-9_]+$/i;
 // ponytail: every business is in India for now (same as AGENT.md's default)
 const WHEN = ["trigger", "schedule", "manual", "new client"] as const;
@@ -90,6 +92,9 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   if (s.who !== undefined && (typeof s.who !== "string" || !s.who.trim())) return { error: "who: is handler, owner, a person's name or email, or an agent's name" } as const;
   if (s.who !== undefined && s.process !== undefined) return { error: "who: goes with a task; a process's steps say who does each" } as const;
   if (due !== null && (!Number.isInteger(due) || (due as number) < 0 || (due as number) > 400)) return { error: "due: must be a number of days, like 30" } as const;
+  // for: someone on the team the run is for: it runs as them, so it sees only what they may see, and comes to them
+  if (s.for !== undefined && (typeof s.for !== "string" || !s.for.trim())) return { error: "for: is a person on the team, by email" } as const;
+  if (s.for !== undefined && (perClient || s.who !== undefined)) return { error: "for: goes with a run in a chat, not with who:, clients: or when: new client" } as const;
   // who: emplio for clients makes Emplio's own task per client; alone it's the same as leaving it out (a chat)
   const who = typeof s.who === "string" && !(s.who.trim().toLowerCase() === "emplio" && !perClient) ? s.who.trim() : null;
   // each run makes tasks (for clients, for each new one, or for who:), not a chat
@@ -117,6 +122,7 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
     dueDays: makesTasks ? ((due as number | null) ?? (perClient ? 7 : 1)) : null,
     process: typeof s.process === "string" ? s.process : null,
     who,
+    for: typeof s.for === "string" ? s.for.trim().toLowerCase() : null,
   };
 }
 
@@ -234,13 +240,29 @@ async function build(workspaceId: string, name: string, sha: string, old: Row | 
   if ("error" in parsed) return { ...base, when: "manual", enabled: false, prompt: text ?? "", actions: [], allowed: [], error: parsed.error! } satisfies typeof automations.$inferInsert;
   // what it does: the file's actions:, and any app action its prompt names that sends or changes something, so a
   // file that forgets to list one still gets it asked about rather than refused on every run
-  parsed.actions = [...new Set([...parsed.actions, ...(await changesNamed(parsed.prompt, workspaceId)), ...(await toolsThatChange(workspaceId, parsed, member))])];
+  const { for: reader, ...file } = parsed;
+  parsed.actions = [...new Set([...parsed.actions, ...(messagesTeam(parsed.prompt) ? [MESSAGE_TEAM] : []), ...(await changesNamed(parsed.prompt, workspaceId)), ...(await toolsThatChange(workspaceId, parsed, member))])];
   // what was allowed stays allowed while it's still listed and runs as the same person
   const allowed = old && old.userId === member?.id ? old.allowed.filter((a) => parsed.actions.includes(a)) : [];
-  const values: typeof automations.$inferInsert = { ...base, ...parsed, allowed, error: null };
+  const values: typeof automations.$inferInsert = { ...base, ...file, actions: parsed.actions, allowed, error: null };
   if (!member) values.error = `${author?.email ?? "whoever saved it"} isn't on the team, so it has nobody to run as; an admin saving it again takes it over`;
   else if (member.role === "member") values.error = "only the owner or an admin can set up automations";
-  else if (values.when === "schedule") values.nextRunAt = nextRun(values);
+  else if (reader && reader !== author!.email.toLowerCase()) {
+    // as them from here on (its trigger too). Only to read and tell them: what it would send goes out under their name, on
+    // someone else's say-so
+    const [them] = await db
+      .select({ id: users.id })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.email, reader)));
+    if (!them) values.error = `${reader} isn't on the team (for: takes a teammate's email)`;
+    else if (values.actions!.length) values.error = "a run for: someone else only reads and tells them; take out what it sends or changes";
+    values.userId = them?.id ?? null;
+    values.allowed = [];
+  }
+  if (values.error || !values.userId) return values;
+  const runsAs = values.userId;
+  if (values.when === "schedule") values.nextRunAt = nextRun(values);
   else if (values.when === "trigger" && values.enabled) {
     // an app whose triggers depend on the plan is started afresh, so a plan change takes (recheckPlans)
     const same =
@@ -253,7 +275,7 @@ async function build(workspaceId: string, name: string, sha: string, old: Row | 
     if (same) Object.assign(values, { provider: old.provider, externalId: old.externalId });
     else
       try {
-        Object.assign(values, await startTrigger({ workspaceId, userId: member.id }, values.trigger!, values.triggerConfig, values.account ?? undefined));
+        Object.assign(values, await startTrigger({ workspaceId, userId: runsAs }, values.trigger!, values.triggerConfig, values.account ?? undefined));
       } catch (error) {
         if (!(error instanceof AppsError)) throw error;
         values.error = error.message;
@@ -500,6 +522,9 @@ export async function listAutomations(workspaceId: string): Promise<Automation[]
   })));
 }
 
+// Whether a prompt has its runs message the team: `emplio channels send`, emplio.channels.send(
+export const messagesTeam = (prompt: string) => /\bchannels(\s+|\.)send\b/.test(prompt);
+
 // The app actions a prompt names (gmail.send_email) that ask first (risky: sends, deletes for good, money, sharing)
 async function changesNamed(prompt: string, workspaceId: string) {
   const named = [...new Set(prompt.match(/\b[a-z0-9]+\.[a-z0-9_]+\b/gi) ?? [])].filter((a) => ACTION.test(a) && a.includes("_")).slice(0, 20);
@@ -524,6 +549,7 @@ async function toolsThatChange(workspaceId: string, a: { prompt: string; agent: 
 // An action as the person reads it: its title and app
 // ponytail: looked up on every list; cache like approvals.ts does if the Automations screen gets slow
 async function describe(action: string) {
+  if (action === MESSAGE_TEAM) return { title: "Message someone on the team", app: "Emplio", logo: undefined };
   if (action.startsWith("tools.")) return { title: `Saved tool ${action.slice("tools.".length)}`, app: "Tools", logo: undefined };
   const app = action.split(".")[0]!;
   const [detail, card] = await Promise.all([getAction(action).catch(() => null), connectCard(app).catch(() => null)]);
@@ -1015,6 +1041,8 @@ account: "me@work.com"             # when: trigger, and the person has several a
 schedule: "0 9 * * 1-5"            # when: schedule; cron, minute hour day month weekday
 agent: Supplier Finder             # optional: each run hands the work to this agent (emplio agents list)
 actions: [gmail.send_email]        # every app action its runs take that sends or changes something
+for: sarah@work.com                # for someone else on the team: runs as them, sees only what they may see, and its last
+                                   #   message goes to them (never channels.send it); it can't send or change anything
 timezone: Asia/Kolkata             # for schedule; leave out for the clock of whoever saves it
 clients: [Files=monthly]           # schedule only: once for each client: all, names, or a detail (emplio clients help)
 process: monthly-books             # with clients: or when: new client: start that process for each (its steps are tasks)

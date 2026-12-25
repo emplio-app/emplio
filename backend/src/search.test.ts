@@ -35,8 +35,7 @@ test("close spellings come from the person's own words and the repos they may se
   // restricted only when allowed; another person's chat never
   expect(await similarWords(who, ["company"], "Rishab")).toEqual([]);
   expect(await similarWords(who, ["company", "restricted"], "Rishab")).toEqual(["rishab → rishabh"]);
-  // the background agent reads everyone's chats
-  expect(await similarWords({ ...who, everyone: true }, [], "Jain")).toEqual(["jain → jainn"]);
+  expect(await similarWords(who, [], "Jain")).toEqual([]);
   // exact words and short ones aren't suggested
   expect(await similarWords(who, ["company"], "aathavale doc")).toEqual([]);
 });

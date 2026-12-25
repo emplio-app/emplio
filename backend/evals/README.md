@@ -27,8 +27,6 @@ evals/
   workday/                  whole conversations: several pieces of work, jobs' reports coming back (half done, a
                             question, a failed send), the person answering; a fake computer keeps the jobs
   skills/                   does it read the skill that fits, and save one when a job is repeatable (src/sandbox.ts)
-  reader/                   what the reader notices in a finished chat (src/reader.ts)
-  background-round/         where the background agent puts what the reader noticed (src/heartbeat.ts)
   automation-outcome/       how an automation's run ends: failed when its work didn't get done, done otherwise
                             (src/automations.ts runMessage, outcome)
 ```
@@ -37,9 +35,8 @@ Each folder has `cases.ts` (the chats, and what should happen), `scorers.ts` (ho
 `scorers.test.ts` (the markers themselves, checked by `bun test`) and `<name>.eval.ts` (runs the app's own code over
 the cases).
 
-Learning happens in three steps, each with its own evals: in the chat Emplio reads and saves skills (`skills`);
-afterwards the reader notes what the chat held, including a way of working nobody saved (`reader`); then the
-background agent files each note where it belongs (`background-round`).
+Learning happens in the chat itself: Emplio reads and saves skills there (`skills`). Nothing reads people's chats
+afterwards for anyone else.
 
 ## Run
 
@@ -56,7 +53,6 @@ bun run eval evals/next-step-card              # one
 EVAL_EXPERIMENT=card-shorter-rules bun run eval evals/next-step-card   # name the run, to compare later
 EVAL_MODEL=google/gemini-3.8-flash bun run eval evals/next-step-card   # try another model on the same cases
 bun run eval evals --no-send-logs              # no Braintrust account: scores print here only
-bun run eval evals/reader                      # the cheapest one, to try things out
 bun evals/failures.ts <experiment name>        # what failed, and what the model wrote
 EVAL_DUMP=a.jsonl bun run eval evals/manager --no-send-logs   # keep each answer on disk
 bun evals/manager/report.ts .evals/manager.jsonl .evals/manager.jsonl   # by category, then what failed
