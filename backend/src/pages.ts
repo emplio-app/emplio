@@ -81,7 +81,8 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   const now = windows.get(chat);
   if (now?.id === id && now.browser.isConnected()) return void (now.used = Date.now());
   if (now) await detach(chat);
-  const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000 });
+  // noDefaults: a download stays where the browser keeps its own (browser.ts newDownloads), not in a folder of Playwright's
+  const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000, noDefaults: true });
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
   const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], size: null, inPage: !!pointer, downloads: 0, yes: false };
@@ -90,6 +91,7 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
   });
   context.on("requestfinished", (r) => void w.loading.delete(r));
+  context.on("response", (r) => void (/^\s*attachment/i.test(r.headers()["content-disposition"] ?? "") && w.downloads++));
   context.on("requestfailed", (r) => void w.loading.delete(r));
   context.on("console", (m) => latest(w.said, `${m.type()}: ${m.text().slice(0, 500)}`));
   context.on("weberror", (e) => latest(w.said, `uncaught: ${e.error().message.slice(0, 500)}`));
@@ -105,7 +107,8 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
       if (d.type() !== "beforeunload") w.notes.push(`The site said: "${d.message().slice(0, 300)}"${ok ? "" : ' and asked OK or Cancel; Cancel was pressed. If OK is right, call emplio.browser.dialogs("accept") and do the step again'}.`);
       await (ok ? d.accept() : d.dismiss()).catch(() => {});
     });
-    page.on("download", () => void w.downloads++);
+    // one the page makes itself; one a site sends is seen in its answer (below), whichever tab it opened in
+    void context.newCDPSession(page).then(async (cdp) => (cdp.on("Page.downloadWillBegin", () => void w.downloads++), await cdp.send("Page.enable"))).catch(() => {});
   };
   context.on("page", use);
   const there = context.pages().filter((p) => !/^(chrome|devtools|edge)/.test(p.url()) && !isRestoring(p.url()));

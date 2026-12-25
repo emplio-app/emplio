@@ -3329,6 +3329,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     }
   };
   const onIt = async (command: string, o: Record<string, unknown> = {}) => {
+    await land();
     onBox = true;
     const left = Math.max(1, Math.floor((until - Date.now()) / 1000) - 1);
     const background = !!o.background;
@@ -3355,6 +3356,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
 
   const file = async (path: string) => {
     const name = basename(path);
+    await land();
     const bytes = await box.read(folderOf(path)).catch(() => null);
     if (!bytes) throw new Error(`no file ${path}`);
     onBox = true;
@@ -3367,6 +3369,19 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
   };
   let browserId = "";
   let known = 0;
+  // A download is on the computer before the program reads it there. One can begin a moment after the press that asked for it
+  let taken = 0;
+  let pressed = 0;
+  const land = async () => {
+    const files: string[] = [];
+    if (!browserId) return files;
+    while (downloadsOf(chat) === taken && Date.now() - pressed < 1_000) await Bun.sleep(50);
+    if (downloadsOf(chat) === taken) return files;
+    taken = downloadsOf(chat);
+    for (const end = Math.min(until - 3_000, Date.now() + 30_000); !files.length && Date.now() < end && !signal?.aborted; ) if (!files.push(...(await takeDownloads(browserId, box, extra)))) await Bun.sleep(500);
+    if (files.length) onBox = true;
+    return files;
+  };
   // A press that can't be undone (pages.ts askFirst): the program stops there, and once it has ended they're asked on a
   // card, which presses it when they allow it. May run unasked: "Just do it" and "Always allow" for that site, and what an
   // automation was set up to do; money going out and things gone for good are asked about every time
@@ -3436,7 +3451,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       if (!live) throw new Error("the browser didn't respond (it may be stuck on a page). Try again in a minute, or do this without the browser");
       browserId = live.id;
       extra.browser = s.channel === "web" ? { id: live.id } : { id: live.id, signInLink: signInLink(chat) };
-      known = downloadsOf(chat);
+      known = taken = downloadsOf(chat);
     }
     browsed = Date.now();
     if (sub === "local") {
@@ -3459,10 +3474,14 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await upload(box, to, new Uint8Array(bytes));
       return to;
     };
-    return act(chat, sub, args, flags, { picture: view, pdf, file, may }).catch((error) => {
+    const said = await act(chat, sub, args, flags, { picture: view, pdf, file, may }).catch((error) => {
       if (error instanceof AskFirst) holdPress(error, sub, args, flags);
       throw error;
     });
+    if (what === "press") pressed = Date.now();
+    if (downloadsOf(chat) === taken) return said;
+    const files = await land();
+    return typeof said === "string" ? `${said} ${files.length ? `Downloaded: ${files.join(", ")}` : `A download began and isn't here yet: it lands in ${DOWNLOADS}/ after this program`}` : said;
   };
 
   const host: Host = {
@@ -3569,6 +3588,19 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
   return handOffs(s, { exitCode: went ? 0 : ran.exitCode, output, ...extra, where, jobCalls: last.jobCalls, key }, signal, caller);
 }
 
+// What the browser downloaded since the last look, put on the computer: where each is
+async function takeDownloads(browserId: string, box: Box, extra: Record<string, unknown>) {
+  const files: string[] = [];
+  for (const f of await newDownloads(browserId).catch((error) => (console.error("looking for the browser's downloads failed", error), []))) {
+    const r = await fetch(f.url).catch(() => null);
+    if (!r?.ok) continue;
+    await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
+    files.push(`${DOWNLOADS}/${f.name}`);
+  }
+  if (files.length) join(extra, { downloaded: files });
+  return files;
+}
+
 // What a program that used the browser left there: the page as it is now, the requests it made that can be sent again, what
 // it downloaded, and, the first time in a reply, how to work a site
 const guided = new WeakSet<object>();
@@ -3593,13 +3625,7 @@ async function afterBrowser(s: Session, browserId: string, since: number, box: B
     const note = await pageChecked(chat, s.workspaceId, Buffer.from(check).toString("base64")).catch(() => null);
     if (note) parts.push(note);
   }
-  if (downloaded || downloadsOf(chat))
-    for (const f of await newDownloads(browserId).catch(() => [])) {
-      const r = await fetch(f.url).catch(() => null);
-      if (!r?.ok) continue;
-      await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
-      join(extra, { downloaded: [`${DOWNLOADS}/${f.name}`] });
-    }
+  if (downloaded || downloadsOf(chat)) await takeDownloads(browserId, box, extra);
   if (page) {
     parts.push(page.text);
     if (page.jpeg) extra.picture = keepPicture(page.jpeg);

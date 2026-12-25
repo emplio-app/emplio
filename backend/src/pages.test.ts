@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -17,6 +17,8 @@ const site = Bun.serve({
       got.push(`${b.amount} ${req.headers.get("x-auth")}`);
       return Response.json({ id: got.length, amount: b.amount });
     }
+    if (u.pathname === "/2b") return new Response("sheet", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="2b.xlsx"' } });
+    if (u.pathname === "/files") return new Response(`<title>Files</title><a href="/2b">Excel</a> <a id=m download="made.txt">Made here</a><script>m.href=URL.createObjectURL(new Blob(["made"]))</script>`, { headers: { "content-type": "text/html" } });
     if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
     if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
     if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
@@ -30,6 +32,9 @@ const site = Bun.serve({
   },
 });
 const dir = mkdtempSync(join(tmpdir(), "pages-"));
+mkdirSync(join(dir, "Default"));
+mkdirSync(join(dir, "got"));
+writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: join(dir, "got"), prompt_for_download: false } }));
 const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: "ignore" }) : null;
 test("buttons that can't be undone, and ones that only look it", () => {
   for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
@@ -118,4 +123,13 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(Date.now() - t0).toBeLessThan(1500);
   await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
   await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
+  // what it downloads stays in the browser's own folder, and is noticed
+  await act("open", [`http://127.0.0.1:${site.port}/files`]);
+  // (Chrome's bare shell takes no downloads)
+  for (const [name, saved] of CHROME!.includes("headless-shell") ? [] : [["Excel", "2b.xlsx"], ["Made here", "made.txt"]] as const) {
+    const had = pages.downloadsOf("t");
+    await act("press", [`text=${name}`]);
+    for (let i = 0; i < 40 && !(pages.downloadsOf("t") > had && existsSync(join(dir, "got", saved))); i++) await Bun.sleep(100);
+    expect([name, pages.downloadsOf("t") > had, existsSync(join(dir, "got", saved))]).toEqual([name, true, true]);
+  }
 }, 60_000);

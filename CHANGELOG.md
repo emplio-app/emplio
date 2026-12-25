@@ -26,6 +26,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - **Start** takes you to the job, to watch it work. A job is a chat: its name, the client and how it's going are at the top.
 - **Stop** a job for good, from its page or from Doing. It moves to Done, marked Stopped, with **Start again**.
 - Asked in a chat to start a job, Emplio shows a card first: tap who it's for, then **Start**.
+- Files a website downloads reach Emplio straight away.
 - Answer a job's question in any chat and it carries on; say "not now" and it stops asking until later.
 - A job that needs you always shows under Needs you, and one cut off by an update carries on by itself.
 - **Recent**: your chats and jobs together, newest first, under the menu. On a phone, tap the round button.
