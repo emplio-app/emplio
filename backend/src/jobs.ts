@@ -17,7 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { context, type Ctx } from "./auth";
 import { personFor, woke } from "./automations";
 import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice } from "./channels";
-import { generateReply, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
+import { generateReply, isCommandPart, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks, users } from "./db/schema";
 import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
@@ -73,7 +73,7 @@ export const RESTARTED =
 // (a write by hand next to a skill that only reads) would never keep that part. Its answer is a line, not the report.
 export const SAVE_TOOL =
   KEEP_TOOLS_PREFIX +
-  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, area="<what it\'s about>", risk="safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.account_name(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp (python3 /work/tmp/…) is gone after this job: read it and save its code as a tool. Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
+  'Your report has gone to whoever asked; nobody is waiting on this. Ultrathink: what you keep here is reused by every later job like this one, so think it through before saving. Now keep what the next job like this would call as tools. For each such function: emplio.tools.save(<function>, { area: "<what it\'s about>", about: "<what it does. What it returns.>", risk }), risk "safe" (most tools: reads, edits files, calls app actions, which ask by themselves when they must) or "risky" (only when it does something dangerous no app action covers, like submitting, paying, sending or deleting on a site or with a command; it asks the person every run). Generic and modular: one step each, what changes (a name, a date, an id) as inputs, nothing fixed to this case; it brings the helpers it uses and tells you if something from this job should be an input. What you had to work out about one site or app (its address, the field that holds the answer) goes in a small tool of that site\'s area that calls the general one with those built in (reddit.username() calling sitelogin.accountName(url, field)), so the next job calls it with nothing to look up. A tool you used that failed: fix that same tool and save it again under its name, never a second one next to it. Keep it simple: save the steps that worked as they are, in a few steps. Don\'t debug, retry or redo the work here, and don\'t build more than the job needed; a step that won\'t save cleanly is left out. A script you ran from tmp is gone after this job: save what it did as a function (python(...) inside it for what needs Python). Told how this job is done ("always do it that way"), or doing it a second time, is never a one-off. If every step was already a call to a saved tool, or this was a true one-off, save nothing. Reply with one line: the tools you saved, or "' +
   NOTHING_TO_KEEP +
   '" Not the report again.';
 // No nudge for this piece of work: it was the nudge's own run (also when a restart or the step limit cut that run in
@@ -102,7 +102,7 @@ export const savedTool = (msgs: { role: string; parts: unknown }[]) => {
     .some((p) => {
       const code = p.input?.code ?? p.input?.command ?? "";
       const out = typeof p.output?.output === "string" ? p.output.output : "";
-      const wrote = /\.write_text\(|\.write\(|open\([^)]*['"][wa]['"]/.test(code) && /toolset\/\w+\.py/.test(code);
+      const wrote = /writeFile\(|\.write_text\(|\.write\(|open\([^)]*['"][wa]['"]/.test(code) && /toolset\/\w+\.(py|js)/.test(code);
       return /^Saved tool [a-z][a-z0-9_]*\.\w+ \(/m.test(out) || wrote;
     });
 };
@@ -559,7 +559,7 @@ function actionsIn(msgs: ChatMessages): Action[] {
     m.role !== "assistant"
       ? []
       : (m.parts as unknown as (Bash & { input?: { command?: string } })[])
-          .filter((p) => p.type === "tool-bash" || p.type === "tool-python")
+          .filter((p) => isCommandPart(p.type))
           .map((p) => ({
             id: p.toolCallId,
             description: p.input?.description ?? "…",
@@ -844,9 +844,10 @@ async function carryOn(who: Who, conversationId: string, w: Row, brief: string):
     // finished, it takes the new work's name (as a fresh job would), so its line and report say what it's on now
     w.name = brief.split("\n")[0]!.trim().slice(0, 80) || w.name;
     // working from now, not from when its run begins (began): in between, the chat's reply can end and the
-    // next-step card (chat.ts nextStep) would ask the person to go ahead with work that's already handed off
+    // next-step card (chat.ts nextStep) would ask the person to go ahead with work that's already handed off.
+    // The last work's checklist goes: with a step left open it refused the new one's
     await db.update(jobs).set({ name: w.name, status: "working", report: null, finishedAt: null }).where(eq(jobs.id, w.id));
-    await db.update(conversations).set({ title: w.agent ? `${agentName(w.agent)}: ${w.name}` : w.name }).where(eq(conversations.id, w.chatId));
+    await db.update(conversations).set({ title: w.agent ? `${agentName(w.agent)}: ${w.name}` : w.name, plan: null }).where(eq(conversations.id, w.chatId));
   }
   track(w.id);
   const run = generateId();
@@ -1042,6 +1043,14 @@ export async function jobsCommand(who: Who, conversationId: string, args: string
   return { text: USAGE };
 }
 
+// What it's told instead in a saved job's own chat, which does the work itself (chat.ts doer)
+export const DOER_PROMPT = `## How to get work done
+This chat is one job's own: do all of it here yourself, start to end, the browser included. Hand nothing to an agent.
+More than two steps: keep a checklist (\`emplio plan\`), each step in a few plain words, so they see how far it is.
+Get as far as you can before asking, and ask only for what you can't go on without: not for what a site, a file or the record shows, nor where a code will be sent. A sign-in is asked for on its own card, never as a question.
+To the person this is "the job", never "the task".
+What they answer that the next run needs too (a client's GST number, who to write to): keep it on the client as you use it (\`emplio.clients.update\`, facts), so it's asked once. Not what's only for this time.`;
+
 // What Emplio is told about delegating (added to its system prompt; threads get it too).
 export const MANAGER_PROMPT = `## How to get work done
 You are the manager: work out what the person wants, plan it, hand the doing to your agents, check what comes back \
@@ -1055,7 +1064,8 @@ in your notes or files (not mail, chats or apps), a reply, draft, summary or rep
 reports (even a "document": one markdown file in /work/out, one command, shown), and one picture or one change to \
 one (\`emplio image\`, shown).
 - **An agent's**: finding things out; reading mail, sites, files or documents ("has Raj replied?": an agent looks; \
-never answer "not yet" from your notes); anything in an app, a database, a server or a browser (you have none); \
+never answer "not yet" from your notes); anything in an app, a database, a server or a browser (you have none: opening, exploring or using a site is handed off \
+from the first step); \
 sends and changes; sign-ins; data work across sheets or files; a file needing more than the reports hold (a sheet \
 built from data, slides, a long document). No saved login or connected app is no reason to stop: the agent asks for \
 it. A question doesn't keep work with you: ask before it starts, or let the job ask.
@@ -1278,7 +1288,8 @@ export async function jobRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const rows = (await workingIn(ctx.workspaceId)).filter((r) => manages(ctx) || r.userId === ctx.userId);
-    return rows.map((r) => ({ id: r.id, name: r.name, agent: agentName(r.agent) ?? "Emplio", status: r.status, chatId: r.chatId, by: r.userId === ctx.userId ? null : r.by, startedAt: r.startedAt.toISOString() }));
+    // asks: the questions its card has, to answer from Home
+    return Promise.all(rows.map(async (r) => ({ ...(r.status === "asking" && r.chatId && { asks: openAsks(await loadMessages(r.chatId)) }), id: r.id, name: r.name, agent: agentName(r.agent) ?? "Emplio", status: r.status, chatId: r.chatId, by: r.userId === ctx.userId ? null : r.by, startedAt: r.startedAt.toISOString() })));
   });
   app.post<{ Params: { id: string } }>("/jobs/:id/stop", { schema: { params } }, async (req, reply) => {
     const ctx = await context(req, reply);

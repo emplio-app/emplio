@@ -17,7 +17,6 @@ const env = process.env;
 export const DEFAULTS = {
   ...(Object.fromEntries(SETTING_FIELDS.map((f) => [f.key, f.default])) as Settings),
   ...(Number(env.COMPACT_AT_TOKENS) && { compactAt: Number(env.COMPACT_AT_TOKENS) }),
-  ...(env.VISUAL_REPLIES && { visualReplies: env.VISUAL_REPLIES === "true" }),
 } satisfies Settings;
 
 // A stored value that no longer fits its field (the list changed) falls back to the default.

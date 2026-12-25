@@ -71,7 +71,7 @@ function KindRow({ id, saved, disabled }: { id: string; saved: string | null; di
     <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_18rem] sm:gap-6">
       <div className="grid content-start gap-1">
         <Label>Kind of work</Label>
-        <p className="text-xs text-muted-foreground">Emplio suggests work that fits it.</p>
+        <p className="text-xs text-muted-foreground">Its ready-made jobs show on Home.</p>
         {m.error && <p className="text-xs text-destructive">{m.error.message}</p>}
       </div>
       <SearchPicker items={items} value={saved ?? ""} label="Kind of work" search="Search" empty="Nothing matches." onChange={(k) => k !== saved && !disabled && m.mutate(k)} className="w-full" />

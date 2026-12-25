@@ -3,7 +3,6 @@ import * as gitea from "./gitea";
 import * as time from "./time";
 import { agentsCommand, findAgent, LIGHT_ONLY, listAgents } from "./agents";
 import { EMPLIO, jobsCommand } from "./jobs";
-import { toolsetTidy } from "./heartbeat";
 
 // other files spy on these at their top level (mentions.test.ts), which lasts the whole run
 beforeEach(() => mock.restore());
@@ -46,22 +45,6 @@ test("add --bucket writes to that bucket's repo; lessons follow the agent", asyn
   expect(files["me-u1"]!["agents/my-helper/LESSONS.md"]).toContain("the export button moved");
   expect((await agentsCommand({ ...member, userId: "u2" }, ["show", "my-helper"])).text).toContain("no agent");
   expect((await agentsCommand(member, ["add", "X", "--description", "x", "--bucket", "nope"])).text).toContain("--bucket is");
-});
-
-test("the daily cleanup is told about look-alike tools and long files", async () => {
-  const tool = (name: string, doc: string) => `# risk: reads\ndef ${name}(x):\n    """${doc}"""\n    return x\n`;
-  fake({
-    company: {
-      "toolset/gmail.py": tool("send", "Send an email."),
-      "toolset/mail.py": tool("send", "Send a mail."),
-      "toolset/big.py": "x = 1\n".repeat(320),
-    },
-    restricted: { "toolset/pay.py": tool("payslip", "Make a payslip.") + tool("slip", "make a PAYSLIP.") },
-  });
-  const tidy = await toolsetTidy("w");
-  expect(tidy).toContain("gmail.send (company/toolset/gmail.py) and mail.send");
-  expect(tidy).toContain("pay.payslip (restricted/toolset/pay.py) and pay.slip");
-  expect(tidy).toContain("company/toolset/big.py: 321 lines");
 });
 
 test("a tool that changes things: Just do it runs it now, a live step just hears allowed", async () => {

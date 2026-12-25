@@ -226,6 +226,8 @@ export const retryBusy = (waits = BUSY_WAITS): LanguageModelMiddleware => {
 
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.
+// for one-line answers of our own (a chat's title, where a note goes): fast and cheap, whatever a chat runs on
+export const NAMING_MODEL = "openai/gpt-5.6-luna";
 export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bill: Bill) =>
   wrapLanguageModel({
     model: (settings.openrouterKey ? createOpenRouter({ apiKey: settings.openrouterKey, ...attribution }) : ours)(id, routing(id)),

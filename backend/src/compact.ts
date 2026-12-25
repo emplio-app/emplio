@@ -165,7 +165,7 @@ Be dense: bullets, short lines, no preamble, no closing line. Never brief at the
 // A job's notes: its work (brief, additions, checklist) is on its job card (jobs.ts), shown with them, so they hold
 // what it did and found, and stay short: a job's notes once grew past the note-taker's limit.
 const JOB_SYSTEM = `You are a note-taker. You get a transcript of an AI agent part-way through one job, working on its \
-own computer (Python, files under /work) and in the business's apps. Its brief, everything added to it and its \
+own computer (files under /work) and in the business's apps. Its brief, everything added to it and its \
 checklist are kept elsewhere and shown to it: don't copy them. You never continue the transcript; you only write \
 notes it works from after these messages are thrown away. Everything not in your notes is lost to it.
 
@@ -173,7 +173,7 @@ Write these headings, dropping any with nothing under it:
 - Done: each finished piece of work, in order, with what came back: files written (full paths), ids, amounts, counts.
 - Facts: everything established that it would otherwise look up again: exact values, and how a site, app or file \
 works (addresses, endpoints, fields, formats, what returned what).
-- Session: the functions and variables in its Python session that hold work, by name, with what each does or holds.
+- Session: the functions and variables its programs declared that hold work, by name, with what each does or holds.
 - Failed: what didn't work, the exact error, and what fixed it or what not to try again.
 - Right now: what it was doing in the last steps and its very next step, quoting the command or file it was on.
 

@@ -27,8 +27,9 @@ export type MeResponse = { user: User; workspaces: Workspace[] };
 
 // running: a reply is being written right now; unread: one finished while the chat wasn't open
 // channel: where the person talks in it (the web app, or Telegram)
+// waiting: an Allow card in it is open
 // kind main: the person's main chat (the same one on their phone), listed first
-export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean };
+export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean; waiting: boolean };
 // A job's own chat, as GET /conversations/:id adds it: the job it is
 // from: the chat that started it, for the way back in its header (the main chat is called that, not by its title)
 export type ChatJob = { id: string; name: string; agent: string | null; status: JobInfo["status"]; from: { id: string; title: string } | null };
@@ -80,15 +81,18 @@ export type ImportResult = { notes: number; chats: number; messages: number; mad
 export type LoginKind = "login" | "key";
 // fields: the labels a login was saved with ("Email", "Password"); username: the first one that isn't secret
 // from: where it's kept, when not in Emplio itself (read from there each time it's used, never copied)
-export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; from?: "1password" };
+export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; updatedAt?: string; from?: "1password"; client?: RecordRef | null };
 // Passwords & keys' 1Password bar: connected, how many of its items Emplio can use, how many it left out (no website)
 // connection: its id, to replace the token; keyField: the connect form
 export type OnePasswordStatus = { connection: string | null; label: string | null; items: number; skipped: number; error: string | null; keyField: KeyField };
 // a login: fields, label → what to type (whatever that site's sign-in page asks for); a key: value
-export type LoginInput = { name: string; kind: LoginKind; site: string; fields?: Record<string, string>; value?: string };
+// client: the slug of the client it's for
+export type LoginInput = { name: string; kind: LoginKind; site: string; fields?: Record<string, string>; value?: string; client?: string };
 // "Save a login" button the chat shows under a reply (emplio logins ask)
 // fields: what the site's sign-in page asks for, as labelled there; none given → email/username and password
-export type SaveLoginCard = { name: string; kind: LoginKind; site: string; fields?: string[] };
+// client: whose job asked, so it's saved as theirs. askedAt: one saved before it is the old one (the site refused it)
+export type SaveLoginCard = { name: string; kind: LoginKind; site: string; fields?: string[]; client?: RecordRef; askedAt?: string };
+export const loginSaved = (c: SaveLoginCard, saved: Login[]) => saved.some((l) => l.name === c.name && (!c.askedAt || !l.updatedAt || l.updatedAt > c.askedAt));
 // A question with answers to tap (emplio ask); the tapped answer is sent as the person's next message
 // multi: any number of answers may be picked (sent as one line, "Gmail, Slack")
 // text: what they need to read to answer (a draft, a list), shown above the question
@@ -131,7 +135,7 @@ export type Mention = { kind: MentionKind; id: string; label: string; detail?: s
 // it. Goes in the message as a part { type: "data-sent-from", data: SentFrom }; the server words the note the model gets.
 export type SentFrom = {
   page: string;
-  open?: { kind: "client" | "project" | "contact" | "teammate" | "service" | "task" | "process" | "note" | "table"; title: string; ref: string };
+  open?: { kind: "client" | "contact" | "teammate" | "task" | "note" | "table"; title: string; ref: string };
 };
 
 // GET /commands?q=: what the chat box's / menu offers. A skill or app is put in the message as /name; an
@@ -161,6 +165,11 @@ export type Approval = {
   oneOff?: boolean;
   // its text fields can be changed before allowing (app actions: an email's body, a message)
   editable?: boolean;
+  // starting one of their jobs: clients to pick from, when it isn't said who it's for (input.clients: who)
+  job?: { pick?: { slug: string; name: string }[] };
+  // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
+  // Allow. It comes back as input.code, which isn't kept. picture: what's to be read, as a data address
+  box?: { label: string; picture?: string };
   // skipped: they wrote a message instead of answering
   decision?: "once" | "always" | "deny" | "timeout" | "skipped";
   // how the action went once it was allowed; text: why it failed; output: what it gave back (cut at 4000 characters)
@@ -189,8 +198,8 @@ export type Automation = {
   timezone: string | null;
   enabled: boolean;
   prompt: string;
-  // each run starts this process (for each client, or the new one) instead of anything else
-  process: string | null;
+  // each run starts this saved job (its key)
+  job: string | null;
   // who does the task each run makes (handler, owner, a person, an agent); null: Emplio, in a chat of its own
   who: string | null;
   // the agent its runs hand the work to
@@ -219,14 +228,14 @@ export type SearchHit = {
   n: number;
 };
 
-// A client, contact, project, service or meeting found by the search box: line is a few of its details; href opens it
-export type RecordHit = { kind: "client" | "contact" | "project" | "service" | "meeting"; slug: string; name: string; line: string; href: string };
+// A client or contact found by the search box: line is a few of its details; href opens it
+export type RecordHit = { kind: "client" | "contact"; slug: string; name: string; line: string; href: string };
 
 // The few things about how the AI employee behaves that a business may want to tune: the Settings screen
 // draws itself from this list and the server checks against it. A workspace stores only what it changed;
 // everything else is the default (the server's env can move a default, see backend/src/settings.ts).
 export const SETTING_SECTIONS = [
-  { key: "work", label: "Agent", help: "Which models it uses and how it works." },
+  { key: "work", label: "Emplio", help: "How it works." },
   { key: "memory", label: "Context", help: "Keeping long chats cheap." },
   { key: "computer", label: "Sandbox", help: "Limits on its computer." },
   { key: "schedule", label: "Schedule", help: "What it does on its own in the background, and when." },
@@ -256,6 +265,9 @@ export const isHidden = (m: { parts: { type: string }[] }) => m.parts.some((p) =
 export const WORKERS_DONE_PREFIX = "[Workers done] ";
 // A reply a server restart cut off, carried on once it's back (resume.ts); shown as "Picked up after a restart".
 export const RESUMED_PREFIX = "[Resumed] ";
+// Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
+export type Note = { id: string; text: string; place: string; at: string };
+
 // A note the old background skill review left in chats of what it saved; still shown as a "Learned" line.
 export const LEARNED_PREFIX = "[Learned] ";
 // An automation's or task's instructions to the agent; shown as "Automation started" / "Task started".
@@ -268,13 +280,15 @@ export const KEEP_TOOLS_PREFIX = "[Keep tools] ";
 export const NOTHING_TO_KEEP = "Nothing to keep.";
 export const keptNothing = (text: string) => /^\s*nothing to keep\.?\s*$/i.test(text);
 export const TASK_PREFIX = "[Task] ";
+// How a card went, told to a task that had stopped for it (approvals.ts): not shown, the card itself says it
+export const CARD_DONE_PREFIX = "[Card answered] ";
 
 export type SettingField = {
   key: string;
   section: (typeof SETTING_SECTIONS)[number]["key"];
   label: string;
   help: string;
-  // shown under Advanced, for whoever on the team wants to pick models themselves
+  // not in the Settings window: what a business picked before still counts, and Emplio can change it when asked
   advanced?: boolean;
 } & (
   | { type: "number"; default: number; min: number; max: number; unit: string }
@@ -370,6 +384,7 @@ export const SETTING_FIELDS = [
   {
     key: "maxSteps",
     section: "work",
+    advanced: true,
     label: "Max steps per reply",
     help: "Stops a reply after this many actions, so a stuck one can't run up costs. A thread that hits it carries on in a fresh run.",
     type: "number",
@@ -391,16 +406,9 @@ export const SETTING_FIELDS = [
     ],
   },
   {
-    key: "visualReplies",
-    section: "work",
-    label: "Rich replies",
-    help: "Tables, charts and buttons in replies. Makes each reply a bit pricier.",
-    type: "toggle",
-    default: false,
-  },
-  {
     key: "compactAt",
     section: "memory",
+    advanced: true,
     label: "Compact at",
     help: "Past this size, older messages are summarised to keep replies cheap. Nothing is deleted.",
     type: "number",
@@ -414,30 +422,28 @@ export const SETTING_FIELDS = [
     section: "work",
     advanced: true,
     label: "Compaction model",
-    help: "Writes those summaries and reads quiet chats for the background agent. A cheap, fast one is fine.",
+    help: "Writes those summaries. A cheap, fast one is fine.",
     type: "model",
     default: "auto",
   },
   {
     key: "checkIns",
     section: "schedule",
-    label: "Background rounds",
-    help: "How often it looks around on its own during the working day, works through what it noticed in chats, and tells you only what needs you.",
+    label: "Briefs and reports",
+    help: "A morning brief and an end-of-day report, with only what needs you.",
     type: "choice",
+    // "4h" is what On was stored as; an older choice (1h, 2h, daily) falls back to it
     default: "4h",
     options: [
-      { value: "off", label: "Off", hint: "Only works when messaged. No rounds, briefs or reports." },
-      { value: "1h", label: "Every hour", hint: "Fastest to notice, costs most." },
-      { value: "2h", label: "Every 2 hours", hint: "About 6 a day." },
-      { value: "4h", label: "Every 4 hours", hint: "About 3 a day." },
-      { value: "daily", label: "Once a day", hint: "Morning brief and evening report only, plus anything urgent." },
+      { value: "off", label: "Off", hint: "Only works when messaged, on tasks and automations." },
+      { value: "4h", label: "On" },
     ],
   },
   {
     key: "briefHour",
     section: "schedule",
     label: "Morning brief",
-    help: "Your brief of the day, and the start of its working day: no rounds before this.",
+    help: "Your brief of the day, and the start of its working day.",
     type: "choice",
     default: "9",
     options: [
@@ -464,7 +470,7 @@ export const SETTING_FIELDS = [
     type: "choice",
     default: "19",
     options: [
-      { value: "off", label: "Off", hint: "No report; rounds stop at 8pm." },
+      { value: "off", label: "Off", hint: "No report." },
       { value: "17", label: "5pm" },
       { value: "18", label: "6pm" },
       { value: "19", label: "7pm" },
@@ -473,19 +479,9 @@ export const SETTING_FIELDS = [
     ],
   },
   {
-    key: "readAfter",
-    section: "schedule",
-    label: "Read chats after",
-    help: "How long a chat must be quiet before it's read for the background rounds. Shorter notices things sooner; each read costs a fraction of a rupee.",
-    type: "number",
-    default: 10,
-    min: 5,
-    max: 120,
-    unit: "minutes",
-  },
-  {
     key: "commandSeconds",
     section: "computer",
+    advanced: true,
     label: "Command timeout",
     help: "Stops a command that runs longer than this, unless the AI asks for longer (up to 10 minutes, or an hour in the background).",
     type: "number",
@@ -634,106 +630,69 @@ export type Task = {
   conversationId: string | null;
   // the AI's own: the chat it last worked on it in
   workConversationId: string | null;
-  // the AI is working on it right now (its work chat is replying)
+  // the AI is working on it right now: from its start, before its reply begins
   running: boolean;
+  // a reply is being written in its own chat this moment
+  replying: boolean;
+  // something new in its own chat since they last opened it
+  unread: boolean;
   chases: number;
-  // the client (its slug) and project it's for
+  // the client it's for (its slug)
   client: string | null;
   clientName: string | null;
-  project: { slug: string; name: string } | null;
   // owners, admins, who does it and who asked only (and a private client's handlers)
   private: boolean;
   updatedAt: string;
-  // a process's step: which go (and its process's file name), which step of how many, where sending it back goes
   // (an OK step), and what was filled in when it started
-  process: { runId: string; name: string; title: string; step: number; of: number; backTo: string | null; inputs: RunInput[] } | null;
+  // the saved job it's a go of (its key), if any
+  job: string | null;
   createdAt: string;
   doneAt: string | null;
   // the latest line on how it's going, shown under its title
   summary: string | null;
+  // Emplio's own, while it's on it: the step it's at, and how much of its checklist is done (0 to 100)
+  step: string | null;
+  progress: number | null;
 };
-// client and project: a slug (or, from commands, a name); a project sets its client too. updatedAt: as read (the app),
+// client: a slug (or, from commands, a name). updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
-export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; project?: string | null; updatedAt?: string };
+export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; updatedAt?: string };
 
-// A process (backend processes.ts): steps done in order, for each client or anything else with a name. The file is
-// company/processes/<name>.md; each go of it is a ProcessRun, and each step a task.
-export type ProcessStep = {
+// A job to start again (backend saved-jobs.ts): ready-made for the kind of business, or saved from work done before.
+// What to fill in before it starts. each: differs from client to client, so with several clients Emplio asks in each one's chat
+export type JobInput = { label: string; kind: "text" | "long" | "number" | "date" | "choice" | "several" | "yesno" | "file"; options: string[]; each: boolean };
+export type SavedJob = {
+  // a row's id, or "ready:<key>"
+  key: string;
   name: string;
-  // "handler" (whoever looks after the client), "owner", "emplio", "client" (waiting on them), a person, or an agent
-  who: string;
-  how?: string;
-  // due this many days after the step starts, or after an earlier step (1-based) finished, or the start, or a date
-  // filled in (afterInput: its key; days may be negative there: that many days before it)
-  days?: number;
-  after?: number | "start";
-  afterInput?: string;
-  // an OK step: sending it back goes to this step (1-based)
-  back?: number;
-};
-export type Process = {
-  name: string;
-  title: string;
-  // what each go is for: a client, or anything else with a name
-  for: "client" | "other";
-  // what's filled in when one starts
-  inputs: ProcessInput[];
-  // the automations that start it (on a schedule, for each new client); none: started by hand
-  startedBy: Pick<Automation, "name" | "when" | "schedule" | "trigger" | "clients">[];
-  steps: ProcessStep[];
-  // how it's done, in the file's words
-  about: string;
-  // its file is in restricted/processes/: owners and admins only
+  hint: string;
+  group: string | null;
+  brief: string;
+  forClient: boolean;
+  inputs: JobInput[];
+  skills: string[];
+  readyMade: boolean;
+  // only its maker sees it
   private: boolean;
-  error: string | null;
-  active: number;
+  // when a monthly one is next due (YYYY-MM-DD)
+  dueOn: string | null;
+  // may this person change or remove it
+  mine: boolean;
 };
-// Something filled in when a process starts: an invoice number, an amount, a deadline. key is the name in lowercase
-// with dashes (due-date), what a command passes it as (--due-date).
-export const INPUT_TYPES = ["text", "number", "date", "choice"] as const;
-export type ProcessInput = { name: string; key: string; type: (typeof INPUT_TYPES)[number]; required: boolean; options?: string[] };
-// one on a run, with what was filled in (a number as digits, a date as 2026-12-01; null: left empty)
-export type RunInput = ProcessInput & { value: string | null };
+export type JobStart = { clients?: string[]; answers?: { label: string; value: string }[]; files?: { url: string; mediaType: string; filename: string }[]; note?: string };
 
-export type ProcessRun = {
-  id: string;
-  process: string;
-  processTitle: string;
-  subject: string;
-  // the client (slug) and project it's for
-  client: string | null;
-  project: { slug: string; name: string } | null;
-  // what was filled in when it started (changed since, maybe); the first one names it beside its client
-  inputs: RunInput[];
-  period: string | null;
-  status: "active" | "done" | "stopped";
-  // the step it's on (0-based); steps.length once done
-  step: number;
-  steps: (ProcessStep & { finishedAt: string | null })[];
-  // the task of the step it's on
-  current: { taskId: string; assigneeName: string; status: TaskStatus; dueAt: string | null; waitingOn: string | null } | null;
-  startedAt: string;
-  doneAt: string | null;
-};
-
-// --- Records (backend records.ts): clients, contacts, services, projects. Rows the server keeps; the app and
+// --- Records (backend records.ts): clients and contacts. Rows the server keeps; the app and
 // `emplio <kind>` call the same functions; notes about one are the file company/<kind>/<slug>/index.md. A slug is set
 // once and never changes; renaming changes only the name. Archived ones are kept, out of lists unless asked for.
 
-// A stage is the business's own word for where a client is (Onboarding, Retainer, On hold), each in one of three
-// categories the app reasons with: prospect (not won yet), active (being worked for), past (no longer).
+// Where a client is: prospect (not won yet), active (being worked for), past (no longer).
 export const STAGE_CATEGORIES = ["prospect", "active", "past"] as const;
 export type StageCategory = (typeof STAGE_CATEGORIES)[number];
 export type ClientStage = { id: string; name: string; category: StageCategory; position: number };
 export const FIELD_TYPES = ["text", "number", "date", "choice"] as const;
-// The kinds of record a business adds its own fields to (a client's Tax number, a contact's Birthday)
-export const FIELD_KINDS = ["client", "contact", "project", "service"] as const;
-export type FieldKind = (typeof FIELD_KINDS)[number];
+// what has facts of its own (a client's Tax number, a contact's Birthday)
+export type FieldKind = "client" | "contact";
 export type ClientField = { id: string; key: string; name: string; type: (typeof FIELD_TYPES)[number]; options: string[]; position: number };
-export const MONEY_PERIODS = ["once", "monthly", "yearly", "hourly"] as const;
-export type MoneyPeriod = (typeof MONEY_PERIODS)[number];
-export const PROJECT_STATUSES = ["active", "on_hold", "done", "cancelled"] as const;
-export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export type RecordRef = { id: string; slug: string; name: string };
 export type PersonRef = { id: string; name: string };
@@ -748,12 +707,11 @@ export type Client = {
   stage: string;
   stageCategory: StageCategory;
   handlers: PersonRef[];
-  // the business's client fields this one has filled in, in their order: Tax number, Files: Monthly. A process input of
-  // the same name is filled in from one; a schedule's clients: [Files=monthly] picks by one.
+  // the business's client fields this one has filled in, in their order: Tax number, Files: Monthly.
+  // A schedule's clients: [Files=monthly] picks by one.
   details: ClientDetail[];
   openTasks: number;
   waitingTasks: number;
-  activeProjects: number;
   externalIds: Record<string, string>;
   // owners and admins only: nobody else sees it, in the app or from Emplio
   private: boolean;
@@ -773,6 +731,11 @@ export type ClientInput = {
   updatedAt?: string;
   force?: boolean;
 };
+
+// A client read out of a photo, a file or what someone typed (backend client-read.ts), before it's added.
+// contact, phone, email: someone there. already: there's a client by that name
+export type ReadClient = { name: string; contact: string | null; phone: string | null; email: string | null; details: Record<string, string> };
+export type FoundClient = ReadClient & { already: boolean };
 
 export type Contact = {
   id: string;
@@ -807,102 +770,25 @@ export type ContactInput = {
   force?: boolean;
 };
 
-export type Money = { amount: number | null; currency: string | null; period: MoneyPeriod | null };
-export type Service = Money & {
-  id: string;
-  slug: string;
-  name: string;
-  priceNote: string | null;
-  // the process a project of it runs (its file name)
-  process: string | null;
-  activeProjects: number;
-  details: ClientDetail[];
-  // owners and admins only: nobody else sees it, in the app or from Emplio
-  private: boolean;
-  archivedAt: string | null;
-  updatedAt: string;
-};
-// amount: a number, or as written ("18,000", "1.5L"); null clears it
-export type ServiceInput = { name?: string; amount?: number | string | null; period?: MoneyPeriod | null; priceNote?: string | null; process?: string | null; details?: Record<string, string | null>; private?: boolean; updatedAt?: string };
-
-export type Project = Money & {
-  id: string;
-  slug: string;
-  name: string;
-  client: RecordRef;
-  service: RecordRef | null;
-  lead: PersonRef | null;
-  status: ProjectStatus;
-  startOn: string | null;
-  dueOn: string | null;
-  feeNote: string | null;
-  openTasks: number;
-  details: ClientDetail[];
-  // owners and admins only: nobody else sees it, in the app or from Emplio
-  private: boolean;
-  // private only because its client is (the client's name): shared again with it, not on its own
-  privateBecause: string | null;
-  doneAt: string | null;
-  archivedAt: string | null;
-  updatedAt: string;
-};
-// client and service: slug or name; lead: a teammate's id, email or name, "me", or null
-export type ProjectInput = {
-  name?: string;
-  client?: string;
-  service?: string | null;
-  lead?: string | null;
-  status?: ProjectStatus;
-  startOn?: string | null;
-  dueOn?: string | null;
-  amount?: number | string | null;
-  period?: MoneyPeriod | null;
-  feeNote?: string | null;
-  details?: Record<string, string | null>;
-  private?: boolean;
-  updatedAt?: string;
-};
-
 // one change on a record's history
 export type HistoryEntry = { id: string; at: string; who: string | null; via: "app" | "emplio" | "import" | "system" | null; summary: string; changes: RecordChange[] };
 
 // Everything about one client, in one call (the client page)
-// A meeting (meetings.ts): when, about which client or project, who was in it. Its notes: `path` (repo/meetings/<slug>.md)
-export type Meeting = {
-  id: string;
-  slug: string;
-  title: string;
-  on: string;
-  client: RecordRef | null;
-  project: RecordRef | null;
-  team: PersonRef[];
-  contacts: RecordRef[];
-  others: string[];
-  // its own switch; hidden: private for any reason (its client's or project's too)
-  private: boolean;
-  hidden: boolean;
-  path: string;
-  updatedAt: string;
-};
-
 export type ClientPage = {
   client: Client;
   contacts: Contact[];
-  projects: Project[];
   // open work, soonest first: the first 50, and how many in all
   tasks: Task[];
   tasksTotal: number;
-  // running ones, then the last 10 finished
-  runs: ProcessRun[];
-  // company/meetings/<YYYY-MM-DD>-<name>.md notes, and other notes, that link to the client
-  // paths start with their folder: company/meetings/...
-  meetings: { path: string; title: string; date: string | null }[];
+  // notes that link to the client (its older meetings' too); paths start with their folder: company/knowledge/...
   notes: { path: string; title: string }[];
+  // what Emplio was told to remember about them
+  known: Note[];
   history: HistoryEntry[];
 };
 
 // The kinds a note can link to: [[clients/northwind]] opens that client
-export const RECORD_KINDS = ["clients", "contacts", "team", "services", "projects"] as const;
+export const RECORD_KINDS = ["clients", "contacts", "team"] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
 // A file the AI employee made (backend made.ts): the Files page and the previews in the chat.

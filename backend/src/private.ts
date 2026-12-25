@@ -6,11 +6,11 @@
 // they're at is: worked out each time (the records' lists), never stored, so sharing a client again shares exactly
 // what it hid. Notes follow: whenever what's private changes (a switch, a project moved, a contact's clients changed),
 // the folders of the records that changed with it move.
-// Meetings follow too (meetings.ts placeMeetings). ponytail: knowledge notes naming a private client stay in company/;
+// Meetings from before follow too (placeMeetings). ponytail: knowledge notes naming a private client stay in company/;
 // Emplio is told to keep them out
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
-import { clients, contactClients, contacts, meetings, projects, services } from "./db/schema";
+import { clients, contactClients, contacts, meetings, pagePeople, projects, services, users, workspaceMembers } from "./db/schema";
 import { ensureRepo, listPaths, readFile, UPKEEP, writeFiles } from "./gitea";
 import { allClientsPrivate, contactPrivate, handles, isAdmin, logChange, meetingPrivate, projectPrivate, seesPrivate, visibleContact, visibleMeeting, visibleProject, type Kind, type Viewer, type Who } from "./records";
 
@@ -108,9 +108,22 @@ export async function setPrivate(w: Who, kind: Kind, id: string, on: boolean): P
   return placeAll(w.workspaceId);
 }
 
-// its meetings' notes follow (meetings.ts; imported late, as it uses moveNotes)
+// Each meeting's notes in the folder its privacy says: into restricted/ while private, back to company/ after.
+// Meetings and projects aren't kept any more (notes on the client are); the ones from before stay as private as they were.
+// Run after a client's switch.
+// ponytail: lists both repos each time; fine for hundreds of meetings
+async function placeMeetings(workspaceId: string) {
+  const rows = await db.select({ slug: meetings.slug, hidden: meetingPrivate }).from(meetings).where(eq(meetings.workspaceId, workspaceId));
+  if (!rows.length) return;
+  const [company, restricted] = await Promise.all(["company", "restricted"].map((r) => listPaths(workspaceId, r).then((ps) => new Set(ps.map((p) => p.path)), () => new Set<string>())));
+  const toPrivate = rows.filter((r) => r.hidden && company!.has(`meetings/${r.slug}.md`)).map((r) => `meetings/${r.slug}.md`);
+  const toShared = rows.filter((r) => !r.hidden && restricted!.has(`meetings/${r.slug}.md`)).map((r) => `meetings/${r.slug}.md`);
+  if (toPrivate.length) await moveNotes(workspaceId, toPrivate, true, "Meeting notes made private");
+  if (toShared.length) await moveNotes(workspaceId, toShared, false, "Meeting notes shared with everyone");
+}
+
 const placeAll = (workspaceId: string) =>
-  import("./meetings").then((m) => m.placeMeetings(workspaceId)).then(
+  placeMeetings(workspaceId).then(
     () => null,
     (e) => `saved, but its meetings' notes couldn't be moved (${moveFailed(e)})`,
   );
@@ -136,16 +149,49 @@ export async function followNotes(workspaceId: string, kind: "project" | "contac
 // never disagree.
 export async function sharedWith(workspaceId: string, userId: string) {
   const v = { workspaceId, role: "member" as const, userId };
-  await import("./meetings").then((m) => m.syncMeetings(workspaceId)).catch((e) => console.error("syncing meetings failed", e));
-  const [cs, ps, ks, ms] = await Promise.all([
+  const [cs, ps, ks, ms, own] = await Promise.all([
     db.select({ slug: clients.slug }).from(clients).where(and(eq(clients.workspaceId, workspaceId), eq(clients.private, true), handles(userId, clients.id))),
     db.select({ slug: projects.slug }).from(projects).where(and(eq(projects.workspaceId, workspaceId), projectPrivate, visibleProject(v))),
     db.select({ slug: contacts.slug }).from(contacts).where(and(eq(contacts.workspaceId, workspaceId), contactPrivate, visibleContact(v))),
     db.select({ slug: meetings.slug }).from(meetings).where(and(eq(meetings.workspaceId, workspaceId), meetingPrivate, visibleMeeting(v))),
+    db.select({ path: pagePeople.path }).from(pagePeople).where(and(eq(pagePeople.workspaceId, workspaceId), eq(pagePeople.userId, userId))),
   ]);
-  const folders = [...cs.map((c) => `clients/${c.slug}`), ...ps.map((p) => `projects/${p.slug}`), ...ks.map((k) => `contacts/${k.slug}`)];
-  const files = new Set(ms.map((m) => `meetings/${m.slug}.md`));
+  const folders = [...own.map((p) => p.path), ...cs.map((c) => `clients/${c.slug}`), ...ps.map((p) => `projects/${p.slug}`), ...ks.map((k) => `contacts/${k.slug}`)];
+  const files = new Set([...ms.map((m) => `meetings/${m.slug}.md`), ...own.map((p) => p.path)]);
   return { folders, test: (path: string) => files.has(path) || folders.some((f) => path.startsWith(`${f}/`)) };
+}
+
+// --- a page's own people ---
+// Pay, HR and the like are pages in the owners' folder: owners and admins see them, and whoever is put on one. A client's
+// or a meeting's notes there go by who's on the client, never by this
+const FOLLOWS = /^(clients|contacts|projects|services|meetings|processes|agents|skillset|toolset)(\/|$)/;
+// a page, or a folder with everything in it now and later
+const pageAt = async (workspaceId: string, path: string) => {
+  const p = path.trim().replace(/^\/?(work\/)?(restricted\/)?/, "").replace(/\/+$/, "");
+  if (!p || FOLLOWS.test(p)) return { error: "only a page of its own in the owners' folder (restricted/) has people; a client's or meeting's notes go by who's on it" };
+  if (!inFolders((await listPaths(workspaceId, "restricted")).map((f) => f.path), [p]).length) return { error: `no page restricted/${p}` };
+  return { path: p };
+};
+const onPage = (workspaceId: string, path: string) =>
+  db.select({ id: users.id, name: sql<string>`coalesce(${users.name}, ${users.email}, '')` }).from(pagePeople).innerJoin(users, eq(users.id, pagePeople.userId)).where(and(eq(pagePeople.workspaceId, workspaceId), eq(pagePeople.path, path))).orderBy(users.name);
+// null: a page that has none of its own
+export async function pagePeopleOf(w: Pick<Who, "workspaceId" | "role">, path: string) {
+  if (!isAdmin(w)) return null;
+  const at = await pageAt(w.workspaceId, path);
+  return at.path ? onPage(w.workspaceId, at.path) : null;
+}
+// ponytail: by path, so a page moved or renamed loses its people (the safe way round)
+export async function setPagePeople(w: Who, path: string, ids: string[]): Promise<{ error: string } | { people: { id: string; name: string }[] }> {
+  if (!isAdmin(w)) return { error: "only the owner or an admin can say who sees a page" };
+  const at = await pageAt(w.workspaceId, path);
+  if (!at.path) return { error: at.error! };
+  const team = new Set((await db.select({ id: workspaceMembers.userId }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, w.workspaceId))).map((m) => m.id));
+  if (ids.some((id) => !team.has(id))) return { error: "someone there isn't on the team" };
+  await db.transaction(async (tx) => {
+    await tx.delete(pagePeople).where(and(eq(pagePeople.workspaceId, w.workspaceId), eq(pagePeople.path, at.path)));
+    if (ids.length) await tx.insert(pagePeople).values([...new Set(ids)].map((userId) => ({ workspaceId: w.workspaceId, path: at.path, userId })));
+  });
+  return { people: await onPage(w.workspaceId, at.path) };
 }
 
 // What a team member may change in company/ (sandbox.ts writableFor): inbox/, and these clients', projects' and

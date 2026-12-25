@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useConfirm } from "@/components/confirm";
 import { Textarea } from "@/components/ui/textarea";
 import { api, useMe } from "@/lib/api";
+import { everyWords } from "@/lib/every-words";
 
 const automationsQueryKey = ["automations"];
 
@@ -37,7 +38,7 @@ const when = (a: Automation) =>
   a.when === "trigger"
     ? `When ${a.trigger}`
     : a.when === "schedule"
-      ? `Schedule ${a.schedule} (${a.timezone})`
+      ? `${everyWords(a.schedule ?? "")} (${a.timezone})`
       : a.when === "new client"
         ? "For each new client"
         : "Run by hand";

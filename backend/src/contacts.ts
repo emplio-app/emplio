@@ -8,7 +8,7 @@ import type { Contact, ContactInput } from "@emplio/shared";
 import { context } from "./auth";
 import { findClient } from "./clients";
 import { db } from "./db";
-import { detailChanges, detailsOf, fieldsCommand, listFields, nextDetails } from "./fields";
+import { detailChanges, detailsOf, listFields, nextDetails } from "./fields";
 import { followNotes, notesDir, setPrivate, notesAt } from "./private";
 import { clients, contactClients, contacts } from "./db/schema";
 import { purging, clean, diff, findIn, freeSlug, historyOf, isAdmin, logChange, orNull, parseArgs, plainName, similarity, slugOf, stale, type Who, matchOf, type Match, privateOf, seesPrivate, type Viewer, wsOf, say, visibleClient, visibleContact, allClientsPrivate } from "./records";
@@ -223,7 +223,6 @@ export const USAGE = `usage: emplio contacts list [--client <name>] [--archived]
        emplio contacts add <name> [options]
        emplio contacts update <name> [options]          only what you name changes
        emplio contacts archive <name> | restore <name>  (owner and admins)
-       emplio contacts fields list|add|update|remove   this business's contact fields (owner and admins change them)
 options: --email <email> --phone <phone> --title <their job title> --org <firm, when not a client>
          --client <name> [--role <their role there>]   at a client (add: their first; update: adds one, or changes the role)
          --unlink <client name>                         update: no longer at that client
@@ -231,7 +230,7 @@ options: --email <email> --phone <phone> --title <their job title> --org <firm, 
          --private yes|no                               owners and admins only see them; their notes move to restricted/
          --force                                        add even though someone close is there (it's recorded)
          --updated-at <time>                            update only: the updatedAt you read
-         "Field=value"                                  one of the business's contact fields: "Birthday=1984-03-02"; "Field=" empties it
+         "Name=value"                                   a short fact: "Birthday=1984-03-02"; "Birthday=" empties it
 Contacts live in the database: change them only with this command; their notes (words) are company/contacts/<slug>/index.md.`;
 
 const line = (c: Contact) => [c.slug, c.name, c.clients.map((k) => (k.role ? `${k.name} (${k.role})` : k.name)).join(", ") || c.org || "no client", c.email ?? "", c.phone ?? ""].join("\t");
@@ -239,7 +238,6 @@ const line = (c: Contact) => [c.slug, c.name, c.clients.map((k) => (k.role ? `${
 export async function contactsCommand(base: Omit<Who, "via" | "conversationId">, conversationId: string, args: string[], data = false): Promise<string> {
   const w: Who = { ...base, via: "emplio", conversationId };
   const [sub, ...rest] = args;
-  if (sub === "fields") return fieldsCommand(w, "contact", rest);
   const { words, opts, flags, pairs } = parseArgs(rest);
   const name = words.join(" ");
   const input = (): ContactInput => {

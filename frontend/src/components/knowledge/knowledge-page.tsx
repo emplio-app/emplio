@@ -1,24 +1,30 @@
 "use client";
 
 import type { KnowledgeFolder } from "@emplio/shared";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BriefcaseIcon, Building2Icon, ChevronLeftIcon, ChevronRightIcon, FileCodeIcon, FileTextIcon, FolderIcon, FolderKanbanIcon, PencilIcon, SearchIcon, UserIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useState } from "react";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { AskFloat, useAskOpen } from "@/components/chat/composer";
+import { useAskOpen } from "@/components/chat/composer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, useClients, useContacts, useProjects, useServices } from "@/lib/api";
-import { useTeam } from "@/components/clients/clients-page";
-import { thingHref } from "@/components/things/things";
+import { api, useClients, useContacts } from "@/lib/api";
+import { toast } from "sonner";
+import { HandlerPicker, useTeam } from "@/components/clients/parts";
 import { MemoryTabs } from "@/components/knowledge/memory-tabs";
 
 const KEY = ["knowledge"];
+// where a [[kind/name]] link opens in the app; null: a note, opened here
+export function thingHref(to: string) {
+  const [kind, name, more] = to.split("/");
+  if (!name || more) return null;
+  return kind === "clients" ? `/clients/${name}` : kind === "team" ? "/team" : kind === "contacts" ? `/contacts?open=${encodeURIComponent(to)}` : null;
+}
 type Open = { repo: string; path: string };
 // a thing's page (clients/northwind/index.md) by its folder's name
 const nameOf = (path: string) => path.replace(/\/index\.md$/, "").split("/").pop()!.replace(/\.md$/, "");
@@ -98,7 +104,6 @@ export function KnowledgePage() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <AskFloat className="md:left-64" />
       {/* the tabs stay put when a note opens; on a phone a note is its own screen, with the back arrow to return */}
       <header className={`flex h-14 shrink-0 items-center gap-2 border-b px-3 ${open ? "max-md:hidden" : ""}`}>
         <SidebarTrigger />
@@ -207,6 +212,7 @@ export function KnowledgePage() {
                 </dl>
               )}
               {/* a tool, script or list: shown as the code it is */}
+              {open.repo === "restricted" && !shared && <PagePeople key={open.path} path={open.path} />}
               <MessageResponse codeBlockMaxHeight={0}>{open.path.endsWith(".md") ? note!.body.replace(LINK, (_, p: string) => `[${linkName(p, titles)}](${linkTo(p)})`) : "````" + open.path.split(".").pop() + "\n" + file.data!.text.slice(0, 100_000) + (file.data!.text.length > 100_000 ? "\n… (the rest is too long to show here)" : "") + "\n````"}</MessageResponse>
               {!!backlinks.data?.length && (
                 <div className="mt-8 border-t pt-4 text-sm">
@@ -229,15 +235,36 @@ export function KnowledgePage() {
   );
 }
 
+// A page of the owners' folder (pay, HR): owners and admins see it, and whoever is put on it here (backend private.ts)
+function PagePeople({ path }: { path: string }) {
+  const qc = useQueryClient();
+  const key = [...KEY, "people", path];
+  const now = useQuery({ queryKey: key, queryFn: () => api<{ people: { id: string; name: string }[] | null }>(`/knowledge/people?${new URLSearchParams({ path })}`) });
+  const team = (useTeam().data ?? []).filter((m) => m.role === "member");
+  const people = now.data?.people;
+  if (!people || !team.length) return null;
+  const save = (ids: string[]) =>
+    void api<{ people: { id: string; name: string }[] }>("/knowledge/people", { path, people: ids }, "PUT").then(
+      (r) => qc.setQueryData(key, r),
+      (e: Error) => toast.error(e.message),
+    );
+  return (
+    <div className="mb-6 flex items-center gap-3 text-sm">
+      <span className="shrink-0 text-muted-foreground">Also seen by</span>
+      <HandlerPicker clientName="this page" team={team} value={people.map((p) => p.id)} disabled={false} onChange={save} />
+    </div>
+  );
+}
+
 const KIND_ICON: Record<string, typeof UserIcon> = { clients: Building2Icon, contacts: UserIcon, team: UsersIcon, services: BriefcaseIcon, projects: FolderKanbanIcon };
 // A field's [[folder/name]] links as chips that open that thing's index.md ([[folder/name/note]]: that note); other
 // text as it is.
 // hrefOf: where a link goes instead (a client's chip to the Clients page)
 // "clients/northwind" → "Northwind Traders", for every record and teammate: the tree's folder names and [[links]]
 function useRecordTitles() {
-  const lists = [useClients().data, useContacts().data, useProjects({ all: true }).data, useServices().data] as const;
+  const lists = [useClients().data, useContacts().data] as const;
   const team = useTeam().data ?? [];
-  const kinds = ["clients", "contacts", "projects", "services"] as const;
+  const kinds = ["clients", "contacts"] as const;
   return new Map<string, string>([
     ...kinds.flatMap((k, i) => (lists[i] ?? []).map((r) => [`${k}/${r.slug}`, r.name] as [string, string])),
     ...team.flatMap((m) => (m.slug ? [[`team/${m.slug}`, m.name ?? m.email] as [string, string]] : [])),

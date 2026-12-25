@@ -75,7 +75,7 @@ export function IntegrationsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(720px,88dvh)] flex-col gap-0 p-0 sm:max-w-2xl">
         <DialogHeader className="gap-1 px-5 pt-5 pb-3">
-          <DialogTitle>Integrations</DialogTitle>
+          <DialogTitle>Apps</DialogTitle>
           <DialogDescription>
             Apps Emplio can use for you. They&apos;re yours: only your
             chats use them.

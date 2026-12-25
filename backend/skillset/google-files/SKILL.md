@@ -24,9 +24,9 @@ Charts go in as pictures (charts skill) in Docs and Slides; in a Sheet use the s
 
 ## 3. Turn it into a Google file
 
-```python
-f = emplio.apps.run("googledocs.upload_drive_file", {"file": {"file": "/work/out/proposal-northwind.docx"}, "convert": True})
-print(f["name"], f["webViewLink"])
+```js
+const f = await emplio.apps.run("googledocs.upload_drive_file", { file: { file: "/work/out/proposal-northwind.docx" }, convert: true });
+console.log(f.name, f.webViewLink);
 ```
 - Only Sheets connected: `googlesheets.upload_drive_file`, the same input.
 - `name` to call it something else (default: the file's name without .docx). `folderId` for a folder Emplio made (`googledocs.create_drive_file`).

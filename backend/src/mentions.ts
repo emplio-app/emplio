@@ -18,8 +18,6 @@ import { listAgents } from "./agents";
 import { listClients, notesPath } from "./clients";
 import { notesDir } from "./private";
 import { listContacts } from "./contacts";
-import { listProjects } from "./projects";
-import { listServices } from "./services";
 
 type Who = Pick<Ctx, "workspaceId" | "userId" | "role">;
 const PER_KIND = 4;
@@ -50,19 +48,15 @@ async function fileMentions(who: Who): Promise<Mention[]> {
   });
 }
 
-// clients, contacts, projects and services (the database's, by name), plus records in other folders; id is the notes path
+// clients and contacts (the database's, by name), plus records in other folders; id is the notes path
 async function clientMentions(who: Who, files: Mention[]): Promise<Mention[]> {
-  const [clients, contacts, projects, services] = await Promise.all([
+  const [clients, contacts] = await Promise.all([
     listClients(who).catch(() => []),
     listContacts(who).catch(() => []),
-    listProjects(who, { open: true }).catch(() => []),
-    listServices(who).catch(() => []),
   ]);
   const listed: Mention[] = [
     ...clients.map((c): Mention => ({ kind: "record", id: notesPath(c), label: c.name, detail: `Client · ${c.stage}` })),
     ...contacts.map((c): Mention => ({ kind: "record", id: `${notesDir("contact", c)}/index.md`, label: c.name, detail: ["Contact", c.clients[0]?.name].filter(Boolean).join(" · ") })),
-    ...projects.map((p): Mention => ({ kind: "record", id: `${notesDir("project", p)}/index.md`, label: p.name, detail: `Project · ${p.client.name}` })),
-    ...services.map((s): Mention => ({ kind: "record", id: `${notesDir("service", s)}/index.md`, label: s.name, detail: "Service" })),
   ];
   const ids = new Set(listed.map((m) => m.id));
   return [...listed, ...files.filter((f) => f.kind === "record" && !ids.has(f.id))];

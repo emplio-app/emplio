@@ -8,19 +8,21 @@ description: Read messy Excel or CSV files safely, and make clean, formatted spr
 ## Reading one
 
 Always look before you touch it: `python3 /work/emplio/skillset/spreadsheets/sheet.py inspect <file>` shows each sheet, the real header row (often not row 1), column types, formulas, merged cells and errors.
-Then read with pandas using that header row (`header=<row - 1>`), or `from sheet import read; rows = read(path)` for dicts.
+Then read in `python(...)` with pandas using that header row (`header=<row - 1>`), or `from sheet import read; rows = read(path)` for dicts.
 - Indian numbers like "1,23,456" and "₹" are text until cleaned; dates may be text or Excel numbers. Check a few values before adding up.
 - Say which sheet and rows you used in your answer.
 
 ## Making one
 
-```python
+```js
+await python(`
 import sys; sys.path.insert(0, "/work/emplio/skillset/spreadsheets")
 from sheet import Book
 b = Book()   # header colour from the brand
 b.table("Fees", ["Client", "Form", "Due", "Fee"], rows, formats={"Due": "date", "Fee": "inr"}, total=["Fee"])
 b.chart("Fees", "bar", x="Client", y="Fee", title="Fee by client")
 b.save("/work/out/fees.xlsx")
+`, { data: { rows } })
 ```
 - rows: lists or dicts. Text like "₹1,23,456" or "2026-12-20" becomes a real number or date.
 - formats: text, int, number, money, inr (1,23,456 grouping), usd, eur, gbp, pct (0.25 shows 25%), date, datetime.
@@ -29,7 +31,7 @@ b.save("/work/out/fees.xlsx")
 
 ## Changing someone's sheet
 
-Keep their layout: openpyxl `load_workbook(path)` (not data_only, which drops formulas), change only the cells needed, save as a new file in /work/out/.
+Keep their layout: openpyxl in `python(...)`, `load_workbook(path)` (not data_only, which drops formulas), change only the cells needed, save as a new file in /work/out/.
 
 ## Before sending
 

@@ -7,14 +7,15 @@ import { ReplyContext } from "@/components/chat/ask-card";
 import { AppLogo } from "@/components/chat/connect-card";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 
 const DONE: Record<NonNullable<Approval["decision"]>, string> = {
   once: "Allowed",
   always: "Always allowed",
   deny: "Denied",
   timeout: "Expired, not done",
-  skipped: "Skipped, you replied instead",
+  skipped: "Skipped",
 };
 
 // a file the agent attaches, {"file": "/work/tmp/report.xlsx"} (integrations/index.ts): its name
@@ -45,72 +46,52 @@ export const stillWaiting = (a: Approval) => !a.decision && (!a.expiresAt || Dat
 // a value past 4 lines (an email or PR body) shows its first 4, open on a tap
 const long = (v: string) => v.length > 240 || v.split("\n").length > 4;
 
+const label = (k: string) => k.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+
+// What it was asked with, a line each. What doesn't fit on a line (a list of things, a nested form), and what it gave
+// back once run, open under it
 export function Fields({ approval }: { approval: Approval }) {
-  // which of Details (what it was asked with) and Output (what it gave back, once run) is open
-  const [shownPart, setShownPart] = useState<"details" | "output" | null>(null);
-  // the part last opened, still shown while it slides shut
-  const [lastPart, setLastPart] = useState<"details" | "output">("details");
-  const output = approval.result?.output;
+  const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState<string[]>([]);
+  const output = approval.result?.output;
+  const all = fields(approval.input);
   // short ones first (to, subject, repo), so the whole ask reads at a glance and the long text comes last
-  const shown = fields(approval.input)
-    .slice(0, 8)
-    .sort((a, b) => +long(a.v) - +long(b.v));
+  const shown = all.slice(0, 8).sort((a, b) => +long(a.v) - +long(b.v));
+  const hidden = Object.keys(approval.input && typeof approval.input === "object" ? approval.input : {}).length > shown.length;
   return (
     <>
-      {!!shown.length && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-          {shown.map(({ k, v, file }) => {
-            const folded = long(v) && !opened.includes(k);
-            return (
-              <div key={k} className="contents">
-                <dt className="text-muted-foreground">{k.replaceAll("_", " ")}</dt>
-                <dd className="min-w-0 break-words whitespace-pre-wrap">
-                  <div className={folded ? "line-clamp-4" : undefined}>
-                    {file && <PaperclipIcon className="mr-1 inline size-3 align-[-2px]" />}
-                    {v}
-                  </div>
-                  {long(v) && (
-                    <Button
-                      variant="link"
-                      size="xs"
-                      onClick={() => setOpened((o) => (folded ? [...o, k] : o.filter((x) => x !== k)))}
-                      className="mt-0.5 h-auto p-0 text-muted-foreground hover:text-foreground"
-                    >
-                      {folded ? "Show all" : "Show less"}
-                    </Button>
-                  )}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
+      <dl className="shrink-0 divide-y rounded-xl border bg-background px-4 empty:hidden">
+        {shown.map(({ k, v, file }) => {
+          const short = v.length < 40 && !v.includes("\n");
+          const folded = long(v) && !opened.includes(k);
+          return (
+            <div key={k} className={cn("py-3", short && "flex items-baseline justify-between gap-4")}>
+              <dt className="shrink-0 text-muted-foreground">{label(k)}</dt>
+              <dd className={cn("min-w-0 break-words", short ? "text-right font-semibold" : "mt-1 whitespace-pre-wrap")}>
+                <div className={folded ? "line-clamp-4" : undefined}>
+                  {file && <PaperclipIcon className="mr-1 inline size-4 align-[-2px]" />}
+                  {v}
+                </div>
+                {folded && (
+                  <Button variant="ghost" size="sm" onClick={() => setOpened([...opened, k])} className="-ml-2.5 h-9 text-muted-foreground">
+                    Show all
+                  </Button>
+                )}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      {(hidden || output) && (
+        <Collapsible open={open} onOpenChange={setOpen} className="shrink-0">
+          <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 h-9 text-muted-foreground" />}>
+            <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} /> See everything
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre className="max-h-60 overflow-auto rounded-xl bg-muted p-3 text-xs whitespace-pre-wrap break-words">{[JSON.stringify(approval.input, null, 2), output].filter(Boolean).join("\n\n")}</pre>
+          </CollapsibleContent>
+        </Collapsible>
       )}
-      <div className="-ml-2 flex gap-1 self-start">
-        {(["details", "output"] as const).map(
-          (part) =>
-            (part === "details" || output) && (
-              <Button
-                key={part}
-                variant="ghost"
-                size="xs"
-                onClick={() => (setLastPart(part), setShownPart((p) => (p === part ? null : part)))}
-                aria-expanded={shownPart === part}
-                className="text-muted-foreground"
-              >
-                <ChevronRightIcon className={`size-3 transition-transform ${shownPart === part ? "rotate-90" : ""}`} /> {part === "details" ? "Details" : "Output"}
-              </Button>
-            ),
-        )}
-      </div>
-      {/* closing, it keeps showing the part it had until it's shut */}
-      <Collapsible open={!!shownPart}>
-        <CollapsibleContent>
-          <pre className="max-h-60 overflow-auto rounded-lg bg-muted p-2 text-xs whitespace-pre-wrap break-words">
-            {(shownPart ?? lastPart) === "output" ? output : JSON.stringify(approval.input, null, 2)}
-          </pre>
-        </CollapsibleContent>
-      </Collapsible>
     </>
   );
 }
@@ -151,7 +132,8 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
         <div className="flex flex-col gap-3 border-t px-3 py-2.5">
           <div className="text-xs text-muted-foreground">{approval.appName}</div>
           {failed && approval.result?.text && <div className="text-xs break-words text-destructive">{approval.result.text}</div>}
-          <Fields approval={approval} />
+          {/* a press on a site: the site's own words were for deciding, and it's decided */}
+          {approval.decision && approval.action.startsWith("browser.") ? <div className="break-words">{titleOf(approval)}</div> : <Fields approval={approval} />}
         </div>
         </CollapsibleContent>
       </Collapsible>

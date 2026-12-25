@@ -1,0 +1,157 @@
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import * as pages from "./pages";
+
+// needs a Chrome on this machine: skipped where there's none
+const CHROME = [process.env.CHROMIUM_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
+const got: string[] = [];
+const site = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/api/expenses" && req.method === "POST") {
+      const b = (await req.json()) as { amount: number };
+      got.push(`${b.amount} ${req.headers.get("x-auth")}`);
+      return Response.json({ id: got.length, amount: b.amount });
+    }
+    if (u.pathname === "/2b") return new Response("sheet", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="2b.xlsx"' } });
+    if (u.pathname === "/files") return new Response(`<title>Files</title><a href="/2b">Excel</a> <a id=m download="made.txt">Made here</a><script>m.href=URL.createObjectURL(new Blob(["made"]))</script>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
+    if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
+    if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/save") return new Response(`<title>Saved</title><p>${await req.text()}</p>`, { headers: { "content-type": "text/html" } });
+    return new Response(`<title>Expenses</title><h1>Expenses</h1>
+<label>Amount <input id=a></label><label>Type <select id=t><option>Food<option>Travel</select></label><label><input type=checkbox id=c> Paid</label>
+<label>Password <input type=password id=p></label>
+<button onclick="fetch('/api/expenses',{method:'POST',headers:{'content-type':'application/json','x-auth':'k1'},body:JSON.stringify({amount:+a.value,type:t.value})}).then(r=>r.json()).then(d=>{o.textContent='Saved '+d.amount+' '+t.value+' '+c.checked})">Save</button>
+<button onclick="if(confirm('Sure?'))o.textContent='gone'">Delete</button><p id=o>nothing yet</p><input type=file id=f onchange="o.textContent=this.files[0].name">
+<form method=post action=/save><input type=hidden name=code value=z9><input name=city></form><div style="height:3000px"></div><a href="/far">Far link</a>`, { headers: { "content-type": "text/html" } });
+  },
+});
+const dir = mkdtempSync(join(tmpdir(), "pages-"));
+mkdirSync(join(dir, "Default"));
+mkdirSync(join(dir, "got"));
+writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: join(dir, "got"), prompt_for_download: false } }));
+// CI's Ubuntu doesn't let Chromium make its sandbox, and it won't start without one; it only opens the page above
+const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: Bun.file(join(dir, "chrome.log")) }) : null;
+test("buttons that can't be undone, and ones that only look it", () => {
+  for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
+  for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
+});
+afterAll(async () => {
+  await pages.detach("t");
+  chrome?.kill();
+  await chrome?.exited;
+  void site.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent again", async () => {
+  const at = join(dir, "DevToolsActivePort");
+  // a first start on CI can take a while
+  for (let i = 0; i < 400 && !existsSync(at) && chrome!.exitCode === null; i++) await Bun.sleep(100);
+  if (!existsSync(at)) throw new Error(`${CHROME} didn't start (${chrome!.exitCode}): ${readFileSync(join(dir, "chrome.log"), "utf8").slice(-1500)}`);
+  await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "");
+  const pictures: unknown[] = [];
+  const asked: string[] = [];
+  let yes = false;
+  const out = { may: async (button: string) => (asked.push(button), yes), picture: async (j: Buffer) => pictures.push(j.length), pdf: async () => null, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
+  const act = (what: string, args: unknown[] = [], o = {}) => pages.act("t", what, args, o, out);
+  expect(await act("open", [`http://127.0.0.1:${site.port}/`])).toBe("Done.");
+  const page = String(await act("read"));
+  const ref = (name: string) => page.match(new RegExp(`"${name}"[^\\n]*?\\[ref=(\\w+)\\]`))![1]!;
+  await act("fill", [{ [ref("Amount")]: "450", [ref("Type")]: "Travel", [ref("Paid")]: true, [ref("Password")]: "hunter2222" }]);
+  await act("press", [ref("Save")]);
+  await act("wait", ["text=Saved 450 Travel true"]);
+  expect(got).toEqual(["450 k1"]);
+  // where it went, for who's watching: each press once, at its spot, and never what was typed as a secret
+  const { size, path } = (await pages.went("t", 1))!;
+  expect(path.at(-1)).toMatchObject({ words: "Pressing Save", press: true });
+  expect(path.length).toBe(5);
+  expect(path.every((p) => p.x > 0 && p.x < size.width && p.y > 0 && p.y < size.height)).toBe(true);
+  expect((await pages.went("t", 0))!.path).toEqual(path.slice(-1));
+  const seen = (await pages.seen("t"))!;
+  // half the page's own size, made here: Chrome shrinks the live page to do it
+  const { width, height } = await sharp(seen.jpeg!).metadata();
+  expect([width, height]).toEqual([Math.round(size.width / 2), Math.min(450, Math.round(size.height / 2))]);
+  expect(seen.jpeg!.length).toBeGreaterThan(1000);
+  expect(seen.text).toContain('button "Save"');
+  expect(seen.text).not.toContain("hunter2222");
+  expect(seen.text).not.toContain("Far link");
+  const calls = (await pages.newCalls("t"))!;
+  expect(calls.text).toContain("POST /api/expenses 200 sends {amount text, type text} returns {id text, amount text}".replaceAll(" text", ""));
+  expect(await act("send", ["POST", "/api/expenses", { amount: 70 }])).toEqual({ id: 2, amount: 70 });
+  expect(got[1]).toBe("70 k1");
+  expect((await pages.newCalls("t"))!.text).toBe("");
+  expect(await act("send", ["POST", "/save", "city=Pune"])).toContain("code=z9&city=Pune");
+  // what can't be undone isn't pressed, however it's tried, until it's allowed
+  const pages1 = String(await act("read"));
+  const del = pages1.match(/"Delete"[^\n]*?\[ref=(\w+)\]/)![1]!;
+  const spot = (await act("eval", ["(() => { const r = document.querySelector('button + button').getBoundingClientRect(); return [(r.x + r.width / 2) / 2, (r.y + r.height / 2) / 2] })()"])) as number[];
+  for (const tryIt of [() => act("press", ["text=Delete"]), () => act("press", [del]), () => act("press", spot), () => act("send", ["DELETE", "/api/expenses/1"])]) await expect(tryIt()).rejects.toBeInstanceOf(pages.AskFirst);
+  await act("eval", ["document.querySelector('button + button').focus()"]);
+  await expect(act("press", ["Enter"])).rejects.toBeInstanceOf(pages.AskFirst);
+  await expect(act("eval", ["document.querySelector('button + button').click()"])).rejects.toThrow('"Delete" can\'t be pressed from eval');
+  expect(await act("texts", ["#o"])).not.toEqual(["gone"]);
+  expect(asked).toContain("Delete");
+  yes = true;
+  // OK is pressed only when told to
+  await act("press", ["text=Delete"]);
+  expect((await pages.seen("t"))!.text).toContain("Cancel was pressed");
+  await act("dialogs", ["accept"]);
+  await act("click", ['role=button[name="Delete"]']);
+  expect(await act("texts", ["#o"])).toEqual(["gone"]);
+  await act("upload", ["#f", "/work/bill.txt"]);
+  expect(await act("eval", ["o.textContent"])).toBe("bill.txt");
+  expect(await act("links")).toEqual([{ text: "Far link", url: `http://127.0.0.1:${site.port}/far` }]);
+  await act("picture");
+  expect(pictures.length).toBe(1);
+  // a tracker that never ends holds nothing up; the page's own data is waited for; a wait ends when the page is still
+  await act("open", [`http://127.0.0.1:${site.port}/busy`]);
+  let t0 = Date.now();
+  expect(await act("read")).toContain("none");
+  await pages.seen("t");
+  expect(Date.now() - t0).toBeLessThan(1300);
+  await act("press", ["text=News"]);
+  expect(await act("read")).toContain("late news");
+  // leaving right after a press that plays something first, then saves
+  await act("press", ["text=Add"]);
+  await act("open", [`http://127.0.0.1:${site.port}/busy`]);
+  expect(await act("eval", ["document.cookie"])).toContain("kept=yes");
+  t0 = Date.now();
+  await act("wait", [5]);
+  expect(Date.now() - t0).toBeLessThan(1500);
+  await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
+  await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
+  // what it downloads stays in the browser's own folder, and is noticed
+  await act("open", [`http://127.0.0.1:${site.port}/files`]);
+  // (Chrome's bare shell takes no downloads)
+  for (const [name, saved] of CHROME!.includes("headless-shell") ? [] : [["Excel", "2b.xlsx"], ["Made here", "made.txt"]] as const) {
+    const had = pages.downloadsOf("t");
+    await act("press", [`text=${name}`]);
+    for (let i = 0; i < 40 && !(pages.downloadsOf("t") > had && existsSync(join(dir, "got", saved))); i++) await Bun.sleep(100);
+    expect([name, pages.downloadsOf("t") > had, existsSync(join(dir, "got", saved))]).toEqual([name, true, true]);
+  }
+  // someone watching sees the mouse get there before it presses; nobody watching, nobody waits
+  await act("open", [`http://127.0.0.1:${site.port}/`]);
+  const took = async () => {
+    await act("hover", ["#a"]);
+    await Bun.sleep(1900);
+    const t = Date.now();
+    await act("press", ["text=Save"]);
+    return Date.now() - t;
+  };
+  const alone = await took();
+  const looking = new AbortController();
+  const watching = (async () => {
+    for (let after = 1; !looking.signal.aborted; ) after = (await pages.went("t", after, looking.signal))?.path.at(-1)?.n ?? after;
+  })();
+  const watched = await took();
+  looking.abort();
+  await watching;
+  expect(watched - alone).toBeGreaterThan(250);
+  expect(watched).toBeLessThan(2500);
+}, 60_000);

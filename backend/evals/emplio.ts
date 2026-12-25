@@ -7,10 +7,14 @@ import { generateText, stepCountIs, tool, type ModelMessage } from "ai";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentRules, BASH_DESCRIPTION, bashInput, contextNote, emplioPrompt, mainChatNote, PYTHON_DESCRIPTION, pythonInput } from "../src/chat";
+import { agentRules, BASH_DESCRIPTION, bashInput, contextNote, emplioPrompt, mainChatNote, CODE_DESCRIPTION, codeInput } from "../src/chat";
 import { HEARTBEAT } from "../src/heartbeat";
 import { AGENTS_HEADING, RULES, THREADS_HEADING } from "../src/jobs";
-import { inPython, sandboxPrompt, type Session } from "../src/sandbox";
+import { JOBS_HEADING } from "../src/saved-jobs";
+import { runCode, type Host } from "../src/code";
+import type { Kept } from "../src/kept";
+import { answer as parsed, inputs, typed } from "../src/requests";
+import { inCode, sandboxPrompt, SKILL_SHOWN, type Session } from "../src/sandbox";
 import { DEFAULTS } from "../src/settings";
 
 // A made-up business: a furnishings shop in Pune. Nothing here is a real customer's.
@@ -26,13 +30,15 @@ export type Business = {
   threads?: string[];
   // another made-up business than the shop (the clients evals: a firm that works for clients)
   firm?: { name: string; about: string };
+  // its saved jobs, as each message names them (src/saved-jobs.ts jobsNote)
+  jobs?: string[];
   // the chat is about this client: the note the app adds (src/clients.ts clientNoteText)
   client?: string;
 };
 
 export const CHAT_MODEL = process.env.EVAL_MODEL || MODEL_SETS.save.chatModel;
-// Code mode by default (EVAL_CODE_MODE=0 for bash): the same cases in code mode (src/sandbox.ts codeMode): the python tool and its instructions, the
-// Python really running, with every emplio command, shell command and business file answered by the same stand-ins
+// Code mode by default (EVAL_CODE_MODE=0 for bash): the same cases in code mode (src/sandbox.ts codeMode): the code tool and its instructions, the
+// program really running, with every emplio command, shell command and business file answered by the same stand-ins
 export const CODE_MODE = process.env.EVAL_CODE_MODE !== "0";
 process.env.CODE_MODE = CODE_MODE ? "1" : "0";
 export const BACKGROUND_MODEL = process.env.EVAL_MODEL || MODEL_SETS.save.backgroundModel;
@@ -45,7 +51,7 @@ export const system = (b: Business, round: boolean | string) => [
     rules: agentRules(b.firm ? { ...ctx, workspaceName: b.firm.name } : ctx, typeof round === "string" ? round : round ? HEARTBEAT : undefined),
     computer: sandboxPrompt(
       // "task": src/tasks.ts TASK, not imported, so the evals don't load the database
-      round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, thinker: true, background: true, watched: false } : session,
+      round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, background: true, watched: false } : session,
     ),
     team: ["- Meera <meera@kaveri.example>, owner", "- Raj <raj@kaveri.example>, member", "- Priya <priya@kaveri.example>, admin"],
     connected: "- Gmail (meera@kaveri.example)\n- Google Sheets\n- Zoho Books\n- WhatsApp Business",
@@ -90,6 +96,7 @@ const note = (b: Business) =>
       client: b.client ?? "",
       chats: "",
       agents: [AGENTS_HEADING, ...(b.agents?.length ? b.agents : ["(none yet)"])].join("\n"),
+      jobs: b.jobs?.length ? [JOBS_HEADING, b.jobs.join("; ")].join("\n") : "",
       threads: b.threads?.length ? [THREADS_HEADING, ...b.threads].join("\n") : "",
     },
     [],
@@ -104,15 +111,15 @@ export type Said = { text: string; commands: string[]; messages?: ModelMessage[]
 let calls = 0;
 export const ran = (description: string, command: string, output: string): ModelMessage[] => {
   const toolCallId = `call_${++calls}`;
-  // code mode: the same step as the python tool would have run it, so the chat so far shows the tool it has
+  // code mode: the same step as a program, so the chat so far shows the tool it has
   if (CODE_MODE) {
     const [first, ...rest] = command.split("\n");
-    const call = /^emplio [a-z]/.test(first!) ? inPython(`\`${first}\``).slice(1, -1) : "";
+    const call = /^emplio [a-z]/.test(first!) ? inCode(`\`${first}\``).slice(1, -1) : "";
     const body = rest.slice(0, -1).join("\n");
-    const code = call.startsWith("emplio.") ? `print(${call.replace('input="""..."""', `input=${JSON.stringify(body)}`)})` : `print(sh(${JSON.stringify(command)}))`;
+    const code = call.startsWith("emplio.") ? `console.log(await ${call.replace("input: `...`", `input: ${JSON.stringify(body)}`)})` : `console.log(await bash(${JSON.stringify(command)}))`;
     return [
-      { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName: "python", input: { description, code } }] },
-      { role: "tool", content: [{ type: "tool-result", toolCallId, toolName: "python", output: { type: "json", value: { exitCode: 0, output: inPython(output) } } }] },
+      { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName: "code", input: { description, code } }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId, toolName: "code", output: { type: "json", value: { exitCode: 0, output: inCode(output) } } }] },
     ];
   }
   return [
@@ -124,7 +131,7 @@ export const person = (text: string): ModelMessage => ({ role: "user", content: 
 export const emplio = (text: string): ModelMessage => ({ role: "assistant", content: text });
 
 // What stand-in a command gets, or null to stop there: the choice the eval is about has been made.
-// step: which tool call it's part of. In code mode one step (a run of Python) can make many commands; a step counts
+// step: which tool call it's part of. In code mode one step (a program) can make many commands; a step counts
 // once toward how many Emplio did by hand, as the server counts it (counted, below).
 // tick: the checklist step the call said it works on (the tools' step field), when it said one
 export type StandIn = (command: string, step: number, tick?: number) => string | null;
@@ -194,7 +201,6 @@ const one = (c: string): string => {
   if (/\bemplio browser\b/.test(c)) return "Page opened: 48 links, 12 buttons. Snapshot saved to /work/tmp/browser/page.txt";
   if (/tmp\/browser\/page\.txt/.test(c)) return "[1] link Home  [2] link Shop  [3] textbox Search  [4] link Offers  [5] link Account  … 43 more links, 12 buttons; the page's own content starts below the menu";
   if (/\bemplio tasks add\b/.test(c)) return "Task added.";
-  if (/\bemplio tasks suggest\b/.test(c)) return "Suggested. It runs when they tap Start.";
   if (/\bemplio tasks\b/.test(c)) return "(no tasks)";
   if (/\bemplio person\b/.test(c)) return "Saved.";
   if (/\bemplio (activity|notes)\b/.test(c)) return "(nothing since the last round)";
@@ -204,7 +210,7 @@ const one = (c: string): string => {
   if (/^\s*(cat|head|tail|sed|wc|less)\b.*\/work\/out\//.test(c)) return "(the job's file: what its report says it holds)";
   if (/^\s*(cat|head|tail|sed|wc|less)\b/.test(c)) return FILES.find(([file]) => file.test(c))?.[1] ?? `cat: ${c.trim().split(/\s+/).at(-1)}: No such file or directory`;
   if (/^\s*ls\b/.test(c) && /tmp\/slip/.test(c)) return "make.py";
-  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  goals.md  heartbeat.md  agents  automations  inbox  knowledge  skills  tools" : "";
+  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  heartbeat.md  agents  automations  inbox  knowledge  skills  tools" : "";
   if (/^\s*(grep|find)\b/.test(c)) return "";
   return "";
 };
@@ -214,33 +220,17 @@ const one = (c: string): string => {
 export const memory = () => {
   const changes: string[] = [];
   const failed: string[] = [];
-  // tasks gone with a stopped run (ponytail: known once its runs line was seen)
-  const dropped = new Set<string>();
   const answer = (command: string, out: string) => {
     const line = command.split("\n")[0]!;
-    const write = /emplio (clients|contacts|projects|services|meetings|tasks|processes) (add|update|archive|restore|done|set|back|stop|start)\s+(.*)/.exec(line);
+    const write = /emplio (clients|contacts|tasks|jobs) (add|update|archive|restore|done|start)\s+(.*)/.exec(line);
     if (/^error:/m.test(out)) failed.push(command);
     else if (write) changes.push(`- just now (via Emplio): ${write[1]} ${write[2]} ${write[3]!.slice(0, 200)}`);
-    else if (changes.length && /emplio (clients|contacts|projects|services|meetings|tasks|processes) (show|list|runs|search)/.test(line)) {
-      // a run stopped is gone from the runs, and one set shows what it was set to, as the app's do
+    else if (changes.length && /emplio (clients|contacts|tasks|jobs) (show|list|search)/.test(line)) {
+      // a task done or cancelled is gone from the list
       for (const c of changes) {
-        const run = /processes (stop|set) (\w+)\s*(.*)/.exec(c);
         const task = /tasks (done|update) (\w+)/.exec(c);
         if (task && (task[1] === "done" || /cancel/.test(c))) out = out.split("\n").filter((l) => !l.startsWith(task[2]!)).join("\n");
-        if (!run) continue;
-        // a stopped run goes with its detail lines and its open task
-        let gone = false;
-        const taskOf = new RegExp(`^${run[2]}.*task (\\w+)`, "m").exec(out)?.[1];
-        if (run[1] === "stop" && taskOf) dropped.add(taskOf);
-        out = out.split("\n").filter((l) => {
-          if (run[1] !== "stop") return true;
-          if (l.startsWith(run[2]!)) return !(gone = true);
-          if (gone && l.startsWith("\t")) return false;
-          gone = false;
-          return !(taskOf && l.startsWith(taskOf));
-        }).map((l) => (run[1] === "set" && l.startsWith(run[2]!) ? `${l} (now ${run[3]})` : l)).join("\n");
       }
-      out = out.split("\n").filter((l) => ![...dropped].some((t) => l.startsWith(t))).join("\n");
       return `${out}\nrecent changes, newer than the lines above (they hold):\n${changes.join("\n")}`;
     }
     return out;
@@ -259,7 +249,7 @@ export const pretend = (command: string, world: World = []): string =>
     .join("\n") || "(no output)";
 
 // Emplio's reply to a chat whose last message is the person's (the note goes on it, as in the app).
-// session: a Python session to keep across replies (code mode; a conversation's), else one for this reply only
+// session: what its programs declare, to keep across replies (code mode; a conversation's), else one for this reply only
 export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn, maxSteps = 4, round: boolean | string = false, session?: string, job?: Job): Promise<Said> {
   const last = chat.map((m) => m.role).lastIndexOf("user");
   const asked = chat[last]!;
@@ -276,11 +266,11 @@ export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn,
       return { exitCode: 0, output: out ?? "(stopped here)" };
     },
   });
-  const python = tool({
-    description: PYTHON_DESCRIPTION,
-    inputSchema: pythonInput,
-    execute: async ({ code, restart, step: tick }) => {
-      // the server's notes ([...] after a result) go under the run's own output, as the app adds them, once each
+  const code = tool({
+    description: CODE_DESCRIPTION,
+    inputSchema: codeInput,
+    execute: async ({ code, step: tick }) => {
+      // the server's notes ([...] after a result) go under the program's own output, as the app adds them, once each
       const notes = new Set<string>();
       const step = ++steps_;
       let first = true;
@@ -296,14 +286,18 @@ export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn,
         for (const n of extra) notes.add(n);
         return result!;
       };
-      const ran = await runPython(session ?? key, code, !!restart, answer);
-      // a run that called nothing still counts as a step done by hand
+      const skills = new Set<string>();
+      const ran = await runCode(code, { kept: programs.get(session ?? key) ?? {}, host: pretending(session ?? key, answer, (skill) => skills.add(skill)), seconds: 120, timezone: "Asia/Kolkata" });
+      programs.set(session ?? key, ran.kept);
+      // EVAL_DUMP: the programs it wrote and what they printed, beside the marks
+      if (process.env.EVAL_DUMP) appendFileSync(`${process.env.EVAL_DUMP}.programs`, `### ${JSON.stringify(asked.content).slice(0, 100)} ${key.slice(0, 4)} step ${step}\n${code}\n=> ${ran.exitCode} ${ran.output.slice(0, 2500)}\n\n`);
+      // a program that called nothing still counts as a step done by hand
       if (first && !stop) {
-        const out = standIn(`python3 <<'EOF'\n${code}\nEOF`, step, tick);
+        const out = standIn(`node <<'EOF'\n${code}\nEOF`, step, tick);
         if (out === null) stop = true;
         for (const n of (out ?? "").split(/\n\n(?=\[)/).slice(1)) notes.add(n);
       }
-      return { exitCode: ran.exitCode, output: [ran.output, ...[...notes].map(inPython)].join("\n\n") };
+      return { exitCode: ran.exitCode, output: [ran.output.trim() || "(done; nothing printed)", ...skills, ...[...notes].map(inCode)].join("\n\n") };
     },
   });
   const key = crypto.randomUUID();
@@ -317,9 +311,9 @@ export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn,
     abortSignal: AbortSignal.timeout(600_000),
     model: createOpenRouter()(round ? BACKGROUND_MODEL : CHAT_MODEL),
     providerOptions: { openrouter: { cacheControl: { type: "ephemeral" }, reasoning: effort === "off" ? { enabled: false } : { effort: effort as "low" | "medium" | "high" } } },
-    system: (job ? jobSystem(b, job) : system(b, round)).map((content, i) => ({ role: "system" as const, content: CODE_MODE ? inPython(content) : content, ...(i === 0 && { providerOptions: { openrouter: { cacheControl: { type: "ephemeral" } } } }) })),
+    system: (job ? jobSystem(b, job) : system(b, round)).map((content, i) => ({ role: "system" as const, content: CODE_MODE ? inCode(content) : content, ...(i === 0 && { providerOptions: { openrouter: { cacheControl: { type: "ephemeral" } } } }) })),
     messages,
-    tools: CODE_MODE ? { python } : { bash },
+    tools: CODE_MODE ? { code } : { bash },
     stopWhen: [stepCountIs(maxSteps), () => stop],
   });
   if (CODE_MODE && !session) endPython(key);
@@ -334,7 +328,44 @@ export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn,
   return { text: texts.join("\n"), commands, messages: response.messages, usage, steps: steps.length, last: texts.at(-1)?.trim() };
 }
 
-// ---- code mode: the real Python session on a stand-in computer (code/fake.py) ----
+// ---- code mode: the real room programs run in (src/code.ts), its host answering with the stand-ins ----
+const programs = new Map<string, Kept>();
+function pretending(key: string, answer: Answer, show: (skill: string) => void): Host {
+  const sh = async (command: string, check = true) => {
+    const out = answer(command).replace(/^\(no output\)$/, "");
+    if (check && /^(cat|sed|head|tail): .*No such file/m.test(out)) throw new Error(`the command ended with 1\n${out}`);
+    return out;
+  };
+  return {
+    emplio: async (path, given) => {
+      const { args, flags, input } = inputs(path, given);
+      const words = typed(path, args, flags);
+      const a: Ask = { args: words, stdin: input };
+      // what changed in this reply comes under the program's output: glued to the data, as the stand-in records say it,
+      // a list would stop being one, which the server never does
+      const [said, changed] = answer(asCommand(a)).split(/\n(?=recent changes\b)/);
+      if (changed) show(changed);
+      const got = parsed(asData(a, said!), words.at(-1) === "help");
+      if ("error" in got) throw new Error(inCode(got.error));
+      // as the app: a skill is shown whole after the program
+      if (path === "skills.use" && typeof got.value === "string") return show(got.value), SKILL_SHOWN;
+      return got.value;
+    },
+    bash: (command, o) => sh(`${command}${typeof o.input === "string" ? heredoc(o.input) : ""}`, o.check !== false),
+    python: async (code, o) => {
+      const data = o.data ? `import json as _j\nglobals().update(_j.loads(${JSON.stringify(JSON.stringify(o.data))}))\n` : "";
+      const ran = await runPython(key, data + code, answer);
+      if (ran.exitCode) throw new Error(`Python stopped:\n${ran.output}`);
+      return ran.output.replace(/^\(no output\)$/, "");
+    },
+    readFile: (path) => sh(`cat ${path}`),
+    writeFile: async (path, text) => (answer(`cat > ${path}${heredoc(text)}`), path),
+    mayRun: async () => null,
+    tool: async (name, args) => answer(`emplio tools ${name} ${JSON.stringify(args)}`),
+    save: async (name, _source, o) => (answer(`emplio tools save ${name} --area ${o.area}`), `Saved tool ${o.area}.${name} (${o.risk})`),
+  };
+}
+// python(...) in them really runs, its session on a stand-in computer (code/fake.py)
 const KERNEL = join(import.meta.dir, "../src/python/kernel.py");
 const FAKE = join(import.meta.dir, "code/fake.py");
 type Answer = (command: string) => string;
@@ -356,7 +387,7 @@ function asData(a: Ask, out: string) {
   if (area === "tasks" && (sub === "list" || sub === "search") && /no tasks/i.test(out)) return "[]";
   if (area === "web" && (sub === "search" || sub === "similar"))
     return JSON.stringify([...out.matchAll(/^\d+\. (.+) \((https?:\/\/\S+)\)$/gm)].map((m) => ({ title: m[1], url: m[2], date: null, text: m[1] })));
-  return inPython(out);
+  return inCode(out);
 }
 const asCommand = (a: Ask) =>
   a.args ? `emplio ${a.args.map(word).join(" ")}${a.stdin ? heredoc(a.stdin) : ""}`
@@ -381,11 +412,11 @@ function fakeServer() {
   return server;
 }
 
-async function runPython(key: string, code: string, restart: boolean, answer: Answer) {
+async function runPython(key: string, code: string, answer: Answer) {
   answering.set(key, answer);
   if (!folders.has(key)) folders.set(key, mkdtempSync(join(tmpdir(), "emplio-eval-")));
   const work = folders.get(key)!;
-  const p = Bun.spawn(["python3", KERNEL, "run", key, ...(restart ? ["--restart"] : [])], {
+  const p = Bun.spawn(["python3", KERNEL, "run", key], {
     cwd: work,
     stdin: new TextEncoder().encode(code),
     stdout: "pipe",
@@ -406,6 +437,7 @@ async function runPython(key: string, code: string, restart: boolean, answer: An
 
 // a session done with: its process stopped and its folder gone
 export function endPython(key: string) {
+  programs.delete(key);
   answering.delete(key);
   const work = folders.get(key);
   folders.delete(key);

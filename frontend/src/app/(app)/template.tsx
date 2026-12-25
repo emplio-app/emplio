@@ -1,11 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { MENU, menuAt } from "@/lib/menu";
+import { keepPage } from "@/lib/last-page";
 
-// The order of the sections, in the bottom tabs and the side menu: the new page drifts in from the side it lies on.
-const TABS = [["/chat", "/home"], ["/tasks"], ["/knowledge", "/files", "/database"], ["/team"]];
-const tabOf = (path: string) => TABS.findIndex((paths) => paths.some((p) => path.startsWith(p)));
+// The new page drifts in from the side its menu item lies on.
+const tabOf = (path: string) => MENU.indexOf(menuAt(path));
 
 let previous: string | null = null;
 
@@ -21,6 +22,14 @@ export default function AppTemplate({ children }: { children: React.ReactNode })
     const to = tabOf(pathname);
     page.current?.style.setProperty("--page-direction", String(from < 0 || to < 0 ? 0 : Math.sign(to - from)));
     previous = pathname;
+  }, [pathname]);
+  // where a chat's back arrow goes; on leaving, so with the filters and tabs as they last were
+  useEffect(() => {
+    if (/^\/chat(\/|$)/.test(pathname)) return;
+    keepPage(pathname);
+    const leaving = () => location.pathname === pathname && keepPage(pathname + location.search);
+    document.addEventListener("click", leaving, true);
+    return () => document.removeEventListener("click", leaving, true);
   }, [pathname]);
   return (
     <div ref={page} className="page-in flex min-h-0 w-full flex-1 flex-col">

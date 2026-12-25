@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { conversations, jobs, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
-import { cardAnswered, cardAsked, chase, listTasks, REVIEW_DAYS, startDueTasks, SUGGEST_DAYS, suggestionsFor, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, listTasks, pickUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -79,21 +79,48 @@ test("a task Emplio works in its own chat: what it handed off there stops with i
   expect((await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }))!.status).toBe("stopped");
 });
 
-test("a suggestion waits for Start or Hide: never run on its own, never twice, gone after a few days", async () => {
-  const said = await tasksCommand(who, main, ["suggest", `Draft reply to Northwind ${tag}`, "--notes", "they asked for dates"]);
-  expect(said).toStartWith("suggested");
-  const [s] = await suggestionsFor(ws!.id, user!.id);
-  expect(s!.title).toBe(`Draft reply to Northwind ${tag}`);
-  await startDueTasks();
-  expect((await get(s!.id)).status).toBe("suggested");
-  expect(await tasksCommand(who, main, ["suggest", `draft reply to northwind ${tag}`])).toContain("already suggested");
-  // hidden: out of the list, and never suggested again
-  await updateTask(who, s!.id, { status: "hidden" });
-  expect((await listTasks(who)).some((t) => t.id === s!.id)).toBe(false);
-  expect(await tasksCommand(who, main, ["suggest", `Draft reply to Northwind ${tag}`])).toContain("hid");
+test("a suggestion from before goes after a few days or once its time has passed", async () => {
   const old = await task({ status: "suggested", createdAt: new Date(Date.now() - (SUGGEST_DAYS + 1) * 86_400_000) });
   const late = await task({ status: "suggested", dueAt: new Date(Date.now() - 60_000) });
   await chase();
   expect((await get(old.id)).status).toBe("cancelled");
   expect((await get(late.id)).status).toBe("cancelled");
+});
+
+test("stopped is for good: it isn't tried again by itself, only when they write in its chat or start it", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "todo", job: "ready:gstr1", dueAt: new Date(Date.now() - 60_000), workConversationId: chat });
+  await updateTask(who, t.id, { status: "cancelled" });
+  await startDueTasks();
+  await cardAnswered(chat, true);
+  expect((await get(t.id)).status).toBe("cancelled");
+  expect(await reopen(chat)).toBe(true);
+  expect((await get(t.id)).status).toBe("doing");
+  expect(await reopen(chat)).toBe(false);
+});
+
+test("one put off till tomorrow that asks them something needs them now; one a restart cut off isn't left as doing", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "todo", job: "ready:gstr1", dueAt: new Date(Date.now() + 86_400_000), workConversationId: chat });
+  await cardAsked(chat, "sign in to the site", "answer");
+  expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "your answer: sign in to the site" });
+  await cardAnswered(chat);
+  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: chat, role: "user", parts: [{ type: "text", text: "Try again" }], createdAt: new Date(Date.now() - 3_600_000) });
+  await pickUp(await get(t.id));
+  expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "a fix: it was cut off" });
+});
+
+test("doing isn't set from another chat on a job with its own: what they said goes there", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "waiting", waitingOn: "your answer: which?", job: "ready:gstr1", workConversationId: chat });
+  expect(await tasksCommand(who, main, ["update", t.id, "--status", "doing"])).toContain("tasks answer");
+  expect((await get(t.id)).status).toBe("waiting");
+  expect(await tasksCommand(who, chat, ["answer", t.id, "no sales"])).toContain("you're in its chat");
+  // a note posted from it names its chat
+  expect(await tasksCommand(who, chat, ["answer", chat.slice(0, 8), "no sales"])).toContain("you're in its chat");
+  await tasksCommand(who, chat, ["update", t.id, "--status", "todo", "--due", "2099-01-01"]);
+  expect(await get(t.id)).toMatchObject({ status: "todo", waitingOn: null });
 });

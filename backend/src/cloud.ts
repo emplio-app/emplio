@@ -2,11 +2,17 @@
 // its own computer, browser, file storage, records database and billing, and adds its own routes and background
 // work. A checkout without it runs the open parts below: Docker computers, Chromium, files on disk, SQLite files,
 // nothing metered.
+import type { JobInput } from "@emplio/shared";
 import type { FastifyInstance } from "fastify";
 import * as browserHost from "./browser-host";
 import * as computer from "./computer";
 import * as credit from "./credit";
 import * as storage from "./storage";
+
+// A ready-made job (saved-jobs.ts). {month}, {year}, {quarter} and {fy} in its words are the month the work is about: the
+// one before it's due. day: the day of the month it's due (months: only those; days: another day in that month).
+// filing: may be done late, so it stays this month's when the day has passed
+export type ReadyMade = { key: string; group: string; name: string; hint: string; brief: string; inputs?: JobInput[]; skills?: string[]; monthly?: boolean; day?: number; days?: Record<number, number>; months?: number[]; filing?: boolean; homeOnly?: boolean };
 
 type Who = { workspaceId: string; userId: string; role: "owner" | "admin" | "member" };
 
@@ -54,6 +60,8 @@ export const cloud = {
   models: {
     lock: async (_workspaceId: string): Promise<{ modelSet: string; why: string } | null> => null,
   },
+  // ready-made jobs for each kind of business (shared kinds.ts); "other" for the rest
+  jobPacks: {} as Record<string, ReadyMade[]>,
   routes: [] as ((app: FastifyInstance) => Promise<void>)[],
   // started once the server is listening
   jobs: [] as (() => void)[],

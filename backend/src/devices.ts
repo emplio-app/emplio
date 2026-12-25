@@ -266,6 +266,12 @@ export function cdpTokenOk(t: string): { browserId: string; deviceId: string; ke
 }
 // Commands may run on the person's own computer (or a cloud one), so the link must work from there: the live server
 // sets only WEBHOOK_URL, and a localhost fallback there sent the Mac's browser tool to a port it doesn't have.
+// Where the cloud's or Docker's computers reach this server: COMPUTERS_API_URL when that's not the address apps' webhooks
+// use (dev.sh: Docker's own name for this machine). Null when there's none they could reach
+export const computersApiBase = () => {
+  const base = process.env.COMPUTERS_API_URL ?? process.env.WEBHOOK_URL ?? process.env.PUBLIC_API_URL;
+  return base && !/\/\/(localhost|127\.)/.test(base) ? base : null;
+};
 export const apiBase = () => process.env.PUBLIC_API_URL ?? process.env.WEBHOOK_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
 export const cdpUrlOf = (browserId: string) => `${apiBase()}/device-cdp/${cdpToken(browserId)}`;
 export const wsBase = () => apiBase().replace(/^http/, "ws");

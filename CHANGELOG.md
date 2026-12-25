@@ -2,6 +2,66 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.76 (2026-12-25)
+
+### What's new
+
+- A new **Home**: say what you need, or pick a job and press Start. It runs by itself; what's running, what needs you and what's done are one tap away. **Needs you** holds the last week; older things stay under Tasks.
+- **Jobs**: work you do again and again, ready to start for any client. Tap one to see how Emplio does it, change it in your own words, or make it repeat. Something new it does for you can be kept as a job.
+- The menu is four things: Home, Tasks, Clients and More. Chat is the round button on every page, and knows the page you're on.
+- **Tasks** is one short list. **Clients** have three tabs: their work, what's known about them, and their sign-ins.
+- Projects, services, meetings and processes are simpler now. How you do something step by step is a job on Home. What a client agreed to is on their page, and what was said on a call is in their notes. What you sell, with prices, is one page. Nothing is deleted.
+- Emplio no longer suggests work you didn't ask for.
+- Settings has only the few choices people use.
+- **What Emplio knows** is a page you can read at a glance. Type something there and it's kept in the right place.
+- Each client is seen only by the people looking after them, and by owners and admins. A client nobody looks after yet stays the whole team's until you put someone on them. To share one with everyone, turn off **Private** on its page.
+- When Emplio remembers something, the chat says where it went (a client, the company, or just you), with Undo. Only what you type yourself can go to the team; what Emplio reads in your email or files stays yours.
+- Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
+- Much faster: looking things up, adding a client or task, searching past chats and using your apps no longer wait for Emplio's computer. It's used only when the work needs it, like making files.
+- Working on websites is much faster: Emplio works the browser directly, most steps taking a second or two.
+- Before Emplio presses a button on a website that pays, files, sends or deletes something, it asks you first.
+- **Take over** the browser and Emplio waits; **Give back** and it goes on from there.
+- When a website sends you a code or shows a picture to read, a card on Home and in the chat asks for it and Emplio types it in. The code isn't kept. A sign-in or an app Emplio needs is asked for the same way.
+- An OK that waited too long, or through an update, can be picked up again with one tap: **Carry on**.
+- **Start** takes you to the job, to watch it work. A job is a chat: its name, the client and how it's going are at the top.
+- **Stop** a job for good, from its page or from Doing. It moves to Done, marked Stopped, with **Start again**.
+- Asked in a chat to start a job, Emplio shows a card first: tap who it's for, then **Start**.
+- Watching the live browser: the mouse reaches a button before it's pressed.
+- Finished jobs leave the menu once you've seen them; find them under Done.
+- After you give a code, Emplio sends it before moving on.
+- Files a website downloads reach Emplio straight away.
+- A job's question is asked in one place, so an old one can't be answered twice.
+- Answer a job's question in any chat and it carries on; say "not now" and it stops asking until later.
+- A job that needs you always shows under Needs you, and one cut off by an update carries on by itself.
+- **Recent**: your chats and jobs together, newest first, under the menu. On a phone, tap the round button.
+- A job's chat shows the work as it happens after you answer a card there, and a job put off till later stays under Doing with the day it tries again.
+- Searching your chats looks only at what was said, one result per chat.
+- You stay signed in while Emplio updates or your internet drops.
+- **Add clients**: give Emplio a photo, an Excel or PDF, or type or say the names. It makes the list, you check it.
+- On your phone, a small live picture in the chat shows the website Emplio is working on. Tap it to see it all, take over, tap and type.
+- Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
+- A page in the owners' folder (pay, HR) can be opened to one person: pick them on the page in Knowledge.
+- An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
+- Set up a daily summary for a teammate and it shows only what they're allowed to see.
+- Settings, Schedule: "Background rounds" is now "Briefs and reports", on or off.
+
+### For developers
+
+- New `saved_jobs` table, `tasks.job`, `tasks.files` and `automations.job` (`saved-jobs.ts`): `GET /saved-jobs`, `POST /saved-jobs/:key/start`. Ready-made ones come from `cloud.jobPacks`.
+- `logins.client_id`; `GET /made?client=`; `GET` and `POST /notes` (`notes.ts` `placeOf` picks where a typed note goes, never wider than its writer may).
+- Gone: projects, services, meetings and processes (pages, commands, routes), the agents list, client stages and custom field setup, `tasks suggest`, visual replies (`VISUAL_REPLIES`) and the model pickers in Settings (what was picked still counts). Old addresses redirect; the tables and files stay. Right after updating, run `bun scripts/to-jobs.ts --apply` once: processes become saved jobs, runs going become tasks, and automations with `process:` get `job:` (they fail until then).
+- The saved jobs' names go to Emplio with each message (`saved-jobs.ts` `jobsNote`).
+- The owner's background rounds are gone (`heartbeat.ts`), with the old `emplio notes`, `emplio person` and `Session.thinker`. `reader.ts` reads only agents' threads. `company/heartbeat.md` and the journal are no longer used; existing files stay.
+- Automations: `for: <email>` runs as that teammate and can't list actions. `team.message` is listed for prompts that use `channels send`, and checked by `messageTeam` (sandbox.ts). The migration allows it on automations that were already on.
+- Clients are `private` from the start, and become so when their first handler is set. Run `bun scripts/assigned-clients.ts --apply` once after updating, for the ones already there.
+- New `notes` table and `emplio notes add|list|remove` (`notes.ts`): the server decides what may leave Me (`theirs`). `GET /conversations/:id/notes`, `POST /notes/:id/undo`.
+- New `page_people` table: who else sees a page or folder of `restricted/` (`private.ts` `sharedWith`). Run `bun scripts/fold-notes.ts --apply` once after updating to copy what's in clients' notes files onto the clients as notes.
+- Agents the whole team shares no longer learn from one person's threads.
+- Code mode is JavaScript now, one tool, `code`: every program runs on the server, sealed (`code.ts`, `code-room.js`, QuickJS through `run`), and only `bash(...)` and `python(...)` go to the computer. `requests.ts` answers `emplio.*`; plain values and functions are kept between programs (`code_sessions`). `CODE_MODE=0` still gives the command line.
+- The browser is worked from the server too (`pages.ts`, playwright-core over CDP). It waits for what was pressed and for the page's own data, not for trackers; `wait(5)` ends as soon as the page is still, `sleep(5)` is 5 seconds. Opening one does its parts at once (line, cookies, saved data, connection), and words are found and pressed or filled in one visit to the page. Emplio's mouse is drawn by the app over the live browser, no longer inside the website, and the page no longer jumps small for a moment each time Emplio looks at it.
+- Saved tools are JavaScript, `toolset/<area>.js` (`saved-tools.ts`); Python ones already there keep working.
+- The `readAfter` setting is gone; `checkIns` is off or on.
+
 ## 1.4.75 (2026-12-15)
 
 ### What's new

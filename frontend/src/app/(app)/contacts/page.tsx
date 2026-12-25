@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { ContactsPage } from "@/components/things/things";
+import { ContactsPage } from "@/components/clients/contacts";
 
 // The app layout renders nothing until the login check finishes, so there is no static shell to validate.
 export const instant = false;

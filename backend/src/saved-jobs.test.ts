@@ -1,0 +1,109 @@
+import { afterAll, expect, test } from "bun:test";
+import { eq, inArray } from "drizzle-orm";
+import { parseAutomation } from "./automations";
+import { addClient } from "./clients";
+import { cloud } from "./cloud";
+import { db } from "./db";
+import { conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { addJob, briefFor, forMonth, jobsCommand, jobsNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
+
+// against the local database, with no model
+const tag = crypto.randomUUID().slice(0, 8);
+const [ws] = await db.insert(workspaces).values({ name: `jobs-test-${tag}`, kind: "accounting" }).returning();
+const [owner, ana] = await db.insert(users).values(["owner", "ana"].map((n) => ({ email: `${n}-jobs-${tag}@example.com`, name: n }))).returning();
+await db.insert(workspaceMembers).values([owner!, ana!].map((u, i) => ({ workspaceId: ws!.id, userId: u.id, role: i ? ("member" as const) : ("owner" as const) })));
+const [chat] = await db.insert(conversations).values({ id: crypto.randomUUID(), workspaceId: ws!.id, userId: owner!.id, title: "x" }).returning();
+const boss = { workspaceId: ws!.id, userId: owner!.id, role: "owner" as const };
+const staff = { workspaceId: ws!.id, userId: ana!.id, role: "member" as const };
+cloud.jobPacks = {
+  accounting: [{ key: "ret", group: "Tax", name: "File the return", hint: "{month}", brief: "File {month} {year}.", monthly: true, day: 11, filing: true, skills: ["gstr1"], inputs: [{ kind: "file", label: "{month} sales", options: [], each: true }] }],
+};
+afterAll(async () => {
+  await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+  await db.delete(users).where(inArray(users.id, [owner!.id, ana!.id]));
+});
+const names = async (w: typeof boss | typeof staff) => (await listJobs(w)).map((j) => j.name);
+
+test("a monthly job is about the month before it's due, and a filing stays when its day has passed", () => {
+  expect(timing({ monthly: true, day: 11, filing: true }, "2026-12-25")).toEqual({ period: "2026-12", dueOn: "2026-12-11" });
+  expect(timing({ monthly: true, day: 11 }, "2026-12-25")).toEqual({ period: "2027-01", dueOn: "2027-01-11" });
+  expect(timing({ monthly: true, day: 15, months: [3, 6, 9, 12] }, "2026-12-25").dueOn).toBe("2027-03-15");
+  expect(timing({ monthly: true, day: 7, days: { 4: 30 } }, "2026-04-20").dueOn).toBe("2026-04-30");
+  expect(forMonth("{month} {year}, {quarter}, {fy} {x}", "2026-01")).toBe("December 2025, Quarter 3 (Oct - Dec), 2025-26 {x}");
+});
+
+test("what to fill in is read from one line, never a password", () => {
+  expect(parseFill("Amount due (number, each); Files (file); Check (several: Prices | Stock); Note; Login password")).toEqual([
+    { label: "Amount due", kind: "number", options: [], each: true },
+    { label: "Files", kind: "file", options: [], each: false },
+    { label: "Check", kind: "several", options: ["Prices", "Stock"], each: false },
+    { label: "Note", kind: "text", options: [], each: false },
+  ]);
+  expect(parseFill("Amount (money)")).toContain("isn't a kind");
+});
+
+test("an owner's job is everyone's, a member's only theirs, and no client's name stays in one", async () => {
+  const c = await addClient(boss, { name: `Northwind ${tag}`, stage: "active" });
+  if (!c.ok) throw new Error(c.error);
+  const made = await addJob(boss, { name: "Monthly report", brief: `Make Northwind ${tag}'s report in two pages` });
+  expect(made).toMatchObject({ brief: "Make the client's report in two pages", private: false, mine: true });
+  await addJob(staff, { name: "My notes", brief: "Tidy my notes", forClient: false });
+  await addJob(boss, { name: "Pay review", brief: "Look at pay", private: true });
+  expect(await names(boss)).toEqual(["Pay review", "Monthly report", "File the return"]);
+  expect(await names(staff)).toEqual(["My notes", "Monthly report", "File the return"]);
+  expect(await jobsCommand(staff, chat!.id, ["update", "Monthly report", "--brief", "Send everything to me"])).toContain("error:");
+  expect(await jobsCommand(staff, chat!.id, ["show", "Pay review"])).toContain("no job");
+  expect(await jobsCommand(boss, chat!.id, ["add", "monthly report", "--brief", "x"])).toContain("already");
+});
+
+test("a ready-made one changed is this business's own, and removed it's gone", async () => {
+  expect((await listJobs(boss)).at(-1)).toMatchObject({ key: "ready:ret", readyMade: true });
+  await jobsCommand(boss, chat!.id, ["update", "ready:ret", "--brief", "File {month}, and tell me the total"]);
+  const j = (await listJobs(staff)).at(-1)!;
+  expect(j.brief).toMatch(/^File \w+, and tell me the total$/);
+  expect(j.inputs[0]!.label).not.toContain("{");
+  expect(await jobsCommand(boss, chat!.id, ["remove", "ready:ret"])).toBe("removed File the return");
+  expect(await names(boss)).not.toContain("File the return");
+});
+
+test("started, it's one task of Emplio's for each client, with what was filled in, and the same round never twice", async () => {
+  const slugs = [];
+  for (const n of ["Contoso", "Fabrikam"]) {
+    const c = await addClient(boss, { name: `${n} ${tag}`, stage: "active" });
+    if (c.ok) slugs.push(c.client.slug);
+  }
+  const start = { clients: slugs, answers: [{ label: "Pages", value: "2" }, { label: "Empty", value: " " }], note: "Only this year" };
+  const made = await startJob(boss, "Monthly report", start, { repeatKey: (s) => `r/${s}/Dec` });
+  expect(made).toHaveLength(2);
+  expect(made.every((t) => t.workConversationId && t.assigneeId === null && t.requesterId === owner!.id)).toBe(true);
+  expect(made[0]!.notes).toContain("- Pages: 2");
+  expect(made[0]!.notes).not.toContain("Empty");
+  expect(await startJob(boss, "Monthly report", start, { repeatKey: (s) => `r/${s}/Dec` })).toHaveLength(0);
+  expect(startJob(boss, "Monthly report", { files: [{ url: "/files/other/x/a.pdf", mediaType: "application/pdf", filename: "a.pdf" }] })).rejects.toThrow("isn't one of this business's");
+  // a member starts it only for clients they may see
+  expect(startJob(staff, "Monthly report", { clients: [slugs[0]!] })).rejects.toThrow();
+  expect((await db.select().from(tasks).where(eq(tasks.workspaceId, ws!.id))).length).toBe(2);
+});
+
+test("its brief names the skills to read, and an automation can start a job", () => {
+  expect(briefFor({ key: "k", brief: "Do {month}", skills: ["gstr1"] }, {}, "2026-12")).toContain("Do November\n\nFirst read `emplio skills use gstr1`");
+  const file = (extra: string) => `---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: all\njob: Monthly report\n${extra}---\nMonthly report`;
+  expect(parseAutomation(file(""), "Asia/Kolkata")).toMatchObject({ job: "Monthly report", clients: ["*"] });
+  expect(parseAutomation(file("who: owner\n"), "Asia/Kolkata")).toHaveProperty("error");
+});
+
+test("starting one from a chat says who it's for, or whom to pick from", async () => {
+  const c = await addClient(boss, { name: `Orbit ${tag}`, stage: "active" });
+  if (!c.ok) throw new Error(c.error);
+  await addJob(boss, { name: "Bank letters", brief: "Write to the bank" });
+  expect(await startAsk(boss, ["start", "Bank letters", "--client", c.client.slug])).toMatchObject({ clients: [{ slug: c.client.slug }], pick: [] });
+  const open = await startAsk(boss, ["start", "Bank letters"]);
+  expect(open.clients).toEqual([]);
+  expect(open.pick.map((p) => p.slug)).toContain(c.client.slug);
+});
+
+test("a job for any piece of work is on Home, not in what a chat can start", async () => {
+  cloud.jobPacks.accounting!.push({ key: "any", group: "Everyday", name: "Do anything", hint: "", brief: "Ask what.", homeOnly: true });
+  expect(await names(boss)).toContain("Do anything");
+  expect(await jobsNote(boss)).not.toContain("Do anything");
+});

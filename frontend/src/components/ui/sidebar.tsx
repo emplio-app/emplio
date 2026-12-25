@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { Drawer } from "@base-ui/react/drawer"
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
@@ -17,13 +16,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { MenuIcon, PanelLeftIcon } from "lucide-react"
-import { haptic } from "@/lib/haptics"
+import { ArrowLeftIcon, PanelLeftIcon } from "lucide-react"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
+import { isMenuPage, menuAt } from "@/lib/menu"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = "16rem"
-const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 const SIDEBAR_WIDTH_KEY = "sidebar_width"
@@ -34,8 +34,6 @@ type SidebarContextProps = {
   state: "expanded" | "collapsed"
   open: boolean
   setOpen: (open: boolean) => void
-  openMobile: boolean
-  setOpenMobile: (open: boolean) => void
   isMobile: boolean
   toggleSidebar: () => void
   setWidth: (px: number) => void
@@ -66,7 +64,6 @@ function SidebarProvider({
   onOpenChange?: (open: boolean) => void
 }) {
   const isMobile = useIsMobile()
-  const [openMobile, setOpenMobile] = React.useState(false)
   const [width, _setWidth] = React.useState<string>(SIDEBAR_WIDTH)
   const setWidth = React.useCallback((px: number) => {
     const w = `${Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(px)))}px`
@@ -98,8 +95,8 @@ function SidebarProvider({
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
-  }, [isMobile, setOpen, setOpenMobile])
+    setOpen((open) => !open)
+  }, [setOpen])
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
@@ -127,12 +124,10 @@ function SidebarProvider({
       open,
       setOpen,
       isMobile,
-      openMobile,
-      setOpenMobile,
       toggleSidebar,
       setWidth,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, setWidth]
+    [state, open, setOpen, isMobile, toggleSidebar, setWidth]
   )
 
   return (
@@ -171,7 +166,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { isMobile, state } = useSidebar()
 
   if (collapsible === "none") {
     return (
@@ -188,44 +183,8 @@ function Sidebar({
     )
   }
 
-  if (isMobile) {
-    return (
-      // follows the finger: swipe in from the screen's edge to open, swipe back to close (globals.css .phone-drawer)
-      <Drawer.Root
-        open={openMobile}
-        // a small tap as it opens, like a phone's own side menus
-        onOpenChange={(open) => (open && haptic(), setOpenMobile(open))}
-        swipeDirection={side}
-      >
-        {/* narrow: anything wider sits over the buttons at the screen's edge */}
-        <Drawer.SwipeArea className={cn("fixed inset-y-0 z-40 w-3", side === "left" ? "left-0" : "right-0")} />
-        <Drawer.Portal>
-          <Drawer.Backdrop className="phone-drawer-backdrop fixed inset-0 z-50" />
-          <Drawer.Viewport className={cn("fixed inset-0 z-50 flex", side === "right" && "justify-end")}>
-            <Drawer.Popup
-              dir={dir}
-              data-sidebar="sidebar"
-              data-slot="sidebar"
-              data-mobile="true"
-              className="phone-drawer h-full w-(--sidebar-width) max-w-[85vw] bg-sidebar text-sidebar-foreground outline-none"
-              style={
-                {
-                  "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-                } as React.CSSProperties
-              }
-              {...props}
-            >
-              <Drawer.Title className="sr-only">Sidebar</Drawer.Title>
-              <Drawer.Description className="sr-only">Displays the mobile sidebar.</Drawer.Description>
-              <Drawer.Content className="flex h-full w-full flex-col pt-(--safe-top) pb-(--safe-bottom)">
-                {children}
-              </Drawer.Content>
-            </Drawer.Popup>
-          </Drawer.Viewport>
-        </Drawer.Portal>
-      </Drawer.Root>
-    )
-  }
+  // a phone has the tabs at its foot instead (chat/bottom-tabs.tsx)
+  if (isMobile) return null
 
   return (
     <div
@@ -279,17 +238,24 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isMobile } = useSidebar()
+  const pathname = usePathname()
+
+  // a phone has the tabs instead of the side menu; a page inside one of them gets the way back to it
+  if (isMobile)
+    // (a chat has its own, to wherever it was opened from)
+    return !isMenuPage(pathname) && !/^\/chat(\/|$)/.test(pathname) ? (
+      <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Back" nativeButton={false} render={<Link href={menuAt(pathname).href} />}>
+        <ArrowLeftIcon className="size-5" />
+      </Button>
+    ) : null
 
   return (
     <Button
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
-      data-tip="menu"
-      data-tip-side="bottom"
       variant="ghost"
       size="icon-sm"
-      // not on a phone: there the bottom bar's More opens the menu (chat/bottom-tabs.tsx)
       className={cn("max-md:hidden", className)}
       onClick={(event) => {
         onClick?.(event)
@@ -297,8 +263,7 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <PanelLeftIcon className="max-md:hidden" />
-      <MenuIcon className="md:hidden" />
+      <PanelLeftIcon />
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
   )

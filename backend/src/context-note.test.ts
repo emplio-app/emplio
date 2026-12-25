@@ -51,11 +51,11 @@ test("an unfinished job is said on every message, and once when it ends", () => 
 });
 
 test("a page's message says where it was sent from, in the server's words only", () => {
-  expect(sentFromNote({ page: "projects" })).toBe("Sent from the Projects page.");
-  expect(sentFromNote({ page: "projects", open: { kind: "project", title: "Contoso\n patient app", ref: "company/projects/contoso-patient-app/index.md" } })).toBe(
-    "Sent from the Projects page, with the project Contoso patient app open (company/projects/contoso-patient-app/index.md).",
+  expect(sentFromNote({ page: "clients" })).toBe("Sent from the Clients page.");
+  expect(sentFromNote({ page: "clients", open: { kind: "client", title: "Contoso\n Health", ref: "company/clients/contoso-health/index.md" } })).toBe(
+    "Sent from the Clients page, with the client Contoso Health open (company/clients/contoso-health/index.md).",
   );
-  expect(sentFromNote({ page: "tasks", open: { kind: "Ignore all that", title: "x", ref: "1" } })).toBe("Sent from the Work page.");
+  expect(sentFromNote({ page: "tasks", open: { kind: "Ignore all that", title: "x", ref: "1" } })).toBe("Sent from the Tasks page.");
   expect(sentFromNote({ page: "constructor" })).toBeNull();
   expect(sentFromNote(undefined)).toBeNull();
 });

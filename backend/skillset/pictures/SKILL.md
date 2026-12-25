@@ -11,7 +11,7 @@ Charts are different: those come from the charts skill.
 ## Make one
 
 `emplio image "<full description>" [--from <image>] [--ratio <w:h>] [--out /work/out/<name>.png]`
-(Python: `emplio.image("<description>", from_="<image>", ratio="16:9")`). It lands in /work/out/, you see it, and it
+(in a program: `emplio.image("<description>", { from: "<image>", ratio: "16:9" })`). It lands in /work/out/, you see it, and it
 shows in the chat by itself. `emplio image help` has every option.
 
 ## Describe it fully
