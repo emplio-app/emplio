@@ -294,6 +294,8 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
   if (takesOver(w, t, input)) set.requesterId = w.userId;
   if (input.status !== undefined) {
     set.status = input.status;
+    // what it waited on is over
+    if (input.status !== "waiting" && input.waitingOn === undefined) set.waitingOn = null;
     set.doneAt = input.status === "done" ? new Date() : null;
   }
   // a new due date or a new person starts the reminders over
@@ -428,7 +430,8 @@ export async function answerTask(w: Who, id: string, text: string) {
   const [claimed] = await db
     .update(tasks)
     .set({ status: "doing", waitingOn: null, summary: null, updatedAt: new Date() })
-    .where(and(eq(tasks.id, t.id), inArray(tasks.status, ["waiting", "review"])))
+    // put off till later too: what they said may be what it lacked
+    .where(and(eq(tasks.id, t.id), inArray(tasks.status, ["waiting", "review", ...(t.workConversationId ? (["todo"] as const) : [])])))
     .returning();
   if (!claimed) return { ok: false as const, error: "it's already being worked on or finished" };
   const who = await db.query.users.findFirst({ where: eq(users.id, w.userId), columns: { name: true } });
@@ -474,19 +477,23 @@ const ANSWER = "your answer: ";
 export const isSavedJob = async (chatId: string) => !!(await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId), isNotNull(tasks.job)), columns: { id: true } }));
 const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
 const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
+// their open pages show it at once, wherever it was asked or answered
+const changed = (rows: { userId: string | null }[]) => rows.forEach((r) => r.userId && notify(r.userId, ["tasks"]));
 export async function cardAsked(chatId: string, what: string, kind: "ok" | "answer" = "ok") {
   // one put off till later too: talked about in its chat meanwhile, it asks them now
   const waitingOn = `${kind === "ok" ? OK : ANSWER}${what}`.slice(0, 300);
-  await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), inArray(tasks.status, OPEN)));
+  changed(await db.update(tasks).set({ status: "waiting", waitingOn, updatedAt: new Date() }).where(and(ownTask(chatId), inArray(tasks.status, OPEN))).returning({ userId: tasks.requesterId }));
 }
 // answered: a card tapped, or they wrote in its chat (`wrote`: whatever it waited on, they're on it now): back to
 // being worked on
 export async function cardAnswered(chatId: string, wrote = false) {
-  await db
+  const rows = await db
     .update(tasks)
     // the line it ended on asked them, which is out of date now
     .set({ status: "doing", waitingOn: null, ...(wrote && { summary: null }), updatedAt: new Date() })
-    .where(and(ownTask(chatId), eq(tasks.status, "waiting"), wrote ? undefined : onThem));
+    .where(and(ownTask(chatId), eq(tasks.status, "waiting"), wrote ? undefined : onThem))
+    .returning({ userId: tasks.requesterId });
+  changed(rows);
 }
 // The task of Emplio's this chat is for, while it isn't finished: Stop in the chat stops it for good
 export const openTaskIn = (chatId: string) => db.query.tasks.findFirst({ where: and(ownTask(chatId), inArray(tasks.status, OPEN)), columns: { id: true } });
@@ -628,7 +635,9 @@ export async function repliedIn(chatId: string, person: { userId: string; userNa
   await quiet(chatId);
   const t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
   if (!t || working.has(t.id)) return;
-  await ended(t.id, chatId, doer ? `a look from ${person.userName}` : null, again);
+  // with nothing of it still at work, it's waiting on them, not "doing"
+  const { stillWorking } = await import("./jobs");
+  await ended(t.id, chatId, doer || !(await stillWorking(chatId)) ? `a look from ${person.userName}` : null, again);
   notify(person.userId, ["tasks"]);
 }
 
@@ -666,6 +675,7 @@ export function taskMessage(o: { id: string; title: string; asker: string; due: 
     `- finished: \`emplio tasks done ${o.id}\``,
     `- needs a person (a decision, an OK, a reply): \`emplio tasks update ${o.id} --status waiting --waiting "<who and what>"\``,
     `- only time will help (a reply due, a site that's down): \`emplio tasks update ${o.id} --status todo --due <when to try again>\` (it starts again then). Stuck on anything ${o.asker} could settle: ask them now instead`,
+    `When ${o.asker} writes here later, leave it right again the same way. They say not now, or to wait: \`--status todo --due <the day they gave, else tomorrow 10:00>\`, so it stops asking them.`,
     `End with one line of under 12 simple words for ${o.asker}: the result, or what they must decide. Nothing new since the last run: say so in under 12 simple words.`,
   ].join("\n");
 }
@@ -783,6 +793,8 @@ export const USAGE = `usage: emplio tasks list [--all] [--ai] [--who <name or em
        emplio tasks show <id>                     one task in full
        emplio tasks add <title> [options]         a new task, asked for by this chat's person; a short title, 8 words at most ("Reply to Taroon on MSME ETA"), the details in --notes
        emplio tasks update <id> [options]         change one
+       emplio tasks answer <id> <what they said>  what a task of yours waits for, said in this chat: it carries on
+                                                  in its own chat
        emplio tasks done <id>                     mark it finished
        emplio tasks remove <id>                   delete it (wrongly added); otherwise --status cancelled
 options: --to <email, name, me or ai>  who does it (default: ai)
@@ -965,6 +977,9 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (!Object.keys(i).length) return USAGE;
     if (i.status === "done") i.status = await finished(words[0]);
     const now = await find(w, words[0]);
+    // done in its own chat: "doing" set from another one starts nothing, and it would say so for good
+    if (now && i.status === "doing" && !now.assigneeId && now.status !== "doing" && now.workConversationId && now.workConversationId !== conversationId)
+      return `error: it's worked on in its own chat. emplio tasks answer ${now.id.slice(0, 8)} "<all they said for it>" carries it on there; don't do it here too, or hand it to an agent`;
     // its card is up (an OK, a code, a question): what the task waits on stays the card's, so Home shows it and the answer
     // carries the task on. Emplio's own words for it would hide it
     if (now?.status === "waiting" && i.status === "waiting" && [OK, ANSWER].some((x) => now.waitingOn?.startsWith(x))) delete i.waitingOn;
@@ -979,6 +994,13 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (now?.job && now.notes && i.notes && !i.notes.includes(now.notes)) i.notes = `${now.notes}\n\n${i.notes}`;
     const r = await updateTask(w, words[0], i, conversationId);
     return r.ok ? `updated ${show(r.task)}` : `error: ${r.error}`;
+  }
+  // they said it in another chat: it goes to the one that asked, which carries on there
+  if (sub === "answer" && words[1]) {
+    const t = await find(w, words[0]!);
+    if (t?.workConversationId && t.workConversationId === conversationId) return "error: you're in its chat: carry on here";
+    const r = await answerTask(w, words[0]!, words.slice(1).join(" "));
+    return r.ok ? `told: "${r.task.title}" carries on in its own chat, and what comes of it is told here. Don't do it here too` : `error: ${r.error}`;
   }
   if (sub === "done" && words[0]) {
     const r = await updateTask(w, words[0], { status: await finished(words[0]) }, conversationId);

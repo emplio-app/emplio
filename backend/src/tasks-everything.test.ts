@@ -111,3 +111,14 @@ test("one put off till tomorrow that asks them something needs them now; one a r
   await pickUp(await get(t.id));
   expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "a fix: it was cut off" });
 });
+
+test("doing isn't set from another chat on a job with its own: what they said goes there", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
+  const t = await task({ title: "File it", status: "waiting", waitingOn: "your answer: which?", job: "ready:gstr1", workConversationId: chat });
+  expect(await tasksCommand(who, main, ["update", t.id, "--status", "doing"])).toContain("tasks answer");
+  expect((await get(t.id)).status).toBe("waiting");
+  expect(await tasksCommand(who, chat, ["answer", t.id, "no sales"])).toContain("you're in its chat");
+  await tasksCommand(who, chat, ["update", t.id, "--status", "todo", "--due", "2099-01-01"]);
+  expect(await get(t.id)).toMatchObject({ status: "todo", waitingOn: null });
+});
