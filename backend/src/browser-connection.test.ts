@@ -11,7 +11,7 @@ afterAll(() => void (cloud.browser = real));
 let switches = 0;
 cloud.browser = {
   ...real,
-  listHosted: async (chat: string) => [{ id: chat, liveUrl: "https://live", cdpUrl: "http://nowhere.invalid", timeoutAt: new Date(Date.now() + 3600_000).toISOString() }],
+  startHosted: async (chat: string) => ({ id: chat, liveUrl: "https://live", cdpUrl: "http://nowhere.invalid", timeoutAt: new Date(Date.now() + 3600_000).toISOString() }),
   useProxy: async () => (switches++, true),
 };
 

@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type CDPSession, type ConnectOverCDPTransport, type ElementHandle, type Page, type Request } from "playwright-core";
 import { siteOf } from "./site-calls";
-import { socketUrl } from "./browser";
+import { isRestoring, socketUrl } from "./browser";
 
 // A chat's browser, worked from here: the page's own words and boxes come to this server and presses go from it, with
 // nothing in between (it used to be a tool on the person's computer, a trip more for every step). Which browser that is,
@@ -68,7 +68,6 @@ export async function attach(chat: string, id: string, cdpUrl: string, pointer: 
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
   const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, downloads: 0, yes: false };
-  await context.addInitScript(pointer).catch(() => {});
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
@@ -79,6 +78,8 @@ export async function attach(chat: string, id: string, cdpUrl: string, pointer: 
   context.on("weberror", (e) => latest(w.said, `uncaught: ${e.error().message.slice(0, 500)}`));
   // the newest tab is the one in use; when it closes, the one before it
   const use = (page: Page) => {
+    // browser.ts's own, gone in a moment
+    if (isRestoring(page.url())) return;
     w.page = page;
     w.tabs.push({ id: ++w.tabbed, page });
     page.on("close", () => drop(w, page));
@@ -89,8 +90,10 @@ export async function attach(chat: string, id: string, cdpUrl: string, pointer: 
     });
     page.on("download", () => void w.downloads++);
   };
-  for (const p of context.pages()) if (!/^(chrome|devtools|edge)/.test(p.url())) use(p), await p.evaluate(pointer).catch(() => {});
   context.on("page", use);
+  const there = context.pages().filter((p) => !/^(chrome|devtools|edge)/.test(p.url()) && !isRestoring(p.url()));
+  there.forEach(use);
+  await Promise.all([context.addInitScript(pointer).catch(() => {}), ...there.map((p) => p.evaluate(pointer).catch(() => {}))]);
   if (!w.tabs.length) await context.newPage();
   browser.on("disconnected", () => void (windows.get(chat) === w && windows.delete(chat)));
   windows.set(chat, w);
@@ -335,18 +338,29 @@ const SPOT = async (e: Element) => {
 };
 // Several things fit the words: "REFRESH" is a button, and in a sentence beside it. The one that can be used, if there's only
 // one; otherwise what they are, so the right one can be named
+const wordsOf = (ref: string) => ref.match(/^text=["']?(.*?)["']?$/i)?.[1] ?? ref.match(/name=["'](.*?)["']/)?.[1] ?? "";
+const PICK = (all: Element[], words: string) => {
+  const use = "button, a, input, select, textarea, label, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [onclick]";
+  const say = (e: Element) => ((e as HTMLElement).innerText || (e as HTMLInputElement).value || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  const seen = new Set<Element>();
+  const usable = all.map((e, i) => ({ i, e, on: e.closest(use) })).filter(({ e, on }) => on && e.checkVisibility({ visibilityProperty: true }) && !on.matches(":disabled") && !seen.has(on) && seen.add(on));
+  const same = usable.filter(({ on }) => say(on!) === words);
+  const exact = same.length ? same : usable.filter(({ on }) => say(on!).toLowerCase() === words.toLowerCase());
+  const left = exact.length ? exact : usable;
+  return { pick: left.length === 1 ? left[0]!.i : null, list: (left.length ? left.map(({ on }) => on!) : all).slice(0, 5).map((e) => `${e.tagName.toLowerCase()} "${say(e).slice(0, 50)}"`) };
+};
+// For words, find it and do something to it there and then, in one go: a far browser takes five trips to only hand it over.
+// Null: not there yet, more than one, or the page went. handle() waits, or says what's wrong
+async function atOnce<T>(w: Window, given: string, work: (e: Element, arg: never) => T | Promise<T>, arg?: unknown): Promise<T | null> {
+  const ref = bareRef(given);
+  if (isRef(ref)) return null;
+  if (moving(w) || w.stale) await settle(w);
+  // made here from its parts: a function sent to the page can't reach the ones beside it
+  const there = new Function("all", "given", `const i = all.length === 1 ? 0 : (${PICK})(all, given[0]).pick; return i === null ? null : (${work})(all[i], given[1]);`) as (all: Element[], given: unknown[]) => T | null;
+  return el(w, ref).evaluateAll(there, [wordsOf(ref), arg]).catch(() => null) as Promise<T | null>;
+}
 async function oneOf(w: Window, ref: string) {
-  const words = (ref.match(/^text=["']?(.*?)["']?$/i)?.[1] ?? ref.match(/name=["'](.*?)["']/)?.[1] ?? "");
-  const { pick, list } = await el(w, ref).evaluateAll((all, words) => {
-    const use = "button, a, input, select, textarea, label, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [onclick]";
-    const say = (e: Element) => ((e as HTMLElement).innerText || (e as HTMLInputElement).value || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-    const seen = new Set<Element>();
-    const usable = all.map((e, i) => ({ i, e, on: e.closest(use) })).filter(({ e, on }) => on && e.checkVisibility({ visibilityProperty: true }) && !on.matches(":disabled") && !seen.has(on) && seen.add(on));
-    const same = usable.filter(({ on }) => say(on!) === words);
-    const exact = same.length ? same : usable.filter(({ on }) => say(on!).toLowerCase() === words.toLowerCase());
-    const left = exact.length ? exact : usable;
-    return { pick: left.length === 1 ? left[0]!.i : null, list: (left.length ? left.map(({ on }) => on!) : all).slice(0, 5).map((e) => `${e.tagName.toLowerCase()} "${say(e).slice(0, 50)}"`) };
-  }, words);
+  const { pick, list } = await el(w, ref).evaluateAll(PICK, wordsOf(ref));
   if (pick === null) throw new Error(`${list.length} things fit that: ${list.join(", ")}. Use a ref, or add >> nth=0 for the first.`);
   return el(w, ref).nth(pick).elementHandle({ timeout: 3000 });
 }
@@ -369,7 +383,7 @@ const PUT = (e: Element, value: string) => {
   const at = window === window.top ? { x: now.x + now.width / 2, y: now.y + now.height / 2 } : null;
   const told = () => ["input", "change"].forEach((t) => e.dispatchEvent(new Event(t, { bubbles: true })));
   const done = (ok: boolean) => ({ kind, at, in: ok });
-  if (kind === "password" || e.matches(":disabled, [readonly], [aria-disabled=true]") || !now.width) return done(false);
+  if (e.matches(":disabled, [readonly], [aria-disabled=true]") || !now.width) return done(false);
   if (kind === "list") {
     const list = e as HTMLSelectElement;
     const same = (s: string) => s.replace(/\s+/g, " ").trim() === value.replace(/\s+/g, " ").trim();
@@ -434,6 +448,7 @@ async function shoot(w: Window, page: Page, scale?: number) {
 
 type Flags = Record<string, unknown>;
 const KEY = /^(Enter|Escape|Tab|Space|Backspace|Delete|Home|End|Insert|F\d+|Arrow\w+|Page(Up|Down)|((Control|ControlOrMeta|Meta|Shift|Alt)\+)+\w+)$/;
+const ABOUT = new Function("e", `return (async () => ({ name: (${NAME})(e), ...(await (${SPOT})(e)) }))()`) as (e: Element) => Promise<{ name: string; spot: Point | null }>;
 const isXY = (a: unknown[]) => typeof a[0] === "number" && typeof a[1] === "number";
 const str = (v: unknown, what: string) => {
   if (typeof v !== "string" || !v.trim()) throw new Error(what);
@@ -447,29 +462,34 @@ async function press(w: Window, args: unknown[], o: Flags) {
     return w.page.mouse.click(at.x, at.y, how);
   }
   const ref = str(args[0], 'say what to press: a ref like "e12", words like text=Next, or x, y in the picture');
+  const modifiers = o.newTab ? (["ControlOrMeta"] as "ControlOrMeta"[]) : undefined;
+  const pressAt = (name: string, spot: Point) => {
+    aim(w, spot, name ? `Pressing ${name.slice(0, 40)}` : "");
+    return w.page.mouse.click(spot.x, spot.y, how);
+  };
+  const quick = modifiers ? null : await atOnce(w, ref, ABOUT);
+  if (quick?.spot) return pressAt(quick.name, quick.spot);
   const h = await handle(w, ref);
   const [name, { spot }] = await Promise.all([h.evaluate(NAME), h.evaluate(SPOT)]);
+  if (spot && !modifiers) return pressAt(name, spot);
   aim(w, spot, name ? `Pressing ${name.slice(0, 40)}` : "");
-  const modifiers = o.newTab ? (["ControlOrMeta"] as "ControlOrMeta"[]) : undefined;
-  if (spot && !modifiers) return w.page.mouse.click(spot.x, spot.y, how);
   return h.click({ timeout: 6000, ...how, modifiers });
 }
 async function fill(w: Window, args: unknown[]) {
   const [a, b] = args;
   const boxes = Array.isArray(a) ? (a as { ref: string; value: unknown }[]) : a && typeof a === "object" ? Object.entries(a).map(([ref, value]) => ({ ref, value })) : [{ ref: str(a, 'fill takes a ref and what to put in it: fill("e4", "Acme"), or many at once: fill({ e4: "Acme", e5: "yes" })'), value: b }];
-  const all = await Promise.all(boxes.map(async (x) => ({ value: x.value === true ? "yes" : x.value === false ? "no" : String(x.value ?? ""), l: await handle(w, x.ref) })));
-  const put = await Promise.all(all.map(({ l, value }) => l.evaluate(PUT, value)));
-  for (const [i, { l, value }] of all.entries()) {
+  const all = await Promise.all(boxes.map(async (x) => ({ value: x.value === true ? "yes" : x.value === false ? "no" : String(x.value ?? ""), ref: str(x.ref, "each box needs a ref") })));
+  const put = await Promise.all(all.map(async ({ ref, value }) => (await atOnce(w, ref, PUT, value)) ?? (await handle(w, ref)).evaluate(PUT, value)));
+  for (const [i, { ref, value }] of all.entries()) {
     const { kind, at } = put[i]!;
     aim(w, at, "Filling in the form", false);
+    if (kind === "password" && value) w.secrets.add(value);
     if (put[i]!.in) continue;
+    const l = await handle(w, ref);
     // what didn't take: Playwright's careful way, which also waits for a list to fill up after the one before it
     if (kind === "list") await l.selectOption({ label: value }).catch(() => l.selectOption(value));
     else if (kind === "tick") await l.setChecked(!/^(no|off|false|untick)/i.test(value), { timeout: 4000 });
-    else {
-      if (kind === "password" && value) w.secrets.add(value);
-      await l.fill(value);
-    }
+    else await l.fill(value);
   }
 }
 export type File = { name: string; mimeType: string; buffer: Buffer };
@@ -522,6 +542,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         if (o.newTab && w.page.url() !== "about:blank") await w.context.newPage();
         const got = await w.page.goto(address, { timeout: 45_000, waitUntil: "domcontentloaded" }).catch((e: Error) => {
           // an address that gives a file leaves the page where it was
+          if (/Timeout/.test(e.message)) throw new Error("the site didn't answer within 45 seconds: it's slow or down. Try it once more; then another page of it, or another way");
           if (!/Download is starting|ERR_ABORTED/.test(e.message)) throw e;
           return null;
         });

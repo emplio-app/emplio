@@ -23,7 +23,7 @@ import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
 import { searchFiles } from "./file-index";
 import { computersApiBase, deviceFor, localBox, notify, whenLive, type Conn } from "./devices";
 import { browserKindFor, isDeviceBrowser } from "./device-browser";
-import { BrowserGone, browserFor, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
+import { BrowserGone, browserForget, browserLocal, browserOpen, browserSize, connectionFor, forget, restoreNamed, socketUrl, startedFor, stopBrowser, newDownloads, pageChecked, signInLink } from "./browser";
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
 import { isShowing, takeShown } from "./browser-show";
 import { timezoneOf } from "./time";
@@ -194,21 +194,26 @@ function browserRefused(s: Session) {
 // This chat's browser, started on first use, and what a command needs to drive it. text: the command's words, for
 // the connection a site needs (connectionFor)
 const BROWSER_ATTACH_MS = 45_000;
-async function attachBrowser(s: Session, text: string) {
+// connect: something else that needs its line, made meanwhile. All of it at once: each is several trips to a far browser
+async function attachBrowser(s: Session, text: string, connect?: (id: string, cdpUrl: string) => Promise<unknown>) {
   const owner = { workspaceId: s.workspaceId, userId: s.user.id };
-  let live = await browserFor(s.conversationId, owner);
+  let live = await startedFor(s.conversationId, owner);
   // the person closed the Chrome their computer started: a fresh one
   if (isDeviceBrowser(live.id) && !(await socketUrl(live.cdpUrl).then(() => true, (e) => (e instanceof BrowserGone ? false : Promise.reject(e))))) {
     await forget(s.conversationId, live);
-    live = await browserFor(s.conversationId, owner);
+    live = await startedFor(s.conversationId, owner);
   }
-  await connectionFor(live, owner, text).catch((error) => console.error("browser connection not chosen:", error));
-  // the saved data of the sites this step names (the rest of the saved sites only get their cookies)
-  await restoreNamed(live, text).catch((error) => console.error("browser state not restored:", error));
   // the tool's background process is per session: a new browser (after an idle stop) gets a fresh one. A computer's browser ids all
   // start dev_<computer>, so its name comes from the browser's own key: chats on one computer must not share a session.
   // the agent's tool drops the path of an http address, so a browser on someone's computer (its address has one) gets the socket's own
   const cdp = isDeviceBrowser(live.id) ? await socketUrl(live.cdpUrl) : live.cdpUrl;
+  await Promise.all([
+    live.restoring,
+    connectionFor(live, owner, text).catch((error) => console.error("browser connection not chosen:", error)),
+    // the saved data of the sites this step names (the rest of the saved sites only get their cookies)
+    restoreNamed(live, text).catch((error) => console.error("browser state not restored:", error)),
+    connect?.(live.id, cdp),
+  ]);
   const env: Record<string, string> = { BROWSER_CDP_URL: cdp, BROWSER_SESSION: `chat-${isDeviceBrowser(live.id) ? `dev-${live.id.split("_")[2]}` : live.id.slice(0, 8)}-${POINTER_TAG}`, BROWSER_POINTER: POINTER_PATH, ...(live.paid && { BROWSER_PAID: "1" }) };
   return { id: live.id, env };
 }
@@ -1837,7 +1842,7 @@ export function browserGuide(s: Session, commands = false) {
     return inCode(`[${commands ? `Browser commands (\`emplio browser help\` shows them again):\n\`\`\`js\n${BROWSER_COMMANDS}\n\`\`\`\n` : ""}How to work a site, fastest first:
 1. A browser result lists new calls the page made (\`POST /api/expenses 201 sends {date, amount} returns {id}\`). Repeat them from the signed-in page: \`emplio.browser.calls("POST", "/api/expenses")\` shows one in full; \`await emplio.browser.send("GET", "/api/expenses?page=2")\`, \`send("POST", "/api/expenses", { date, amount })\`. Reading: use send rather than clicking through pages. Saving: do the first on the page, read its call, then send the rest one at a time, stopping at the first failure. Old form sites (\`returns page\`): open the record's form, then \`send("POST", "/invoices/13", "amount=150")\` with only the fields you change. Calls seen before are listed when you open a site.
 - Doing the same thing on a site a second time: make it a function using send, or words for what it presses ('role=button[name="Save"]'), never refs, and keep it as a tool for that site (\`emplio.tools.save(changeDate, { area: "<site>", about, risk: "safe" })\`, "risky" if it submits, pays, sends or deletes); then call it, in a loop for many.
-2. Steps are what a site costs (each program re-reads the chat): all you already know in one program, a failing step stops it: sign in and go on, a whole form and its save. What comes next you can often name already (\`press("text=Add to Cart")\`, then \`open("/cart")\`), so go on in the same program, with no waits between.
+2. Steps are what a site costs (each program re-reads the chat): all you already know in one program, a failing step stops it: sign in and go on, a whole form and its save. What comes next you can often name already (\`press("text=Add to Cart")\`, then \`open("/cart")\`), so go on in the same program, with no waits between. Several presses on one page (add three things, tick a list): all of them, then one look: the page you're shown after the program. A press that fails stops it by itself, so don't read after each, unless what it shows decides the next.
 3. The same change on several records: one program looping over them, by words (refs change per page), printing each outcome; the first by hand.
 4. A record's own page: open its address (\`links()\` gives them) instead of searching or paging.
 5. Looking for one thing on a long page: \`read({ find: "save|submit" })\`.
@@ -3337,9 +3342,8 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     // its connection and saved sign-ins go by the site, so by the address it opens
     const address = args.find((a): a is string => typeof a === "string" && /^(https?:\/\/|[\w-]+(\.[\w-]+)+)/i.test(a));
     if (!browserId || what === "open" || sub === "local") {
-      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser"), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
+      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser", (id, cdp) => attach(chat, id, cdp, POINTER)), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
       if (!live) throw new Error("the browser didn't respond (it may be stuck on a page). Try again in a minute, or do this without the browser");
-      await attach(chat, live.id, live.env.BROWSER_CDP_URL!, POINTER);
       browserId = live.id;
       extra.browser = s.channel === "web" ? { id: live.id } : { id: live.id, signInLink: signInLink(chat) };
       known = downloadsOf(chat);
