@@ -2,7 +2,7 @@
 
 import type { OnePasswordStatus, SaveLoginCard } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2Icon, KeyRoundIcon, LockKeyholeIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { CheckCircle2Icon, KeyRoundIcon, LockKeyholeIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppLogo, useConnect, useConnections } from "@/components/chat/connect-card";
 import { loginsQueryKey, SaveLoginDialog, useLogins } from "@/components/logins/save-login";
@@ -50,15 +50,15 @@ export function LoginsPage() {
     <div className="flex h-full min-h-0 flex-col">
       {confirmDialog}
       {keyDialog}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
-        <SidebarTrigger />
-        <h1 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Passwords & keys</h1>
-        <Button size="sm" className="ml-auto gap-1.5" onClick={() => setAdding(true)}>
-          <PlusIcon className="size-3.5" /> Add
-        </Button>
-      </header>
-      <div className="under-tabs min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-6">
+      <div className="under-tabs relative min-h-0 flex-1 overflow-y-auto">
+        <SidebarTrigger className="absolute top-3 left-3" />
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 pt-2 pb-4 md:pt-14">
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold">Website sign-ins</h1>
+            <Button variant="outline" className="h-10 px-4" onClick={() => setAdding(true)}>
+              Add
+            </Button>
+          </div>
           {done && (
             <div className="flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm">
               <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-primary" />
@@ -109,7 +109,7 @@ export function LoginsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{l.site}</div>
                     <div className="truncate text-xs text-muted-foreground">
-                      {[l.name, l.username, l.from === "1password" ? "from 1Password" : l.usedAt ? `used ${when(l.usedAt)}` : "not used yet"].filter(Boolean).join(" · ")}
+                      {[l.client?.name ?? l.name, l.username, l.from === "1password" ? "from 1Password" : l.usedAt ? `used ${when(l.usedAt)}` : "not used yet"].filter(Boolean).join(" · ")}
                     </div>
                   </div>
                   {l.from !== "1password" && (

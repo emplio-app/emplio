@@ -24,7 +24,8 @@ const kindOf = (t: Task): Kind =>
   t.assigneeId ? "mine" : t.status === "review" ? "check" : t.waitingOn?.startsWith(OK) ? "ok" : "answer";
 const LABEL: Record<Kind, string> = { ok: "Needs your OK", answer: "Needs your answer", check: "Ready to check", mine: "Yours" };
 
-export function NeedsYou({ items, onDone, onTomorrow, onDetails }: { items: Task[]; onDone: (t: Task) => void; onTomorrow: (t: Task) => void; onDetails: (t: Task) => void }) {
+// bare: under its own heading already (Home's tab)
+export function NeedsYou({ items, onDone, onTomorrow, onDetails, bare }: { bare?: boolean; items: Task[]; onDone: (t: Task) => void; onTomorrow: (t: Task) => void; onDetails: (t: Task) => void }) {
   // skipped go to the back (Previous brings the back one round again); answered leave at once, before the list catches up
   const [rank, setRank] = useState<Record<string, number>>({});
   const [gone, setGone] = useState<string[]>([]);
@@ -42,7 +43,7 @@ export function NeedsYou({ items, onDone, onTomorrow, onDetails }: { items: Task
   return (
     <section aria-label="Needs you" className="grid gap-2">
       <div className="flex items-center justify-between">
-        <h2 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">Needs you · {deck.length}</h2>
+        <h2 className="px-2 font-sans text-sm font-medium tracking-normal max-md:px-1">{bare ? (deck.length > 1 ? `1 of ${deck.length}` : "") : `Needs you · ${deck.length}`}</h2>
         {deck.length > 1 && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Button variant="ghost" size="icon-xs" aria-label="Previous" onClick={back}>
@@ -87,7 +88,7 @@ function DecisionCard({ t, onLeave, onSkip, onDone, onTomorrow, onDetails }: { t
   // its own chat; an older one gets one now
   const open = async () => {
     const chat = t.workConversationId ?? (await api<{ chatId: string | null }>(`/tasks/${t.id}/chat`, {})).chatId;
-    if (chat) router.push(`/chat/${chat}?from=tasks`);
+    if (chat) router.push(`/chat/${chat}`);
   };
   const late = t.dueAt && daysAway(t.dueAt) < 0;
   const said = kind === "ok" ? t.waitingOn!.slice(OK.length) : kind === "mine" ? t.notes : (card?.summary ?? t.summary ?? t.waitingOn);

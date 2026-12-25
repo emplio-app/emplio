@@ -6,9 +6,9 @@
 import type { Mention, SentFrom } from "@emplio/shared";
 import type { ChatStatus, FileUIPart } from "ai";
 import { ArrowUpIcon, AtSignIcon, FileIcon, FolderIcon, MessageCircleIcon, PaperclipIcon, PhoneIcon, PlusIcon, SquareSlashIcon, UploadIcon } from "lucide-react";
-import { startCall, useCall } from "@/components/chat/voice-call";
+import { useDraft } from "@/components/chat/draft";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   PromptInput,
@@ -25,7 +25,9 @@ import { QuoteChips, withQuotes, type Quote } from "@/components/chat/quote";
 import { useSkillMenu } from "@/components/chat/skill-menu";
 import { VoiceInput, type VoiceLine } from "@/components/chat/voice-input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { fetchChatEarly, useConversations } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { useConversations } from "@/lib/api";
+import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { readDropped, zipFolder } from "@/lib/zip-folder";
 
@@ -332,82 +334,59 @@ const mentionOf = (o: Open): Mention => ({
   label: o.title,
 });
 
-// Emplio's message box at the foot of a page, or of a side sheet (sheet): what's sent goes into the main chat, which
-// opens and sends it (chat-view.tsx picks SAY_TEXT up) with a hidden note of where it was sent from. With a thing
-// open, the box starts with its @mention, theirs to delete; that box isn't kept as a draft, the page's own is.
-export function PageAsk({ open, sheet }: { open?: Open | null; sheet?: boolean }) {
+// Emplio's message box away from a chat: on Home (inline) and at the foot of a side sheet (sheet). What's sent opens a new
+// chat and goes into it (chat-view.tsx picks SAY_TEXT up) with a hidden note of where it was sent from and what was open.
+export function PageAsk({ open, sheet, inline }: { open?: Open | null; sheet?: boolean; inline?: boolean }) {
   const page = usePathname().split("/")[1] ?? "";
   const key = open ? `${open.kind}:${open.ref}:${open.title}` : page;
-  return <PageBox key={key} page={page} open={open ?? undefined} sheet={sheet} />;
+  return <PageBox key={key} page={page} open={open ?? undefined} sheet={sheet} inline={inline} />;
 }
 
-// Each page puts the box over its own foot (AskFloat), centred on what it's about; a page with a thing open on it (a process, a note,
-// a table) says so with useAskOpen, and the box starts with its @mention.
+// A page with a thing open on it (a client, a note, a table) says so here, for the chat button to pass on.
 // ponytail: one page shows at a time, so one value is enough
 let shown: Open | null = null;
-const listeners = new Set<() => void>();
 export function useAskOpen(open: Open | null | undefined) {
   const k = open ? `${open.kind}:${open.ref}:${open.title}` : "";
   useEffect(() => {
     shown = open ?? null;
-    listeners.forEach((f) => f());
-    return () => {
-      shown = null;
-      listeners.forEach((f) => f());
-    };
+    return () => void (shown = null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- k is open, by value
   }, [k]);
 }
+// what's sent about an open thing carries its @mention, whether or not they typed it
+export function aboutOpen<T extends { text: string; mentions: Mention[] }>(m: T, open?: Open): T {
+  if (!open) return m;
+  const at = mentionOf(open);
+  return { ...m, mentions: m.mentions.some((x) => x.id === at.id) ? m.mentions : [...m.mentions, at], text: m.text.includes(`@${at.label}`) ? m.text : `@${at.label} ${m.text}` };
+}
+
 // the chat's box at its column's foot (chat-view.tsx): what scrolls above fades out under it
-export const ASK_FOOT = "page-ask pointer-events-none relative z-10 -mt-6 shrink-0 bg-linear-to-t from-background from-70% to-transparent pt-6 pb-[max(0.75rem,var(--safe-bottom))] max-md:pb-3";
-export function AskFloat({ className }: { className?: string }) {
-  const open = useSyncExternalStore(
-    (f) => (listeners.add(f), () => void listeners.delete(f)),
-    () => shown,
-    () => null,
-  );
-  const ref = useRef<HTMLDivElement>(null);
-  // on a phone the box waits behind a round button, so the page keeps its height; tapping outside puts it away again
-  const [opened, setOpened] = useState(false);
-  useEffect(() => void (opened && ref.current?.querySelector("textarea")?.focus()), [opened]);
-  // its height as --ask-h: a page's lists (.under-tabs, globals.css) end above it, so nothing stays hidden under it
-  useEffect(() => {
-    const el = ref.current;
-    const set = (h: number) => document.documentElement.style.setProperty("--ask-h", `${h}px`);
-    if (!el) return;
-    const ro = new ResizeObserver(() => set(el.offsetHeight));
-    ro.observe(el);
-    return () => (ro.disconnect(), set(0));
-  }, []);
-  // floating over the page's foot on a soft fade, so what scrolls under it doesn't show through: the page keeps its whole height; on a phone, above the tabs
+export const ASK_FOOT = "page-ask pointer-events-none relative z-10 -mt-6 shrink-0 bg-linear-to-t from-background from-70% to-transparent pt-6 pb-[max(0.75rem,var(--safe-bottom))]";
+
+// On every page (the app's layout): a new chat with Emplio, which knows the page they came from and what was open on it
+export function ChatButton() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { newDraft } = useDraft();
+  const { data: conversations } = useConversations();
+  if (/^\/chats?(\/|$)/.test(pathname)) return null;
+  const unread = conversations?.some((c) => c.unread && !c.archived);
   return (
-    <>
-      {opened && <div aria-hidden className="fixed inset-0 z-20 bg-black/20 md:hidden" onClick={() => setOpened(false)} />}
-      <div
-        ref={ref}
-        className={cn(
-          "page-ask pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-background from-55% via-background/80 via-75% to-transparent pt-8 pb-[max(0.75rem,var(--safe-bottom))] max-md:pb-[calc(var(--tabs-h)+0.75rem)]",
-          !opened && "max-md:bg-none max-md:pt-0",
-          className,
-        )}
-      >
-        <div id="ask-slot" className={cn(!opened && "max-md:hidden")}>
-          <PageAsk open={open} />
-        </div>
-        {!opened && (
-          <div className="flex justify-end px-4 md:hidden">
-            <button
-              type="button"
-              aria-label="Ask Emplio"
-              onClick={() => setOpened(true)}
-              className="pointer-events-auto grid size-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
-            >
-              <MessageCircleIcon className="size-6" />
-            </button>
-          </div>
-        )}
-      </div>
-    </>
+    <Button
+      size="icon"
+      aria-label={unread ? "Chat with Emplio, new message" : "Chat with Emplio"}
+      data-tip="chat-button"
+      data-tip-side="top"
+      onClick={() => {
+        haptic();
+        newDraft({ page: pathname.split("/")[1] ?? "", ...(shown && { open: shown }) });
+        router.push("/chat");
+      }}
+      className="chat-button absolute right-4 bottom-[calc(var(--tabs-h)+1rem)] z-20 size-14 rounded-full shadow-lg md:right-6 md:bottom-6"
+    >
+      <MessageCircleIcon className="size-6" />
+      {unread && <span className="absolute top-0.5 right-0.5 size-3 rounded-full border-2 border-background bg-warning" />}
+    </Button>
   );
 }
 
@@ -432,21 +411,10 @@ export function DropOverlay({ className }: { className: string }) {
   );
 }
 
-// what each page's box asks about
-const ABOUT: Record<string, string> = { today: "today", tasks: "your work", clients: "your clients", contacts: "your contacts", projects: "your projects", services: "your services", processes: "your processes", team: "your team", knowledge: "your notes", files: "your files", database: "your tables" };
-
-function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boolean }) {
+function PageBox({ page, open, sheet, inline }: { page: string; open?: Open; sheet?: boolean; inline?: boolean }) {
   const router = useRouter();
-  const call = useCall();
-  const calling = call.status === "connecting" || call.status === "live";
-  const { data: conversations } = useConversations();
-  const main = conversations?.find((x) => x.kind === "main");
+  const { newDraft } = useDraft();
   const c = useComposer(open ? null : `page_draft:${page}`);
-  // the main chat loads while they type, so sending doesn't wait for it to open (chat-page.tsx)
-  const typed = !!c.input.trim();
-  useEffect(() => {
-    if (typed && main) fetchChatEarly(main.id);
-  }, [typed, main]);
   // files dropped anywhere on the page go in its box, as in a chat (the first box to see a drop takes it)
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -467,24 +435,19 @@ function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boo
     return () => { for (const [k, f] of Object.entries(on)) document.removeEventListener(k, f as EventListener); };
   });
   const send = (raw: string) => {
-    const m = c.take(raw);
-    if (!m) return;
-    // about the thing that's open: the box says so in its placeholder, and what's sent carries its @mention
-    if (open) {
-      const at = mentionOf(open);
-      if (!m.mentions.some((x) => x.id === at.id)) m.mentions = [...m.mentions, at];
-      if (!m.text.includes(`@${at.label}`)) m.text = `@${at.label} ${m.text}`;
-    }
+    const taken = c.take(raw);
+    if (!taken) return;
+    const m = aboutOpen(taken, open);
     const from: SentFrom = { page, ...(open && { open }) };
     try {
       sessionStorage.setItem(SAY_TEXT, m.text.trim() || "Here are some files.");
       sessionStorage.setItem(SAY_FILES, JSON.stringify(m.files));
       sessionStorage.setItem(SAY_META, JSON.stringify({ mentions: m.mentions, command: m.command, from }));
     } catch {}
-    if (main) fetchChatEarly(main.id);
-    router.push(main ? `/chat/${main.id}` : "/chat");
+    newDraft();
+    router.push("/chat");
   };
-  const placeholder = open ? `Ask Emplio about ${open.title}…` : ABOUT[page] ? `Ask Emplio about ${ABOUT[page]}…` : "Ask Emplio anything…";
+  const placeholder = open ? `Ask Emplio about ${open.title}…` : "Give me work, or ask";
   // a new page's box writes its words in, left to right (globals.css .type-in), once: not again when it's emptied
   const [fresh, setFresh] = useState(!c.input);
   const box = (
@@ -493,8 +456,6 @@ function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boo
         c={c}
         onSend={send}
         placeholder={placeholder}
-        // a call from a page is a call in the main chat
-        onCall={main && !calling ? () => (void startCall(main.id), router.push(`/chat/${main.id}`)) : undefined}
       />
     </div>
   );
@@ -504,7 +465,7 @@ function PageBox({ page, open, sheet }: { page: string; open?: Open; sheet?: boo
       {sheet ? (
         <div className="shrink-0 border-t px-3 pt-3 pb-[max(0.75rem,var(--safe-bottom))]">{box}</div>
       ) : (
-        <div className="pointer-events-auto mx-auto w-full max-w-3xl px-4">{box}</div>
+        <div className={cn(!inline && "mx-auto w-full max-w-3xl px-4")}>{box}</div>
       )}
     </>
   );

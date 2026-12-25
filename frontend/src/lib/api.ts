@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Client, ClientField, FieldKind, ClientPage, ClientStage, Contact, ConversationSummary, HistoryEntry, MeResponse, Process, ProcessRun, Project, Service, Task } from "@emplio/shared";
+import type { Automation, SavedJob, Client, ClientField, FieldKind, ClientPage, ClientStage, Contact, ConversationSummary, HistoryEntry, MeResponse, Process, ProcessRun, Project, Service, Task } from "@emplio/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -38,8 +38,6 @@ export const isStale = (e: unknown) => /after you read it/.test((e as Error | nu
 export const meQueryKey = ["me"];
 export const conversationsQueryKey = ["conversations"];
 export const tasksQueryKey = ["tasks"];
-// the Tasks page as last seen, filters and all: where a task's chat goes back to (sessionStorage)
-export const TASKS_URL = "tasks-url";
 // every record list and page (clients, contacts, projects, services, stages, fields) sits under this, so a change
 // to one refreshes them all: a project's change shows on its client's page
 export const recordsQueryKey = ["records"];
@@ -125,6 +123,15 @@ export function useProcessRuns(f: { process?: string; client?: string; all?: boo
   const q = new URLSearchParams({ ...(f.process && { process: f.process }), ...(f.client && { client: f.client }), ...(f.all && { all: "1" }) });
   return useQuery({ queryKey: [...processRunsQueryKey, f], queryFn: () => api<ProcessRun[]>(`/process-runs?${q}`) });
 }
+
+// The jobs to start with a tap (Home), ready-made and saved
+export const savedJobsQueryKey = ["saved-jobs"];
+export const useSavedJobs = () => useQuery({ queryKey: savedJobsQueryKey, queryFn: () => api<SavedJob[]>("/saved-jobs") });
+export const automationsQueryKey = ["automations"];
+export const useAutomations = () => useQuery({ queryKey: automationsQueryKey, queryFn: () => api<Automation[]>("/automations") });
+// work going on in chats (agents), wherever it was asked
+export type Working = { id: string; name: string; agent: string; status: "working" | "asking"; chatId: string | null; by: string | null; startedAt: string };
+export const useWorking = () => useQuery({ queryKey: ["working"], queryFn: () => api<Working[]>("/working"), refetchInterval: 5000 });
 
 // Every task this person may see (owner and admins: all), for the Tasks page and the sidebar's count.
 export function useTasks() {

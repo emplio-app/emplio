@@ -89,6 +89,9 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   const perClient = !!clients || when === "new client";
   if (s.process !== undefined && (typeof s.process !== "string" || !perClient))
     return { error: "process: goes with clients: or when: new client (start that process for each of them)" } as const;
+  // job: a saved job to start each time (saved-jobs.ts), for each client or once
+  if (s.job !== undefined && (typeof s.job !== "string" || !s.job.trim() || s.process !== undefined || s.who !== undefined || s.agent !== undefined || s.for !== undefined))
+    return { error: "job: is a saved job's id or name (emplio jobs list), without process:, who:, agent: or for:" } as const;
   if (s.who !== undefined && (typeof s.who !== "string" || !s.who.trim())) return { error: "who: is handler, owner, a person's name or email, or an agent's name" } as const;
   if (s.who !== undefined && s.process !== undefined) return { error: "who: goes with a task; a process's steps say who does each" } as const;
   if (due !== null && (!Number.isInteger(due) || (due as number) < 0 || (due as number) > 400)) return { error: "due: must be a number of days, like 30" } as const;
@@ -98,7 +101,7 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   // who: emplio for clients makes Emplio's own task per client; alone it's the same as leaving it out (a chat)
   const who = typeof s.who === "string" && !(s.who.trim().toLowerCase() === "emplio" && !perClient) ? s.who.trim() : null;
   // each run makes tasks (for clients, for each new one, or for who:), not a chat
-  const makesTasks = perClient || !!who;
+  const makesTasks = perClient || !!who || !!s.job;
   if (when === "schedule") {
     if (typeof s.schedule !== "string") return { error: 'schedule: is missing (cron, like "0 9 * * 1-5")' } as const;
     try {
@@ -121,6 +124,7 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
     clients: clients ? (clients as string[]).map((c) => c.trim()) : null,
     dueDays: makesTasks ? ((due as number | null) ?? (perClient ? 7 : 1)) : null,
     process: typeof s.process === "string" ? s.process : null,
+    job: typeof s.job === "string" ? s.job.trim() : null,
     who,
     for: typeof s.for === "string" ? s.for.trim().toLowerCase() : null,
   };
@@ -140,7 +144,7 @@ export function periodOf(schedule: string, timezone: string, at = new Date()) {
 }
 
 // Runs that make tasks rather than a chat (for clients, for each new client, or with who:).
-export const makesTasks = (row: Pick<Row, "clients" | "when" | "who">) => !!row.clients || row.when === "new client" || !!row.who;
+export const makesTasks = (row: Pick<Row, "clients" | "when" | "who" | "job">) => !!row.clients || row.when === "new client" || !!row.who || !!row.job;
 
 // One run that makes work: for each client it's for (clients:, or just the new one), or once, either a go of its process
 // or one task (the first line its title, the rest how; who: does it, else whoever handles the client, or the agent
@@ -153,7 +157,7 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
     return;
   }
   // as the person behind it sees them: a member's never reach a private client
-  const as = row.clients || o.client ? await personFor(row.workspaceId, row.userId) : null;
+  const as = row.clients || o.client || row.job ? await personFor(row.workspaceId, row.userId) : null;
   const all = as ? await listClients(as) : [];
   const targets = o.client ? all.filter((c) => c.slug === o.client) : row.clients ? pickClients(all, row.clients) : [null];
   const period = row.when === "schedule" ? periodOf(row.schedule!, row.timezone ?? DEFAULT_ZONE) : null;
@@ -168,6 +172,12 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
   let error: string | null = null;
   for (const c of targets) {
     try {
+      if (row.job) {
+        const { startJob } = await import("./saved-jobs");
+        // the prompt under its first line is what to add to the job each time
+        made += (await startJob(as!, row.job, { clients: c ? [c.slug] : [], note: how }, { repeatKey: keyOf })).length;
+        continue;
+      }
       if (row.process) {
         if (await startRun({ workspaceId: row.workspaceId, userId: row.userId }, row.process, { client: c?.slug, period, repeatKey: keyOf(c?.slug ?? "-") })) made++;
         continue;
@@ -190,13 +200,13 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
       error = (e as Error).message;
     }
   }
-  const what = row.process ? `started ${row.process}` : "made a task";
+  const what = row.process ? `started ${row.process}` : row.job ? "started its job" : "made a task";
   await db.insert(automationRuns).values({ workspaceId: row.workspaceId, automationId: row.id, name: row.name, reason, status: error && !made ? "failed" : "done", error, finishedAt: new Date() });
   record({ workspaceId: row.workspaceId, userId: row.userId, kind: "automation", summary: `"${row.name}" ${what} ${made} time${made === 1 ? "" : "s"}${period ? ` (${period})` : ""}${error ? `; ${error}` : ""}` });
   // the person behind it hears of a round for many clients, or of one that failed; a single task speaks for itself
   const name = row.process ? `"${row.process}"` : `**${title!.trim()}**`;
   if (error && !made) await post(row.workspaceId, row.userId, `**Automation "${row.name}"** failed: ${error}`).catch(() => {});
-  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.process ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.process ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on the Work page.`).catch(() => {});
+  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.process || row.job ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.process || row.job ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on Home.`).catch(() => {});
 }
 
 // A client added at, or moved into, an active stage from a prospect one (clients.ts): the automations for each new client, for them.
@@ -518,6 +528,7 @@ export async function listAutomations(workspaceId: string): Promise<Automation[]
     lastRun: runs.find((r) => r.name === a.name) ?? null,
     clients: a.clients,
     process: a.process,
+    job: a.job,
     who: a.who,
   })));
 }
@@ -1045,6 +1056,8 @@ for: sarah@work.com                # for someone else on the team: runs as them,
                                    #   message goes to them (never channels.send it); it can't send or change anything
 timezone: Asia/Kolkata             # for schedule; leave out for the clock of whoever saves it
 clients: [Files=monthly]           # schedule only: once for each client: all, names, or a detail (emplio clients help)
+job: Monthly report                # instead: starts this saved job each run (emplio jobs list), for each of the clients: or once;
+                                   #   the prompt is its name, and under it only what to add to the job
 process: monthly-books             # with clients: or when: new client: start that process for each (its steps are tasks)
 who: Sarah                         # instead: a task for them each run (handler: whoever looks after the client, the
                                    #   default with clients; owner; a person; an agent); left out: you do it in a chat

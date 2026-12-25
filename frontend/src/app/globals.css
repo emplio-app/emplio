@@ -293,7 +293,11 @@ html[data-typing] body {
   --tabs-h: 0px;
   --safe-bottom: 0px;
 }
-html[data-typing] .bottom-tabs {
+/* a chat has a phone's whole screen: no tabs under it (bottom-tabs.tsx) */
+html[data-chat] body {
+  --tabs-h: 0px;
+}
+html[data-typing] :is(.bottom-tabs, .chat-button) {
   display: none;
 }
 /* a side panel slides in from its edge (sheet.tsx), above the motion everything else gets (:where([data-slot]),
@@ -309,17 +313,9 @@ html[data-typing] .bottom-tabs {
     transition-timing-function: ease-in;
   }
 }
-/* an empty chat keeps its box in the middle, with its greeting: nothing at the foot */
-.page-ask:has(#ask-slot:empty) {
-  display: none;
-}
-/* Emplio's message box floats over a page's foot (composer.tsx LayoutAsk sets --ask-h to its height, 0 when it's
-   not there): a page's lists (.under-tabs) end above it, so nothing is left hidden under it. */
-:root {
-  --ask-h: 0px;
-}
+/* the round chat button floats over a page's foot (composer.tsx ChatButton): a page's lists (.under-tabs) end above it */
 .under-tabs {
-  padding-bottom: var(--ask-h);
+  padding-bottom: 5.5rem;
 }
 /* In the iPhone app the page makes room for the keyboard as it rises and falls (providers.tsx), gliding with it
    instead of jumping. ponytail: the keyboard's own timing isn't passed on, so this is a close match; tune here. */
@@ -343,15 +339,10 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
     --tabs-h: calc(3.5rem + var(--safe-bottom));
   }
   .under-tabs {
-    padding-bottom: max(var(--tabs-h), var(--ask-h));
+    padding-bottom: calc(var(--tabs-h) + 5.5rem);
   }
-  /* a page without such lists (the Brain map) just ends above the tabs: Emplio's box floats over it, so counting
-     the box too lifted the page's end, and the box with it, to mid-screen */
   .page-in:not(:has(.under-tabs)) {
     padding-bottom: var(--tabs-h);
-  }
-  .page-in:not(:has(.under-tabs)) .page-ask {
-    padding-bottom: 0.75rem;
   }
 }
 
@@ -380,37 +371,6 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
   .material {
     border-color: var(--foreground);
   }
-}
-
-/* The side menu follows the finger (sidebar.tsx); while dragged it goes where the finger is, with no easing. */
-.phone-drawer {
-  transform: translateX(var(--drawer-swipe-movement-x, 0px));
-  /* let go mid-swipe, it finishes sooner the faster the finger was going (--drawer-swipe-strength, 0.1 to 1) */
-  transition: transform calc(var(--drawer-swipe-strength, 1) * 340ms) cubic-bezier(0.32, 0.72, 0, 1);
-  will-change: transform;
-}
-.phone-drawer[data-swiping] {
-  transition: none;
-}
-.phone-drawer[data-swipe-direction="left"][data-starting-style],
-.phone-drawer[data-swipe-direction="left"][data-ending-style] {
-  transform: translateX(-100%);
-}
-.phone-drawer[data-swipe-direction="right"][data-starting-style],
-.phone-drawer[data-swipe-direction="right"][data-ending-style] {
-  transform: translateX(100%);
-}
-.phone-drawer-backdrop {
-  background: rgb(0 0 0 / 0.4);
-  opacity: calc(1 - var(--drawer-swipe-progress, 0));
-  transition: opacity 340ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-.phone-drawer-backdrop[data-swiping] {
-  transition: none;
-}
-.phone-drawer-backdrop[data-starting-style],
-.phone-drawer-backdrop[data-ending-style] {
-  opacity: 0;
 }
 
 /* A new page eases in: a little fade, and a slight drift along the way the menu runs, from the section's side of it:
@@ -531,10 +491,6 @@ html[data-keyboard-app] :is([data-slot="dialog-content"], [data-slot="sheet-cont
   .page-in {
     --page-x: 0px;
     --page-y: 0px;
-  }
-  /* the side menu still follows a finger, but doesn't slide by itself */
-  .phone-drawer {
-    transition: none;
   }
   /* a side panel fades in where it is */
   [data-slot="sheet-content"]:is([data-starting-style], [data-ending-style]) {

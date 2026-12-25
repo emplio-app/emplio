@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type PlanStep, FROM_EMPLIO, MODEL_SETS, modelFor, isReport, RESUMED_PREFIX, SHOWN_PREFIX, type Approval, type AskCard, type ConversationSummary, type NextStep, type UpdateConversationRequest } from "@emplio/shared";
-import { moveOn, outcome, waitingIn } from "./approvals";
+import { moveOn, openCardsIn, outcome, waitingIn } from "./approvals";
 import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
@@ -40,7 +40,7 @@ import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
 import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
-import { model, modelForJob } from "./models";
+import { model, modelForJob, NAMING_MODEL } from "./models";
 import { timezoneOf, when } from "./time";
 import { failureGuard, outOfUsage, progressGuard, unlessStuck, type FailureGuard } from "./stuck";
 import type { Bill } from "./credit";
@@ -670,14 +670,11 @@ export const emplioPrompt = (p: { rules: string[]; computer: string; team: strin
 const textOf = (message: UIMessage) =>
   message.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim();
 
-// fast and cheap, whatever the chat itself runs on
-const TITLE_MODEL = "openai/gpt-5.6-luna";
-
 export async function generateTitle(bill: Bill & { userId: string; conversationId: string }, firstMessage: string) {
   const { conversationId, userId } = bill;
   try {
     const { text } = await generateText({
-      model: model({ openrouterKey: "" }, TITLE_MODEL, bill),
+      model: model({ openrouterKey: "" }, NAMING_MODEL, bill),
       providerOptions: { openrouter: { reasoning: { effort: "low" } } },
       instructions: [
         "Write a title for a chat that starts with the user's message below.",
@@ -1730,7 +1727,7 @@ export async function chatRoutes(app: FastifyInstance) {
     ]);
     // the main chat first, on their phone too when they've connected one
     return rows
-      .map((r) => ({ ...r, kind: r.kind as "chat" | "main", channel: r.id === main && onPhone ? onPhone.channel : r.channel, updatedAt: r.updatedAt.toISOString(), running: isReplying(r.id) }))
+      .map((r) => ({ ...r, kind: r.kind as "chat" | "main", channel: r.id === main && onPhone ? onPhone.channel : r.channel, updatedAt: r.updatedAt.toISOString(), running: isReplying(r.id), waiting: openCardsIn(r.id).length > 0 }))
       .sort((a, b) => Number(b.id === main) - Number(a.id === main)) satisfies ConversationSummary[];
   });
 

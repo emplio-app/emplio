@@ -6,6 +6,11 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### What's new
 
+- A new **Home**: say what you need, or pick a job and press Start. It runs by itself; what's running, what needs you and what's done are one tap away.
+- **Jobs**: work you do again and again, ready to start for any client. Tap one to see how Emplio does it, change it in your own words, or make it repeat. Something new it does for you can be kept as a job.
+- The menu is four things: Home, Tasks, Clients and More. Chat is the round button on every page, and knows the page you're on.
+- **Tasks** is one short list. **Clients** have three tabs: their work, what's known about them, and their sign-ins.
+- **What Emplio knows** is a page you can read at a glance. Type something there and it's kept in the right place.
 - Each client is seen only by the people looking after them, and by owners and admins. A client nobody looks after yet stays the whole team's until you put someone on them. To share one with everyone, turn off **Private** on its page.
 - When Emplio remembers something, the chat says where it went (a client, the company, or just you), with Undo. Only what you type yourself can go to the team; what Emplio reads in your email or files stays yours.
 - Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
@@ -23,6 +28,9 @@ The newest version is at the top, and its heading is where Emplio's version numb
 
 ### For developers
 
+- New `saved_jobs` table, `tasks.job`, `tasks.files` and `automations.job` (`saved-jobs.ts`): `GET /saved-jobs`, `POST /saved-jobs/:key/start`. Ready-made ones come from `cloud.jobPacks`.
+- `logins.client_id`; `GET /made?client=`; `GET` and `POST /notes` (`notes.ts` `placeOf` picks where a typed note goes, never wider than its writer may).
+- Gone from the app: the pages for projects, services and processes, the agents list, client stages and custom field setup. Old addresses redirect.
 - The owner's background rounds are gone (`heartbeat.ts`), with the old `emplio notes`, `emplio person` and `Session.thinker`. `reader.ts` reads only agents' threads. `company/heartbeat.md` and the journal are no longer used; existing files stay.
 - Automations: `for: <email>` runs as that teammate and can't list actions. `team.message` is listed for prompts that use `channels send`, and checked by `messageTeam` (sandbox.ts). The migration allows it on automations that were already on.
 - Clients are `private` from the start, and become so when their first handler is set. Run `bun scripts/assigned-clients.ts --apply` once after updating, for the ones already there.

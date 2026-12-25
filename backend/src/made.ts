@@ -10,6 +10,7 @@ import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { record } from "./activity";
 import { context } from "./auth";
+import { findClient } from "./clients";
 import { db } from "./db";
 import { conversations, madeFiles } from "./db/schema";
 import { isOwnFile, removeStored, storedLink, storedSize } from "./files";
@@ -57,13 +58,14 @@ async function toMade(rows: Row[], workspaceId: string): Promise<MadeFile[]> {
 const visible = (w: Who): SQL | undefined => and(eq(madeFiles.workspaceId, w.workspaceId), isAdmin(w) ? undefined : eq(madeFiles.userId, w.userId));
 
 // newest first; `words`: in the name or the document's words (every word, any case, word starts count)
-export async function listMade(w: Who, words?: string, limit = 200, source?: Row["source"]) {
+// client: only those from chats about that client
+export async function listMade(w: Who, words?: string, limit = 200, source?: Row["source"], clientId?: string) {
   const query = words ? toQuery(words) : null;
   if (words && !query) return [];
   const rows = await db
     .select()
     .from(madeFiles)
-    .where(and(visible(w), source && eq(madeFiles.source, source), query ? sql`${madeFiles.search} @@ to_tsquery('simple', ${query})` : undefined))
+    .where(and(visible(w), source && eq(madeFiles.source, source), clientId ? inArray(madeFiles.conversationId, db.select({ id: conversations.id }).from(conversations).where(eq(conversations.clientId, clientId))) : undefined, query ? sql`${madeFiles.search} @@ to_tsquery('simple', ${query})` : undefined))
     .orderBy(desc(madeFiles.updatedAt))
     .limit(limit);
   return toMade(rows, w.workspaceId);
@@ -206,11 +208,13 @@ export async function filesCommand(
 }
 
 export async function madeRoutes(app: FastifyInstance) {
-  app.get<{ Querystring: { q?: string; from?: string } }>("/made", async (req, reply) => {
+  app.get<{ Querystring: { q?: string; from?: string; client?: string } }>("/made", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
     const from = req.query.from;
-    return listMade(ctx, req.query.q?.trim() || undefined, 200, from === "made" || from === "upload" ? from : undefined);
+    const c = req.query.client ? await findClient(ctx, req.query.client, true) : undefined;
+    if (typeof c === "string") return [];
+    return listMade(ctx, req.query.q?.trim() || undefined, 200, from === "made" || from === "upload" ? from : undefined, c?.id);
   });
 
   // A file shown in a chat from before Files existed: recorded the first time it's opened, so it can be shared

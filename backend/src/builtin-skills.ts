@@ -4,13 +4,14 @@
 // company/skillset/<name>/, which then wins, like their own over the company's). Not in git and not in the skills
 // table: a deploy is the update.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Skill } from "@emplio/shared";
 import type { Box } from "./computer";
 
-const ROOT = fileURLToPath(new URL("../skillset/", import.meta.url));
+// ours, and the cloud folder's when there is one (cloud.ts): what its ready-made jobs use
+const ROOTS = ["../skillset/", "../../cloud/skillset/"].map((p) => fileURLToPath(new URL(p, import.meta.url)));
 export const BUILTIN_DIR = "emplio/skillset"; // under /work
 
 type File = { path: string; bytes: Uint8Array; hash: string };
@@ -25,15 +26,10 @@ function walk(dir: string): string[] {
 }
 
 function load() {
-  let paths: string[] = [];
-  try {
-    paths = walk(ROOT);
-  } catch {
-    return { files: [] as File[], skills: [] as (Skill & { md: string })[], version: "" };
-  }
-  const files = paths.sort().map((p): File => {
+  const paths = ROOTS.filter((r) => existsSync(r)).flatMap((root) => walk(root).map((p) => [root, p] as const));
+  const files = paths.sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(([root, p]): File => {
     const bytes = new Uint8Array(readFileSync(p));
-    return { path: relative(ROOT, p), bytes, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 16) };
+    return { path: relative(root, p), bytes, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 16) };
   });
   const skills = files.flatMap((f) => {
     const name = /^([^/_][^/]*)\/SKILL\.md$/.exec(f.path)?.[1];
@@ -54,7 +50,9 @@ export function describe(md: string) {
 }
 
 const loaded = load();
-export const builtinSkills = (): Skill[] => loaded.skills.map(({ name, description, scope }) => ({ name, description, scope }));
+// "listed: no" in its front matter: one only a saved job names, so not in every chat's list (still used by name)
+const unlisted = (md: string) => /^---\n(?:.*\n)*?listed: no\n/.test(md);
+export const builtinSkills = (): Skill[] => loaded.skills.filter((s) => !unlisted(s.md)).map(({ name, description, scope }) => ({ name, description, scope }));
 export const builtinPaths = () => loaded.files.map((f) => f.path);
 export const builtinSkill = (name: string) => loaded.skills.find((s) => s.name === name)?.md ?? null;
 

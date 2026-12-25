@@ -1,4 +1,4 @@
-import type { ProcessInput, RunInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
+import type { JobInput, ProcessInput, RunInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
 import { sql, type SQL } from "drizzle-orm";
 import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
@@ -406,6 +406,8 @@ export const automations = pgTable(
     dueDays: integer(),
     // start this process (company/processes/<name>.md) for each client (or the new one) instead of adding a task
     process: text(),
+    // start this saved job (its key, saved-jobs.ts) for each client, or once: the file's job:
+    job: text(),
     // who does the task each run makes (the file's who:): handler, owner, a person, an agent; null: Emplio runs it in a chat
     // (with clients or for each new client: whoever handles them)
     who: text(),
@@ -735,6 +737,10 @@ export const tasks = pgTable(
     workConversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
     // a repeating job's task: "<automation>/<client slug>/<period>", so a run never adds the same one twice
     repeatKey: text(),
+    // the saved job it's a go of (saved_jobs.ts): a saved_jobs id, or a ready-made one's key ("ready:gstr1")
+    job: text(),
+    // files given when it was started, sent with its first message
+    files: jsonb().$type<{ url: string; mediaType: string; filename: string }[]>(),
     // a process's step (process_runs): which go of it, and which step
     runId: uuid().references((): AnyPgColumn => processRuns.id, { onDelete: "cascade" }),
     stepIndex: integer(),
@@ -751,6 +757,37 @@ export const tasks = pgTable(
   (t) => [index().on(t.workspaceId, t.status, t.dueAt), index().on(t.clientId), index().on(t.projectId), uniqueIndex().on(t.workspaceId, t.repeatKey)],
 );
 
+// Jobs to start again (saved-jobs.ts): what to do, written once. Each go of one is a task (tasks.job). A row with
+// readyMade is this business's own version of a ready-made one, or (removed) that it doesn't want it.
+export const savedJobs = pgTable(
+  "saved_jobs",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    // whoever made it; with shared off only they see it
+    userId: uuid().references(() => users.id, { onDelete: "set null" }),
+    shared: boolean().notNull().default(false),
+    name: text().notNull(),
+    // a few words under its name
+    hint: text().notNull().default(""),
+    // how to do it, in plain words
+    brief: text().notNull(),
+    // what the work sits under on Home ("GST"); null: nothing
+    group: text(),
+    // done for a client (it asks which) or for the business itself
+    forClient: boolean().notNull().default(true),
+    // what to fill in before it starts
+    inputs: jsonb().$type<JobInput[]>().notNull().default([]),
+    // skills it starts with, by name
+    skills: text().array().notNull().default([]),
+    readyMade: text(),
+    removed: boolean().notNull().default(false),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.workspaceId), uniqueIndex().on(t.workspaceId, t.readyMade)],
+);
+
 // Saved passwords and keys (logins.ts): one person's, in one business. The value is encrypted (secrets.ts) and
 // never reaches the AI: it uses the name, and the server types the password into the page or swaps the key
 // into a request, only on `site` (and its subdomains).
@@ -765,6 +802,8 @@ export const logins = pgTable(
     // "login": what a website's sign-in page asks for; "key": an API key or token
     kind: text().$type<"login" | "key">().notNull(),
     site: text().notNull(),
+    // whose sign-in it is, when it's a client's (saved from their page)
+    clientId: uuid().references(() => clients.id, { onDelete: "set null" }),
     // the first field that isn't secret (the email, phone or username), shown in lists
     username: text(),
     // a login's field labels ("Email", "Password"), in the order the page asks
