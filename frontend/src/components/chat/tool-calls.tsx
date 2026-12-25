@@ -532,8 +532,8 @@ function ToolCall({
           )}
           {/* for testing: where each step ran and how long it took, on a development server only */}
           {process.env.NODE_ENV === "development" && p.output?.where && (
-            <Badge variant={p.output.where.startsWith("Server") ? "secondary" : "outline"} className="shrink-0">
-              {p.output.where}{p.output.ms !== undefined && ` · ${(p.output.ms / 1000).toFixed(1)}s`}
+            <Badge variant={p.output.where.startsWith("Server") ? "secondary" : "outline"} className="shrink-0" title={p.output.where}>
+              {p.output.ms !== undefined ? `${(p.output.ms / 1000).toFixed(1)}s` : p.output.where}
             </Badge>
           )}
           {p.output?.pid && (
@@ -550,6 +550,7 @@ function ToolCall({
         {/* only once opened: a closed step doesn't load the colouring or colour its code */}
         {opened && (
         <pre className="max-h-72 overflow-auto border-t px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+          {process.env.NODE_ENV === "development" && p.output?.where && <span className="mb-2 block">{p.output.where}</span>}
           {p.input?.description && command && (
             <span className="mb-2 block text-foreground">
               {p.type === "tool-bash" && "$ "}
