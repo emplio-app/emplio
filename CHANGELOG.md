@@ -9,6 +9,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - Each client is seen only by the people looking after them, and by owners and admins. A client nobody looks after yet stays the whole team's until you put someone on them. To share one with everyone, turn off **Private** on its page.
 - When Emplio remembers something, the chat says where it went (a client, the company, or just you), with Undo. Only what you type yourself can go to the team; what Emplio reads in your email or files stays yours.
 - Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
+- Much faster: looking things up, adding a client or task, searching past chats and using your apps no longer wait for Emplio's computer. It's used only when the work needs it, like files and websites.
 - Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
 - An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
 - Set up a daily summary for a teammate and it shows only what they're allowed to see.
@@ -21,6 +22,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - Clients are `private` from the start, and become so when their first handler is set. Run `bun scripts/assigned-clients.ts --apply` once after updating, for the ones already there.
 - New `notes` table and `emplio notes add|list|remove` (`notes.ts`): the server decides what may leave Me (`theirs`). `GET /conversations/:id/notes`, `POST /notes/:id/undo`.
 - Agents the whole team shares no longer learn from one person's threads.
+- Quick steps (`quick.ts`): Python that only calls `emplio` runs on the server in Monty, a sealed Python (`@pydantic/monty`), with the same requests and answers; anything else goes to the computer, decided before it runs. `QUICK_STEPS=0` turns it off.
 - The `readAfter` setting is gone; `checkIns` is off or on.
 
 ## 1.4.75 (2026-12-15)

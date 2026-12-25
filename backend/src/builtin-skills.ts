@@ -55,6 +55,7 @@ export function describe(md: string) {
 
 const loaded = load();
 export const builtinSkills = (): Skill[] => loaded.skills.map(({ name, description, scope }) => ({ name, description, scope }));
+export const builtinPaths = () => loaded.files.map((f) => f.path);
 export const builtinSkill = (name: string) => loaded.skills.find((s) => s.name === name)?.md ?? null;
 
 // The changes between what a computer has ("<sha256> ./<path>" lines, as sha256sum prints) and what this server has:
