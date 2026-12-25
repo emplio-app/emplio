@@ -451,7 +451,8 @@ export async function openBrowser(conversationId: string) {
 }
 
 // The live view link while the chat has a browser open, for the chat screen. Never starts one.
-export async function liveView(conversationId: string) {
+export const liveView = async (conversationId: string) => (await liveNow(conversationId))?.liveUrl ?? null;
+export async function liveNow(conversationId: string) {
   if (!open.has(conversationId)) {
     const found = find(conversationId);
     remember(conversationId, found);
@@ -460,7 +461,7 @@ export async function liveView(conversationId: string) {
     if (live) idle(conversationId, live);
   }
   const live = await open.get(conversationId)?.catch(() => null);
-  return live && Date.now() < live.ends ? live.liveUrl : null;
+  return live && Date.now() < live.ends ? live : null;
 }
 
 // The Live browser button: the chat's browser, started again if it stopped, on the page it was on. Sign-ins come

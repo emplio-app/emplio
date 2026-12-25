@@ -60,6 +60,7 @@ import { WhereWorking } from "@/components/chat/where-working";
 import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
+import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
 import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
 import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
@@ -439,6 +440,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     setTab(chatId);
   }, []);
   const browser = useLiveBrowser(shownTab ?? id, messages);
+  const narrow = useNarrow();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
   const showFile = useCallback((f: Shown) => {
@@ -1523,6 +1525,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     <DraftQuoteContext value={draftActions}>
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
+                    {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
+                      <BrowserStrip key={browser.chat} chat={browser.chat} name={agentBrowsers.find((b) => b.chatId === shownTab)?.name} onOpen={browser.show} />
+                    )}
                   </div>
                 </div>
                 {!atBottom && (

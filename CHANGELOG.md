@@ -11,6 +11,10 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
 - Much faster: looking things up, adding a client or task, searching past chats and using your apps no longer wait for Emplio's computer. It's used only when the work needs it, like making files.
 - Working on websites is much faster: Emplio works the browser directly, most steps taking a second or two.
+- Before Emplio presses a button on a website that pays, files, sends or deletes something, it asks you first.
+- **Take over** the browser and Emplio waits; **Give back** and it goes on from there.
+- When a website sends you a code or shows a picture to read, a card in the chat asks for it and Emplio types it in. The code isn't kept.
+- On your phone, a small live picture in the chat shows the website Emplio is working on. Tap it to see it all, take over, tap and type.
 - Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
 - An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
 - Set up a daily summary for a teammate and it shows only what they're allowed to see.

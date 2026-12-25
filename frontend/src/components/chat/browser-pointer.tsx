@@ -4,7 +4,7 @@ import { API_URL } from "@/lib/api";
 // Emplio's mouse, drawn by the app over the live browser and never in the website. It glides by every place it went, in
 // slight curves like a hand's, and nothing Emplio does waits for it.
 type Went = { x: number; y: number; n: number; words: string; press: boolean };
-type Size = { width: number; height: number };
+export type Size = { width: number; height: number };
 type Way = { size: Size; path: Went[] };
 
 // the bars above the page in the live view: the hosted one's, and our own viewer's (backend browser-host.ts)
@@ -12,7 +12,7 @@ const barsOf = (url: string) => (url.includes("/browser-live/") ? 92 : 70);
 const glide = (t: number) => t * t * t * (10 - 15 * t + 6 * t * t);
 
 // Asked for again as soon as the last answer came; the server answers when it goes somewhere. Null: nowhere yet
-function useWay(chat: string) {
+export function useWay(chat: string) {
   const [way, setWay] = useState<Way | null>(null);
   useEffect(() => {
     const stop = new AbortController();
@@ -56,7 +56,7 @@ export function BrowserPointer({ chat, url }: { chat: string; url: string }) {
   );
 }
 
-function Cursor({ path, size: { width, height } }: Way) {
+export function Cursor({ path, size: { width, height } }: Way) {
   const ref = useRef<HTMLSpanElement>(null);
   const ring = useRef<HTMLSpanElement>(null);
   const label = useRef<HTMLSpanElement>(null);

@@ -28,9 +28,10 @@ import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
 import { channelLinks, conversations, messages, users } from "./db/schema";
 import { mainChat, type ChannelName } from "./channels";
-import { canReopen, liveView, reopenBrowser, stopBrowser } from "./browser";
-import { went } from "./pages";
-import { giveBrowser, hidePointer, isShowing, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
+import { isDeviceBrowser } from "./device-browser";
+import { canReopen, liveNow, liveView, reopenBrowser, stopBrowser } from "./browser";
+import { attach, screen, touch, went, type Touch } from "./pages";
+import { giveBrowser, hidePointer, isShowing, isTheirs, sayShowing, showingFor, startShowing, stopShowing } from "./browser-show";
 import { forModel, isOwnFile, readStored, resolveFiles } from "./files";
 import { recordUploads } from "./made";
 import { listTeam } from "./team";
@@ -1623,7 +1624,35 @@ export async function chatRoutes(app: FastifyInstance) {
     return (await went(req.params.id, Number(req.query.after) || 0)) ?? { size: null, path: [] };
   });
 
-  // the person has the mouse (Take control, Show Emplio how): Emplio's pretend pointer stays away, and its steps wait
+  // the page as a picture, for phones (pages.ts screen): answers when it's different from the one they have
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>("/conversations/:id/browser/screen", { logLevel: "warn" }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+    // after a restart nobody here holds its line until Emplio's next step
+    const live = await liveNow(req.params.id);
+    if (!live || isDeviceBrowser(live.id)) return { n: 0 };
+    await attach(req.params.id, live.id, live.cdpUrl, null).catch(() => {});
+    const s = await screen(req.params.id, Number(req.query.after) || 0);
+    return s ? { n: s.n, size: s.size, site: s.site, picture: `data:image/jpeg;base64,${s.jpeg.toString("base64")}` } : { n: 0 };
+  });
+
+  // a tap, a scroll or words from that picture, only while the browser is theirs
+  const near = { type: "number", minimum: 0, maximum: 10_000 };
+  app.post<{ Params: { id: string }; Body: Touch }>(
+    "/conversations/:id/browser/touch",
+    { logLevel: "warn", schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { x: near, y: near, scroll: { type: "number" }, text: { type: "string", maxLength: 5000 }, choose: { type: "integer", minimum: 0 }, back: { type: "boolean" } } } } },
+    async (req, reply) => {
+      const ctx = await context(req, reply);
+      if (!ctx) return;
+      if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
+      if (!isTheirs(req.params.id)) return reply.code(409).send({ error: "Take over first." });
+      const landed = await touch(req.params.id, req.body).catch(() => null);
+      return landed ?? reply.code(409).send({ error: "The browser has closed." });
+    },
+  );
+
+  // the person has the mouse (Take over, Show Emplio how): Emplio's pretend pointer stays away, and its steps wait
   app.post<{ Params: { id: string }; Body: { hidden?: boolean } }>("/conversations/:id/browser/pointer", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;

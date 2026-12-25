@@ -3142,8 +3142,12 @@ function failedAfter(s: Session, what: string, error: unknown) {
   return `${what} failed, and it's been reported.`;
 }
 
+// Browser steps typed into the shell would go past the server, which is where a final button waits for its yes (codeStep).
+// Not `browser run`: scripts kept in skills from before
+const BY_HAND = /\b(emplio|ez)\s+browser\s+(?!run\b|help\b)[a-z]/;
 // `caller`: Emplio or one of its threads, for `emplio hand` and `emplio threads` (what it may start and see)
 export async function runBash(s: Session, command: string, background = false, signal?: AbortSignal, caller: Caller = EMPLIO) {
+  if (codeMode() && BY_HAND.test(command.split("<<")[0]!)) return { exitCode: 1, output: inCode("error: `emplio browser` isn't a shell command any more. In the program itself, outside bash(...): `await emplio.browser.open(url)`, `emplio.browser.press(...)`; `emplio.browser.help()` lists them.") };
   let ran: BoxResult;
   try {
     ran = await runInBox(s, command, background, signal, !!caller.jobId);

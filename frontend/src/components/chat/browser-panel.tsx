@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import { BrowserPointer } from "./browser-pointer";
+import { isNarrow, PhoneBrowser, useNarrow } from "./phone-browser";
 import { startVoice } from "./show-voice";
 import { transcribe } from "./voice-input";
 import { isStep } from "@/components/chat/tool-calls";
@@ -90,7 +91,8 @@ export function useLiveBrowser(id: string, messages: UIMessage[]) {
       .then((r) => {
         setUrl(r.liveUrl);
         setCanReopen(!!r.canReopen);
-        setOpen(!!r.liveUrl);
+        // on a phone it would cover the chat: its small picture there opens it (BrowserStrip)
+        setOpen(!!r.liveUrl && !isNarrow());
       })
       .catch(() => {});
   }, [id, latest, setOpen]);
@@ -104,7 +106,7 @@ export function useLiveBrowser(id: string, messages: UIMessage[]) {
         setUrl(r.liveUrl);
         setCanReopen(!!r.canReopen);
         // it stopped while they were away: the button brings it back, it doesn't start by itself
-        setOpen(!!r.liveUrl && panelWasOpen(id));
+        setOpen(!!r.liveUrl && panelWasOpen(id) && !isNarrow());
         setShowing(!!r.showing);
         setBegan(r.showing ? Date.now() - (r.showingFor ?? 0) : null);
       })
@@ -237,7 +239,8 @@ export function BrowserChip({ className = "" }: { className?: string }) {
       size="xs"
       disabled={browser.reopening}
       onClick={browser.url ? browser.show : browser.reopen}
-      className={className}
+      // a phone has its picture in the chat for this (BrowserStrip)
+      className={`${browser.url && !browser.url.includes("/device-live/") ? "max-lg:hidden" : ""} ${className}`}
     >
       {browser.url ? <LiveDot /> : <GlobeIcon className="size-3.5 text-muted-foreground" />}
       {browser.reopening ? "Opening…" : "Live browser"}
@@ -253,7 +256,7 @@ const LiveDot = () => (
 );
 
 // Beside the chat on wide screens, full screen on phones. Watching by default, so a stray click
-// doesn't fight the agent; "Take control" hands the mouse and keyboard to the person.
+// doesn't fight the agent; "Take over" hands the mouse and keyboard to the person.
 // panel width in px on wide screens, remembered per device and per panel; null = half the screen
 const MIN_PANEL = 360;
 const MIN_CHAT = 420;
@@ -394,6 +397,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
   // the desktop app shows its own computer's browser itself
   const native = !!desktopPane() && !!browser?.url?.includes("/device-live/");
   const holder = useRef<HTMLDivElement>(null);
+  const phone = useNarrow() && !!browser?.url && !browser.url.includes("/device-live/") && !browser.showing;
   const covered = asking || closing;
   const chat = browser?.chat;
   const wanted = !!browser?.open && native && !covered;
@@ -426,7 +430,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
       pane.show({ chat, x: 0, y: 0, width: 0, height: 0, visible: false, control: false });
     };
   }, [native, chat, wanted, inControl]);
-  // "Take control" pressed on the browser itself (it is drawn over the page while only watching)
+  // "Take over" pressed on the browser itself (it is drawn over the page while only watching)
   useEffect(() => (native ? desktopPane()?.onTake?.(() => setControl(true)) : undefined), [native]);
   useEffect(() => {
     if (!live || !hidePointer) return;
@@ -453,6 +457,15 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
   };
   if (!browser?.open || !browser.url) return null;
   const url = browser.url;
+  const frame = (dragging: boolean) => (
+    <iframe
+      src={url}
+      title="Live browser"
+      allow="autoplay; clipboard-read; clipboard-write"
+      inert={!inControl}
+      className={`size-full rounded-lg border bg-background ${dragging ? "pointer-events-none" : ""}`}
+    />
+  );
   const micLabel = browser.mic === "on" ? "Mute your voice" : browser.mic === "muted" ? "Unmute your voice" : "Record your voice too";
   return (
     <SidePanel label="Live browser">
@@ -478,7 +491,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
             <span className="truncate text-sm font-medium">{tabs.length > 1 ? "Browsers" : (tabs.find((t) => t.chatId === active)?.name ?? "Browser")}</span>
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <LiveDot />
-              Live
+              <span className="max-sm:sr-only">Live</span>
             </span>
           </>
         )}
@@ -513,10 +526,13 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
                 variant={control ? "default" : "outline"}
                 onClick={() => takeControl(!control)}
                 title={control ? "Give back to Emplio" : "Take over"}
-                className={`transition-shadow max-sm:size-10 max-sm:px-0 ${nudged ? "ring-2 ring-primary/50 ring-offset-2 ring-offset-background" : ""}`}
+                className={`transition-shadow max-sm:h-10 ${nudged ? "ring-2 ring-primary/50 ring-offset-2 ring-offset-background" : ""}`}
               >
-                {control ? <EyeIcon className="size-3.5 max-sm:size-4" /> : <MousePointerClickIcon className="size-3.5 max-sm:size-4" />}
-                <span className="max-sm:sr-only">{control ? "Give back to Emplio" : "Take over"}</span>
+                {control ? <EyeIcon className="size-3.5 max-sm:hidden" /> : <MousePointerClickIcon className="size-3.5 max-sm:hidden" />}
+                <span>
+                  {control ? "Give back" : "Take over"}
+                  {control && <span className="max-sm:sr-only"> to Emplio</span>}
+                </span>
               </Button>
               {/* one X, then ask: people read it as "close this panel", but it used to end the browser too */}
               <Button size="icon" variant="ghost" onClick={() => setClosing(true)} className="max-sm:size-10" aria-label="Close">
@@ -559,17 +575,13 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
             view, which reconnects to a blank tab instead of the page the agent was on */}
         {native ? (
           <div ref={holder} className="size-full rounded-lg border bg-background" />
+        ) : phone ? (
+          <PhoneBrowser key={browser.chat} chat={browser.chat} mine={inControl} otherwise={frame(dragging)} />
         ) : (
-        <iframe
-          src={url}
-          title="Live browser"
-          allow="autoplay; clipboard-read; clipboard-write"
-          inert={!inControl}
-          className={`size-full rounded-lg border bg-background ${dragging ? "pointer-events-none" : ""}`}
-        />
+          frame(dragging)
         )}
         {/* while it's Emplio's. On their own computer the page draws it itself (backend sandbox.ts attachBrowser) */}
-        {!inControl && !url.includes("/device-live/") && (
+        {!inControl && !phone && !url.includes("/device-live/") && (
           <div className="pointer-events-none absolute inset-2 overflow-hidden rounded-lg border border-transparent lg:inset-3">
             <BrowserPointer key={browser.chat} chat={browser.chat} url={url} />
           </div>
