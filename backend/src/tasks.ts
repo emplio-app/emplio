@@ -633,20 +633,6 @@ export async function suggestionsFor(workspaceId: string, userId: string, limit 
     .limit(limit);
 }
 
-// For the background rounds: what's suggested now, and what people hid (never again), so nothing is suggested twice.
-// ponytail: the latest 60 hidden; past that the --suggest duplicate check still catches exact titles
-export async function suggestionsNote(workspaceId: string) {
-  const rows = await db
-    .select({ title: tasks.title, status: tasks.status })
-    .from(tasks)
-    .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.status, ["suggested", "hidden"])))
-    .orderBy(sql`${tasks.updatedAt} desc`)
-    .limit(100);
-  const of = (st: string) => rows.filter((r) => r.status === st).slice(0, 60).map((r) => `- ${r.title}`);
-  const [waiting, hidden] = [of("suggested"), of("hidden")];
-  return [waiting.length ? `Suggested, waiting for a Start:\n${waiting.join("\n")}` : "", hidden.length ? `Hidden by them (never suggest these or the like again):\n${hidden.join("\n")}` : ""].filter(Boolean).join("\n\n");
-}
-
 // a task's name in a reminder: a few words, not its whole brief
 const clip = (title: string) => (title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title);
 

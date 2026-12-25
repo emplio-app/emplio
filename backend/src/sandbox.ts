@@ -26,7 +26,7 @@ import { setupCommand } from "./setup";
 import { settingsCommand } from "./settings";
 import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type PlanStep, type SaveLoginCard, type Settings } from "@emplio/shared";
 import { appsCommand } from "./integrations";
-import { askToAllow, automationsCommand, syncAutomations } from "./automations";
+import { askToAllow, automationsCommand, syncAutomations, MESSAGE_TEAM } from "./automations";
 import { exportRows, historyCommand } from "./search";
 import { approve, Deferred } from "./approvals";
 import type { FastifyInstance } from "fastify";
@@ -50,7 +50,6 @@ import { previewSkill, skillsCommand } from "./skill-store";
 import { agentsCommand, TOOL_NAME } from "./agents";
 import { siteCallsFrom, sitesCommand } from "./site-calls";
 import { filesCommand, getMade, recordMade, uploadRead, uploadUnread, type Saved } from "./made";
-import { notesCommand, personCommand } from "./reader";
 import { linkedFrom } from "./knowledge";
 import type { Bill } from "./credit";
 
@@ -102,9 +101,6 @@ export type Session = {
   // one of the AI's tasks, run on its own (tasks.ts): nobody is watching either, but gated actions are refused
   // straight away instead of run, so the task waits for the person instead
   task?: boolean;
-  // the business's background agent (the owner's check-ins, heartbeat.ts): reads everyone's chats and the readers'
-  // notes about them (reader.ts), and keeps each person's preferences
-  thinker?: boolean;
   // a check-in, brief or report (heartbeat.ts), the owner's or a staff member's: no browser
   background?: boolean;
   // shows an approval card in the chat while a command waits on it; missing (jobs): can't ask
@@ -369,7 +365,7 @@ export const ENDED = "[background run ended";
 const minutes = (seconds: number) => (seconds >= 120 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`);
 // Who hears when a background run ends: Emplio in a person's chat. A job (it has two hours, and waits on the log's last
 // line itself), a check-in, a task or the background agent: nobody's there to wake.
-const wakes = (s: Session, job: boolean) => !job && !s.background && !s.task && !s.thinker;
+const wakes = (s: Session, job: boolean) => !job && !s.background && !s.task;
 async function tellEnded(s: Session, tail: string) {
   const { quiet } = await import("./chat");
   const label = s.label ? ` "${s.label}"` : "";
@@ -981,8 +977,6 @@ usage() {
   echo "       emplio sites list [site]                       requests saved from browser work; emplio sites forget <site> [METHOD /path]"
   echo "       emplio setup                                   day-one setup: status, done, skip, redo (owner/admin chats)"
   echo "       emplio settings                                see and change this business's settings and name (owner/admin chats): emplio settings help"
-  echo "       emplio notes [words] [--since YYYY-MM-DD]       what readers noted in everyone's chats (background agent only)"
-  echo "       emplio person <email> [prefer|profile <line>]  a teammate's preferences and profile, or add a line (background agent only)"
   echo "       emplio http [-X M] <url> [-H h] [-d body]      a web request with {{NAME}} for a saved key"
   echo "       emplio hand <pick>                             hand work to an agent, an earlier thread or a copy of yourself: emplio hand help"
   echo "       emplio threads                                 the threads you handed off: emplio threads help"
@@ -1383,14 +1377,6 @@ PY
   tools)
     shift
     req TOOLS "$@" ;;
-  notes)
-    shift
-    req NOTE "$@" ;;
-  person)
-    # a rewrite's new file on stdin: emplio person <email> rewrite prefer|profile <<'EOF'
-    shift
-    case "$1 $2" in *rewrite*) words "$@"; [ "$n" -le 3 ] && set -- "$@" "$(cat)" ;; esac
-    req PERSON "$@" ;;
   http)
     shift
     req HTTP "$@" ;;
@@ -1492,12 +1478,12 @@ function computerChanged(s: Session, box: Box) {
 // is in the language it writes: `emplio db sql "<sql>" --limit 5` → `emplio.db.sql("<sql>", limit=5)`. In backticks the
 // whole command is taken; in plain text only what's clearly part of it (quoted text, <placeholders>, flags, paths, ids).
 const AREAS = new Set(
-  "activity agents apps ask automations browser channels clients contacts db export files hand help history http jobs logins mcp media meetings notes output person plan processes projects report search services settings setup sites skills tasks team text threads view web workers".split(
+  "activity agents apps ask automations browser channels clients contacts db export files hand help history http jobs logins mcp media meetings output plan processes projects report search services settings setup sites skills tasks team text threads view web workers".split(
     " ",
   ),
 );
 // a command that is its area alone: what follows is its input, not a subcommand
-const LEAVES = new Set(["hand", "ask", "view", "search", "report", "http", "help", "text", "output", "person"]);
+const LEAVES = new Set(["hand", "ask", "view", "search", "report", "http", "help", "text", "output"]);
 const PY_WORDS = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
     " ",
@@ -1675,7 +1661,7 @@ export const commandList = (agent: boolean) =>
           "web.search(words, n=8, site=\"a.com,b.com\", since=\"YYYY-MM-DD\", full=False) -> [{title, url, date, text}]; web.answer(question) -> short answer with sources, for a fact try it first; web.read(*urls) -> a page's whole text, only when you need all of it",
           "db.sql(query) -> [dict] (a change: {changed, last_id}); db.tables() -> [{name, type, rows}]",
           "tasks.add(title, to=\"ai\"|\"me\"|email, due=\"YYYY-MM-DD[ HH:MM]\", notes=None, client=None, project=None, private=None); tasks.list() -> [{id, title, status, due, assignee}]",
-          "skills.use(name); logins.list(); person(email); activity([words], who=None, since=None)",
+          "skills.use(name); logins.list(); activity([words], who=None, since=None)",
           "plan.set(*steps); plan.done(*n); plan.update(n, step); plan.clear()",
         ]
       : [
@@ -1732,7 +1718,7 @@ export function sandboxPrompt(s: Session, agent = false) {
 Through the ${py ? "python" : "bash"} tool: a cloud Linux computer, or ${name}'s own Mac or Windows PC while the Emplio app is open there (the note on their message says which). On theirs, work only inside /work unless asked. All ${name}'s chats share it. Do the work rather than telling people how.
 
 ${py ? `${codeModeNote(name, admin, agent, s.settings.commandSeconds, background)}\n\n` : ""}Folders, under /work:
-- company/  shared (git): AGENT.md, README.md, goals.md, heartbeat.md, clients/, contacts/, team/, services/, projects/ (notes only), meetings/, processes/, automations/, knowledge/, skillset/, toolset/, agents/, inbox/
+- company/  shared (git): AGENT.md, README.md, goals.md, clients/, contacts/, team/, services/, projects/ (notes only), meetings/, processes/, automations/, knowledge/, skillset/, toolset/, agents/, inbox/
 ${admin ? "- restricted/  finance, HR, owner notes, private clients' notes, admins-only toolset/ (git). Admins only.\n" : `- shared/  the private things shared with ${name} (the notes of private clients they handle, their projects and contacts, and of their private meetings): a copy of the owner's files, brought fresh at each reply; changes go back after each command\n`}- me/  ${name}'s own (git): profile.md, preferences.md, notes/, skillset/, toolset/
 - in/  files attached in ${name}'s chats (a document's words beside it in <name>.txt)
 - out/  files you make, stored in Files
@@ -1740,7 +1726,7 @@ ${admin ? "- restricted/  finance, HR, owner notes, private clients' notes, admi
 
 Rules:
 - company/, restricted/ and me/ are saved to git as ${name} after each reply${admin ? "" : "; shared/ after each command (one someone else changed meanwhile is put back: read it again and redo your change)"}. No git there except to restore a file (\`git log -- <path>\`, \`git checkout <commit>~1 -- <path>\`)${admin ? "" : "; company/ keeps no past versions here, so an older version of a shared file is the owner's or an admin's to restore"}.
-${only(manager, `- AGENT.md: the owner's standing rules for every chat (below; how to do a kind of job is a skill). goals.md: the owner's goals, to work toward, changed only when asked. heartbeat.md: what check-ins look at.\n`)}- ${admin ? "inbox/: proposals for the owner, one file per chat (YYYY-MM-DD-<chat id>.md); accepted: move it where it belongs and delete it." : `company/ is read-only here except inbox/ and the notes of the clients ${name} handles and of their projects (and projects ${name} leads): those ${name} changes straight away. New business facts, skill fixes, rules, automations and notes on anything else go in company/inbox/YYYY-MM-DD-<chat id>.md as a proposal (who, what, why); tell ${name} the owner will see it.`}
+${only(manager, `- AGENT.md: the owner's standing rules for every chat (below; how to do a kind of job is a skill). goals.md: the owner's goals, to work toward, changed only when asked.\n`)}- ${admin ? "inbox/: proposals for the owner, one file per chat (YYYY-MM-DD-<chat id>.md); accepted: move it where it belongs and delete it." : `company/ is read-only here except inbox/ and the notes of the clients ${name} handles and of their projects (and projects ${name} leads): those ${name} changes straight away. New business facts, skill fixes, rules, automations and notes on anything else go in company/inbox/YYYY-MM-DD-<chat id>.md as a proposal (who, what, why); tell ${name} the owner will see it.`}
 ${only(agent, `- Files over 1 MB or binary in those folders are .media pointers: \`emplio media get <file.media>\` puts the file in /work/tmp/media/; \`emplio view <file.media>\` looks at it.
 - Work in /work/tmp/<short-job-name>/, then copy results where they belong. A script you keep is Python (it runs on any computer). Anything worth reusing (script, tool, app) goes in ${admin ? `company/code/<name>/ (me/projects/<name>/ if only for ${name})` : "me/projects/<name>/"}; say where.
 - Files you make go in /work/out/ (the same name again is its next version; text for people: .md; a web page: one self-contained .html): they're stored in Files by themselves and Emplio shows them. A stored one from another chat: \`emplio files get <id>\` copies it here.
@@ -1849,8 +1835,6 @@ ${py ? `- Doing the same thing on a site a second time: make it a function using
 const MAX_PROMPT_LINES = 60;
 const MAX_PROMPT_CHARS = 6_000;
 export const PROMPT_LIMIT = { lines: MAX_PROMPT_LINES, chars: MAX_PROMPT_CHARS };
-// over what capped shows: the background agent's daily cleanup rewrites it (heartbeat.ts tooLong)
-export const overLimit = (text: string) => text.trim().split("\n").length > MAX_PROMPT_LINES || text.trim().length > MAX_PROMPT_CHARS;
 export function capped(text: string, path: string) {
   const lines = text.trim().split("\n");
   let kept = 0;
@@ -2625,6 +2609,17 @@ export async function toolsCommand(s: Session, args: string[], runner = (command
   return s.live ? "allowed" : `Allowed, and tools.${name} ran:\n${await run()}`;
 }
 
+// `emplio channels ...`. A run nobody watches (an automation, a task) sees all its person sees, so a message it writes to someone
+// else can carry what they shouldn't get: it needs their person's OK, as sending an email does
+// (approvals.ts). An automation for: that someone runs as them instead, and needs none.
+export async function messageTeam(s: Session, args: string[], send = (a: string[]) => channelsCommand(s.workspaceId, a)) {
+  const at = args.indexOf("--via");
+  const [sub, email] = at < 0 ? args : args.filter((_, i) => i !== at && i !== at + 1);
+  if (!(s.automation || s.task) || sub !== "send" || !email || email.toLowerCase() === s.user.email.toLowerCase()) return send(args);
+  const refused = await approve(s, MESSAGE_TEAM, { command: `emplio channels ${args.join(" ")}` }, { own: { title: `Message ${email}`, readOnly: false, appName: "Emplio", run: () => send(args) } });
+  return refused ?? send(args);
+}
+
 // Swap each emplio tag in the output for its result, in place, so the agent and the chat both see it.
 // Files `emplio view` asked for also come back separately, for the model to look at.
 // `job`: run by one of the chat's jobs (its checklist is its own chat's, not the person's)
@@ -2716,7 +2711,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     }
     else if (line.startsWith(`EXPORT:${key}\t`)) {
       const [kind = "", file] = Buffer.from(line.slice(`EXPORT:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      const rows = await exportRows({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role, everyone: s.thinker }, kind);
+      const rows = await exportRows({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, kind);
       const path = file ? (file.startsWith("/") ? file : `${WORK}/${file}`) : `${WORK}/tmp/export/${kind}-${Date.now()}.jsonl`;
       if (!rows) lines.push("usage: emplio export chats|activity|tasks [file]");
       else if (!path.startsWith(`${WORK}/`) || path.includes("..")) lines.push("error: export to a path under /work/");
@@ -2727,12 +2722,12 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     }
     else if (line.startsWith(`HIST:${key}\t`)) {
       const args = Buffer.from(line.slice(`HIST:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      const repos = ["company", ...(isAdmin(s) ? ["restricted"] : []), ...(s.thinker ? [] : [`me-${s.user.id}`])];
-      lines.push(await historyCommand({ workspaceId: s.workspaceId, userId: s.user.id, everyone: s.thinker, repos }, s.conversationId, args));
+      const repos = ["company", ...(isAdmin(s) ? ["restricted"] : []), `me-${s.user.id}`];
+      lines.push(await historyCommand({ workspaceId: s.workspaceId, userId: s.user.id, repos }, s.conversationId, args));
     }
     else if (line.startsWith(`CHAN:${key}\t`)) {
       const args = Buffer.from(line.slice(`CHAN:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      lines.push(await channelsCommand(s.workspaceId, args));
+      lines.push(await messageTeam(s, args));
     }
     else if (line.startsWith(`FILES:${key}\t`)) {
       const args = Buffer.from(line.slice(`FILES:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
@@ -2869,12 +2864,6 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
           approve(s, "emplio.settings", input, { own: { title, readOnly: false, appName: "Emplio", alwaysAsk: true, run } }),
         ),
       );
-    }
-    else if (line.startsWith(`NOTE:${key}\t`) || line.startsWith(`PERSON:${key}\t`)) {
-      const note = line.startsWith("NOTE:");
-      const args = Buffer.from(line.slice(line.indexOf("\t") + 1), "base64").toString().split("\0").slice(0, -1);
-      if (!s.thinker) lines.push("error: only the background agent (check-ins) can use this");
-      else lines.push(await (note ? notesCommand(s.workspaceId, s.user.id, args) : personCommand(s.workspaceId, { name: s.user.name, email: s.user.email }, args)));
     }
     else if (line.startsWith(`ASK:${key}\t`)) {
       const reply = ask(s, Buffer.from(line.slice(`ASK:${key}\t`.length), "base64").toString().split("\0").slice(0, -1));

@@ -134,8 +134,6 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (!asks && s.listedActions && action.startsWith("tools.") && !s.listedActions.includes(action)) return null;
   // no such action, or the provider couldn't say: unknown is never taken for safe
   if (!detail) return `error: couldn't check what ${action} does, so it wasn't run and nothing changed. If the name is right (emplio apps actions <app>), try again in a moment.`;
-  if (s.thinker)
-    return `error: ${action} is risky, and you can't without ${s.user.name}'s "Always allow". Don't do it another way: hand it to the AI employee as a task (emplio tasks add "<what>" --to ai --notes "${action} with <input>"); it gets ${s.user.name}'s OK first.`;
   if (s.automation)
     return `error: ${action} is risky, and a run nobody is watching may only do what its automation lists under actions: and ${s.user.name} allowed (or what they've said "Always allow" to). Don't do it another way: say in your last message exactly what you'd do, and that it needs adding to the automation's actions and allowing in Automations.`;
   // asked live, while code-mode code runs (sandbox.ts liveRoutes): asked after the command instead, as without code mode

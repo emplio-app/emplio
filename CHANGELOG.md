@@ -2,6 +2,22 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.76 (2026-12-25)
+
+### What's new
+
+- Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
+- Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
+- An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
+- Set up a daily summary for a teammate and it shows only what they're allowed to see.
+- Settings, Schedule: "Background rounds" is now "Briefs and reports", on or off.
+
+### For developers
+
+- The owner's background rounds are gone (`heartbeat.ts`), with `emplio notes`, `emplio person` and `Session.thinker`. `reader.ts` reads only agents' threads. `company/heartbeat.md` and the journal are no longer used; existing files stay.
+- Automations: `for: <email>` runs as that teammate and can't list actions. `team.message` is listed for prompts that use `channels send`, and checked by `messageTeam` (sandbox.ts). The migration allows it on automations that were already on.
+- The `readAfter` setting is gone; `checkIns` is off or on.
+
 ## 1.4.75 (2026-12-15)
 
 ### What's new

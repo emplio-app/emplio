@@ -605,9 +605,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
     automation === TASK
       ? `One of your tasks came due (the last message), asked for by ${who}. Nobody is watching now: do the work, then update the task as its message says. A question (\`emplio ask\`) or an OK card waits in this chat for ${ctx.userName}, and the task waits on them until they answer. Your last message goes to ${ctx.userName}: one or two short lines, the result and anything they must decide.`
       : automation === HEARTBEAT
-        ? ctx.role === "owner"
-          ? `This is your background round, not a message from a person: you work as ${ctx.userName} (the owner), who reads this chat later. Nobody is watching or will answer questions. Do what the round's message says.`
-          : `This is a scheduled check-in, not a message from a person. Nobody is watching or will answer questions; ${who} reads this chat later. Do what the check-in message says.`
+        ? `This is a scheduled check-in, not a message from a person. Nobody is watching or will answer questions; ${who} reads this chat later. Do what the check-in message says.`
         : automation
           ? `The automation "${automation}" (company/automations/${automation}.md) started this chat, on behalf of ${who}. Nobody is watching or will answer questions: do the work; if something needs a person's decision or approval, stop and say what in a line or two (${ctx.userName} reads this later). Run the commands its instructions name directly, without first checking apps, the automation file or help.`
           : `You are talking with ${who}.`,
@@ -896,8 +894,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     watched: !automation && !job && chat.kind !== "background",
     sitesShown: new Set(),
     notesUpto: summaryUpto,
-    // the owner's check-ins are the background agent; staff briefs run as HEARTBEAT too, as their person
-    thinker: automation === HEARTBEAT && ctx.role === "owner",
     background: automation === HEARTBEAT,
     channel,
     attachments,
@@ -1402,9 +1398,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
               ),
             )
             .catch((error) => log.error(error, "ending the job failed"));
-          // people's chats are read for the background agent, and threads for what they teach (reader.ts); automations,
-          // tasks and check-ins are its own doing
-          if (!automation) void readLater(id, settings.readAfter).catch((error) => log.error(error, "scheduling a read failed"));
+          // an agent's thread is read for what it teaches (reader.ts); a person's own chat never is
+          if (job) void readLater(id).catch((error) => log.error(error, "scheduling a read failed"));
           // the next-step card, made now rather than when a page asks, so a reply nobody watched (after an agent's
           // report, say) has one too. A job's own replies get one only when someone's watching (the page asks)
           // only the person's own chats: never a job's chat or the background agent's
