@@ -51,7 +51,10 @@ export async function ensureRepo(workspaceId: string, repo: string, description:
 // One file from a repo's main branch, or null when it isn't there.
 export async function readFile(workspaceId: string, repo: string, path: string) {
   const res = await gitea(`/repos/${orgFor(workspaceId)}/${repo}/raw/${path}?ref=main`);
-  return res.ok ? res.text() : null;
+  if (res.status === 404) return null;
+  // a git server that is down or refuses isn't a file that isn't there
+  if (!res.ok) throw new Error(`gitea: reading ${path} failed (${res.status})`);
+  return res.text();
 }
 
 export async function createFile(workspaceId: string, repo: string, path: string, content: string, message: string) {
