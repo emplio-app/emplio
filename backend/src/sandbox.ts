@@ -245,9 +245,12 @@ const KERNEL = readFileSync(new URL("./python/kernel.py", import.meta.url), "utf
 const LIBRARY = readFileSync(new URL("./python/py/emplio/__init__.py", import.meta.url), "utf8");
 const TOOLSET = readFileSync(new URL("./python/py/emplio/_toolset.py", import.meta.url), "utf8");
 const KERNEL_PATH = `${WORK}/tmp/.emplio/kernel.py`;
+// between the browser tool and a browser far away: near.py says why
+const NEAR = readFileSync(new URL("./python/near.py", import.meta.url), "utf8");
 // what the Python session runs, put on the computer at the start of every reply
 const PYTHON_FILES = [
   [KERNEL_PATH, KERNEL],
+  [`${WORK}/tmp/.emplio/near.py`, NEAR],
   [`${WORK}/tmp/.emplio/py/emplio/__init__.py`, LIBRARY],
   [`${WORK}/tmp/.emplio/py/emplio/_toolset.py`, TOOLSET],
 ] as const;
@@ -1056,6 +1059,15 @@ BROWSERHELP
         && curl -fsSL "https://github.com/vercel-labs/agent-browser/releases/download/v0.41.2/agent-browser-$os-$(uname -m | sed -e s/aarch64/arm64/ -e s/x86_64/x64/)$x" -o "$ab.tmp" && chmod +x "$ab.tmp" && mv "$ab.tmp" "$ab" \
         || { echo "emplio browser: installing the browser tool failed" >&2; exit 1; }
     fi
+    # a browser far away is reached through near.py, which saves most of the trips there; straight to it if that doesn't start
+    case "$BROWSER_CDP_URL" in https://*|wss://*)
+      near="$guides/near-$BROWSER_SESSION"
+      near_on() { u="$(cat "$near" 2>/dev/null)"; [ -n "$u" ] || return 1; p="\${u#ws://127.0.0.1:}"; (exec 3<>"/dev/tcp/127.0.0.1/\${p%%/*}") 2>/dev/null; }
+      if [ -f "$W/tmp/.emplio/near.py" ]; then
+        near_on || { mkdir -p "$guides"; nohup python3 "$W/tmp/.emplio/near.py" "$near" </dev/null >/dev/null 2>&1 & for _ in $(seq 1 40); do sleep 0.1; near_on && break; done; }
+        near_on && export BROWSER_CDP_URL="$u"
+      fi ;;
+    esac
     run() { AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" "$ab" --cdp "$BROWSER_CDP_URL" --session "$BROWSER_SESSION" "$@"; }
     # a call to the live browser's pointer (browser-pointer.js); a page that was open before it was set up gets it first
     pointer() {
@@ -1189,14 +1201,21 @@ JS
     # After a step that changes the page, its answer says what changed (a message, a box that opened, a new page), refs
     # included, so no separate look is needed. A page's refs stay the same for what didn't change.
     # ponytail: two extra page reads per step; skip on huge pages if that turns out slow
+    # the page and its address, in one go: the browser is far away, and each command to it is several trips there and back
+    page() {
+      AGENT_BROWSER_CONTENT_BOUNDARIES=1 run snapshot -c > "$1.in" 2>/dev/null; IFS= read -r l < "$1.in"
+      case "$l" in
+        "--- AGENT_BROWSER_PAGE_CONTENT "*" origin="*) l="\${l##* origin=}"; printf '%s\n' "\${l% ---}" > "$1.url"; grep -vE '^--- (END_)?AGENT_BROWSER_PAGE_CONTENT nonce=' "$1.in" > "$1"; rm -f "$1.in" ;;
+        *) mv "$1.in" "$1"; run get url > "$1.url" 2>/dev/null ;;
+      esac
+    }
     mkdir -p "$guides"; look="$guides/look-$BROWSER_SESSION"; acts=
     case "$1" in click|dblclick|fill|type|select|check|uncheck|press|find|upload|dialog|keyboard)
-      [ -n "$shot" ] || { acts=1; [ -s "$look" ] || { run snapshot -c > "$look" 2>/dev/null; run get url > "$look.url" 2>/dev/null; }; } ;;
+      [ -n "$shot" ] || { acts=1; [ -s "$look" ] || page "$look"; } ;;
     esac
-    # what a step that uses no spot on the page is doing, by the live browser's pointer (browser-pointer.js); alongside the
-    # step, so it waits for nothing. None on a screenshot: it would be in the picture.
+    # what a step that uses no spot on the page is doing, by the live browser's pointer (browser-pointer.js); after the
+    # step (the tool does one thing at a time), so it waits for nothing. None on a screenshot: it would be in the picture.
     sw=; case "$1" in snapshot|get|is|read) sw="Reading the page" ;; find) sw="Finding in page" ;; eval) sw="Running a script" ;; scroll|scrollintoview) sw="Scrolling" ;; press|keyboard) sw="Typing" ;; wait) sw="Waiting" ;; esac
-    [ -n "$sw" ] && [ -z "$shot" ] && { pointer "__ezPointerSay('$sw')" >/dev/null 2>&1 & }
     # a failure is also noted for the end of the result (requestsTrailer), since >/dev/null or | tail -1 can hide it
     # (141: | head stopped reading, not a failure)
     e="$(mktemp)"
@@ -1213,20 +1232,20 @@ PY
       AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_INIT_SCRIPTS="$BROWSER_POINTER" EMPLIO_AB="$ab" python3 -c "$py" "$@" 2>"$e"; rc=$?
     else run "$@" 2>"$e"; rc=$?; fi
     if [ "$rc" = 0 ] && [ -n "$acts" ]; then
-      # the live browser's pointer flies to what this step used (browser-pointer.js), alongside the wait for the page to settle
-      pw=; case "$1" in click|dblclick|check|uncheck) pw="'Clicking', true" ;; fill|type) pw="'Typing', false" ;; select) pw="'Choosing', true" ;; upload) pw="'Uploading', true" ;; esac
-      [ -n "$pw" ] && { b="$(run get box "$2" 2>/dev/null)" && at="$(echo "$b" | awk -v k="$1" '/^x:/{x=$2} /^y:/{y=$2} /^width:/{w=$2} /^height:/{h=$2} END{if (h == "") exit 1; dx = (k == "fill" || k == "type") && w > 48 ? 24 : w / 2; printf "%d, %d", x + dx, y + h / 2}')" && pointer "__ezPointerTo($at, $pw)"; } >/dev/null 2>&1 &
+      # the live browser's pointer flies to what this step used (browser-pointer.js; a click it feels by itself), after the look
+      pw=; case "$1" in fill|type) pw="'Typing', false" ;; select) pw="'Choosing', true" ;; upload) pw="'Uploading', true" ;; esac
       sleep 0.3
-      now="$(mktemp)"; run snapshot -c > "$now" 2>/dev/null
-      url="$(run get url 2>/dev/null)"
+      now="$(mktemp)"; page "$now"; url="$(cat "$now.url")"
+      [ -n "$pw" ] && { b="$(run get box "$2" 2>/dev/null)" && at="$(echo "$b" | awk -v k="$1" '/^x:/{x=$2} /^y:/{y=$2} /^width:/{w=$2} /^height:/{h=$2} END{if (h == "") exit 1; dx = (k == "fill" || k == "type") && w > 48 ? 24 : w / 2; printf "%d, %d", x + dx, y + h / 2}')" && pointer "__ezPointerTo($at, $pw)"; } >/dev/null 2>&1 &
       [ "$url" = "$(cat "$look.url" 2>/dev/null)" ] || echo "Now on $url"
       new="$(grep -vxF -f "$look" "$now" | cut -c1-200)"
       n=$(printf '%s\n' "$new" | grep -c .)
       if [ "$n" = 0 ]; then echo "Nothing changed on the page."
       else echo "New on the page:"; printf '%s\n' "$new" | head -25; [ "$n" -gt 25 ] && echo "...and $((n - 25)) more lines: snapshot -i"; fi
-      mv "$now" "$look"; printf '%s\n' "$url" > "$look.url"
+      mv "$now" "$look"; mv "$now.url" "$look.url"
     elif [ "$rc" = 0 ]; then
-      case "$1" in open|goto|navigate|back|forward|reload|tab|pushstate) run snapshot -c > "$look" 2>/dev/null; run get url > "$look.url" 2>/dev/null ;; esac
+      case "$1" in open|goto|navigate|back|forward|reload|tab|pushstate) page "$look" ;; esac
+      [ -n "$sw" ] && [ -z "$shot" ] && { pointer "__ezPointerSay('$sw')" >/dev/null 2>&1 & }
     fi
     [ "$rc" = 0 ] && case "$1 $2" in "set viewport"|"set device") mkdir -p "$guides" && printf '%s\\n' "$@" > "$size" ;; esac
     # Some browser services say yes to a new page size and keep the old one: theirs is fixed when the browser starts.
@@ -1238,8 +1257,6 @@ PY
         *) rm -f "$size"; : > "/tmp/emplio-resize.$EZ_KEY"; req BROWSERSIZE "$3" "$4" "$(run get url 2>/dev/null)" ;;
       esac
     fi
-    # the pointer's calls, for at most a second more: they must never hold a step up
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(jobs -rp)" ] && break; sleep 0.1; done
     cat "$e" >&2
     [ "$rc" = 0 ] && [ -n "$shot" ] && [ -f "$shot" ] && printf 'VIEW:%s\t%s\n' "$EZ_KEY" "$(realpath "$shot")"
     step="$*"; [ "$rc" = 0 ] || [ "$rc" = 141 ] || printf '%s: %s\\n' "\${step:0:80}" "$(head -c 300 "$e")" >> "/tmp/emplio-failed.$EZ_KEY"

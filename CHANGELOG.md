@@ -10,6 +10,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - When Emplio remembers something, the chat says where it went (a client, the company, or just you), with Undo. Only what you type yourself can go to the team; what Emplio reads in your email or files stays yours.
 - Emplio keeps your private things private. Your chats and emails are no longer read in the background and noted down for the business, so something only you should see can't end up with your team.
 - Much faster: looking things up, adding a client or task, searching past chats and using your apps no longer wait for Emplio's computer. It's used only when the work needs it, like files and websites.
+- Working on websites is about twice as fast, and more on big pages: Emplio reads a page in a second or so and spends less time between steps.
 - Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
 - An automation asks for your OK before it messages someone else on the team. Ones already running keep going.
 - Set up a daily summary for a teammate and it shows only what they're allowed to see.
@@ -23,6 +24,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - New `notes` table and `emplio notes add|list|remove` (`notes.ts`): the server decides what may leave Me (`theirs`). `GET /conversations/:id/notes`, `POST /notes/:id/undo`.
 - Agents the whole team shares no longer learn from one person's threads.
 - Quick steps (`quick.ts`): Python that only calls `emplio` runs on the server in Monty, a sealed Python (`@pydantic/monty`), with the same requests and answers; anything else goes to the computer, decided before it runs. `QUICK_STEPS=0` turns it off.
+- `python/near.py` sits between agent-browser and a hosted browser: it answers repeated questions itself, asks a page look's reads at once and takes compressed answers. Measured from India on the same steps: a page outline 4.7 s → 1.6 s, a fill 6.2 s → 2.7 s. `emplio browser` reads the page and its address in one go, and no longer waits for the pointer.
 - The `readAfter` setting is gone; `checkIns` is off or on.
 
 ## 1.4.75 (2026-12-15)
