@@ -1,4 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type CDPSession, type ConnectOverCDPTransport, type ElementHandle, type Page, type Request } from "playwright-core";
+import sharp from "sharp";
 import { siteOf } from "./site-calls";
 import { isRestoring, socketUrl } from "./browser";
 
@@ -8,6 +9,8 @@ import { isRestoring, socketUrl } from "./browser";
 // The AI works a page by the refs in its outline (button "Save" [ref=e12]) and sees the page after each program.
 
 export type Point = { x: number; y: number };
+// where Emplio's mouse went, for the app to draw over the live view. n: when, never the same twice
+export type Went = Point & { n: number; words: string; press: boolean };
 type Size = { width: number; height: number };
 type Window = {
   id: string;
@@ -34,6 +37,11 @@ type Window = {
   // its site's requests that never answer: not waited for twice
   slow: Set<string>;
   at: Point | null;
+  trail: Went[];
+  // the page's size when it was last asked
+  size: Size | null;
+  // Emplio's mouse is drawn in the page itself, where the app can't draw it over the live view
+  inPage: boolean;
   downloads: number;
   yes: boolean;
 };
@@ -59,15 +67,16 @@ async function lineTo(url: string) {
   return line;
 }
 
-// This chat's browser, connected to once and kept. pointer: the script that draws Emplio's mouse for who's watching
-export async function attach(chat: string, id: string, cdpUrl: string, pointer: string) {
+// This chat's browser, connected to once and kept. pointer: the script that draws Emplio's mouse in the page; null when the
+// app draws it over the live view (went)
+export async function attach(chat: string, id: string, cdpUrl: string, pointer: string | null) {
   const now = windows.get(chat);
   if (now?.id === id && now.browser.isConnected()) return void (now.used = Date.now());
   if (now) await detach(chat);
   const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000 });
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, downloads: 0, yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], size: null, inPage: !!pointer, downloads: 0, yes: false };
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
@@ -93,7 +102,7 @@ export async function attach(chat: string, id: string, cdpUrl: string, pointer: 
   context.on("page", use);
   const there = context.pages().filter((p) => !/^(chrome|devtools|edge)/.test(p.url()) && !isRestoring(p.url()));
   there.forEach(use);
-  await Promise.all([context.addInitScript(pointer).catch(() => {}), ...there.map((p) => p.evaluate(pointer).catch(() => {}))]);
+  if (pointer) await Promise.all([context.addInitScript(pointer).catch(() => {}), ...there.map((p) => p.evaluate(pointer).catch(() => {}))]);
   if (!w.tabs.length) await context.newPage();
   browser.on("disconnected", () => void (windows.get(chat) === w && windows.delete(chat)));
   windows.set(chat, w);
@@ -320,8 +329,26 @@ const POINT = ([x, y, words, press]: [number, number, string, boolean]) => (wind
 const aim = (w: Window, at: Point | null, words = "", press = true) => {
   if (!at) return;
   w.at = at;
-  void w.page.evaluate(POINT, [at.x, at.y, words, press] as [number, number, string, boolean]).catch(() => {});
+  w.trail = [...w.trail.slice(-49), { ...at, n: Math.max(Date.now(), (w.trail.at(-1)?.n ?? 0) + 1), words: hide(w, words), press }];
+  if (w.inPage) void w.page.evaluate(POINT, [at.x, at.y, words, press] as [number, number, string, boolean]).catch(() => {});
 };
+
+// the same for what Playwright presses its own careful way: asked beside it, never waited for
+const aimAt = (w: Window, e: { boundingBox: () => Promise<(Point & Size) | null> }, words = "", press = true) => void e.boundingBox().then((b) => b && aim(w, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, words, press), () => {});
+
+// For who's watching: everywhere it went since they last asked, as soon as there's something new. Null: no browser is worked here
+export async function went(chat: string, after: number) {
+  for (const end = Date.now() + 20_000; ; await Bun.sleep(60)) {
+    const w = windows.get(chat);
+    if (!w || w.inPage) return null;
+    const last = w.trail.at(-1);
+    if ((!last || last.n <= after) && Date.now() < end) continue;
+    const size = w.size ?? (await sizeOf(w));
+    // a panel made wider can change it: known for the next time
+    void sizeOf(w);
+    return { size, path: after ? w.trail.filter((p) => p.n > after) : w.trail.slice(-1) };
+  }
+}
 
 // Everything to know before using it, in one trip: its name and kind, and where to press it. No spot when it's covered,
 // moving or in a frame: Playwright's own careful way then, which takes many trips
@@ -416,10 +443,10 @@ const fromAll = <T>(w: Window, given: string, read: (got: Element | Element[]) =
   return (isRef(bareRef(given)) ? l.evaluate(read, undefined, { timeout: 5000 }) : l.evaluateAll(read)).catch((e) => Promise.reject(new Error(plain(e))));
 };
 // The page's own size. What was asked for isn't always what one elsewhere gives: another width and height in each browser
-const sizeOf = (w: Window): Promise<Size> => Promise.race([w.page.evaluate(() => ({ width: innerWidth, height: innerHeight })).catch(() => SIZE), Bun.sleep(1000).then(() => SIZE)]);
+const sizeOf = (w: Window): Promise<Size> => Promise.race([w.page.evaluate(() => ({ width: innerWidth, height: innerHeight })).then((s) => (w.size = s), () => w.size ?? SIZE), Bun.sleep(1000).then(() => w.size ?? SIZE)]);
 // The same for someone watching, many times over: one trip instead of several, so it doesn't hold up the work
 const eyes = new WeakMap<Page, Promise<CDPSession>>();
-// One picture at a time: Chrome shrinks the whole page to take the small one, and it can stay shrunk if another is taken meanwhile
+// One picture at a time
 const turns = new WeakMap<Page, Promise<Buffer | null>>();
 function glance(w: Window, scale?: number) {
   const { page } = w;
@@ -430,14 +457,16 @@ function glance(w: Window, scale?: number) {
 async function shoot(w: Window, page: Page, scale?: number) {
   if (!eyes.has(page)) eyes.set(page, w.context.newCDPSession(page));
   const shot = eyes.get(page)!.then(async (c) => {
-    // a smaller one is cut from the whole page, so it has to be told how far down the screen is
-    const at = scale && (await c.send("Page.getLayoutMetrics")).cssVisualViewport;
-    // the model names places in it by its size: a sharper screen mustn't make it bigger
-    const sharp = scale && (await page.evaluate(() => devicePixelRatio).catch(() => 1));
-    return c.send("Page.captureScreenshot", { format: "jpeg", quality: scale ? 70 : 60, optimizeForSpeed: true, ...(at && { clip: { x: at.pageX, y: at.pageY, width: SIZE.width, height: Math.min(SIZE.height, at.clientHeight), scale: scale! / (sharp || 1) } }) });
+    // how many of the screen's dots make one of the page's own: the AI names places in the picture by its size
+    const [{ data }, dots] = await Promise.all([c.send("Page.captureScreenshot", { format: "jpeg", quality: scale ? 80 : 60, optimizeForSpeed: true }), scale ? page.evaluate(() => devicePixelRatio).catch(() => 1) : 1]);
+    const whole = Buffer.from(data, "base64");
+    if (!scale) return whole;
+    // Made small here, never by Chrome: it shrinks the page itself to do it, in front of whoever is watching
+    const { width, height } = await sharp(whole).metadata();
+    const to = (n: number) => Math.round((n / dots) * scale);
+    return sharp(whole).resize(to(width), to(height)).extract({ left: 0, top: 0, width: to(width), height: Math.min(to(height), SIZE.height * scale) }).jpeg({ quality: 70 }).toBuffer();
   });
-  return Promise.race([shot.then((s) => Buffer.from(s.data, "base64")), Bun.sleep(8000).then(() => Promise.reject(new Error("too slow")))]).catch(() => {
-    // let go of it: a shrink that's still on ends with it
+  return Promise.race([shot, Bun.sleep(8000).then(() => Promise.reject(new Error("too slow")))]).catch(() => {
     void eyes.get(page)?.then((c) => c.detach()).catch(() => {});
     eyes.delete(page);
     return null;
@@ -472,7 +501,7 @@ async function press(w: Window, args: unknown[], o: Flags) {
   const h = await handle(w, ref);
   const [name, { spot }] = await Promise.all([h.evaluate(NAME), h.evaluate(SPOT)]);
   if (spot && !modifiers) return pressAt(name, spot);
-  aim(w, spot, name ? `Pressing ${name.slice(0, 40)}` : "");
+  aimAt(w, h, name ? `Pressing ${name.slice(0, 40)}` : "");
   return h.click({ timeout: 6000, ...how, modifiers });
 }
 async function fill(w: Window, args: unknown[]) {
@@ -574,12 +603,19 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
       case "reload":
         await w.page.reload({ timeout: 30_000, waitUntil: "domcontentloaded" });
         break;
-      case "hover":
-        await (await handle(w, str(args[0], "a ref"))).hover({ timeout: 6000 });
+      case "hover": {
+        const h = await handle(w, str(args[0], "a ref"));
+        aimAt(w, h, "", false);
+        await h.hover({ timeout: 6000 });
         break;
-      case "drag":
-        await el(w, str(args[0], "from a ref")).dragTo(el(w, str(args[1], "to a ref")), { timeout: 20_000 });
+      }
+      case "drag": {
+        const [from, to] = [el(w, str(args[0], "from a ref")), el(w, str(args[1], "to a ref"))];
+        aimAt(w, from);
+        await from.dragTo(to, { timeout: 20_000 });
+        aimAt(w, to, "", false);
         break;
+      }
       case "scroll": {
         const [to, by] = args;
         if (typeof to === "string" && !/^(up|down|left|right)$/.test(to)) {
@@ -590,6 +626,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         const px = typeof to === "number" ? to * size.height * 0.85 : (Number(by) || size.height * 0.85) * (to === "up" || to === "left" ? -1 : 1);
         // where the mouse is, so a list of its own scrolls too
         const at = w.at ?? { x: size.width / 2, y: size.height / 2 };
+        aim(w, at, "Scrolling", false);
         await w.page.mouse.move(at.x, at.y);
         await (to === "left" || to === "right" ? w.page.mouse.wheel(px, 0) : w.page.mouse.wheel(0, px));
         break;
