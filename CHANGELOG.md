@@ -24,7 +24,7 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - New `notes` table and `emplio notes add|list|remove` (`notes.ts`): the server decides what may leave Me (`theirs`). `GET /conversations/:id/notes`, `POST /notes/:id/undo`.
 - Agents the whole team shares no longer learn from one person's threads.
 - Code mode is JavaScript now, one tool, `code`: every program runs on the server, sealed (`code.ts`, `code-room.js`, QuickJS through `run`), and only `bash(...)` and `python(...)` go to the computer. `requests.ts` answers `emplio.*`; plain values and functions are kept between programs (`code_sessions`). `CODE_MODE=0` still gives the command line.
-- The browser is worked from the server too (`pages.ts`, playwright-core over CDP).
+- The browser is worked from the server too (`pages.ts`, playwright-core over CDP). It waits for what was pressed and for the page's own data, not for trackers; `wait(5)` ends as soon as the page is still, `sleep(5)` is 5 seconds.
 - Saved tools are JavaScript, `toolset/<area>.js` (`saved-tools.ts`); Python ones already there keep working.
 - The `readAfter` setting is gone; `checkIns` is off or on.
 

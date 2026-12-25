@@ -29,8 +29,10 @@ type Window = {
   // a site's requests already told, and the ones we sent ourselves
   told: Set<string>;
   sent: Set<Request>;
-  // something was pressed since the page was last waited for: what's there may be about to go
-  stale: boolean;
+  // what was done since the page was last waited for: what's there may be about to go
+  stale: false | "opened" | "acted";
+  // its site's requests that never answer: not waited for twice
+  slow: Set<string>;
   at: Point | null;
   downloads: number;
   yes: boolean;
@@ -65,11 +67,10 @@ export async function attach(chat: string, id: string, cdpUrl: string, pointer: 
   const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000 });
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, at: null, downloads: 0, yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, downloads: 0, yes: false };
   await context.addInitScript(pointer).catch(() => {});
-  const quiet = ["image", "font", "media", "eventsource", "websocket", "ping"];
   context.on("request", (r) => {
-    if (!quiet.includes(r.resourceType())) w.loading.add(r);
+    if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
   });
   context.on("requestfinished", (r) => void w.loading.delete(r));
@@ -124,27 +125,68 @@ async function tabsOf(w: Window) {
 
 // --- the page as the AI reads it ----------------------------------------------------------------------------
 
-// Until the page is there to read. Moving to another page is waited for; what else it loads gets a moment only, since
-// many never stop loading. Whoever reads it is told, and can wait longer by reading again. True: still loading
+// What a page can't be read without: the page itself, and its own site's data. Not what else it loads: trackers, ads and
+// files for later go on for long, some without end
+const NOISE = /collect|beacon|telemetry|metrics|analytics|monorail|pixel|track|\/(events?|logs?|rum|stats)\b/i;
+const mainPage = (r: Request) => {
+  if (!r.isNavigationRequest()) return false;
+  try {
+    return !r.frame().parentFrame();
+  } catch {
+    // a tab so new it has no frame yet
+    return true;
+  }
+};
+const needed = (r: Request) => mainPage(r) || (["xhr", "fetch"].includes(r.resourceType()) && sameSite(r) && !NOISE.test(new URL(r.url()).pathname));
 const moving = (w: Window) =>
   [...w.loading].some((r) => {
     try {
       return r.isNavigationRequest() && r.frame() === w.page.mainFrame();
     } catch {
-      // a tab so new it has no frame yet
       return true;
     }
   });
-async function settle(w: Window) {
+// Run in the page: answers once nothing in it has come, gone or moved for a moment (a shop flies the item to the basket
+// before it sends it). One trip, however long it takes
+const STILL = ([quiet, most]: [number, number]) =>
+  new Promise<void>((done) => {
+    let t = setTimeout(end, quiet);
+    const eye = new MutationObserver(() => (clearTimeout(t), (t = setTimeout(end, quiet))));
+    const last = setTimeout(end, most);
+    function end() {
+      eye.disconnect();
+      clearTimeout(t);
+      clearTimeout(last);
+      done();
+    }
+    eye.observe(document.body ?? document, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "disabled"] });
+  });
+// Until the page is there to read, and no longer: at once when nothing was done since the last look. Moving to another page
+// is waited for; anything else gets a moment, and whoever reads it is told and can wait for what they need. True: still loading
+async function settle(w: Window, most = 1500, quiet = 150) {
+  const own = Math.max(most, 4000);
+  if (!w.stale && !w.loading.size) return false;
   const start = Date.now();
-  await Bun.sleep(150);
-  for (let quiet = Date.now(); Date.now() - quiet < 200 && Date.now() - start < (moving(w) ? 10_000 : 2000); await Bun.sleep(40)) if (w.loading.size) quiet = Date.now();
+  // what a press sets off takes a moment to start
+  if (w.stale) await Bun.sleep(100);
+  const left = () => (moving(w) ? 10_000 : w.loading.size ? own : most) - (Date.now() - start);
+  while (left() > 0) {
+    if (w.loading.size) {
+      await Bun.sleep(30);
+      continue;
+    }
+    await w.page.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {});
+    const at = Math.max(quiet, left());
+    // thrown when the page went meanwhile: then the next one is waited for
+    const still = await Promise.race([w.page.evaluate(STILL, [quiet, at] as [number, number]).then(() => true, () => false), Bun.sleep(at + 1500).then(() => true)]);
+    if (still && !w.loading.size) break;
+    if (!still) await Bun.sleep(30);
+  }
   w.stale = false;
-  const still = w.loading.size > 0;
-  // one that never answers isn't waited for again
+  const more = w.loading.size > 0;
+  for (const r of w.loading) if (!mainPage(r)) w.slow.add(keyOf(r));
   w.loading.clear();
-  await w.page.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {});
-  return still;
+  return more;
 }
 
 // Only what's on the screen, from an outline with boxes: what popped up first, since it's in front. A frame's boxes are
@@ -234,7 +276,7 @@ export async function seen(chat: string, since = 0): Promise<Seen | null> {
 export const downloadsOf = (chat: string) => windows.get(chat)?.downloads ?? 0;
 export const urlOf = (chat: string) => windows.get(chat)?.page.url() ?? "";
 // something else worked the page (a sign-in typed by the server, logins.ts)
-export const touched = (chat: string) => void (windows.has(chat) && Object.assign(windows.get(chat)!, { stale: true, used: Date.now() }));
+export const touched = (chat: string) => void (windows.has(chat) && Object.assign(windows.get(chat)!, { stale: "acted", used: Date.now() }));
 export const evaluate = async (chat: string, js: string): Promise<unknown> => (windows.has(chat) ? windows.get(chat)!.page.evaluate(js) : null);
 
 // Nothing typed as a secret, and no key to someone's account, goes to the model
@@ -475,13 +517,15 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         const url = str(args[0], "open takes an address");
         const address = /^[a-z]+:\/\//i.test(url) ? url : `https://${url}`;
         if (!/^https?:\/\//i.test(address) || !URL.canParse(address)) throw new Error("that isn't a web address");
+        // what was just pressed finishes first: leaving would cut it off
+        if (w.stale === "acted") await settle(w);
         if (o.newTab && w.page.url() !== "about:blank") await w.context.newPage();
         const got = await w.page.goto(address, { timeout: 45_000, waitUntil: "domcontentloaded" }).catch((e: Error) => {
           // an address that gives a file leaves the page where it was
           if (!/Download is starting|ERR_ABORTED/.test(e.message)) throw e;
           return null;
         });
-        w.stale = true;
+        w.stale = "opened";
         return got && got.status() >= 400 ? `opened, but the site answered ${got.status()}` : DONE;
       }
       case "press":
@@ -531,8 +575,8 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
       }
       case "wait": {
         const timeout = Math.min(Number(o.seconds ?? o.timeout) || 15, 60) * 1000;
-        if (w.stale) await settle(w);
-        if (typeof args[0] === "number") await Bun.sleep(Math.min(args[0] > 60 ? args[0] / 1000 : args[0], 60) * 1000);
+        // so many seconds at most: over as soon as the page is still (sleep(3) is the plain one)
+        if (typeof args[0] === "number") (w.stale ||= "opened"), await settle(w, Math.min(args[0] > 60 ? args[0] / 1000 : args[0], 60) * 1000, 400);
         else if (typeof o.url === "string") await w.page.waitForURL(o.url, { timeout, waitUntil: "domcontentloaded" });
         else {
           const ref = args[0] ? str(args[0], "") : o.text ? `text=${o.text as string}` : null;
@@ -558,7 +602,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         return hide(w, (await (await handle(w, args[0] ? str(args[0], "a ref") : "css=html")).evaluate((e) => e.outerHTML)).slice(0, 500_000));
       case "eval": {
         const got = await w.page.evaluate(str(args[0], "eval takes the page's JavaScript as text"));
-        w.stale = true;
+        w.stale = "acted";
         await noteSecrets(w);
         return got === undefined ? null : JSON.parse(hide(w, JSON.stringify(got)));
       }
@@ -607,7 +651,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
   } catch (e) {
     throw new Error(`browser ${asked}${typeof args[0] === "string" ? ` ${args[0].slice(0, 80)}` : ""}: ${plain(e)}`);
   }
-  w.stale = true;
+  w.stale = "acted";
   return DONE;
 }
 
