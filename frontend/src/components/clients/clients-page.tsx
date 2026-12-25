@@ -2,13 +2,14 @@
 
 import type { Client, ClientInput, ClientPage as ClientPageData, MadeFile, Note } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon, KeyRoundIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, KeyRoundIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAskOpen } from "@/components/chat/composer";
 import { JobRow } from "@/components/home/home-page";
+import { many, Nothing, row, Search } from "@/components/home/rows";
 import { SaveLoginDialog, loginsQueryKey, useLogins } from "@/components/logins/save-login";
 import { FileTypeIcon } from "@/components/files/file-viewer";
 import { TaskList, TaskPanel } from "@/components/tasks/tasks-page";
@@ -26,7 +27,6 @@ import { AddPerson, ContactSheet, PersonRow } from "./contacts";
 import { Facts, HandlerPicker, MatchNote, Named, notesFile, PrivateSwitch, useRole, useTeam } from "./parts";
 
 const ROW = "flex min-h-16 items-center gap-3 border-b py-2.5 last:border-b-0";
-const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 export function ClientsPage() {
   const clients = useClients();
@@ -34,7 +34,6 @@ export function ClientsPage() {
   const tasks = useTasks().data ?? [];
   const needs = useNeeds();
   const [query, setQuery] = useState("");
-  const [adding, setAdding] = useState(false);
   const [old, setOld] = useState(false);
   const router = useRouter();
   // an old /clients?client=northwind link: their page
@@ -47,35 +46,35 @@ export function ClientsPage() {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   // typed: found among the old ones too
   const shown = words.length ? [...now, ...past].filter((c) => words.every((w) => [c.name, ...c.details.map((d) => d.value)].join(" ").toLowerCase().includes(w))) : now;
-  const about = (c: Client) => {
-    const waiting = needs.tasks.filter((t) => t.client === c.slug).length;
+  const line = (c: Client) => {
+    const need = needs.tasks.filter((t) => t.client === c.slug).length;
     const running = tasks.filter((t) => t.client === c.slug && !t.assigneeId && t.status === "doing").length;
-    if (waiting) return <span className="text-warning">{waiting} needs you</span>;
-    if (running) return <span className="text-primary">{many(running, "job")} running</span>;
-    return c.openTasks ? many(c.openTasks, "task") : c.handlers.map((h) => h.name).join(", ") || "Nothing open";
+    const isPast = past.includes(c);
+    return (
+      <Link key={c.id} href={`/clients/${c.slug}`} className={row}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-lg leading-snug font-semibold">
+            <Named name={c.name} />
+          </span>
+          <span className="block truncate text-muted-foreground">
+            {isPast ? "Past" : need ? `${many(need, "job")} ${need === 1 ? "needs" : "need"} you` : running ? `${many(running, "job")} running` : c.openTasks ? `${many(c.openTasks, "task")} open` : c.handlers.map((h) => h.name).join(", ") || "Nothing open"}
+          </span>
+        </span>
+        {need && !isPast ? <span className="size-3 shrink-0 rounded-full bg-warning" /> : <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" />}
+      </Link>
+    );
   };
-  const row = (c: Client) => (
-    <Link key={c.id} href={`/clients/${c.slug}`} className="block border-b py-2.5 last:border-b-0">
-      <span className="block truncate font-medium">
-        <Named name={c.name} />
-      </span>
-      <span className="block truncate text-sm text-muted-foreground">{past.includes(c) ? "Past" : about(c)}</span>
-    </Link>
-  );
   return (
     <div className="under-tabs relative min-h-0 flex-1 overflow-y-auto">
       <SidebarTrigger className="absolute top-3 left-3" />
       <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-4 pb-4 md:pt-14">
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold">Clients</h1>
-          {!adding && (
-            <Button variant="outline" className="h-10 px-4" onClick={() => setAdding(true)}>
-              Add
-            </Button>
-          )}
+          <h1 className="text-2xl font-bold md:text-3xl">Clients</h1>
+          <Button className="h-11 gap-1 px-4 text-base font-semibold" nativeButton={false} render={<Link href="/clients/add" />}>
+            <PlusIcon className="size-5" /> Add
+          </Button>
         </div>
-        {adding && <AddClient onDone={() => setAdding(false)} />}
-        {all.length > 12 && <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a client" aria-label="Find a client" className="h-11" />}
+        {all.length > 12 && <Search label="Search clients" value={query} onChange={setQuery} />}
         {clients.isPending ? (
           <div className="grid gap-3">
             {[0, 1, 2, 3].map((i) => (
@@ -84,12 +83,9 @@ export function ClientsPage() {
           </div>
         ) : (
           <div>
-            {shown.map(row)}
+            {shown.map(line)}
             {!shown.length && (
-              <div className="grid gap-1 py-14 text-center">
-                <p className="font-medium">{words.length ? "No client by that name" : "No clients yet"}</p>
-                {!words.length && <p className="text-sm text-muted-foreground">Add one, or just mention them to Emplio.</p>}
-              </div>
+              <Nothing title={words.length ? "No client by that name" : "No clients yet"}>{!words.length && "Tap Add: a photo of your list is enough."}</Nothing>
             )}
             {!words.length && (
               <div className="flex flex-wrap gap-x-2 pt-2">
@@ -103,35 +99,11 @@ export function ClientsPage() {
                 )}
               </div>
             )}
-            {!words.length && old && past.map(row)}
+            {!words.length && old && past.map(line)}
           </div>
         )}
       </div>
     </div>
-  );
-}
-
-function AddClient({ onDone }: { onDone: () => void }) {
-  const router = useRouter();
-  const [name, setName] = useState("");
-  const add = useSaveRecord((force: boolean) => api<Client>("/clients", { name, force }), { silent: true, done: (c) => router.push(`/clients/${c.slug}`) });
-  const match = matchIn(add.error);
-  return (
-    <form
-      className="grid gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (name.trim()) add.mutate(false);
-      }}
-    >
-      <div className="flex gap-2">
-        <Input autoFocus aria-label="Client's name" placeholder="Client's name" value={name} onChange={(e) => (setName(e.target.value), add.reset())} onKeyDown={(e) => e.key === "Escape" && onDone()} className="h-11" />
-        <Button type="submit" className="h-11 px-5" disabled={!name.trim() || add.isPending}>
-          Add
-        </Button>
-      </div>
-      {match ? <MatchNote match={match} kind="client" href={`/clients/${match.slug}`} onForce={() => add.mutate(true)} /> : add.error && <p className="text-sm text-destructive">{add.error.message}</p>}
-    </form>
   );
 }
 

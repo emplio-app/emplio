@@ -629,7 +629,11 @@ export class AskFirst extends Error {
 const AROUND = (e: Element) => {
   let near = e.closest("form, dialog, [role=dialog], [role=alertdialog]") ?? e.parentElement;
   while (near?.parentElement && near !== document.body && ((near as HTMLElement).innerText ?? "").trim().length < 60) near = near.parentElement;
-  return ((near as HTMLElement | null)?.innerText ?? "").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim().slice(0, 600);
+  const tidy = (t: string) => t.replace(/\s+/g, " ").trim();
+  // not the lines that are only its buttons and links ("BACK FILE STATEMENT"): the card's own button says what's pressed
+  const names = [...(near?.querySelectorAll("a, button, [role=button], input[type=submit], input[type=button]") ?? [])].map((b) => tidy((b as HTMLElement).innerText || (b as HTMLInputElement).value || "")).filter(Boolean).sort((a, b) => b.length - a.length);
+  const words = (line: string) => names.reduce((t, n) => t.split(n).join(" "), line).trim();
+  return ((near as HTMLElement | null)?.innerText ?? "").split("\n").map(tidy).filter((l) => l && words(l)).join("\n").slice(0, 600);
 };
 async function askFirst(w: Window, button: string, may: Pictures["may"], e: ElementHandle | null) {
   if (!isFinal(button)) return;

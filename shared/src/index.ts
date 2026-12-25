@@ -81,7 +81,7 @@ export type ImportResult = { notes: number; chats: number; messages: number; mad
 export type LoginKind = "login" | "key";
 // fields: the labels a login was saved with ("Email", "Password"); username: the first one that isn't secret
 // from: where it's kept, when not in Emplio itself (read from there each time it's used, never copied)
-export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; from?: "1password"; client?: RecordRef | null };
+export type Login = { id: string; name: string; kind: LoginKind; site: string; username: string | null; fields: string[]; usedAt: string | null; createdAt: string; updatedAt?: string; from?: "1password"; client?: RecordRef | null };
 // Passwords & keys' 1Password bar: connected, how many of its items Emplio can use, how many it left out (no website)
 // connection: its id, to replace the token; keyField: the connect form
 export type OnePasswordStatus = { connection: string | null; label: string | null; items: number; skipped: number; error: string | null; keyField: KeyField };
@@ -90,7 +90,9 @@ export type OnePasswordStatus = { connection: string | null; label: string | nul
 export type LoginInput = { name: string; kind: LoginKind; site: string; fields?: Record<string, string>; value?: string; client?: string };
 // "Save a login" button the chat shows under a reply (emplio logins ask)
 // fields: what the site's sign-in page asks for, as labelled there; none given → email/username and password
-export type SaveLoginCard = { name: string; kind: LoginKind; site: string; fields?: string[] };
+// client: whose job asked, so it's saved as theirs. askedAt: one saved before it is the old one (the site refused it)
+export type SaveLoginCard = { name: string; kind: LoginKind; site: string; fields?: string[]; client?: RecordRef; askedAt?: string };
+export const loginSaved = (c: SaveLoginCard, saved: Login[]) => saved.some((l) => l.name === c.name && (!c.askedAt || !l.updatedAt || l.updatedAt > c.askedAt));
 // A question with answers to tap (emplio ask); the tapped answer is sent as the person's next message
 // multi: any number of answers may be picked (sent as one line, "Gmail, Slack")
 // text: what they need to read to answer (a draft, a list), shown above the question
@@ -276,6 +278,8 @@ export const KEEP_TOOLS_PREFIX = "[Keep tools] ";
 export const NOTHING_TO_KEEP = "Nothing to keep.";
 export const keptNothing = (text: string) => /^\s*nothing to keep\.?\s*$/i.test(text);
 export const TASK_PREFIX = "[Task] ";
+// How a card went, told to a task that had stopped for it (approvals.ts): not shown, the card itself says it
+export const CARD_DONE_PREFIX = "[Card answered] ";
 
 export type SettingField = {
   key: string;
@@ -640,6 +644,9 @@ export type Task = {
   doneAt: string | null;
   // the latest line on how it's going, shown under its title
   summary: string | null;
+  // Emplio's own, while it's on it: the step it's at, and how much of its checklist is done (0 to 100)
+  step: string | null;
+  progress: number | null;
 };
 // client: a slug (or, from commands, a name). updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
@@ -718,6 +725,11 @@ export type ClientInput = {
   updatedAt?: string;
   force?: boolean;
 };
+
+// A client read out of a photo, a file or what someone typed (backend client-read.ts), before it's added.
+// contact, phone, email: someone there. already: there's a client by that name
+export type ReadClient = { name: string; contact: string | null; phone: string | null; email: string | null; details: Record<string, string> };
+export type FoundClient = ReadClient & { already: boolean };
 
 export type Contact = {
   id: string;

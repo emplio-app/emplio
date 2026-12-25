@@ -50,20 +50,22 @@ import { allowedIn, personFor } from "./automations";
 import { agentsList } from "./agents";
 import { describeMentions } from "./mentions";
 import { clientNote, labelFromMentions } from "./clients";
-import { AGENTS_HEADING, cardAnswered as agentTold, EMPLIO, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
+import { AGENTS_HEADING, cardAnswered as agentTold, EMPLIO, DOER_PROMPT, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
 import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
-import { cardAnswered, TASK } from "./tasks";
+import { cardAnswered, isSavedJob, TASK } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
 
 // a reply's time limit; waiting on jobs ends before it (jobs.ts), and they pick the chat up when done
 const REPLY_MS = 15 * 60_000;
+// in a saved job's own chat (doer), where the whole job is done: filing a return, say
+const DOING_MS = 60 * 60_000;
 // commands the agent runs itself in one reply before it is reminded to delegate, and how often after (longRun below)
 const LONG_RUN = 2;
 const LONG_RUN_AGAIN = 15;
@@ -314,7 +316,7 @@ export function holdChat(conversationId: string): Promise<() => void> {
   chatLocks.set(conversationId, chain);
   void chain.then(() => chatLocks.get(conversationId) === chain && chatLocks.delete(conversationId));
   // a reply never holds it past its own time limit, whatever goes wrong
-  return before.then(() => (setTimeout(release, REPLY_MS + 60_000), release));
+  return before.then(() => (setTimeout(release, DOING_MS + 60_000), release));
 }
 
 // The last thing the AI said in the chat: the end of its latest reply.
@@ -627,14 +629,14 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
 
 // Emplio's shared instructions as one text, from pieces already read. The evals (backend/evals/emplio.ts) build
 // theirs with this too, so they check the wording the app sends.
-export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; agent?: boolean }) =>
+export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; agent?: boolean; doer?: boolean }) =>
   [
     ...p.rules,
     "",
     p.computer,
     "",
     // an agent does the work: how Emplio manages it is no use to it (its own rules come with its job, jobs.ts RULES)
-    ...(p.agent ? [] : [MANAGER_PROMPT, ""]),
+    ...(p.agent ? [] : [p.doer ? DOER_PROMPT : MANAGER_PROMPT, ""]),
     "## Team",
     ...p.team,
     "",
@@ -844,6 +846,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let { summary: notes, summaryUpto, contextTokens } = chat;
   // a job's own chat: it replies as the job (jobs.ts), whoever wrote
   const job = chat.kind === "job" ? await jobReply(id) : null;
+  // a saved job's own chat (File GSTR-1 for Kaveri): Emplio does it there itself, browser and all, and hands nothing on.
+  // A helper in between was a second card for one job, and a second one telling it what the person said
+  const doer = !job && chat.kind === "background" && (await isSavedJob(id));
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
   if (!automation && chat.kind === "background") await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
@@ -976,7 +981,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     await db.update(messages).set({ parts: asked.parts }).where(eq(messages.id, asked.id));
   // this message, which stays word for word when everything before it is folded into notes
   const turn = await toModel(sent.slice(-1));
-  const promptKey = JSON.stringify([automation, !!job]);
+  const promptKey = JSON.stringify([automation, !!job, doer]);
   const kept = prompts.get(id);
   const fresh = !!kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people);
   const system: SystemModelMessage[] = fresh ? kept!.system : [
@@ -987,7 +992,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       providerOptions: { openrouter: { cacheControl: cache } },
       content: emplioPrompt({
         rules: agentRules(ctx, automation, !!job),
-        computer: sandboxPrompt(session, !!job),
+        computer: sandboxPrompt(session, !!job || doer, !job),
         team: (await listTeam(ctx.workspaceId)).map((m) => `- ${m.name ?? "(name not set)"} <${m.email}>, ${m.role}`),
         connected: await connectedNow(ctx).catch(() => "(unavailable right now; emplio apps list)"),
         // ponytail: read from Gitea on every message; cache per workspace if it shows up in latency
@@ -1009,6 +1014,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         ),
         // a background round hands nothing off: how Emplio manages agents is no use to it
         agent: !!job || automation === HEARTBEAT,
+        doer,
       }),
     },
   ];
@@ -1027,7 +1033,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
   // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
-  const maxSteps = job ? JOB_MAX_STEPS : settings.maxSteps;
+  const maxSteps = job || doer ? JOB_MAX_STEPS : settings.maxSteps;
   // a job whose checklist doesn't move is reminded about it (stuck.ts)
   const progress = progressGuard(chat.plan);
   // code mode: every command they mention, as a program calls it (sandbox.ts inCode)
@@ -1068,7 +1074,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
   // on a voice call a quick think: every second of thinking is a second of silence on the line
-  const effort = job ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
+  const effort = job || doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
@@ -1097,7 +1103,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   };
   // Emplio as manager: in a person's chat, and in a task's own chat, which works the same way (tasks.ts work).
   // Automations and check-ins run alone, with their own rules.
-  const managing = !automation || automation === TASK;
+  const managing = (!automation || automation === TASK) && !doer;
   const longRun = (nth: number, result: Record<string, unknown>) => {
     // a checklist that moved is news for them too (nudge)
     if (result.plan) heard = Date.now();
@@ -1105,7 +1111,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       byHand = 0;
       return null;
     }
-    if (!nth || !remindAt(nth)) return null;
+    if (!nth || doer || !remindAt(nth)) return null;
     return longRunNote(nth, !managing);
   };
   // Emplio's bash, and its threads' (jobs.ts): `emplio hand` acts for whoever runs it
@@ -1231,7 +1237,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
   });
 
-  const until = job ? job.until : Date.now() + REPLY_MS;
+  const until = job ? job.until : Date.now() + (doer ? DOING_MS : REPLY_MS);
   untils.set(id, until);
   const guard = failureGuard();
   // a thread stops with Stop in the chat that started it, and with \`emplio threads stop\`
@@ -1245,7 +1251,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     : automation === HEARTBEAT
       ? // background rounds file and check, whatever the business's quality setting: always the cheap model
         model(settings, MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel, bill)
-      : modelForJob(settings, automation ? "backgroundModel" : "chatModel", bill);
+      : modelForJob(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel", bill);
   const tools = { [codeMode() ? "code" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
   // notes are always the notes model's (Haiku): on the reply's own model and options when that's it, so they're read
   // from its cache; else the same request, read in full on the cheaper model, thinking off (compact.ts forkNotes)

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Automation, SavedJob, Client, ClientPage, Contact, ConversationSummary, HistoryEntry, MeResponse, Task } from "@emplio/shared";
+import type { AskCard, Automation, SavedJob, Client, ClientPage, Contact, ConversationSummary, HistoryEntry, MeResponse, Task } from "@emplio/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -107,7 +107,7 @@ export const useSavedJobs = () => useQuery({ queryKey: savedJobsQueryKey, queryF
 export const automationsQueryKey = ["automations"];
 export const useAutomations = () => useQuery({ queryKey: automationsQueryKey, queryFn: () => api<Automation[]>("/automations") });
 // work going on in chats (agents), wherever it was asked
-export type Working = { id: string; name: string; agent: string; status: "working" | "asking"; chatId: string | null; by: string | null; startedAt: string };
+export type Working = { id: string; name: string; agent: string; status: "working" | "asking"; chatId: string | null; by: string | null; startedAt: string; asks?: AskCard[] };
 export const useWorking = () => useQuery({ queryKey: ["working"], queryFn: () => api<Working[]>("/working"), refetchInterval: 5000 });
 
 // Every task this person may see (owner and admins: all), for the Tasks page and the sidebar's count.

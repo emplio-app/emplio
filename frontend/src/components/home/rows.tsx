@@ -1,0 +1,30 @@
+import { SearchIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+
+// What every list in the app is made of: a line, a heading over some, and a word to tap under them
+export const row = "flex w-full items-center gap-3 border-b py-3.5 text-left text-base";
+export const Heading = ({ children }: { children: React.ReactNode }) => <h2 className="mt-7 mb-1 font-sans text-base font-medium tracking-normal text-muted-foreground first:mt-2">{children}</h2>;
+
+// Its words line up with the list's; what shows under the pointer reaches out past them
+export const TextButton = ({ className, ...props }: React.ComponentProps<typeof Button>) => (
+  <Button variant="ghost" {...props} className={cn("mt-2 -ml-3 h-11 gap-2 self-start px-3 text-lg font-semibold text-primary hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/15", className)} />
+);
+
+export const Nothing = ({ title, children }: { title: string; children?: React.ReactNode }) => (
+  <div className="py-12">
+    <p className="font-heading text-2xl font-semibold">{title}</p>
+    {children && <p className="mt-1 text-lg text-muted-foreground">{children}</p>}
+  </div>
+);
+
+// Enter here only searches: it never sends the form around it
+export const Search = ({ label, value, onChange }: { label: string; value: string; onChange: (q: string) => void }) => (
+  <div className="relative">
+    <SearchIcon className="pointer-events-none absolute top-3.5 left-3.5 size-5 text-muted-foreground" />
+    <Input type="search" aria-label={label} placeholder={label} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => (e.key === "Enter" && e.preventDefault(), e.key === "Escape" && value && (e.stopPropagation(), onChange("")))} className="h-12 bg-card pl-11 text-lg md:text-lg" />
+  </div>
+);
+
+export const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;

@@ -21,7 +21,8 @@ The newest version is at the top, and its heading is where Emplio's version numb
 - Working on websites is much faster: Emplio works the browser directly, most steps taking a second or two.
 - Before Emplio presses a button on a website that pays, files, sends or deletes something, it asks you first.
 - **Take over** the browser and Emplio waits; **Give back** and it goes on from there.
-- When a website sends you a code or shows a picture to read, a card in the chat asks for it and Emplio types it in. The code isn't kept.
+- When a website sends you a code or shows a picture to read, a card on Home and in the chat asks for it and Emplio types it in. The code isn't kept. A sign-in Emplio needs is asked for the same way.
+- **Add clients**: give Emplio a photo, an Excel or PDF, or type or say the names. It makes the list, you check it.
 - On your phone, a small live picture in the chat shows the website Emplio is working on. Tap it to see it all, take over, tap and type.
 - Everyone's morning brief and end-of-day report, the owner's too, is made only from what that person can see.
 - A page in the owners' folder (pay, HR) can be opened to one person: pick them on the page in Knowledge.
