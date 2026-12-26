@@ -299,7 +299,7 @@ test("Emplio's agents ask the person with a card; deeper threads ask in their re
 test("a run counts as having kept a tool only for what it saved since its last brief", () => {
   const brief = (t: string) => ({ role: "user", parts: [{ type: "text", text: FROM_EMPLIO + t }] });
   const ran = (code: string, output = "") => ({ role: "assistant", parts: [{ type: "tool-python", input: { code }, output: { output, exitCode: 0 } }] });
-  const saved = 'Saved tool billing.grant_pro (changes things) in company/toolset/billing.py. Use it: from tools.billing import grant_pro';
+  const saved = 'Saved tool billing.grant_pro (risky). Call it: emplio.tools.billing.grant_pro(email)';
   expect(savedTool([brief("check usage"), ran("emplio.db.sql('select 1')")])).toBe(false);
   expect(savedTool([brief("grant pro"), ran("emplio.tools.save(grant_pro, area='billing', risk='changes')", saved)])).toBe(true);
   // the Aakash grant: it opened a skill that only reads, and did the write inline

@@ -20,7 +20,7 @@ import { askOnPhone, closeOnPhone, mainChat, post, wroteFromPhone, type Notice }
 import { generateReply, isCommandPart, lastWords, loadMessages, postMessage, quiet, replyFromNotification, replyUntil, steer, steered } from "./chat";
 import { db } from "./db";
 import { actionRuns, approvals, automationRuns, conversations, jobs, messages, tasks, users } from "./db/schema";
-import { addTools, agentPrompt, agentsCommand, findAgent, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
+import { addTools, agentPrompt, agentsCommand, findAgent, findTools, LIGHT_ONLY, flags, listAgents, skillsUsed, toolsUsed } from "./agents";
 import { canReopen, liveView, REOPEN_MS } from "./browser";
 import { timezoneOf, when } from "./time";
 import { isReplying } from "./live";
@@ -68,8 +68,8 @@ const carryUntil = new Map<string, number>();
 const deadline = (id: string) => carryUntil.get(id) ?? Date.now() + JOB_MINUTES * 60_000;
 export const RESTARTED =
   "The server restarted and cut your last run off mid-work. Carry on from where you stopped, without redoing what's done: what you found is in your files and this chat. Threads you started were cut off too: check them with `emplio threads` before starting any again.";
-// A job's run that kept no tool gets this after its report has gone (began, below): every kind of task done once
-// is one call the next time. Opening a skill or calling a tool doesn't count: a job that did part of the work inline
+// An agent's run that kept no tool gets this after its report has gone (began, below), while the agent has none: every
+// kind of task done once is one call the next time. Opening a skill or calling a tool doesn't count: a job that did part of the work inline
 // (a write by hand next to a skill that only reads) would never keep that part. Its answer is a line, not the report.
 export const SAVE_TOOL =
   KEEP_TOOLS_PREFIX +
@@ -393,6 +393,12 @@ async function keepTools(w: Row, chatId: string) {
   if (agent && person) await addTools({ workspaceId: w.workspaceId, author: { name: person.userName, email: person.userEmail }, admin: person.role !== "member" }, agent, used, skills);
 }
 
+async function hasTools(w: Row) {
+  const who = { userId: w.userId, admin: (await personFor(w.workspaceId, w.userId))?.role !== "member" };
+  const agent = await findAgent(w.workspaceId, w.agent!, who);
+  return !!agent?.tools.length && (await findTools({ workspaceId: w.workspaceId, ...who }, agent.tools)).length > 0;
+}
+
 async function began(w: Row, stop: () => void) {
   const until = deadline(w.id);
   carryUntil.delete(w.id);
@@ -455,7 +461,8 @@ async function began(w: Row, stop: () => void) {
       return;
     }
     const msgs = outcome === "completed" && !capped && !interrupted && !carded.length && !asks(answer) && w.chatId ? await loadMessages(w.chatId) : null;
-    const nudge = !!msgs && !savedTool(msgs) && !nudged(msgs);
+    // only an agent with no tools yet: asked after every piece of work it was a quarter of what agents cost (Dec 26)
+    const nudge = !!msgs && !savedTool(msgs) && !nudged(msgs) && !!w.agent && !(await hasTools(w));
     const unfinished =
       outcome === "failed" && !timeLeft ? "Ran out of time, not finished. " : capped && !interrupted ? "Stopped at the step limit, not finished. " : "";
     const asked = outcome === "completed" && !unfinished && carded.length > 0;
