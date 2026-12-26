@@ -363,13 +363,14 @@ export function aboutOpen<T extends { text: string; mentions: Mention[] }>(m: T,
 // the chat's box at its column's foot (chat-view.tsx): what scrolls above fades out under it
 export const ASK_FOOT = "page-ask pointer-events-none relative z-10 -mt-6 shrink-0 bg-linear-to-t from-background from-70% to-transparent pt-6 pb-[max(0.75rem,var(--safe-bottom))]";
 
-// On every page (the app's layout): a new chat with Emplio, which knows the page they came from and what was open on it
+// On every page (the app's layout) but Home, whose box is just that: a new chat with Emplio, which knows the page they
+// came from and what was open on it
 export function ChatButton() {
   const pathname = usePathname();
   const router = useRouter();
   const { newDraft } = useDraft();
   const { data: conversations } = useConversations();
-  if (/^\/chats?(\/|$)/.test(pathname)) return null;
+  if (/^\/(chats?|home)(\/|$)/.test(pathname)) return null;
   const unread = conversations?.some((c) => c.unread && !c.archived);
   return (
     <Button
@@ -456,6 +457,7 @@ function PageBox({ page, open, sheet, inline }: { page: string; open?: Open; she
         c={c}
         onSend={send}
         placeholder={placeholder}
+        roomy={inline}
       />
     </div>
   );

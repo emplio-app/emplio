@@ -2,6 +2,23 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.77 (2026-12-26)
+
+### What's new
+
+- **Home** is calmer: say what you need at the top, one line for what's waiting on you, and three jobs to start. **See all** has the rest, under Start, Doing, Needs you and Done.
+- Starting a job asks for less. Everything is optional, and **Add more** opens a note and files.
+- Start a job for **your own firm**: it's the first name in the list, alone or together with clients.
+- **Search or add clients** when starting a job: nobody by that name, and one tap adds them.
+- A started job opens at once and shows what it's doing from the first second.
+- Before Emplio presses a button on a website, the card shows a picture of it, in the chat and under **Needs you**.
+- Files downloaded from websites show in the chat more reliably, and so do files Emplio makes.
+- A message cut off by a bad connection, or by your phone putting the app to sleep, sends itself again.
+- On a phone, the browser picture shows the top of the page once Emplio is done working in it.
+- Company secretaries get their own ready-made jobs: annual filing, director and auditor changes, notices, minutes and more.
+- **Looks good** in a job's chat marks it done.
+- Downloading the Mac, Windows and Linux apps no longer slows Emplio down for everyone else.
+
 ## 1.4.76 (2026-12-25)
 
 ### What's new

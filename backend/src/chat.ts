@@ -20,7 +20,7 @@ import {
 import { readFileSync } from "node:fs";
 import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { type PlanStep, FROM_EMPLIO, MODEL_SETS, modelFor, isReport, RESUMED_PREFIX, SHOWN_PREFIX, type Approval, type AskCard, type ConversationSummary, type NextStep, type UpdateConversationRequest } from "@emplio/shared";
+import { type PlanStep, FROM_EMPLIO, MODEL_SETS, modelFor, isReport, RESUMED_PREFIX, SHOWN_PREFIX, type Approval, type AskCard, type ConversationSummary, type NextStep, TASK_PREFIX, type UpdateConversationRequest } from "@emplio/shared";
 import { moveOn, openCardsIn, outcome, waitingIn } from "./approvals";
 import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
@@ -37,7 +37,7 @@ import { recordUploads } from "./made";
 import { listTeam } from "./team";
 import { onboarding } from "./setup";
 import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
-import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session } from "./sandbox";
+import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session, skillToFollow } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
 import { model, modelForJob, NAMING_MODEL } from "./models";
@@ -941,6 +941,13 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       describeMentions(ctx, (message.parts.find((p) => p.type === "data-mentions") as { data?: unknown } | undefined)?.data).catch((error) => (log.error(error, "reading mentions failed"), null)),
       // what its jobs did for the person in their own chats, which it wasn't woken for
       job ? null : untoldReports(id).catch((error) => (log.error(error, "reading jobs' reports failed"), null)),
+      // a saved job starting: the skills it follows, in hand, so its first step is the work and not reading them
+      ...(doer && textOf(message).startsWith(TASK_PREFIX)
+        ? (await import("./saved-jobs").then((m) => m.skillsIn(ctx, id)).catch((error) => (log.error(error, "reading the job's skills failed"), []))).map(async (name) => {
+            const text = await skillToFollow(session, name).catch((error) => (log.error(error, "reading a job's skill failed"), null));
+            return text ? `Follow this guide (the ${name} skill, already read for you):\n\n${text}` : `First read \`emplio skills use ${name}\`, and follow it.`;
+          })
+        : []),
     ])
   ).filter((t): t is string => !!t);
   const picked = (message.parts.find((p) => p.type === "data-mentions") as { data?: unknown } | undefined)?.data;
@@ -1618,7 +1625,7 @@ export async function chatRoutes(app: FastifyInstance) {
     // after a restart nobody here holds its line until Emplio's next step
     const live = await liveNow(req.params.id);
     if (!live || isDeviceBrowser(live.id)) return { n: 0 };
-    await attach(req.params.id, live.id, live.cdpUrl, null).catch(() => {});
+    await attach(req.params.id, live.id, live.cdpUrl, null, live.downloads).catch(() => {});
     const s = await screen(req.params.id, Number(req.query.after) || 0);
     return s ? { n: s.n, size: s.size, site: s.site, picture: `data:image/jpeg;base64,${s.jpeg.toString("base64")}` } : { n: 0 };
   });

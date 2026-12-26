@@ -105,7 +105,7 @@ export class Browsers {
         "--disable-blink-features=AutomationControlled", url],
       { stdio: "ignore", detached: false },
     );
-    const b = { id, chat, child, profile, port: 0, startedAt: new Date(), timeoutAt: new Date(Date.now() + HOURS * 3_600_000) };
+    const b = { id, chat, child, profile, downloads: join(work, "tmp", "downloads"), port: 0, startedAt: new Date(), timeoutAt: new Date(Date.now() + HOURS * 3_600_000) };
     child.on("exit", () => this.#gone(b));
     // Chrome writes its port to this file once it listens
     const file = join(profile, "DevToolsActivePort");
@@ -119,11 +119,11 @@ export class Browsers {
       throw new Error("the browser didn't start");
     }
     this.open.set(id, b);
-    return { key: id, startedAt: b.startedAt.toISOString(), timeoutAt: b.timeoutAt.toISOString() };
+    return { key: id, startedAt: b.startedAt.toISOString(), timeoutAt: b.timeoutAt.toISOString(), downloads: b.downloads };
   }
 
   list(chat) {
-    return [...this.open.values()].filter((b) => b.chat === chat).map((b) => ({ key: b.id, startedAt: b.startedAt.toISOString(), timeoutAt: b.timeoutAt.toISOString() }));
+    return [...this.open.values()].filter((b) => b.chat === chat).map((b) => ({ key: b.id, startedAt: b.startedAt.toISOString(), timeoutAt: b.timeoutAt.toISOString(), downloads: b.downloads }));
   }
 
   stop(id) {

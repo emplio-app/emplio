@@ -193,7 +193,7 @@ function browserRefused(s: Session) {
 // the connection a site needs (connectionFor)
 const BROWSER_ATTACH_MS = 45_000;
 // connect: something else that needs its line, made meanwhile. All of it at once: each is several trips to a far browser
-async function attachBrowser(s: Session, text: string, connect?: (id: string, cdpUrl: string, pointer: string | null) => Promise<unknown>) {
+async function attachBrowser(s: Session, text: string, connect?: (id: string, cdpUrl: string, pointer: string | null, downloads?: string) => Promise<unknown>) {
   const owner = { workspaceId: s.workspaceId, userId: s.user.id };
   let live = await startedFor(s.conversationId, owner);
   // the person closed the Chrome their computer started: a fresh one
@@ -210,7 +210,7 @@ async function attachBrowser(s: Session, text: string, connect?: (id: string, cd
     connectionFor(live, owner, text).catch((error) => console.error("browser connection not chosen:", error)),
     // the saved data of the sites this step names (the rest of the saved sites only get their cookies)
     restoreNamed(live, text).catch((error) => console.error("browser state not restored:", error)),
-    connect?.(live.id, cdp, isDeviceBrowser(live.id) ? POINTER : null),
+    connect?.(live.id, cdp, isDeviceBrowser(live.id) ? POINTER : null, live.downloads),
   ]);
   const env: Record<string, string> = { BROWSER_CDP_URL: cdp, BROWSER_SESSION: `chat-${isDeviceBrowser(live.id) ? `dev-${live.id.split("_")[2]}` : live.id.slice(0, 8)}-${POINTER_TAG}`, BROWSER_POINTER: POINTER_PATH, ...(live.paid && { BROWSER_PAID: "1" }) };
   return { id: live.id, env };
@@ -2668,6 +2668,9 @@ export async function messageTeam(s: Session, args: string[], send = (a: string[
   return refused ?? send(args);
 }
 
+// a stored file's id (or its start), not a name
+const MADE_ID = /^[0-9a-f]{8}(-[0-9a-f-]+)?$/;
+
 // Swap each emplio tag in the output for its result, in place, so the agent and the chat both see it.
 // Files `emplio view` asked for also come back separately, for the model to look at.
 // `job`: run by one of the chat's jobs (its checklist is its own chat's, not the person's)
@@ -2780,7 +2783,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string, j
     else if (line.startsWith(`FILES:${key}\t`)) {
       const args = Buffer.from(line.slice(`FILES:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       // a file in out/ by its path (or name): stored if need be and shown once the command ends (collectOut)
-      const path = args[0] === "show" && args[1] && !/^[0-9a-f]{8}(-[0-9a-f-]+)?$/.test(args[1]) ? outPath(args[1]) : undefined;
+      const path = args[0] === "show" && args[1] && !MADE_ID.test(args[1]) ? outPath(args[1]) : undefined;
       if (path !== undefined) {
         if (path) showOut.push(path);
         lines.push(
@@ -3234,6 +3237,11 @@ async function skillText(s: Session, name: string, key: string) {
   }
   return null;
 }
+// One that goes with a message instead of being asked for (a saved job's, chat.ts); null: no such skill
+export async function skillToFollow(s: Session, name: string) {
+  const raw = await skillText(s, name, "guide");
+  return raw && (codeMode() ? skillShown(raw) : raw.replace(/^SKILL:guide\n?/gm, "").trimEnd());
+}
 // A skill as a program's writer needs it: commands as calls, and ez, the old name, as emplio. The first browser took
 // Python (new_tab, js(...)); skills saved then still teach it
 export function skillShown(raw: string) {
@@ -3313,6 +3321,8 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     if (tag === "SKILLS" && words[0] === "use" && folders) return (await skillText(s, words[1] ?? "", key).catch((error) => `error: ${failedAfter(s, "reading a skill", error)}`)) ?? `error: emplio skills use: no skill ${words[1] ?? ""} (emplio skills list shows them)`;
     if (tag === "SEARCH" && folders) return words.length ? searchAll(s, words, async (t, w) => (await ask(t, w)) ?? "").catch((error) => `error: ${failedAfter(s, "searching", error)}`) : "usage: emplio search <words>   (every word, any case)";
     if (tag === "SEARCH" || (tag === "SKILLS" && words[0] === "use")) return onComputer(tag === "SEARCH" ? ["search", ...words] : ["skills", ...words]);
+    // a file it just made, by its name: only the computer has it yet, and a command there stores it and puts it in the chat
+    if (tag === "FILES" && words[0] === "show" && words[1] && !MADE_ID.test(words[1])) return onComputer(["files", ...words]);
     try {
       const r = await runEz(box, { ...s, live: true, data: true }, line(tag, words), key, job);
       join(extra, { connect: r.connect, logins: r.logins, asks: r.asks, saved: r.shown, viewed: r.viewed, plan: r.plan });
@@ -3396,7 +3406,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
       await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site });
       return `Pressed "${first.button}" on ${first.site}.`;
     };
-    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
+    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
   };
   // a code only they can read goes from their card straight into the page
   const holdCode = async (ref: string, o: Record<string, unknown>) => {
@@ -3448,7 +3458,7 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     // its connection and saved sign-ins go by the site, so by the address it opens
     const address = args.find((a): a is string => typeof a === "string" && /^(https?:\/\/|[\w-]+(\.[\w-]+)+)/i.test(a));
     if (!browserId || what === "open" || sub === "local") {
-      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser", (id, cdp, pointer) => attach(chat, id, cdp, pointer)), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
+      const live = await Promise.race([attachBrowser(s, sub === "local" ? `browser local ${urlOf(chat)}` : address ? `browser open ${address}` : "browser", (id, cdp, pointer, downloads) => attach(chat, id, cdp, pointer, downloads)), Bun.sleep(BROWSER_ATTACH_MS).then(() => null)]);
       if (!live) throw new Error("the browser didn't respond (it may be stuck on a page). Try again in a minute, or do this without the browser");
       browserId = live.id;
       extra.browser = s.channel === "web" ? { id: live.id } : { id: live.id, signInLink: signInLink(chat) };
@@ -3600,6 +3610,7 @@ async function takeDownloads(browserId: string, box: Box, extra: Record<string, 
     const r = await fetch(f.url).catch(() => null);
     if (!r?.ok) continue;
     await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
+    f.taken();
     files.push(`${DOWNLOADS}/${f.name}`);
   }
   if (files.length) join(extra, { downloaded: files });
@@ -3870,6 +3881,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
             const r = await fetch(f.url).catch(() => null);
             if (!r?.ok) return;
             await upload(box, `${DOWNLOADS}/${f.name}`, new Uint8Array(await r.arrayBuffer()));
+            f.taken();
             got.push(`${DOWNLOADS}/${f.name}`);
           });
         }

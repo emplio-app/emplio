@@ -3,6 +3,7 @@
 import type { Approval, AskCard, ConnectCard as App, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenFile } from "@/components/files/file-viewer";
 import { useEffect, useRef, useState } from "react";
@@ -41,6 +42,27 @@ const itemsOf = ({ tasks, chats, agents }: ReturnType<typeof useNeeds>): Item[] 
   ...agents.map((w) => ({ id: w.id, group: w.id, kind: "answer" as const, lead: w.name, client: null, below: SAID.answer, at: w.startedAt, chat: w.chatId, agent: w })),
 ];
 const stamp = (iso: string) => (daysAway(iso) === 0 && iso.length > 10 ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : dayText(iso));
+
+// a line on Home's card
+export const cardLine = "flex min-h-16 items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50";
+
+// On Home, all that waits on them is one line; a tap goes to the cards
+export function NeedLine({ needs }: { needs: ReturnType<typeof useNeeds> }) {
+  const items = itemsOf(needs);
+  const first = items[0];
+  if (!first) return null;
+  const one = items.length === 1;
+  return (
+    <Link href="/home?tab=need" className={cardLine}>
+      <Icon item={first} className="bg-warning/15 text-warning" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{one ? first.lead : `${items.length} things need you`}</span>
+        <span className="block truncate text-sm text-muted-foreground">{one ? SAID[first.kind] : [...new Set(items.map((i) => i.lead))].join(", ")}</span>
+      </span>
+      <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+    </Link>
+  );
+}
 
 // Needs you: one card open, the rest a short line each. Done with one, the next opens by itself; another one is a tap
 // away. The same need for many clients is one line, gone through one by one
