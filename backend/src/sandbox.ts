@@ -45,7 +45,7 @@ import { webCommand } from "./exa";
 import { imageCommand } from "./image";
 import { channelsCommand } from "./channels";
 import { tasksCommand } from "./tasks";
-import { clientsCommand } from "./clients";
+import { clientsCommand, listClients } from "./clients";
 import { listNotes, notesCommand } from "./notes";
 import { contactsCommand } from "./contacts";
 import { searchRecords } from "./records-search";
@@ -256,13 +256,11 @@ const keepFor = (box: Box, s: Session) => {
 };
 const KERNEL = readFileSync(new URL("./python/kernel.py", import.meta.url), "utf8");
 const LIBRARY = readFileSync(new URL("./python/py/emplio/__init__.py", import.meta.url), "utf8");
-const TOOLSET = readFileSync(new URL("./python/py/emplio/_toolset.py", import.meta.url), "utf8");
 const KERNEL_PATH = `${WORK}/tmp/.emplio/kernel.py`;
 // what the Python session runs, put on the computer at the start of every reply
 const PYTHON_FILES = [
   [KERNEL_PATH, KERNEL],
   [`${WORK}/tmp/.emplio/py/emplio/__init__.py`, LIBRARY],
-  [`${WORK}/tmp/.emplio/py/emplio/_toolset.py`, TOOLSET],
 ] as const;
 // Python libraries installed on a person's own computer (the cloud one has them in its own Python)
 const PY_SITE = `${WORK}/tmp/.emplio/site`;
@@ -1711,7 +1709,7 @@ const codeModeNote = (name: string, admin: boolean, agent: boolean, seconds: num
       ? [
           `- Python, for spreadsheets, documents, PDFs and data (pandas, openpyxl): \`await python(\`...\`, { data: { rows } })\` runs it on the computer in a session kept for this chat and gives what it prints; data arrives as its variables. Plain sums, dates and text: here, in JavaScript.`,
           `- Many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`await map(fn, items, { limit: 5 })\`; one that failed comes back in its place as { failed, item, error }.`,
-          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`. Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`: risky only for a dangerous step no app action covers (submitting, paying, sending or deleting on a site or with a command), since it asks every run; app actions ask by themselves, so a tool that only calls them is safe${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. An older skill may show Python: \`from tools.mail import send\` there is \`emplio.tools.mail.send(...)\` here.`,
+          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`. Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`: risky only for a dangerous step no app action covers (submitting, paying, sending or deleting on a site or with a command), since it asks every run; app actions ask by themselves, so a tool that only calls them is safe${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. Its inputs are plain details only (a link, a quantity, a date), never emplio or a function: those are there inside it. An older skill may name a Python tool (\`from tools.mail import send\`): those are gone, so search for one, or write that step here.`,
           `- A program stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous), up to ${FOREGROUND_MAX_S / 60} minutes. Longer work on the computer (OCR, a big download, a server): \`bash(cmd, { background: true, timeout: 1800 })\` or python(...) the same way, up to ${BACKGROUND_MAX_S / 60} minutes; it returns at once.`,
           `- Waiting for something (a status, a file, a reply): \`await waitUntil(async () => ..., { every: 10, timeout: 300 })\` until it returns something truthy; give the program a timeout a little longer. Never bare sleeps. Hours or days: a task or an automation, not a waiting program.`,
         ]
@@ -2626,15 +2624,13 @@ export function withRequests(output: string, key: string) {
 }
 
 // `emplio tools allow <area.name> '<json>'`: a risky kept tool asks this before it runs
-// (python/py/emplio/_toolset.py), with the person's OK the usual way (approve): no card needed, and a running step
-// gets "allowed" and calls it; with a card, the step goes on without it, and once allowed the tool runs here by itself,
-// in a process of its own, as a command of this chat (its environment, its emplio calls answered). The same in runs
-// nobody watches: only what's "Always allow"ed. The inputs go to that run as the text Python sent, not decoded and
-// encoded again here, so a big id or a float comes back exactly as it was.
-export async function toolsCommand(s: Session, args: string[], runner = (command: string) => runBash(s, command, false, s.signal)) {
+// (code-room.js), with the person's OK the usual way (approve): no card needed, and a running step gets "allowed" and
+// calls it; with a card, the step goes on without it, and once allowed the tool runs here by itself. The same in runs
+// nobody watches: only what's "Always allow"ed.
+export async function toolsCommand(s: Session, args: string[], runner = (js: string) => codeStep({ ...s, toolOk: args[1] }, js, EMPLIO, s.signal, true)) {
   const [sub, name, raw] = args;
   if (sub !== "allow" || !name || !TOOL_NAME.test(name)) return "usage: emplio tools allow <area.name> '<json>' (a tool asks this itself before it changes anything: just call the tool)";
-  let input: { args?: unknown[]; kwargs?: Record<string, unknown>; risk?: string; js?: boolean };
+  let input: { args?: unknown[] };
   try {
     input = JSON.parse(raw ?? "{}");
   } catch {
@@ -2642,15 +2638,10 @@ export async function toolsCommand(s: Session, args: string[], runner = (command
   }
   const [area, fn] = name.split(".") as [string, string];
   const run = async () => {
-    if (input.js) {
-      const done = await codeStep({ ...s, toolOk: name }, `emplio.tools.${name}(...${JSON.stringify(input.args ?? [])})`, EMPLIO, s.signal, true);
-      return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it returned nothing)"}`;
-    }
-    const code = `import os\nos.environ["EMPLIO_TOOL_OK"] = ${JSON.stringify(name)}\nfrom emplio._toolset import replay\n_a, _k = replay(${JSON.stringify(raw ?? "{}")})\nfrom tools.${area} import ${fn}\nprint(${fn}(*_a, **_k))`;
-    const done = await runner(pythonCommand(s, code, { background: true }));
-    return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it printed nothing)"}`;
+    const done = await runner(`emplio.tools.${name}(...${JSON.stringify(input.args ?? [])})`);
+    return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it returned nothing)"}`;
   };
-  const shown = { ...(input.args?.length ? { inputs: input.args } : {}), ...input.kwargs };
+  const shown = input.args?.length ? { inputs: input.args } : {};
   const title = `${fn.replaceAll("_", " ")} (${area.replaceAll("_", " ")})`;
   const refused = await approve(s, `tools.${name}`, shown, { own: { title, readOnly: false, appName: "Tools", run } });
   if (refused) return refused;
@@ -3550,28 +3541,13 @@ export async function codeStep(given: Session, js: string, caller: Caller = EMPL
     },
     mayRun: async (name, args) => {
       if (s.toolOk === name) return;
-      const words = ["allow", name, JSON.stringify({ args, js: true })];
+      const words = ["allow", name, JSON.stringify({ args })];
       const text = await ask("TOOLS", words);
       if (text === null) throw new Error(`${later(`tools.${name}`, "TOOLS", words)} It runs by itself once ${s.user.name} allows it`);
       if (text.trim() !== "allowed") throw new Error(text);
     },
-    // one saved as Python before: run there, its inputs and what it gives back as JSON
-    tool: async (name, args) => {
-      const [area, fn] = name.split(".") as [string, string];
-      const known = (await toolsAsked(who, "show", [name]).catch(() => "error")).startsWith("error") ? null : name;
-      if (!known) throw new Error(`no saved tool ${name}: emplio.tools.search("<words>") finds them`);
-      const mark = `__${key}__`;
-      const { text, code } = await onIt(
-        pythonCommand(s, `import json as _j, inspect as _i\nfrom tools.${area} import ${fn} as _f\n_a = _j.loads(${JSON.stringify(JSON.stringify(args))})\n_p = list(_i.signature(_f).parameters)\n_k = _a.pop() if _a and isinstance(_a[-1], dict) and _a[-1] and all(k in _p for k in _a[-1]) else {}\n_r = _f(*_a, **_k)\nprint("${mark}" + _j.dumps(_r, default=str, ensure_ascii=False))`),
-      );
-      const at = text.lastIndexOf(mark);
-      const said = (at < 0 ? text : text.slice(0, at)).trim();
-      if (at < 0 || code) throw new Error(`${name} stopped:\n${said.slice(-4000)}`);
-      if (said) print(said);
-      return JSON.parse(text.slice(at + mark.length).split("\n")[0]!);
-    },
     save: async (name, source, o, session) => {
-      const said = await saveTool(who, author, name, source, o, session);
+      const said = await saveTool(who, author, name, source, o, session, undefined, (await listClients({ ...who, role: s.role })).map((c) => c.name));
       print(said);
       return said;
     },

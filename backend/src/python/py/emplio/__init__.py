@@ -9,13 +9,12 @@ area's commands, help(emplio) all of them.
     rows = emplio.apps.run("googlesheets.get_values", {"spreadsheet_id": sid, "range": "A1:F200"})
     emplio.tasks.add("Send Acme the revised quote", to="raj@example.com", due="2026-10-25")
     emplio.hand("Researcher", input="Find three suppliers of ...")
-    from tools.invoices import create     # a tool kept earlier; emplio.tools.save(fn, area="invoices") keeps one
-    results = emplio.map(create, rows, limit=5)
+    results = emplio.map(send_one, rows, limit=5)
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 
-__all__ = ["EmplioError", "ShellError", "Failed", "sh", "map", "help", "tools"]
+__all__ = ["EmplioError", "ShellError", "Failed", "sh", "map", "help"]
 
 W = os.environ.get("EMPLIO_WORK") or "/work"
 # "/work" as a word of its own (not a/work, ~/work, /workspace): the same rule as the desktop app's (desktop/src/paths.js)
@@ -204,31 +203,6 @@ def _usage():
     return done.stdout.strip()
 
 
-# ---- tools ----
-
-def skill(name, *_, **__):
-    """Gone: a skill's functions are tools now."""
-    area = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
-    raise EmplioError(f'emplio.skill() is gone: a skill\'s functions are tools now. Use `from tools.{area} import <name>` '
-                      f'(help(emplio.tools.{area}) lists them), or emplio.tools.search("<words>"); emplio.skills.use("{name}") reads the skill.')
-
-
-def lib(name, *_, **__):
-    """Gone: shared helpers are tools now."""
-    raise EmplioError(f'emplio.lib() is gone: shared helpers are tools now. Use `from tools.{name} import <name>`, or emplio.tools.search("<words>").')
-
-
-def describe(mod):
-    """Each public function of a tools area, with its inputs and one-line description."""
-    import inspect
-    lines = [f"{mod.__emplio__}:"]
-    for n, f in vars(mod).items():
-        if callable(f) and not n.startswith("_") and inspect.isfunction(f) and f.__module__ == mod.__name__:
-            doc = (inspect.getdoc(f) or "(no description)").split("\n")[0]
-            lines.append(f"  {n}{inspect.signature(f)}: {doc}")
-    return "\n".join(lines)
-
-
 # ---- many at once ----
 
 class Failed:
@@ -249,11 +223,7 @@ def map(fn, items, limit=5):
     place holds a Failed (falsy, with .item and .error). A dict or tuple item is passed as keyword/positional args."""
     items = list(items)
 
-    # inside a tool that was allowed, what the items call is part of that OK, in the worker threads too
-    allowed = getattr(_toolset._allowed, "on", False)
-
     def one(item):
-        _toolset._allowed.on = allowed
         try:
             if isinstance(item, dict):
                 return fn(**item)
@@ -262,8 +232,6 @@ def map(fn, items, limit=5):
             return fn(item)
         except Exception as e:  # noqa: BLE001 -- each failure is reported in its place
             return Failed(item, e)
-        finally:
-            _toolset._allowed.on = False
 
     # stopped (time ran out, or interrupted): what hasn't started is dropped, not left running after the run
     pool = ThreadPoolExecutor(max_workers=max(1, min(int(limit), 10)))
@@ -291,12 +259,6 @@ def wait_until(check, every=10, timeout=300):
             raise TimeoutError(f"still not ready after {round(timeout)}s ({tries} checks)")
         time.sleep(every)
 
-# ---- tools: functions kept one file per area in toolset/ folders (_toolset.py) ----
-
-from . import _toolset  # noqa: E402 -- needs EmplioError above
-
-_toolset.install()
-tools = _toolset.Tools()
 
 _root = _Area([])
 
@@ -305,4 +267,6 @@ def __getattr__(name):
     # emplio.apps, emplio.tasks, emplio.hand ...: every area the command line has
     if name.startswith("__"):
         raise AttributeError(name)
+    if name == "tools":
+        raise EmplioError("saved tools are called from the program itself, not from Python: emplio.tools.<area>.<name>(...) there, and pass what it gives in as data")
     return getattr(_root, name)

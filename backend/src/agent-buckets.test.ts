@@ -52,14 +52,9 @@ test("a tool that changes things: Just do it runs it now, a live step just hears
   const ran: string[] = [];
   const runner = async (cmd: string) => (ran.push(cmd), { exitCode: 0, output: "granted" });
   const s = (more: object) => ({ workspaceId: "w", conversationId: "c", user: { id: "u", name: "Asha" }, settings: { approvals: "auto" }, ...more }) as never;
-  // a big id stays exact: the inputs reach the run as the text Python sent
-  const args = ["allow", "billing.grant_pro", '{"args": ["a@b.c"], "kwargs": {"months": 2, "ref": 1234567890123456789}, "risk": "changes"}'];
-  expect(await toolsCommand(s({}), args, runner)).toBe("Allowed, and tools.billing.grant_pro ran:\ngranted");
-  expect(ran[0]).toContain('EMPLIO_TOOL_OK"] = "billing.grant_pro"');
-  expect(ran[0]).toContain("from tools.billing import grant_pro");
-  // Emplio's own objects (emplio, sh) went by name apart from the inputs: replay gives them back
-  expect(ran[0]).toContain("from emplio._toolset import replay");
-  expect(ran[0]).toContain("1234567890123456789");
+  const args = ["allow", "billing.grantPro", '{"args": ["a@b.c", { "months": 2 }]}'];
+  expect(await toolsCommand(s({}), args, runner)).toBe("Allowed, and tools.billing.grantPro ran:\ngranted");
+  expect(ran).toEqual(['emplio.tools.billing.grantPro(...["a@b.c",{"months":2}])']);
   expect(await toolsCommand(s({ live: true }), args, runner)).toBe("allowed");
   // ponytail: the background refusal is approve()'s own (approvals.test.ts); git-proxy.test.ts fakes approve for every file
   expect(await toolsCommand(s({}), ["allow", "not a name", "{}"], runner)).toContain("usage:");
@@ -67,11 +62,11 @@ test("a tool that changes things: Just do it runs it now, a live step just hears
 
 test("a company agent's list takes only company tools and skills, never admins-only or someone's own", async () => {
   const { addTools } = await import("./agents");
-  const tool = (name: string) => `# risk: reads\ndef ${name}(x):\n    """Does ${name}."""\n    return x\n`;
+  const tool = (name: string) => `// risk: safe\n// ${name}(x): Does ${name}. Returns x.\nconst ${name} = (x) => x;\n`;
   const files = fake({
-    company: { "agents/web/AGENT.md": md("Web"), "toolset/gmail.py": tool("send"), "skillset/quote/SKILL.md": "x" },
-    restricted: { "toolset/payroll.py": tool("salaries"), "skillset/pay/SKILL.md": "x" },
-    "me-u1": { "toolset/mine.py": tool("own") },
+    company: { "agents/web/AGENT.md": md("Web"), "toolset/gmail.js": tool("send"), "skillset/quote/SKILL.md": "x" },
+    restricted: { "toolset/payroll.js": tool("salaries"), "skillset/pay/SKILL.md": "x" },
+    "me-u1": { "toolset/mine.js": tool("own") },
   });
   const web = (await findAgent("w", "web"))!;
   await addTools({ workspaceId: "w", author, admin: true }, web, ["gmail.send", "payroll.salaries", "mine.own", "gmail.nope"], ["quote", "pay"]);

@@ -28,3 +28,12 @@ test("what wouldn't work for the next job isn't kept, and a teammate's goes in t
   expect(await save("mine", "() => 1", {}, {}, false)).toContain("Saved tool");
   expect(files["me-u/toolset/billing.js"]).toContain("const mine");
 });
+
+test("a tool takes plain details only, and never has a client's name in it", async () => {
+  for (const source of ["async (emplio, link) => emplio.web.read(link)", "async ({ browser, link }) => browser.open(link)", "async (link, quantity, run = null) => run(link)"])
+    await expect(save("addToCart", source, { area: "amazon" })).rejects.toThrow("only plain details");
+  await expect(save("tool1", "(n) => n", {})).rejects.toThrow("name it for what it does");
+  expect(await save("addToCart", "async ({ link, quantity = 1 }) => { await emplio.browser.open(link); return [quantity].map((q) => q); }", { area: "amazon" })).toContain("addToCart({ link, quantity = 1 })");
+  const named = saveTool({ workspaceId: "w", userId: "u", admin: true } as Parameters<typeof saveTool>[0], { name: "Asha", email: "asha@example.com" }, "due", '() => "Contoso Ltd owes"', { area: "billing", about: "Finds what is due. Returns a line.", risk: "safe" }, {}, edit, ["Contoso Ltd"]);
+  await expect(named).rejects.toThrow("Contoso Ltd");
+});
