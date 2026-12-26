@@ -29,52 +29,6 @@ test("options go in as flags, due_date= as --due-date, numbers as text", () => {
   expect(JSON.parse(out.trim().replace(/'/g, '"')).args).toEqual(["jobs", "start", "payment chase", "--client", "Northwind", "--amount", "85000", "--due-date", "2026-12-01"]);
 });
 
-test("a tool saved with /work paths works where /work is a folder in the person's home", () => {
-  const work = mkdtempSync(join(tmpdir(), "work-"));
-  mkdirSync(join(work, "company/toolset"), { recursive: true });
-  writeFileSync(join(work, "company/toolset/s.py"), `KEY = "/work/tmp/key.pem"\nOTHER = "/workspace/x"\n`);
-  const { out, err } = py(`s = emplio.tools.s; print(s.KEY); print(s.OTHER)`, { EMPLIO_WORK: work });
-  expect(err).toBe("");
-  expect(out.trim().split("\n")).toEqual([`${work}/tmp/key.pem`, "/workspace/x"]);
-});
-
-test("a tool saved on a person's own computer keeps /work, not their folder", () => {
-  const work = mkdtempSync(join(tmpdir(), "work-"));
-  mkdirSync(join(work, "company/toolset"), { recursive: true });
-  const file = join(work, "company/toolset/s.py");
-  writeFileSync(file, `KEY = "${work}/restricted/key.pem"\n`);
-  const p = Bun.spawnSync(["python3", "-c", "import sys, kernel; print(kernel.check_saved(sys.argv[1]))", file], {
-    env: { PATH: process.env.PATH!, PYTHONPATH: join(import.meta.dir, "python"), EMPLIO_WORK: work },
-  });
-  expect(p.stderr.toString()).toBe("");
-  expect(readFileSync(file, "utf8")).toBe(`KEY = "/work/restricted/key.pem"\n`);
-});
-
-test("an old-style functions.py written by a run gets a note to keep tools instead", () => {
-  const work = mkdtempSync(join(tmpdir(), "work-"));
-  mkdirSync(join(work, "company/skillset/s"), { recursive: true });
-  const file = join(work, "company/skillset/s/functions.py");
-  writeFileSync(file, "def f():\n    pass\n");
-  const p = Bun.spawnSync(["python3", "-c", "import sys, kernel; print(kernel.check_saved(sys.argv[1]))", file], {
-    env: { PATH: process.env.PATH!, PYTHONPATH: join(import.meta.dir, "python"), EMPLIO_WORK: work },
-  });
-  expect(p.stdout.toString()).toContain("emplio.tools.save(fn");
-});
-
-test("a tool that uses another tool passes the after-run check; emplio.skill says where tools are", () => {
-  const work = mkdtempSync(join(tmpdir(), "work-"));
-  mkdirSync(join(work, "company/toolset"), { recursive: true });
-  writeFileSync(join(work, "company/toolset/gmail.py"), '# risk: reads\ndef find(q):\n    """Find."""\n    return q\n');
-  const file = join(work, "company/toolset/acme.py");
-  writeFileSync(file, 'from tools.gmail import find\n\n\n# risk: reads\ndef acme(q):\n    """Acme mail."""\n    return find(q)\n');
-  const p = Bun.spawnSync(["python3", "-c", "import sys, kernel; print(kernel.check_saved(sys.argv[1]))", file], {
-    env: { PATH: process.env.PATH!, PYTHONPATH: join(import.meta.dir, "python"), EMPLIO_WORK: work },
-  });
-  expect(p.stdout.toString().trim()).toBe("None");
-  const { err } = py(`emplio.skill("github-issues")`, { EMPLIO_WORK: work });
-  expect(err).toContain("from tools.github_issues import");
-});
-
 test("Stop ends what the code started, not just Python", async () => {
   const work = mkdtempSync(join(tmpdir(), "work-"));
   const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {

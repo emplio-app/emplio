@@ -107,7 +107,16 @@ const __do = (path, args) => {
   }
   if (path[0] === "tools" && path.length === 3) {
     const name = path[1] + "." + path[2], f = __tools[path[1]]?.[path[2]];
-    return f ? __later((async () => (f.risky && (await __h.call("mayRun", [name, args])), f.run(...args)))()) : __call("tool", name, args);
+    if (!f) throw new Error("no saved tool " + name + ': emplio.tools.search("<words>") finds them');
+    return __later((async () => {
+      if (f.risky) await __h.call("mayRun", [name, args]);
+      try {
+        return await f.run(...args);
+      } catch (e) {
+        // which tool it was: job-tools.ts reads this line too
+        throw new Error("emplio.tools." + name + " stopped: " + (e?.message ?? e));
+      }
+    })());
   }
   __there("emplio." + path.join("."), args);
   return __later(__h.call("emplio", [path.join("."), args]).then(__said));

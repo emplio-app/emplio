@@ -2,6 +2,14 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.78 (2026-12-26)
+
+### What's new
+
+- **Jobs get quicker and use less** the more you run them. The first time, Emplio works out the steps and keeps them; after that it uses them again.
+- What one job works out, other jobs can use too.
+- If a website changes and a kept step stops working, Emplio works it out again the next time you run that job.
+
 ## 1.4.77 (2026-12-26)
 
 ### What's new
