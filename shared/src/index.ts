@@ -44,7 +44,7 @@ export type UpdateMemberRequest = { role?: "admin" | "member"; reportsTo?: strin
 
 // label: which account (the Gmail address, or a name the person gave it); tells several of one app apart
 // problem: why it isn't (fully) working, said to the person, such as permissions left out when it was connected
-export type Connection = { id: string; app: string; name: string; label: string; logo?: string; keyField?: KeyField; signIn?: boolean; status: "pending" | "active" | "expired" | "failed"; problem?: string; createdAt: string; updatedAt: string };
+export type Connection = { id: string; app: string; name: string; label: string; logo?: string; keyField?: KeyField; signIn?: boolean; status: "pending" | "active" | "expired" | "failed"; problem?: string; signedInAt?: string; createdAt: string; updatedAt: string };
 // keyField: the app is connected by pasting a key (shown as a form), not by signing in on its page
 export type KeyField = { label: string; help: string; placeholder?: string };
 // signIn: besides the key, can be signed in to on the app's own page
@@ -68,8 +68,12 @@ export const APP_CATEGORIES = [
 export type AppCategory = (typeof APP_CATEGORIES)[number]["key"];
 // connection: set when it reconnects one account (of several) rather than adding one
 // existing: the person's accounts of the app when it was made, so a card adding another isn't "done" by them
+// asked: when it was made, so one asking for a fresh sign-in isn't "done" by the old one
 // mcp: an MCP server's sign-in (path is its page), not an app's
-export type ConnectCard = { app: string; name: string; logo?: string; path: string; keyField?: KeyField; signIn?: boolean; connection?: string; existing?: string[]; mcp?: boolean };
+export type ConnectCard = { app: string; name: string; logo?: string; path: string; keyField?: KeyField; signIn?: boolean; connection?: string; existing?: string[]; asked?: string; mcp?: boolean };
+// Whether this account is what the card asked for: that account signed in again since, or a new one
+export const connectedBy = (card: ConnectCard, c: Connection) =>
+  c.app === card.app && c.status === "active" && (card.connection ? c.id === card.connection && (!card.asked || (c.signedInAt ?? "") > card.asked) : !card.existing?.includes(c.id));
 // A saved password or key (never its value): the AI uses it by name, the server fills it in (backend logins.ts).
 // day-one setup (backend setup.ts): briefed and written down, skipped by the owner, or not yet; at: when done or skipped
 export type SetupStatus = { state: "done" | "skipped" | "not-started"; at: string | null };

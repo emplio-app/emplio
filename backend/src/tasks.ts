@@ -12,7 +12,7 @@ import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { RESUMED_PREFIX, TASK_PREFIX, TASK_STATUSES, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
+import { RESUMED_PREFIX, TASK_PREFIX, TASK_STATUSES, connectedBy, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
 import { record } from "./activity";
 import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
@@ -407,7 +407,7 @@ export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | nu
   // and the apps it needs that aren't connected yet (one of our own servers' sign-ins: the card itself knows)
   const apps = [...new Map((last.parts as { output?: { connect?: ConnectCard[] } }[]).flatMap((p) => p.output?.connect ?? []).map((c) => [c.app, c])).values()];
   const accounts = apps.length ? await (await import("./integrations")).listConnections(w) : [];
-  const connects = apps.filter((c) => !accounts.some((a) => a.app === c.app && a.status === "active" && (c.connection ? a.id === c.connection : !c.existing?.includes(a.id))));
+  const connects = apps.filter((c) => !accounts.some((a) => connectedBy(c, a)));
   if (asks.length || logins.length || connects.length) return { card: null, asks, logins, connects };
   if (last.nextStep) return { card: last.nextStep.card, asks, logins, connects };
   const text = (last.parts as { type: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();

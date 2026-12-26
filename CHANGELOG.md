@@ -2,6 +2,13 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.79 (2026-12-26)
+
+### What's new
+
+- When Emplio asks you to connect an app again, there's always a **Reconnect** button now. It turns to Connected once you've signed in again.
+- WhatsApp unlinked on your phone shows as disconnected in Emplio too, so you know to link it again.
+
 ## 1.4.78 (2026-12-26)
 
 ### What's new
