@@ -11,6 +11,7 @@ export function account(key: string) {
   return key;
 }
 
+export const UNLINKED = "WhatsApp was unlinked from the phone. It has to be linked again with Emplio's own Connect button (its QR code); the phone's Linked devices screen alone doesn't bring it back.";
 // The account is gone or was unlinked from the phone: the connection has to be linked again.
 const GONE = /no such account|unlinked|link it again/;
 
@@ -18,6 +19,8 @@ export async function wa(method: string, path: string, body?: unknown): Promise<
   const res = await waRaw(method, path, body);
   const out = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new AppsError(out.error ?? `the WhatsApp server answered ${res.status}`, GONE.test(out.error ?? ""));
+  // a read of an unlinked account answers with what was saved, and a note: that's old news passed off as the chats now
+  if (GONE.test((out as { note?: string }).note ?? "")) throw new AppsError(UNLINKED, true);
   return out;
 }
 

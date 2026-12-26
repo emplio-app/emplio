@@ -288,6 +288,13 @@
       "when": 1798264826464,
       "tag": "20261226060026_job_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798309059058,
+      "tag": "20261226181739_connections_signed_in",
+      "breakpoints": true
     }
   ]
 }

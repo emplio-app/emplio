@@ -278,6 +278,9 @@ export const connections = pgTable(
     // own OAuth, for apps whose logins run out: how to get a new one (encrypted like `secret`), and when this one ends
     refreshToken: text(),
     expiresAt: timestamp({ withTimezone: true }),
+    // when the person last finished signing in to it (or gave its key): how a card asking for a fresh sign-in knows it
+    // got one. updatedAt won't do: a rename or a sign-in given up on changes that too. Null: never yet
+    signedInAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

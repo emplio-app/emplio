@@ -6,7 +6,8 @@ import { z } from "zod";
 import { db } from "../db";
 import { connections, users, workspaces } from "../db/schema";
 import { encrypt } from "../secrets";
-import { disconnect, runAction } from "./index";
+import { connectCard, connectWithKey, disconnect, listConnections, renameConnection, runAction } from "./index";
+import { connectedBy } from "@emplio/shared";
 import { APPS, type OwnApp } from "./own";
 import { AppsError } from "./types";
 
@@ -122,4 +123,35 @@ test("disconnecting one Google app leaves the others on that Google account sign
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("a card asking to connect an account again is done by a fresh sign-in, not by the old one still showing as connected", async () => {
+  const c = await account("again");
+  loginGood = true;
+  const card = await connectCard("exa", undefined, c.id, who);
+  const now = async () => (await listConnections(who)).find((x) => x.id === c.id)!;
+  expect((await now()).status).toBe("active");
+  expect(connectedBy(card, await now())).toBe(false);
+  // nor by anything else that touches the account
+  await renameConnection(who, c.id, "again, renamed");
+  expect(connectedBy(card, await now())).toBe(false);
+  await Bun.sleep(5);
+  await connectWithKey(who, "exa", "new-key", c.id);
+  expect(connectedBy(card, await now())).toBe(true);
+  // the next one asks afresh
+  await Bun.sleep(5);
+  expect(connectedBy(await connectCard("exa", undefined, c.id, who), await now())).toBe(false);
+});
+
+test("an app whose link was ended elsewhere stops showing as connected when apps are listed; others aren't asked", async () => {
+  const status = async (id: string) => (await listConnections(who)).find((x) => x.id === id)!.status;
+  loginGood = false;
+  expect(await status((await account("not asked")).id)).toBe("active");
+  fake.endsElsewhere = true;
+  const ended = await account("ended");
+  expect(await status(ended.id)).toBe("expired");
+  expect((await stored(ended.id)).problem).toContain("Connect it again");
+  loginGood = true;
+  expect(await status((await account("fine")).id)).toBe("active");
+  fake.endsElsewhere = false;
 });

@@ -104,6 +104,7 @@ const toConnection = async (c: Row): Promise<Connection> => ({
   ...(await providerApp(c.app).then((p) => ({ logo: p?.logo, keyField: p?.keyField, signIn: p?.signIn }))),
   status: moved(c) ? "expired" : c.status,
   ...(moved(c) ? { problem: MOVED } : c.problem && { problem: c.problem }),
+  ...(c.signedInAt && { signedInAt: c.signedInAt.toISOString() }),
   createdAt: c.createdAt.toISOString(),
   updatedAt: c.updatedAt.toISOString(),
 });
@@ -142,7 +143,7 @@ async function joinInto(into: Row, c: Row, login: Pick<Row, "provider" | "extern
   await db.delete(connections).where(eq(connections.id, c.id));
   const [updated] = await db
     .update(connections)
-    .set({ ...login, oldExternalId: null, status: "active", problem: null, updatedAt: new Date() })
+    .set({ ...login, oldExternalId: null, status: "active", problem: null, signedInAt: new Date(), updatedAt: new Date() })
     .where(eq(connections.id, into.id))
     .returning();
   record({ workspaceId: c.workspaceId, userId: c.userId, kind: "connection", summary: `Signed in to ${appName(c.app)} (${labelOf(into)}) again: it was already connected` });
@@ -213,7 +214,7 @@ async function refresh(c: Row): Promise<Row | null> {
   const signedIn = c.status === "pending" && status === "active";
   const [updated] = await db
     .update(connections)
-    .set({ status, label, ...(next === "finish" && { oldExternalId: null }), ...(signedIn && { problem: null }), updatedAt: new Date() })
+    .set({ status, label, ...(next === "finish" && { oldExternalId: null }), ...(signedIn && { problem: null, signedInAt: new Date() }), updatedAt: new Date() })
     .where(eq(connections.id, c.id))
     .returning();
   return updated ?? c;
@@ -240,16 +241,23 @@ async function loginWorks(c: Row): Promise<boolean | null> {
 }
 
 // An expired connection, asked again (at most every few minutes each): a login that works after all (an app that
-// was down, a call that needed more than the login could give) goes back to active, by itself.
+// was down, a call that needed more than the login could give) goes back to active, by itself. And the other way round for
+// an app whose link can be ended elsewhere without us being told (WhatsApp, on the phone): it doesn't go on showing as
+// connected until something uses it.
 // ponytail: per process, like the renewal lock's map; fine on one API process
 const RECHECK_MS = 5 * 60_000;
 const rechecked = new Map<string, number>();
 async function recheck(c: Row): Promise<Row> {
-  if (c.status !== "expired" || moved(c) || Date.now() - (rechecked.get(c.id) ?? 0) < RECHECK_MS) return c;
+  const ends = c.status === "active" && c.provider === own.name && !!APPS[c.app]?.endsElsewhere;
+  if ((c.status !== "expired" && !ends) || moved(c) || Date.now() - (rechecked.get(c.id) ?? 0) < RECHECK_MS) return c;
   rechecked.set(c.id, Date.now());
-  if ((await loginWorks(c)) !== true) return c;
-  const [back] = await db.update(connections).set({ status: "active", problem: null, updatedAt: new Date() }).where(eq(connections.id, c.id)).returning();
-  return back ?? c;
+  // a list of apps waits on this: a server that's slow to say is asked next time
+  const works = await (ends ? Promise.race([loginWorks(c), Bun.sleep(3000).then(() => null)]) : loginWorks(c));
+  if (works !== !ends) return c;
+  const now = ends ? { status: "expired" as const, problem: `${appName(c.app)} was disconnected from the other side. Connect it again.` } : { status: "active" as const, problem: null };
+  // only if nothing changed meanwhile: a sign-in started just now isn't undone
+  const [after] = await db.update(connections).set({ ...now, updatedAt: new Date() }).where(and(eq(connections.id, c.id), eq(connections.status, c.status))).returning();
+  return after ?? c;
 }
 
 // Google's answer when the person left a permission box unticked on its sign-in page; other apps say it alike.
@@ -270,7 +278,7 @@ export async function searchApps(words: string, category?: AppCategory, who?: Wo
 export async function connectCard(app: string, conversationId?: string, connection?: string, who?: Workspace): Promise<ConnectCard> {
   const info = await offered(app, who);
   const query = new URLSearchParams({ ...(conversationId && { chat: conversationId }), ...(connection && { connection }) });
-  return { app, name: info.name, logo: info.logo, keyField: info.keyField, signIn: info.signIn, path: `/connect/${app}${query.size ? `?${query}` : ""}`, connection };
+  return { app, name: info.name, logo: info.logo, keyField: info.keyField, signIn: info.signIn, path: `/connect/${app}${query.size ? `?${query}` : ""}`, connection, asked: new Date().toISOString() };
 }
 
 export async function listActions(app: string, words?: string, who?: Workspace) {
@@ -372,7 +380,7 @@ export async function connectWithKey(who: Who, app: string, key: string, connect
   if (existing && existing.provider !== provider.name) await providerOf(existing).removeSignIn(existing.externalId).catch(() => {});
   if (existing?.oldExternalId) await providerOf(existing).removeSignIn(existing.oldExternalId).catch(() => {});
   const id = existing?.id ?? crypto.randomUUID();
-  const values = { provider: provider.name, externalId: id, oldExternalId: null, problem: null, secret: encrypt(secret), refreshToken: null, expiresAt: null, status: "active" as const, updatedAt: new Date() };
+  const values = { provider: provider.name, externalId: id, oldExternalId: null, problem: null, secret: encrypt(secret), refreshToken: null, expiresAt: null, status: "active" as const, signedInAt: new Date(), updatedAt: new Date() };
   const [row] = existing
     ? await db.update(connections).set(values).where(eq(connections.id, id)).returning()
     : await db
@@ -460,7 +468,7 @@ export async function runAction(
     throw new AppsError(
       connection.status === "pending"
         ? `${app} sign-in isn't finished yet`
-        : `${app} needs signing in again: ${connection.status === "failed" ? "its last sign-in didn't go through" : "its sign-in stopped working"}`,
+        : `${app} needs signing in again: ${connection.status === "failed" ? "its last sign-in didn't go through" : "its sign-in stopped working"}. Show its button (emplio apps reconnect ${app}); nothing done elsewhere brings it back`,
     );
 
   const sent = await attachFiles(input, readFile);
@@ -970,9 +978,9 @@ export async function integrationRoutes(app: FastifyInstance) {
     if (!s || !row) return reply.type("text/html").send(await keyPage(name, null, "This sign-in has expired. Connect again from the chat."));
     // a link someone was sent can't attach their account to the sender's connection
     if (provider.mustStartHere?.(name) && !startedHere(req.headers.cookie, row.id)) return reply.type("text/html").send(await keyPage(name, null, "This sign-in was started somewhere else. Connect again from the chat."));
-    // said no on the app's page: a new connection goes, a working one is left as it was
+    // said no on the app's page: a new connection goes, one that was there is left as it was, working or not
     if (!req.query.code) {
-      if (row.secret) await db.update(connections).set({ externalId: row.id, oldExternalId: null, status: "active", updatedAt: new Date() }).where(eq(connections.id, row.id));
+      if (row.secret) await db.update(connections).set({ externalId: row.id, oldExternalId: null, status: row.oldExternalId ? "active" : "expired", updatedAt: new Date() }).where(eq(connections.id, row.id));
       else await db.delete(connections).where(eq(connections.id, row.id));
       return reply.redirect(s.back);
     }
@@ -987,7 +995,7 @@ export async function integrationRoutes(app: FastifyInstance) {
         return reply.redirect(back.href);
       }
       const named = row.label ?? uniqueLabel(label ?? appName(name), others);
-      await db.update(connections).set({ externalId: row.id, oldExternalId: null, problem: null, secret: encrypt(secret), refreshToken: refreshToken ? encrypt(refreshToken) : null, expiresAt: expiresAt ?? null, status: "active", label: named, updatedAt: new Date() }).where(eq(connections.id, row.id));
+      await db.update(connections).set({ externalId: row.id, oldExternalId: null, problem: null, secret: encrypt(secret), refreshToken: refreshToken ? encrypt(refreshToken) : null, expiresAt: expiresAt ?? null, status: "active", label: named, signedInAt: new Date(), updatedAt: new Date() }).where(eq(connections.id, row.id));
       record({ workspaceId: row.workspaceId, userId: row.userId, kind: "connection", summary: `Connected ${appName(name)} (${named})` });
       return reply.redirect(s.back);
     } catch (error) {
