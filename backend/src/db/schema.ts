@@ -795,6 +795,25 @@ export const savedJobs = pgTable(
   (t) => [index().on(t.workspaceId), uniqueIndex().on(t.workspaceId, t.readyMade)],
 );
 
+// The saved tools each job uses, by name (job-tools.ts). The tools themselves are the business's, in toolset/ files, and
+// one can be on many jobs' lists. Apart from saved_jobs, so a ready-made job needs no copy of its own to have a list
+export const jobTools = pgTable(
+  "job_tools",
+  {
+    workspaceId: uuid().notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    // saved_jobs.id, or "ready:<key>", as in tasks.job
+    job: text().notNull(),
+    tools: text().array().notNull().default([]),
+    // the job's brief when they were worked out; null: never, or one of them has stopped working since
+    learned: text(),
+    broken: text().array().notNull().default([]),
+    // the chat working them out now
+    learningIn: uuid(),
+    learningAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.job] })],
+);
+
 // Saved passwords and keys (logins.ts): one person's, in one business. The value is encrypted (secrets.ts) and
 // never reaches the AI: it uses the name, and the server types the password into the page or swaps the key
 // into a request, only on `site` (and its subdomains).

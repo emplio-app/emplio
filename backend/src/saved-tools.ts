@@ -1,6 +1,6 @@
 // Saved tools: functions kept so the next job is one call, one file per area (toolset/mail.js) in the company's, the
 // admins' or the person's own folder. Written and read here, on the server: a program that names one gets its file put in
-// the room it runs in (code.ts). The ones businesses saved before (toolset/mail.py) still work, on the computer.
+// the room it runs in (code.ts). A tool belongs to no job: jobs keep a list of the names they use (job-tools.ts).
 // Each looks like this, helpers above it without the two lines:
 //   // risk: safe
 //   // send(to, { cc }): Sends the reminder. Returns the message's id.
@@ -24,7 +24,7 @@ export async function areasFor(who: Who, js: string, kept: Kept): Promise<Area[]
   const done = new Map<string, Area>();
   for (let area = next.shift(); area; area = next.shift()) {
     if (done.has(area)) continue;
-    const source = (await files.read(area, "js")) ?? "";
+    const source = (await files.read(area)) ?? "";
     if (!source) continue;
     done.set(area, { area, source, tools: toolsIn(area, source).map((t) => ({ name: t.name.split(".")[1]!, risky: t.risk !== "safe" })) });
     next.push(...areasIn(source));
@@ -73,20 +73,47 @@ function placeOf(file: string, name: string): { from: number; to: number; labell
 const without = (file: string, at: { from: number; to: number }) => `${file.slice(0, at.from).trimEnd()}\n\n${file.slice(at.to).trimStart()}`.trim();
 const declared = (name: string, source: string) => (new RegExp(`^(async\\s+)?function\\s*\\*?\\s*${name}\\b`).test(source) ? source : `const ${name} = ${source};`);
 
+// what Emplio gives every program: inside a tool already, so never handed to it
+const GIVEN = /^(emplio|sdk|apps|browser|sh|bash|python|readFile|writeFile|waitUntil|print|log|fetch)$/;
+
 function takes(source: string): string {
   const [s] = read(`(${source}\n)`).body;
   const f = s?.type === "ExpressionStatement" ? s.expression : null;
   if (f?.type !== "ArrowFunctionExpression" && f?.type !== "FunctionExpression") throw new Error("save takes a function: emplio.tools.save(fn, { area, about, risk })");
+  const inputs = new Set<string>();
+  const walk = (n: unknown, each: (n: Node & Record<string, unknown>) => void): void => {
+    if (Array.isArray(n)) return n.forEach((x) => walk(x, each));
+    if (!n || typeof n !== "object") return;
+    if (typeof (n as Node).type === "string") each(n as Node & Record<string, unknown>);
+    for (const v of Object.values(n)) walk(v, each);
+  };
+  const named = (p: unknown): void => {
+    const n = p as { type: string; name: string; left: unknown; argument: unknown; elements: unknown[]; properties: { value?: unknown; argument?: unknown }[] } | null;
+    if (n?.type === "Identifier") inputs.add(n.name);
+    else if (n?.type === "AssignmentPattern") named(n.left);
+    else if (n?.type === "RestElement") named(n.argument);
+    else if (n?.type === "ArrayPattern") n.elements.forEach(named);
+    else if (n?.type === "ObjectPattern") n.properties.forEach((x) => named(x.value ?? x.argument));
+  };
+  f.params.forEach(named);
+  // ponytail: a name an inner function takes again counts as the input; tell them apart if one is ever refused for it
+  const handed = [...inputs].filter((i) => GIVEN.test(i));
+  walk(f.body, (n) => {
+    const called = n.type === "CallExpression" ? (n.callee as { type: string; name: string }) : null;
+    if (called?.type === "Identifier" && inputs.has(called.name)) handed.push(called.name);
+  });
+  if (handed.length) throw new Error(`a tool takes only plain details (a link, a quantity, a date), not "${handed[0]}": emplio, bash, python and other saved tools are there inside it already, so call them in it`);
   return f.params.map((p: Node) => `(${source}\n)`.slice(p.start, p.end).replace(/\s+/g, " ")).join(", ");
 }
 
 // emplio.tools.save(fn, { area, about, risk, bucket }): the function with the helpers of this session it uses
-export async function saveTool(who: Who & { admin: boolean; userId: string }, author: Author, name: string, source: string, o: Record<string, unknown>, session: Record<string, string | null>, edit = editFile): Promise<string> {
+export async function saveTool(who: Who & { admin: boolean; userId: string }, author: Author, name: string, source: string, o: Record<string, unknown>, session: Record<string, string | null>, edit = editFile, clients: string[] = []): Promise<string> {
   const area = String(o.area ?? "");
   const about = String(o.about ?? o.description ?? "").replace(/\s+/g, " ").trim();
   const risk = String(o.risk ?? "");
   if (!AREA.test(area)) throw new Error('say its area, what it\'s about in one lowercase word: emplio.tools.save(fn, { area: "billing", about, risk })');
   if (!TOOL_NAME.test(`${area}.${name}`)) throw new Error("give the function a name: const sendReminder = async (...) => {...}");
+  if (/^(tool|fn|func|function|helper|step|test|temp|tmp|main|run|do|it|[a-z])[_\d]*$/i.test(name)) throw new Error(`name it for what it does, so another job finds it: not ${name}, but addToCart or listUnpaid`);
   if (["save", "search", "show", "list", "remove", "help", "allow"].includes(area)) throw new Error("that area's name is taken: pick another");
   if (risk !== "safe" && risk !== "risky") throw new Error('risk is "safe" or "risky" (it submits, pays, sends or deletes where no app action asks: then it asks every run)');
   if (about.length < 15 || !/\b(returns?|gives? back|answers?)\b/i.test(about)) throw new Error('about says what it does and what it returns: { about: "Sends one invoice reminder. Returns the message id." }');
@@ -102,6 +129,8 @@ export async function saveTool(who: Who & { admin: boolean; userId: string }, au
       bring.set(n, has);
       need.push(has);
     }
+  const fixed = clients.find((c) => c.length > 3 && [source, ...bring.values()].some((s) => new RegExp(`(?<![\\p{L}\\p{N}])${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(s)));
+  if (fixed) throw new Error(`${name} has the client "${fixed}" written in it: make that an input, so it works for any client`);
   const repo = o.bucket === "me" || !who.admin ? `me-${who.userId}` : o.bucket === "restricted" ? "restricted" : "company";
   const path = `toolset/${area}.js`;
   let refused = "";
@@ -146,7 +175,7 @@ const localTo = (source: string, name: string) => {
 export async function removeTool(who: Who & { admin: boolean; userId: string }, author: Author, name: string): Promise<string> {
   const [area = "", fn = ""] = name.split(".");
   const files = await toolsetFiles(who);
-  for (const repo of files.reposWith(area, "js")) {
+  for (const repo of files.reposWith(area)) {
     let gone = false;
     if (repo !== `me-${who.userId}` && !who.admin) continue;
     await editFile(who.workspaceId, repo, `toolset/${area}.js`, (text) => {
@@ -158,5 +187,5 @@ export async function removeTool(who: Who & { admin: boolean; userId: string }, 
     }, `Remove tool ${name}`, author);
     if (gone) return `Removed ${name}`;
   }
-  return files.reposWith(area, "py").length ? `error: ${name} is kept as Python: take it out of toolset/${area}.py` : `error: no saved tool ${name}`;
+  return `error: no saved tool ${name}`;
 }

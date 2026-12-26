@@ -10,7 +10,7 @@ import { heldBack } from "./channels";
 import { findClient, listClients } from "./clients";
 import { cloud, type ReadyMade } from "./cloud";
 import { db } from "./db";
-import { automations, savedJobs, tasks, workspaces } from "./db/schema";
+import { automations, jobTools, savedJobs, tasks, workspaces } from "./db/schema";
 import { isOwnFile } from "./files";
 import { count, parseArgs } from "./records";
 import { makeTask } from "./tasks";
@@ -133,10 +133,10 @@ async function find(w: Who, q: string): Promise<Found> {
 
 export const jobKey = async (w: Who, q: string) => (await find(w, q)).job.key;
 
-// The skills of the job this chat is a go of: they go with its first message (chat.ts), so it starts on the work itself
-export async function skillsIn(w: Who, chatId: string) {
+// The job this chat is a go of, its month still to be filled in
+export async function jobIn(w: Who, chatId: string): Promise<SavedJob | null> {
   const t = await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), eq(tasks.workspaceId, w.workspaceId), isNotNull(tasks.job)), columns: { job: true } });
-  return t ? ((await all(w)).find((f) => f.job.key === t.job)?.job.skills ?? []) : [];
+  return t ? ((await all(w)).find((f) => f.job.key === t.job)?.job ?? null) : null;
 }
 
 // What Emplio reads when one starts: the job, what was filled in, and what it should do with what it learns
@@ -247,6 +247,7 @@ export async function removeJob(w: Who, q: string) {
       .values({ workspaceId: w.workspaceId, userId: w.userId, shared: true, name: job.name, brief: job.brief, readyMade: job.key.slice(READY.length), removed: true })
       .onConflictDoUpdate({ target: [savedJobs.workspaceId, savedJobs.readyMade], set: { removed: true, updatedAt: new Date() } });
   else await db.delete(savedJobs).where(where(w, job.key));
+  await db.delete(jobTools).where(and(eq(jobTools.workspaceId, w.workspaceId), eq(jobTools.job, job.key)));
   record({ workspaceId: w.workspaceId, userId: w.userId, kind: "task", summary: `Removed the job "${job.name}"` });
   return job;
 }

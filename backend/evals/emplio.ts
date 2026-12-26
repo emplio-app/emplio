@@ -361,7 +361,6 @@ function pretending(key: string, answer: Answer, show: (skill: string) => void):
     readFile: (path) => sh(`cat ${path}`),
     writeFile: async (path, text) => (answer(`cat > ${path}${heredoc(text)}`), path),
     mayRun: async () => null,
-    tool: async (name, args) => answer(`emplio tools ${name} ${JSON.stringify(args)}`),
     save: async (name, _source, o) => (answer(`emplio tools save ${name} --area ${o.area}`), `Saved tool ${o.area}.${name} (${o.risk})`),
   };
 }

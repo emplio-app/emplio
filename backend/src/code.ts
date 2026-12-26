@@ -13,9 +13,8 @@ export type Host = {
   python: (code: string, o: Record<string, unknown>) => Promise<unknown>;
   readFile: (path: string) => Promise<unknown>;
   writeFile: (path: string, text: string) => Promise<unknown>;
-  // a saved tool: whether it may run now (a risky one asks first), and one that's kept as Python
+  // whether a risky saved tool may run now: it asks first
   mayRun: (name: string, args: unknown[]) => Promise<unknown>;
-  tool: (name: string, args: unknown[]) => Promise<unknown>;
   save: (name: string, source: string, o: Record<string, unknown>, session: Record<string, string | null>) => Promise<unknown>;
 };
 export type Ran = { exitCode: number; output: string; kept: Kept };

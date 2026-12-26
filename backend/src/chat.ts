@@ -57,6 +57,8 @@ import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
+import { goEnded, goOf } from "./job-tools";
+import { jobIn } from "./saved-jobs";
 import { cardAnswered, isSavedJob, openTaskIn, reopen, repliedIn, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
@@ -849,6 +851,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // a saved job's own chat (File GSTR-1 for Kaveri): Emplio does it there itself, browser and all, and hands nothing on.
   // A helper in between was a second card for one job, and a second one telling it what the person said
   const doer = !job && chat.kind === "background" && (await isSavedJob(id));
+  // its first go works out its tools, on the strong model when it's a hard one; the ones after call them (job-tools.ts)
+  const starting = doer && textOf(message).startsWith(TASK_PREFIX);
+  const go = doer ? await goOf(ctx, id, starting).catch((error) => (log.error(error, "reading the job's tools failed"), null)) : null;
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
   if (!automation && chat.kind === "background") {
     const again = doer && (await reopen(id));
@@ -942,8 +947,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       // what its jobs did for the person in their own chats, which it wasn't woken for
       job ? null : untoldReports(id).catch((error) => (log.error(error, "reading jobs' reports failed"), null)),
       // a saved job starting: the skills it follows, in hand, so its first step is the work and not reading them
-      ...(doer && textOf(message).startsWith(TASK_PREFIX)
-        ? (await import("./saved-jobs").then((m) => m.skillsIn(ctx, id)).catch((error) => (log.error(error, "reading the job's skills failed"), []))).map(async (name) => {
+      go?.note ?? null,
+      ...(starting
+        ? (await jobIn(ctx, id).then((j) => j?.skills ?? [], (error) => (log.error(error, "reading the job's skills failed"), []))).map(async (name) => {
             const text = await skillToFollow(session, name).catch((error) => (log.error(error, "reading a job's skill failed"), null));
             return text ? `Follow this guide (the ${name} skill, already read for you):\n\n${text}` : `First read \`emplio skills use ${name}\`, and follow it.`;
           })
@@ -1085,7 +1091,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
   // on a voice call a quick think: every second of thinking is a second of silence on the line
-  const effort = job || doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
+  const effort = go?.learning ? "high" : job || doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
@@ -1262,6 +1268,9 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     : automation === HEARTBEAT
       ? // background rounds file and check, whatever the business's quality setting: always the cheap model
         model(settings, MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel, bill)
+      : go?.learning && go.hard
+      ? // Sonnet at least, on Standard too, where every job after it gets the saving (Free stays free)
+        modelForJob(settings.modelSet === "save" ? { ...settings, modelSet: "default" } : settings, "chatModel", bill)
       : modelForJob(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel", bill);
   const tools = { [codeMode() ? "code" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
   // notes are always the notes model's (Haiku): on the reply's own model and options when that's it, so they're read
@@ -1392,6 +1401,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
               ),
             )
             .catch((error) => log.error(error, "ending the job failed"));
+          if (doer) void goEnded(ctx, id, responseMessage.parts as never, async () => (await loadMessages(id)).flatMap((m) => m.parts as never)).catch((error) => log.error(error, "keeping the job's tools failed"));
           // an agent's thread is read for what it teaches (reader.ts); a person's own chat never is
           if (job) void readLater(id).catch((error) => log.error(error, "scheduling a read failed"));
           // the next-step card, made now rather than when a page asks, so a reply nobody watched (after an agent's

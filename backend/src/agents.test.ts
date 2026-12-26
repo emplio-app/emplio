@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentMd, described, flags, parseAgent, skillsUsed, slugOf, toolDefined, toolsIn, toolsUsed } from "./agents";
+import { agentMd, flags, parseAgent, skillsUsed, slugOf, toolDefined, toolsIn, toolsUsed } from "./agents";
 
 test("AGENT.md round-trips", () => {
   const a = { name: "Supplier Finder", description: "Finds suppliers. Use for: cheaper vendor", skills: ["web-research", "price-compare"], tools: ["gmail.send", "suppliers.find_near"], level: "strong" as const, archived: false, instructions: "Near first, then wider." };
@@ -18,62 +18,26 @@ test("slugs and flags", () => {
   expect(flags(["find", "--agent", "Supplier Finder", "brief", "--level", "strong"], ["agent", "level"])).toEqual({ set: { agent: "Supplier Finder", level: "strong" }, rest: ["find", "brief"] });
 });
 
-test("a toolset file's tools: labelled functions, with what they take and do", () => {
-  const py = `"""Gmail tools."""
-import emplio
-
-
-def _headers(account):
-    return {}
-
-
-# risk: reads
-def search(q, account, limit=10):
-    """Find mails, at most limit."""
-    return []
-
-
-# risk: changes
-@retry
-async def send(
-    to,
-    body: str,
-    account="office",
-) -> dict:
-    \'\'\'Send a mail.
-
-    More words.\'\'\'
-    return {}
-
-
-def helper(x):
-    """Not a tool: no label."""
-
-
-# risk: spends
-def buy(n):
-    return n
-`;
-  expect(toolsIn("gmail", py)).toEqual([
-    { name: "gmail.search", signature: "search(q, account, limit=10)", description: "Find mails, at most limit.", risk: "safe" },
-    { name: "gmail.send", signature: "send(to, body: str, account=\"office\")", description: "Send a mail. Returns dict.", risk: "risky: asks first" },
-    { name: "gmail.buy", signature: "buy(n)", description: "(no description)", risk: "risky: asks first" },
+test("a toolset file's tools: labelled functions, with what they take and do; Python ones are gone", async () => {
+  const js = "// Saved tools: gmail\n\nconst pad = (s) => s;\n\n// risk: safe\n// search(q, { limit = 10 } = {}): Finds mails. Returns a list.\nconst search = async (q, { limit = 10 } = {}) => [];\n\n// risk: risky\n// send(to): Sends a mail. Returns its id.\nconst send = async (to) => 1;\n";
+  expect(toolsIn("gmail", js)).toEqual([
+    { name: "gmail.search", signature: "search(q, { limit = 10 } = {})", description: "Finds mails. Returns a list.", risk: "safe" },
+    { name: "gmail.send", signature: "send(to)", description: "Sends a mail. Returns its id.", risk: "risky: asks first" },
   ]);
-});
-
-test("a tool's line says what it gives back: its docstring's sentence about it, else its annotation", () => {
-  expect(described("Messages in a thread.\n\n    Each one a dict. Returns a list of dicts with from, text.", "list")).toBe("Messages in a thread. Returns a list of dicts with from, text.");
-  expect(described("Returns the sheet's rows as lists.")).toBe("Returns the sheet's rows as lists.");
-  expect(described("Archive a thread.")).toBe("Archive a thread.");
+  expect(toolsIn("gmail", '# risk: safe\ndef search(q):\n    """Find mails."""\n')).toEqual([]);
+  const read = async (area: string) => (area === "gmail" ? js : null);
+  expect(await toolDefined(read, "gmail.send")).toMatchObject({ signature: "send(to)" });
+  expect(await toolDefined(read, "gmail.gone")).toBeNull();
+  expect(await toolDefined(read, "mail.send")).toBeNull();
 });
 
 test("the tools a piece of work saved or used", () => {
   const parts = [
-    { input: { code: "emplio.tools.save(grant_pro, area='billing', risk='changes')" }, output: { output: "Saved tool billing.grant_pro (changes things) in company/toolset/billing.py." } },
-    { input: { code: "from tools.gmail import send, search as find\nfrom tools.billing import (\n  plan,\n)\nemplio.tools.reddit.post(x)" } },
-    { input: { code: "from tools import nothing\nprint('Saved tool not.this (')" }, output: { output: "Saved tool  x" } },
+    { input: { code: "emplio.tools.save(grant_pro, area='billing', risk='changes')" }, output: { output: "Saved tool billing.grant_pro (risky). Call it: " } },
+    { input: { code: "await emplio.tools.reddit.post(x)" } },
+    { input: { code: "print('Saved tool not.this (')" }, output: { output: "Saved tool  x" } },
   ];
-  expect(toolsUsed(parts).sort()).toEqual(["billing.grant_pro", "billing.plan", "gmail.search", "gmail.send", "reddit.post"]);
+  expect(toolsUsed(parts).sort()).toEqual(["billing.grant_pro", "reddit.post"]);
 });
 
 test("the skills a run read or wrote", () => {
@@ -86,19 +50,3 @@ test("the skills a run read or wrote", () => {
   expect(skillsUsed(parts).sort()).toEqual(["courier-booking", "returns", "website-login"]);
 });
 
-test("a tool moved to another file by a split is still found under its old name, with its real inputs", async () => {
-  const files: Record<string, string> = {
-    // what the daily cleanup leaves: the old file re-exports what moved
-    users: 'from tools.core import with_backoff\nfrom tools.accounts import (\n    latest,\n    since as signups_since,  # renamed\n)\n\n# risk: changes\ndef grant(ws, run):\n    """Grant a plan."""\n',
-    accounts: '# risk: reads\ndef since(ts, run):\n    """Accounts after a time."""\n\n# risk: reads\ndef latest(n, run):\n    """The newest accounts."""\n',
-    core: 'from tools.users import grant\n',
-  };
-  const read = async (area: string) => files[area] ?? null;
-  expect(await toolDefined(read, "users.grant")).toMatchObject({ name: "users.grant", signature: "grant(ws, run)" });
-  expect(await toolDefined(read, "users.latest")).toMatchObject({ name: "users.latest", signature: "latest(n, run)", risk: "safe" });
-  expect(await toolDefined(read, "users.signups_since")).toMatchObject({ name: "users.signups_since", signature: "signups_since(ts, run)" });
-  // gone, or a loop of re-exports: not found, never stuck
-  expect(await toolDefined(read, "users.with_backoff")).toBeNull();
-  expect(await toolDefined(read, "core.grant")).toMatchObject({ signature: "grant(ws, run)" });
-  expect(await toolDefined(read, "users.nope")).toBeNull();
-});

@@ -12,7 +12,7 @@ const host = {
   }) as never),
   bash: say("bash", ((c: string) => c) as never),
   python: say("python", ((c: string) => c) as never),
-  readFile: say("readFile"), writeFile: say("writeFile"), mayRun: say("mayRun"), tool: say("tool"), save: say("save"),
+  readFile: say("readFile"), writeFile: say("writeFile"), mayRun: say("mayRun"), save: say("save"),
 } as unknown as Host;
 let kept: Kept = {};
 const run = async (js: string, o: Partial<Parameters<typeof runCode>[1]> = {}) => {
@@ -77,10 +77,12 @@ test("a value that isn't there stops the call, and data reads as data in text", 
   expect((await run("await emplio.tasks.done(({}).id, 'x')")).output).toContain("emplio.tasks.done: input 1 is undefined");
 });
 
-test("a saved tool runs in the room; a risky one asks first; one kept in Python goes there", async () => {
+test("a saved tool runs in the room; a risky one asks first; one that fails says which", async () => {
   const areas = [{ area: "mail", source: "const pad = (s) => '>' + s;\nconst send = async (to, { cc = null } = {}) => pad(to) + cc;\nasync function wipe() { return 1 }", tools: [{ name: "send", risky: false }, { name: "wipe", risky: true }] }];
-  expect((await run('print(await emplio.tools.mail.send("a", { cc: "b" }), await emplio.tools.mail.wipe(1)); await emplio.tools.old.thing(2)', { areas })).output).toBe(">ab 1\nok\n");
-  expect(calls).toEqual([["mayRun", "mail.wipe", [1]], ["tool", "old.thing", [2]]]);
+  expect((await run('print(await emplio.tools.mail.send("a", { cc: "b" }), await emplio.tools.mail.wipe(1))', { areas })).output).toBe(">ab 1\n");
+  expect(calls).toEqual([["mayRun", "mail.wipe", [1]]]);
+  expect((await run("await emplio.tools.old.thing(2)", { areas })).output).toContain("no saved tool old.thing");
+  expect((await run('await emplio.tools.mail.open("a")', { areas: [{ area: "mail", source: "const open = async (id) => { throw new Error(\"page changed\") };", tools: [{ name: "open", risky: false }] }] })).output).toContain("emplio.tools.mail.open stopped: page changed");
   await run("const helper = (x) => x * 2; const twice = (x) => helper(x); await emplio.tools.save(twice, { area: 'sums' })");
   expect(calls[0]!.slice(0, 3)).toEqual(["save", "twice", "(x) => helper(x)"]);
   expect((calls[0]![4] as Kept).helper).toBe("(x) => x * 2");
