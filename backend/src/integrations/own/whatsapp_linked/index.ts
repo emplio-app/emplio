@@ -9,10 +9,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { AppFile, AppsError } from "../../types";
 import type { OwnApp } from "../index";
-import { account, wa, waRaw, whatsappReady } from "./client";
+import { account, wa, waRaw, whatsappReady, UNLINKED } from "./client";
 import { linkedAccount } from "./link";
 
-const UNLINKED = "WhatsApp was unlinked from the phone. Link it again in Integrations.";
 
 // how the connection is named: the number and the name on it
 const label = (me: { phone?: string | null; name?: string | null } | null) => [me?.phone, me?.name && `(${me.name})`].filter(Boolean).join(" ") || "WhatsApp";
@@ -93,6 +92,7 @@ export const whatsapp_linked: OwnApp = {
   app: "whatsapp_linked",
   name: "WhatsApp",
   logo: "/logos/whatsapp_linked.svg",
+  endsElsewhere: true,
   async check(key) {
     const s = await wa("GET", `/accounts/${account(key)}`);
     if (!s.linked) throw new AppsError(s.status === "unlinked" ? UNLINKED : "WhatsApp isn't linked yet", true);

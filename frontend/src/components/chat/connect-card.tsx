@@ -1,6 +1,6 @@
 "use client";
 
-import type { ConnectCard as Card, Connection, KeyField, McpServer } from "@emplio/shared";
+import { connectedBy, type ConnectCard as Card, type Connection, type KeyField, type McpServer } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, PlugIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -32,11 +32,11 @@ export function useConnect() {
   const [asking, setAsking] = useState<Target | null>(null);
   const stopWatching = useRef<() => void>(undefined);
   useEffect(() => () => stopWatching.current?.(), []);
-  // what's signed in now for this app: an account added or signed in again changes it (a new sign-in's pending row
+  // what's signed in now for this app: an account added or signed in again changes it (a sign-in only started
   // doesn't). Only this app's: another one's login being renewed meanwhile mustn't end the wait.
   const signedIn = (app: string) =>
     JSON.stringify([
-      queryClient.getQueryData<Connection[]>(connectionsQueryKey)?.flatMap((c) => (c.app === app && c.status === "active" ? [c.id + c.updatedAt] : [])),
+      queryClient.getQueryData<Connection[]>(connectionsQueryKey)?.flatMap((c) => (c.app === app && c.signedInAt ? [c.id + c.signedInAt] : [])),
       queryClient.getQueryData<{ servers: McpServer[] }>(["mcp"])?.servers.flatMap((s) => (s.name === app && s.signedIn ? [s.name] : [])),
     ]);
   const signIn = ({ app, connection, path = `/connect/${app}${connection ? `?connection=${connection}` : ""}` }: Target) => {
@@ -200,15 +200,14 @@ export function ConnectCard({ card }: { card: Card }) {
     ? mcp.data?.servers.some((s) => s.name === card.app && s.signedIn)
       ? { label: card.name }
       : undefined
-    : data?.find((c) => c.app === card.app && c.status === "active" && (card.connection ? c.id === card.connection : !card.existing?.includes(c.id)));
+    : data?.find((c) => connectedBy(card, c));
   const connected = !!done;
   // signed in from this card as an account already connected (the server keeps it as that account, not a copy):
-  // the one it signed in again, changed since the button was pressed (its last change then, not this device's clock)
-  // ponytail: any change counts, so a rename of that account meanwhile would read the same; a flag if that bites
-  const [pressed, setPressed] = useState<Map<string, string> | null>(null);
+  // the one it signed in again, since the button was pressed (its last sign-in then, not this device's clock)
+  const [pressed, setPressed] = useState<Map<string, string | undefined> | null>(null);
   const again =
     !done && pressed && !card.mcp && !card.connection
-      ? data?.find((c) => c.app === card.app && c.status === "active" && pressed.has(c.id) && pressed.get(c.id) !== c.updatedAt)
+      ? data?.find((c) => c.app === card.app && c.status === "active" && pressed.has(c.id) && pressed.get(c.id) !== c.signedInAt)
       : undefined;
   // once connected from this card, tell the chat so the AI employee carries on
   const send = useContext(ChatSendContext);
@@ -235,7 +234,9 @@ export function ConnectCard({ card }: { card: Card }) {
               ? "Connect another account"
               : card.keyField && !card.signIn
                 ? `Add your ${card.keyField.label} so I can use it`
-                : "Sign in so I can use it for you"}
+                : card.connection
+                  ? "Connect it again so I can use it"
+                  : "Sign in so I can use it for you"}
         </div>
       </div>
       {connected ? (
@@ -243,10 +244,10 @@ export function ConnectCard({ card }: { card: Card }) {
       ) : (
         <ConnectButton
           busy={connecting === (card.connection ?? card.app)}
-          label={again ? "Try again" : undefined}
+          label={again ? "Try again" : card.connection ? "Reconnect" : undefined}
           onClick={() => {
             started.current = true;
-            setPressed(new Map((data ?? []).filter((c) => card.existing?.includes(c.id)).map((c) => [c.id, c.updatedAt])));
+            setPressed(new Map((data ?? []).filter((c) => card.existing?.includes(c.id)).map((c) => [c.id, c.signedInAt])));
             connect(card);
           }}
         />
