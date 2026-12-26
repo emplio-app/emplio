@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, MessagesSquareIcon, PlusIcon, SearchIcon } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { SearchResults } from "@/components/chat/chat-search";
@@ -10,18 +11,33 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { api, meQueryKey, useMe } from "@/lib/api";
+import { api, meQueryKey, useConversations, useMe } from "@/lib/api";
 import { isMenuPage } from "@/lib/menu";
 import { cn } from "@/lib/utils";
 
 // On a phone, over the pages in the menu itself: the business's name and search. The others show a way back instead.
 export function FirmBar() {
-  if (!isMenuPage(usePathname())) return null;
+  const pathname = usePathname();
+  if (!isMenuPage(pathname)) return null;
   return (
     <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-2 md:hidden">
       <FirmSwitch />
-      <SearchButton />
+      <div className="flex shrink-0">
+        {pathname === "/home" && <ChatsButton />}
+        <SearchButton />
+      </div>
     </header>
+  );
+}
+
+// on Home, which has no round chat button: the way back to past chats, with a dot when one has something new
+function ChatsButton() {
+  const unread = useConversations().data?.some((c) => c.unread && !c.archived);
+  return (
+    <Button variant="ghost" size="icon" className="relative size-10 text-muted-foreground" aria-label={unread ? "Chats, new message" : "Chats"} nativeButton={false} render={<Link href="/chats" />}>
+      <MessagesSquareIcon className="size-5" />
+      {unread && <span className="absolute top-1.5 right-1.5 size-2.5 rounded-full border-2 border-background bg-warning" />}
+    </Button>
   );
 }
 

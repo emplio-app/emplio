@@ -29,7 +29,7 @@ export const canReopen = (usedAt: Date | null, now = Date.now()) => !!usedAt && 
 // keeper/print: a computer's browser saves its sign-ins as they change (keepSignIns)
 // saved/restored: the person's kept sign-ins as this browser started, and the sites whose saved data it has been given back
 // restoring/switching: their cookies going back in, and the move to the paid connection, while either is still under way
-export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string>; saved?: BrowserState | null; restored?: Set<string>; restoring?: Promise<void>; switching?: Promise<boolean> };
+export type LiveBrowser = { id: string; liveUrl: string; cdpUrl: string; ends: number; downloads?: string; timer?: Timer; keeper?: Timer; print?: string; owner?: Owner; paid?: boolean; signedIn?: Set<string>; saved?: BrowserState | null; restored?: Set<string>; restoring?: Promise<void>; switching?: Promise<boolean> };
 const open = new Map<string, Promise<LiveBrowser>>();
 
 // Whose browser: the person's own Chrome while their computer is connected (device-browser.ts), else the cloud's.
@@ -263,10 +263,11 @@ export async function stopBrowser(conversationId: string) {
 
 // Every browser ends at its timeout; a minute early here so we never hand out a dead one.
 // (its timestamps carry microseconds, which Date doesn't parse everywhere)
-const toLive = (s: { id: string; liveUrl: string; cdpUrl: string; timeoutAt: string }): LiveBrowser => ({
+const toLive = (s: { id: string; liveUrl: string; cdpUrl: string; timeoutAt: string; downloads?: string }): LiveBrowser => ({
   id: s.id,
   liveUrl: s.liveUrl,
   cdpUrl: s.cdpUrl,
+  downloads: s.downloads,
   ends: new Date(s.timeoutAt.replace(/(\.\d{3})\d+/, "$1")).getTime() - 60_000,
 });
 
@@ -431,16 +432,18 @@ function moveToComputer(conversationId: string, owner: Owner) {
 }
 
 // What the browser downloaded since we last looked (it saves them on its own computer, not the person's): each
-// file's name and a short-lived link to its bytes. A file downloaded again under the same name counts as new.
+// file's name and a short-lived link to its bytes. A file downloaded again under the same name counts as new. One still
+// coming in isn't there yet, and one that couldn't be fetched (taken not called) comes again next time.
 // ponytail: first 100 files only; the seen list lasts while this server runs (a restart hands them over again)
 const seen = new Map<string, Set<string>>();
-export async function newDownloads(browserId: string): Promise<{ name: string; url: string; size: number }[]> {
+export async function newDownloads(browserId: string): Promise<{ name: string; url: string; size: number; taken: () => void }[]> {
   const files = await hostOf(browserId).hostedDownloads(browserId);
   const had = seen.get(browserId) ?? new Set();
   seen.set(browserId, had);
-  const fresh = files.filter((f) => f.url && !had.has(`${f.path}|${f.size}|${f.lastModified}`));
-  for (const f of fresh) had.add(`${f.path}|${f.size}|${f.lastModified}`);
-  return fresh.map((f) => ({ name: f.path.split("/").pop()!, url: f.url!, size: f.size }));
+  const key = (f: (typeof files)[number]) => `${f.path}|${f.size}|${f.lastModified}`;
+  return files
+    .filter((f) => f.url && !had.has(key(f)) && !/(^|\/)\.[^/]*$|\.crdownload$/.test(f.path))
+    .map((f) => ({ name: f.path.split("/").pop()!, url: f.url!, size: f.size, taken: () => void had.add(key(f)) }));
 }
 
 // The chat's browser while it's open, without starting one (logins.ts types into it).

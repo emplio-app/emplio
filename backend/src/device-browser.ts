@@ -14,10 +14,10 @@ const connOf = (id: string) => {
   return m ? deviceById(m[1]!) : undefined;
 };
 
-type Started = { key: string; startedAt: string; timeoutAt: string };
+type Started = { key: string; startedAt: string; timeoutAt: string; downloads?: string };
 const hosted = (deviceId: string, chat: string, b: Started): HostedBrowser => {
   const id = `dev_${deviceId}_${b.key}`;
-  return { id, cdpUrl: cdpUrlOf(id), liveUrl: liveUrlOf(chat, b.timeoutAt, "device-live"), timeoutAt: b.timeoutAt, startedAt: b.startedAt };
+  return { id, cdpUrl: cdpUrlOf(id), liveUrl: liveUrlOf(chat, b.timeoutAt, "device-live"), timeoutAt: b.timeoutAt, startedAt: b.startedAt, downloads: b.downloads };
 };
 
 export const deviceBrowser = {
