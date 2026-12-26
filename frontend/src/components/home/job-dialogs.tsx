@@ -2,23 +2,24 @@
 
 import type { Automation, Client, JobStart, SavedJob } from "@emplio/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { PaperclipIcon } from "lucide-react";
+import { ChevronDownIcon, PaperclipIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { AttachmentTray, useAttachments } from "@/components/chat/attachments";
 import { Field } from "@/components/home/field";
-import { Heading, many, Nothing, Search, TextButton } from "@/components/home/rows";
+import { Heading, many, Search, TextButton } from "@/components/home/rows";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { api, automationsQueryKey, tasksQueryKey, useAutomations, useClients, useTasks } from "@/lib/api";
+import { api, automationsQueryKey, clientsQueryKey, tasksQueryKey, useAutomations, useClients, useMe, useTasks } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 // Starting a job, and having it repeat: both in a dialog over the page they're on, which stays (backend saved-jobs.ts)
@@ -34,11 +35,32 @@ export function useTaken(job: SavedJob) {
   }
   return taken;
 }
-export const useCurrentClients = () => {
+const useCurrentClients = () => {
   const { data } = useClients();
   return data?.filter((c) => c.stageCategory !== "past");
 };
 const matching = (clients: Client[], q: string) => clients.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase()));
+
+// Nobody by the name they typed: a tap adds that client and ticks it
+function AddClient({ name, onAdded }: { name: string; onAdded: (slug: string) => void }) {
+  const queryClient = useQueryClient();
+  const add = useMutation({
+    mutationFn: () => api<Client>("/clients", { name }),
+    onSuccess: async (client) => {
+      await queryClient.invalidateQueries({ queryKey: clientsQueryKey });
+      onAdded(client.slug);
+    },
+  });
+  return (
+    <div className="py-2">
+      <Button type="button" variant="secondary" className="h-14 w-full justify-start gap-3 px-4 text-lg font-semibold" disabled={add.isPending} onClick={() => add.mutate()}>
+        {add.isPending ? <Spinner className="size-5" /> : <PlusIcon className="size-5" />}
+        <span className="min-w-0 truncate">Add {name}</span>
+      </Button>
+      {add.error && <p className="pt-2 text-destructive">{add.error.message}</p>}
+    </div>
+  );
+}
 
 // Clients to tick, any number of them. every: all of them, and each new one too
 function ClientTicks({ on, onChange, every, onEvery }: { on: string[]; onChange: (slugs: string[]) => void; every: boolean; onEvery: (all: boolean) => void }) {
@@ -54,7 +76,7 @@ function ClientTicks({ on, onChange, every, onEvery }: { on: string[]; onChange:
       </label>
       {!every && (
         <>
-          <Search label="Search clients" value={q} onChange={setQ} />
+          <Search label="Search or add clients" value={q} onChange={setQ} />
           <div className="mt-1 flex min-h-11 items-center justify-between gap-3">
             <span className="text-muted-foreground" role="status">
               {on.length ? `${on.length} of ${clients.length} ticked` : "None ticked yet"}
@@ -75,7 +97,7 @@ function ClientTicks({ on, onChange, every, onEvery }: { on: string[]; onChange:
               </li>
             ))}
           </ul>
-          {!shown.length && <p className="py-4 text-lg text-muted-foreground">No client by that name.</p>}
+          {!shown.length && q.trim() && <AddClient key={q} name={q.trim()} onAdded={(slug) => (onChange([...on, slug]), setQ(""))} />}
         </>
       )}
     </div>
@@ -100,31 +122,49 @@ export function StartJobDialog({ job, client, open, onOpenChange }: { job: Saved
 
 // over the room a phone's sheet keeps at its end (globals.css), so nothing shows below it
 const FOOT = "sticky bottom-0 bg-background pt-3 pb-4 max-md:-bottom-[max(1rem,var(--safe-bottom))] max-md:-mb-[max(1rem,var(--safe-bottom))] max-md:pb-[max(1rem,var(--safe-bottom))]";
-const forWhom = (n: number) => many(n, "client");
+// what unfolds comes into view: the dialog stays at its end while it slides open (200ms, collapsible.tsx)
+const toEnd = (form: HTMLElement | null) => {
+  const box = form?.closest('[data-slot="dialog-content"]');
+  const until = performance.now() + 300;
+  const step = () => {
+    box?.scrollTo({ top: box.scrollHeight });
+    if (performance.now() < until) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+};
+// the business itself, among the clients picked
+const OWN = "*own";
+const forWhom = (on: string[]) => {
+  const n = on.filter((s) => s !== OWN).length;
+  return [n < on.length && "your firm", n > 0 && many(n, "client")].filter(Boolean).join(" and ");
+};
 // Pick the clients, then fill in what's known. client: the one they came from
 function StartJob({ job, client, done }: { job: SavedJob; client?: string; done: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const clients = useCurrentClients();
   const taken = useTaken(job);
+  const firm = useMe().data?.workspaces[0]?.name ?? "Your firm";
   const [on, setOn] = useState<string[]>(client ? [client] : []);
   // straight to filling in when there's nobody to pick
   const [filling, setFilling] = useState(!job.forClient || !!client);
   const [q, setQ] = useState("");
-  const [name, setName] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const files = useAttachments();
   const picker = useRef<HTMLInputElement>(null);
-  const none = job.forClient && clients?.length === 0;
+  const form = useRef<HTMLFormElement>(null);
   // what differs from client to client can't be filled in once for several: Emplio asks in each one's chat
   const inputs = job.inputs.filter((i) => !(i.each && on.length > 1));
   const wants = inputs.filter((i) => i.kind === "file");
+  // a note and files are folded away under Add more, unless there's nothing else to fill in. A file the job needs always shows
+  const bare = !inputs.length;
   const start = useMutation({
     mutationFn: () => {
       const body: JobStart = {
-        clients: on,
-        answers: [...(none && name.trim() ? [{ label: "Client", value: name.trim() }] : []), ...inputs.flatMap((i) => (answers[i.label]?.trim() ? [{ label: i.label, value: answers[i.label]!.trim().replaceAll("\n", i.kind === "several" ? ", " : "\n") }] : []))],
+        clients: on.filter((s) => s !== OWN),
+        own: on.includes(OWN),
+        answers: inputs.flatMap((i) => (answers[i.label]?.trim() ? [{ label: i.label, value: answers[i.label]!.trim().replaceAll("\n", i.kind === "several" ? ", " : "\n") }] : [])),
         files: files.items.flatMap((a) => (a.part ? [{ url: a.part.url, mediaType: a.part.mediaType, filename: a.part.filename ?? a.name }] : [])),
         note,
       };
@@ -140,51 +180,71 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
   const problem = start.error && <p className="pb-2 text-destructive">{start.error.message}</p>;
   if (job.forClient && !clients) return <Skeleton className="mb-5 h-40" />;
 
-  if (filling || none) {
+  if (filling) {
     const ready = !files.uploading && !start.isPending;
+    const noteField = <Field input={{ label: "Anything else", kind: "long", options: [] }} value={note} onChange={setNote} />;
+    const filesField = (
+    <div className="flex flex-col gap-1.5">
+      <span className="font-medium">{wants.length ? wants.map((w) => w.label).join(", ") : "Files"}</span>
+      {files.items.length > 0 && <AttachmentTray items={files.items} onRemove={files.remove} onRetry={files.retry} />}
+      <input ref={picker} type="file" multiple hidden onChange={(e) => (files.add([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ""))} />
+      <Button
+        type="button"
+        variant="outline"
+        className="h-12 justify-start border-dashed border-input bg-card px-3.5 text-lg font-normal text-muted-foreground"
+        onClick={() => picker.current?.click()}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          files.add([...e.dataTransfer.files]);
+        }}
+      >
+        <PaperclipIcon className="size-5" /> {files.items.length ? "Add another" : "Choose a file"}
+      </Button>
+    </div>
+    );
     return (
       <form
+        ref={form}
         className="flex flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault();
           if (ready) start.mutate();
         }}
       >
-        <p className="text-lg text-muted-foreground">{job.inputs.length ? "Fill in what you know. Emplio asks for the rest when it needs it." : "Tell Emplio anything it should know."}</p>
-        {on.length === 1 && <p className="truncate text-lg font-semibold">For {clients?.find((c) => c.slug === on[0])?.name}</p>}
-        {none && <Field input={{ label: "Which client?", kind: "text", options: [] }} value={name} onChange={setName} />}
+        <p className="text-lg text-muted-foreground">{job.inputs.length ? "All optional. Emplio asks for what it needs." : "Tell Emplio anything it should know."}</p>
+        {on.length === 1 && <p className="truncate text-lg font-semibold">For {on[0] === OWN ? firm : clients?.find((c) => c.slug === on[0])?.name}</p>}
         {inputs.filter((i) => i.kind !== "file").map((i) => (
           <Field key={i.label} input={i} value={answers[i.label] ?? ""} onChange={(v) => setAnswers((a) => ({ ...a, [i.label]: v }))} />
         ))}
-        <Field input={{ label: "Anything else", kind: "long", options: [] }} value={note} onChange={setNote} />
-        <div className="flex flex-col gap-1.5">
-          <span className="font-medium">{wants.length ? wants.map((w) => w.label).join(", ") : "Files"}</span>
-          {files.items.length > 0 && <AttachmentTray items={files.items} onRemove={files.remove} onRetry={files.retry} />}
-          <input ref={picker} type="file" multiple hidden onChange={(e) => (files.add([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ""))} />
-          <Button
-            type="button"
-            variant="outline"
-            className="h-12 justify-start border-dashed border-input bg-card px-3.5 text-lg font-normal text-muted-foreground"
-            onClick={() => picker.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              files.add([...e.dataTransfer.files]);
-            }}
-          >
-            <PaperclipIcon className="size-5" /> {files.items.length ? "Add another" : "Choose a file"}
-          </Button>
-        </div>
+        {wants.length > 0 && filesField}
+        {bare ? (
+          <>
+            {noteField}
+            {filesField}
+          </>
+        ) : (
+          <Collapsible className="-mt-2" onOpenChange={(o) => o && toEnd(form.current)}>
+            <CollapsibleTrigger className="group flex h-12 w-full cursor-pointer items-center justify-between text-left font-medium text-muted-foreground">
+              Add more
+              <ChevronDownIcon className="size-5 transition-transform group-data-panel-open:rotate-180" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="flex flex-col gap-5 pt-1">
+              {noteField}
+              {!wants.length && filesField}
+            </CollapsibleContent>
+          </Collapsible>
+        )}
         <div className={FOOT}>
           {problem}
           <div className="flex gap-2">
-            {job.forClient && !none && (
+            {job.forClient && (
               <Button type="button" variant="secondary" className="h-14 px-5 text-lg" onClick={() => setFilling(false)}>
                 Clients
               </Button>
             )}
             <Button type="submit" className="h-14 flex-1 text-lg font-semibold" disabled={!ready}>
-              {start.isPending || files.uploading ? <Spinner className="size-6" /> : on.length ? `Start for ${forWhom(on.length)}` : "Start"}
+              {start.isPending || files.uploading ? <Spinner className="size-6" /> : on.length ? `Start for ${forWhom(on)}` : "Start"}
             </Button>
           </div>
         </div>
@@ -196,13 +256,25 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
   const free = shown.filter((c) => !taken.has(c.slug));
   const not = shown.filter((c) => taken.has(c.slug));
   const all = free.length > 0 && free.every((c) => on.includes(c.slug));
+  const own = firm.toLowerCase().includes(q.trim().toLowerCase());
   return (
     <>
-      <Search label="Search clients" value={q} onChange={setQ} />
+      <Search label="Search or add clients" value={q} onChange={setQ} />
       {free.length > 1 && (
         <TextButton onClick={() => setOn(all ? on.filter((s) => !free.some((c) => c.slug === s)) : [...new Set([...on, ...free.map((c) => c.slug)])])}>{all ? "Clear all" : `Select all ${free.length}`}</TextButton>
       )}
       <ul>
+        {own && (
+          <li className="border-b">
+            <label className="flex min-h-16 cursor-pointer items-center gap-4 py-2 text-lg font-semibold">
+              <Checkbox className="size-6" checked={on.includes(OWN)} onCheckedChange={(v) => setOn(v ? [OWN, ...on] : on.filter((s) => s !== OWN))} />
+              <span className="min-w-0">
+                <span className="block truncate">{firm}</span>
+                <span className="block text-base font-normal text-muted-foreground">Your own firm</span>
+              </span>
+            </label>
+          </li>
+        )}
         {free.map((c) => (
           <li key={c.slug} className="border-b">
             <label className="flex min-h-16 cursor-pointer items-center gap-4 py-2 text-lg font-semibold">
@@ -212,7 +284,7 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
           </li>
         ))}
       </ul>
-      {!shown.length && <Nothing title="No client by that name" />}
+      {!shown.length && !own && q.trim() && <AddClient key={q} name={q.trim()} onAdded={(slug) => (setOn([...on, slug]), setQ(""))} />}
       {not.length > 0 && <Heading>Not now</Heading>}
       {not.map((c) => (
         <div key={c.slug} className="flex items-center gap-3 border-b py-3">
@@ -227,10 +299,10 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
           )}
         </div>
       ))}
-      <div className={cn(FOOT, "mt-4", !free.length && !on.length && "hidden")}>
+      <div className={cn(FOOT, "mt-4")}>
         {problem}
-        <Button className="h-14 w-full text-lg font-semibold" disabled={!on.length || start.isPending} onClick={() => (job.inputs.length ? setFilling(true) : start.mutate())}>
-          {start.isPending ? <Spinner className="size-6" /> : on.length ? (job.inputs.length ? `Next, with ${forWhom(on.length)}` : `Start for ${forWhom(on.length)}`) : "Tick who it's for"}
+        <Button className="h-14 w-full text-lg font-semibold" variant={on.length ? "default" : "secondary"} disabled={start.isPending} onClick={() => (job.inputs.length || !on.length ? setFilling(true) : start.mutate())}>
+          {start.isPending ? <Spinner className="size-6" /> : on.length ? (job.inputs.length ? `Next, for ${forWhom(on)}` : `Start for ${forWhom(on)}`) : "Skip"}
         </Button>
         {!job.inputs.length && on.length > 0 && (
           <Button variant="ghost" className="mt-1 h-12 w-full text-base text-muted-foreground" onClick={() => setFilling(true)}>

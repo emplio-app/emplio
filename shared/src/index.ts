@@ -170,6 +170,8 @@ export type Approval = {
   // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
   // Allow. It comes back as input.code, which isn't kept. picture: what's to be read, as a data address
   box?: { label: string; picture?: string };
+  // a press on a website: that part of the page, as a data address, shown in place of its words
+  picture?: string;
   // skipped: they wrote a message instead of answering
   decision?: "once" | "always" | "deny" | "timeout" | "skipped";
   // how the action went once it was allowed; text: why it failed; output: what it gave back (cut at 4000 characters)
@@ -679,7 +681,22 @@ export type SavedJob = {
   // may this person change or remove it
   mine: boolean;
 };
-export type JobStart = { clients?: string[]; answers?: { label: string; value: string }[]; files?: { url: string; mediaType: string; filename: string }[]; note?: string };
+// own: for the business itself, alone or beside clients
+export type JobStart = { clients?: string[]; own?: boolean; answers?: { label: string; value: string }[]; files?: { url: string; mediaType: string; filename: string }[]; note?: string };
+
+// What was filled in as a job started, as its brief says it (backend saved-jobs.ts briefFor), and back for the card its
+// chat opens with
+export const JOB_FILLED = "Filled in for this one:";
+export const JOB_FILES = "Files given with it, in /work/in: ";
+export const JOB_NOTE = "They added: ";
+export const JOB_ASK = "Look around first, then ask everything still missing";
+export function filledIn(brief: string): { label: string; value: string }[] {
+  const part = (from: string) => (brief.includes(`\n${from}`) ? brief.slice(brief.indexOf(`\n${from}`) + from.length + 1) : "");
+  const answers = part(JOB_FILLED).split("\n\n")[0]!.split("\n- ").slice(1).map((a) => ({ label: a.split(": ")[0]!, value: a.slice(a.indexOf(": ") + 2) }));
+  const files = part(JOB_FILES).split("\n")[0]!;
+  const note = part(JOB_NOTE).split(`\n\n${JOB_ASK}`)[0]!;
+  return [...answers, ...(files ? [{ label: "Files", value: files }] : []), ...(note ? [{ label: "Note", value: note }] : [])];
+}
 
 // --- Records (backend records.ts): clients and contacts. Rows the server keeps; the app and
 // `emplio <kind>` call the same functions; notes about one are the file company/<kind>/<slug>/index.md. A slug is set

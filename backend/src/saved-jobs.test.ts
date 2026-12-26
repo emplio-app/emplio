@@ -5,6 +5,7 @@ import { addClient } from "./clients";
 import { cloud } from "./cloud";
 import { db } from "./db";
 import { conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { filledIn } from "@emplio/shared";
 import { addJob, briefFor, forMonth, jobsCommand, jobsNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
 
 // against the local database, with no model
@@ -83,10 +84,16 @@ test("started, it's one task of Emplio's for each client, with what was filled i
   // a member starts it only for clients they may see
   expect(startJob(staff, "Monthly report", { clients: [slugs[0]!] })).rejects.toThrow();
   expect((await db.select().from(tasks).where(eq(tasks.workspaceId, ws!.id))).length).toBe(2);
+  // for the business itself beside a client: only its own says so
+  const both = await startJob(boss, "Monthly report", { clients: [slugs[0]!], own: true });
+  expect(both.map((t) => [!!t.clientId, t.notes!.includes("(our own firm)")])).toEqual([[false, true], [true, false]]);
 });
 
-test("its brief names the skills to read, and an automation can start a job", () => {
-  expect(briefFor({ key: "k", brief: "Do {month}", skills: ["gstr1"] }, {}, "2026-12")).toContain("Do November\n\nFirst read `emplio skills use gstr1`");
+test("its brief reads back as what was filled in, and an automation can start a job", () => {
+  const brief = briefFor({ key: "k", brief: "Do {month}" }, { answers: [{ label: "What's next", value: "Call: 10 am\nthen file" }, { label: "Empty", value: " " }], files: [{ url: "/f/a.pdf", mediaType: "application/pdf", filename: "a.pdf" }], note: "Two\n\nparts" }, "2026-12");
+  expect(brief).toStartWith("Do November\n");
+  expect(filledIn(brief)).toEqual([{ label: "What's next", value: "Call: 10 am\nthen file" }, { label: "Files", value: "a.pdf" }, { label: "Note", value: "Two\n\nparts" }]);
+  expect(filledIn(briefFor({ key: "k", brief: "Do it" }, {}, null))).toEqual([]);
   const file = (extra: string) => `---\nwhen: schedule\nschedule: "0 9 1 * *"\nclients: all\njob: Monthly report\n${extra}---\nMonthly report`;
   expect(parseAutomation(file(""), "Asia/Kolkata")).toMatchObject({ job: "Monthly report", clients: ["*"] });
   expect(parseAutomation(file("who: owner\n"), "Asia/Kolkata")).toHaveProperty("error");

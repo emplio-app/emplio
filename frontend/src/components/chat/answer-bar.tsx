@@ -205,7 +205,11 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
       </div>
       <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
         <Small>With {a.appName}</Small>
-        {d ? <Message value={words} onChange={canEdit ? setWords : undefined} chat={d.chat} was={was} /> : <Fields approval={a} />}
+        {d ? <Message value={words} onChange={canEdit ? setWords : undefined} chat={d.chat} was={was} /> : a.picture ? (
+          // a data address, not a file of ours
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={a.picture} alt={`The page, where "${title}" is`} className="max-h-[45dvh] w-full shrink-0 rounded-xl border object-contain" />
+        ) : <Fields approval={a} />}
       </div>
       <Row>
       <Button className={wide} disabled={!!d && !words.body.trim()} onClick={() => yes(edited ? withEdits() : undefined)} {...MAIN}>

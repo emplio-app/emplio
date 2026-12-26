@@ -56,6 +56,13 @@ export function useStop() {
     onError: (e) => toast.error(e.message),
     onSettled: refresh,
   });
+  // what it finished is fine: Looks good in its chat, as on its card on Home (need.tsx)
+  const accept = useMutation({
+    mutationFn: (t: Task) => api<Task>(`/tasks/${t.id}`, { status: "done" }, "PATCH"),
+    onSuccess: (_, t) => toast("Done", { description: t.title }),
+    onError: (e) => toast.error(e.message),
+    onSettled: refresh,
+  });
   const stop = useMutation({
     mutationFn: ({ path, body, method }: { path: string; title: string; body: object; method: "POST" | "PATCH" }) => api(path, body, method),
     onSuccess: (_, { title }) => toast("Stopped", { description: title }),
@@ -72,6 +79,7 @@ export function useStop() {
   return {
     dialog,
     again,
+    accept,
     // a reply it's giving in the chat of one that's finished or stopped: only that ends
     stopTask: (t: Task) => ask(t.title, ["todo", "doing", "waiting"].includes(t.status) ? { path: `/tasks/${t.id}`, body: { status: "cancelled" }, method: "PATCH" } : { path: `/conversations/${t.workConversationId}/stop` }),
     stopChat: (c: { id: string; title: string }) => ask(c.title, { path: `/conversations/${c.id}/stop` }),
