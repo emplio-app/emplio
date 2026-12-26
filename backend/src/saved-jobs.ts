@@ -1,8 +1,8 @@
 // Jobs: kinds of work to start again with a tap (Home). Ready-made ones for the kind of business (cloud.ts jobPacks), and
 // ones saved from work done before (saved_jobs). Starting one makes a task of Emplio's for each client (tasks.ts), so a go of
 // it has its own chat, its Allow cards and its questions like any task. The app and `emplio jobs` share these functions.
-import type { JobInput, JobStart, Role, SavedJob } from "@emplio/shared";
-import { and, eq, or } from "drizzle-orm";
+import { JOB_ASK, JOB_FILES, JOB_FILLED, JOB_NOTE, type JobInput, type JobStart, type Role, type SavedJob } from "@emplio/shared";
+import { and, eq, isNotNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { record } from "./activity";
 import { context } from "./auth";
@@ -10,7 +10,7 @@ import { heldBack } from "./channels";
 import { findClient, listClients } from "./clients";
 import { cloud, type ReadyMade } from "./cloud";
 import { db } from "./db";
-import { automations, savedJobs, workspaces } from "./db/schema";
+import { automations, savedJobs, tasks, workspaces } from "./db/schema";
 import { isOwnFile } from "./files";
 import { count, parseArgs } from "./records";
 import { makeTask } from "./tasks";
@@ -133,17 +133,22 @@ async function find(w: Who, q: string): Promise<Found> {
 
 export const jobKey = async (w: Who, q: string) => (await find(w, q)).job.key;
 
+// The skills of the job this chat is a go of: they go with its first message (chat.ts), so it starts on the work itself
+export async function skillsIn(w: Who, chatId: string) {
+  const t = await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), eq(tasks.workspaceId, w.workspaceId), isNotNull(tasks.job)), columns: { job: true } });
+  return t ? ((await all(w)).find((f) => f.job.key === t.job)?.job.skills ?? []) : [];
+}
+
 // What Emplio reads when one starts: the job, what was filled in, and what it should do with what it learns
-export function briefFor(job: Pick<SavedJob, "key" | "brief" | "skills">, start: Pick<JobStart, "answers" | "note" | "files">, period: string | null) {
+export function briefFor(job: Pick<SavedJob, "key" | "brief">, start: Pick<JobStart, "answers" | "note" | "files">, period: string | null) {
   const answers = (start.answers ?? []).filter((a) => a.value.trim());
   return [
     forMonth(job.brief, period),
-    ...(job.skills.length ? ["", `First read ${job.skills.map((s) => `\`emplio skills use ${s}\``).join(" and ")}, and follow it.`] : []),
-    ...(answers.length ? ["", "Filled in for this one:", ...answers.map((a) => `- ${a.label}: ${a.value.trim()}`)] : []),
-    ...(start.files?.length ? ["", `Files given with it, in /work/in: ${start.files.map((f) => f.filename).join(", ")}`] : []),
-    ...(start.note?.trim() ? ["", `They added: ${start.note.trim()}`] : []),
+    ...(answers.length ? ["", JOB_FILLED, ...answers.map((a) => `- ${a.label}: ${a.value.trim()}`)] : []),
+    ...(start.files?.length ? ["", `${JOB_FILES}${start.files.map((f) => f.filename).join(", ")}`] : []),
+    ...(start.note?.trim() ? ["", `${JOB_NOTE}${start.note.trim()}`] : []),
     "",
-    `Look around first, then ask everything still missing in one go, then do it to the end. It's a saved job: something they correct that holds every time goes into it (\`emplio jobs update ${job.key} --brief "<all of it, with the change>"\`), never what was only for this client or this time.`,
+    `${JOB_ASK} in one go, then do it to the end. It's a saved job: something they correct that holds every time goes into it (\`emplio jobs update ${job.key} --brief "<all of it, with the change>"\`), never what was only for this client or this time.`,
   ].join("\n");
 }
 
@@ -159,12 +164,14 @@ export async function startJob(w: Who, q: string, start: JobStart, o: { conversa
     if (typeof found === "string") throw new JobError(found);
     clients.push(found);
   }
+  // for the business itself: said as what was filled in, so it isn't asked which client
+  const own = start.own && (await db.query.workspaces.findFirst({ where: eq(workspaces.id, w.workspaceId), columns: { name: true } }));
   const made = [];
-  for (const c of clients.length ? clients : [null]) {
+  for (const c of clients.length ? [...(own ? [null] : []), ...clients] : [null]) {
     const row = await makeTask({
       workspaceId: w.workspaceId,
       title: forMonth(job.name, period).slice(0, 300),
-      notes: briefFor(job, start, period),
+      notes: briefFor(job, own && !c ? { ...start, answers: [{ label: "Client", value: `${own.name} (our own firm)` }, ...(start.answers ?? [])] } : start, period),
       requesterId: w.userId,
       clientId: c?.id ?? null,
       conversationId: o.conversationId ?? null,
@@ -357,6 +364,7 @@ const START = {
   additionalProperties: false,
   properties: {
     clients: { type: "array", maxItems: 50, items: { type: "string", maxLength: 200 } },
+    own: { type: "boolean" },
     answers: { type: "array", maxItems: 20, items: { type: "object", required: ["label", "value"], properties: { label: { type: "string", maxLength: 60 }, value: { type: "string", maxLength: 8000 } } } },
     files: { type: "array", maxItems: 20, items: { type: "object", required: ["url", "mediaType", "filename"], properties: { url: { type: "string", maxLength: 500 }, mediaType: { type: "string", maxLength: 200 }, filename: { type: "string", maxLength: 300 } } } },
     note: { type: "string", maxLength: 8000 },

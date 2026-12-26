@@ -74,18 +74,21 @@ async function lineTo(url: string) {
 // app draws it over the live view (went)
 // Emplio and someone watching may both come for it at once: one line for them
 const coming = new Map<string, Promise<void>>();
-export function attach(chat: string, id: string, cdpUrl: string, pointer: string | null) {
-  const mine = (coming.get(chat) ?? Promise.resolve()).catch(() => {}).then(() => connect(chat, id, cdpUrl, pointer));
+export function attach(chat: string, id: string, cdpUrl: string, pointer: string | null, downloads?: string) {
+  const mine = (coming.get(chat) ?? Promise.resolve()).catch(() => {}).then(() => connect(chat, id, cdpUrl, pointer, downloads));
   coming.set(chat, mine);
   void mine.catch(() => {}).finally(() => coming.get(chat) === mine && coming.delete(chat));
   return mine;
 }
-async function connect(chat: string, id: string, cdpUrl: string, pointer: string | null) {
+async function connect(chat: string, id: string, cdpUrl: string, pointer: string | null, downloads?: string) {
   const now = windows.get(chat);
   if (now?.id === id && now.browser.isConnected()) return void (now.used = Date.now());
   if (now) await detach(chat);
   // noDefaults: a download stays where the browser keeps its own (browser.ts newDownloads), not in a folder of Playwright's
   const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000, noDefaults: true });
+  // Chrome holds a file from a site without https until someone taps Keep, and nobody sees that here. Told where files go it
+  // asks nothing, for as long as this line is open
+  if (downloads) await browser.newBrowserCDPSession().then((cdp) => cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads })).catch((error) => console.error("downloads not allowed:", error));
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
   const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, downloads: 0, yes: false };
@@ -331,19 +334,14 @@ export async function codeBox(chat: string, ref: string, picture?: string) {
     };
     return [...(box.getRootNode() as Document | ShadowRoot).querySelectorAll("*")].filter((e) => fits(e) && far(e) < 300).sort((x, y) => far(x) - far(y))[0] ?? null;
   }, said).catch(() => null);
-  let shot = (await near?.asElement()?.screenshot({ type: "png", timeout: 5000 }).catch(() => null)) ?? null;
-  // none found: that part of the page. Cut out here, never by Chrome (shoot)
+  const shot = (await near?.asElement()?.screenshot({ type: "png", timeout: 5000 }).catch(() => null)) ?? null;
+  // none found: that part of the page
   if (!shot) {
     await box.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
-    const [b, whole, size] = await Promise.all([box.boundingBox().catch(() => null), glance(w), sizeOf(w)]);
-    if (b && whole) {
-      const by = ((await sharp(whole).metadata()).width || size.width) / size.width;
-      const [left, top] = [Math.max(0, b.x - 250), Math.max(0, b.y - 150)];
-      const cut = { left, top, width: Math.min(size.width - left, b.width + 500), height: Math.min(size.height - top, b.height + 250) };
-      shot = await sharp(whole).extract(Object.fromEntries(Object.entries(cut).map(([k, v]) => [k, Math.max(k === "left" || k === "top" ? 0 : 1, Math.floor(v * by))])) as typeof cut).jpeg({ quality: 80 }).toBuffer().catch(() => null);
-    }
+    const b = await box.boundingBox().catch(() => null);
+    return { put, picture: b ? await cutOut(w, { x: b.x - 250, y: b.y - 150, width: b.width + 500, height: b.height + 250 }) : undefined };
   }
-  return { put, picture: shot && shot.length < 700_000 ? `data:image/${shot[0] === 0x89 ? "png" : "jpeg"};base64,${shot.toString("base64")}` : undefined };
+  return { put, picture: shot.length < 700_000 ? `data:image/png;base64,${shot.toString("base64")}` : undefined };
 }
 
 // told with the next page
@@ -640,32 +638,61 @@ const FINAL: [RegExp, unless: RegExp][] = [
 export const isFinal = (name: string) => FINAL.some(([is, unless]) => is.test(name) && !unless.test(name));
 // money going out and things gone for good: asked every time
 export const isGrave = (name: string) => MONEY.test(name);
-// Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows
+// Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows;
+// picture: the same, as it looks
 export class AskFirst extends Error {
-  constructor(readonly button: string, readonly site: string, readonly page: string, readonly about: string) {
+  constructor(readonly button: string, readonly site: string, readonly page: string, readonly about: string, readonly picture?: string) {
     super(`"${button}" wasn't pressed: it can't be undone, so the person is asked first`);
   }
 }
 const AROUND = (e: Element) => {
   let near = e.closest("form, dialog, [role=dialog], [role=alertdialog]") ?? e.parentElement;
   while (near?.parentElement && near !== document.body && ((near as HTMLElement).innerText ?? "").trim().length < 60) near = near.parentElement;
+  return near ?? e;
+};
+const WORDS = (near: Element) => {
   const tidy = (t: string) => t.replace(/\s+/g, " ").trim();
   // not the lines that are only its buttons and links ("BACK FILE STATEMENT"): the card's own button says what's pressed
-  const names = [...(near?.querySelectorAll("a, button, [role=button], input[type=submit], input[type=button]") ?? [])].map((b) => tidy((b as HTMLElement).innerText || (b as HTMLInputElement).value || "")).filter(Boolean).sort((a, b) => b.length - a.length);
+  const names = [...(near.querySelectorAll("a, button, [role=button], input[type=submit], input[type=button]"))].map((b) => tidy((b as HTMLElement).innerText || (b as HTMLInputElement).value || "")).filter(Boolean).sort((a, b) => b.length - a.length);
   const words = (line: string) => names.reduce((t, n) => t.split(n).join(" "), line).trim();
   // a list's other choices are in its text too: only what's picked counts
-  const options = [...(near?.querySelectorAll("option") ?? [])];
+  const options = [...near.querySelectorAll("option")];
   const picked = new Set(options.filter((o) => o.selected).map((o) => tidy(o.text)));
   const others = new Set(options.map((o) => tidy(o.text)).filter((x) => !picked.has(x)));
-  return ((near as HTMLElement | null)?.innerText ?? "").split("\n").map(tidy).filter((l) => l && !others.has(l) && words(l)).join("\n").slice(0, 600);
+  return ((near as HTMLElement).innerText ?? "").split("\n").map(tidy).filter((l) => l && !others.has(l) && words(l)).join("\n").slice(0, 600);
 };
+// Part of the page, as a data address. Cut out here, never by Chrome (shoot). ring: drawn around what's to be pressed
+type Box = { x: number; y: number; width: number; height: number };
+async function cutOut(w: Window, box: Box, ring?: Box) {
+  const [whole, size] = await Promise.all([glance(w), sizeOf(w)]);
+  if (!whole) return;
+  const by = ((await sharp(whole).metadata()).width || size.width) / size.width;
+  const [left, top] = [Math.min(Math.max(0, box.x), size.width - 1), Math.min(Math.max(0, box.y), size.height - 1)];
+  const cut = { left: Math.floor(left * by), top: Math.floor(top * by), width: Math.max(1, Math.floor(Math.min(size.width - left, box.width) * by)), height: Math.max(1, Math.floor(Math.min(size.height - top, box.height) * by)) };
+  const drawn = ring && `<svg width="${cut.width}" height="${cut.height}"><rect x="${(ring.x - left - 5) * by}" y="${(ring.y - top - 5) * by}" width="${(ring.width + 10) * by}" height="${(ring.height + 10) * by}" rx="${8 * by}" fill="none" stroke="#e5484d" stroke-width="${3 * by}"/></svg>`;
+  const shot = await sharp(whole).extract(cut).composite(drawn ? [{ input: Buffer.from(drawn) }] : []).jpeg({ quality: 80 }).toBuffer().catch(() => null);
+  return shot && shot.length < 700_000 ? `data:image/jpeg;base64,${shot.toString("base64")}` : undefined;
+}
+// What's around a button about to be pressed, with the button in it: a piece small enough to read on a phone
+const PIECE = 600;
+async function pictureAround(w: Window, e: ElementHandle, near: ElementHandle | null) {
+  await e.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+  const [b, n, size] = [await e.boundingBox(), await near?.boundingBox(), await sizeOf(w)];
+  if (!b) return;
+  const x = Math.max(0, Math.min(n?.x ?? b.x, b.x) - 16, b.x + b.width + 16 - PIECE);
+  const end = Math.min(size.height, b.y + b.height + 24);
+  const y = Math.max(0, (n?.y ?? 0) - 16, end - PIECE);
+  return cutOut(w, { x, y, width: PIECE, height: end - y }, b);
+}
 async function askFirst(w: Window, button: string, may: Pictures["may"], e: ElementHandle | null) {
   if (!isFinal(button)) return;
   // a sign-in page's own button may say Submit
   if (/^(submit|continue|next|verify|confirm)$/i.test(button) && (await w.page.locator("input[type=password]:visible").count())) return;
   const site = siteOf(new URL(w.page.url()).host);
   if (await may?.(button, site, placeOf(w.page.url()))) return;
-  throw new AskFirst(hide(w, button), site, placeOf(w.page.url()), hide(w, (await e?.evaluate(AROUND).catch(() => "")) ?? ""));
+  const near = (await e?.evaluateHandle(AROUND).catch(() => null))?.asElement() ?? null;
+  const about = hide(w, (await near?.evaluate(WORDS).catch(() => "")) ?? "");
+  throw new AskFirst(hide(w, button), site, placeOf(w.page.url()), about, e ? await pictureAround(w, e, near).catch(() => undefined) : undefined);
 }
 // What's at a spot, inside frames too: a pay button is often in one
 async function whatsAt(w: Window, x: number, y: number) {

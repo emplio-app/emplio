@@ -1,9 +1,9 @@
 "use client";
 
 import type { Automation, SavedJob, Task } from "@emplio/shared";
-import { CreditMeter } from "@cloud/client";
+import { CreditMeter, useCreditStatus } from "@cloud/client";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -11,8 +11,8 @@ import { toast } from "sonner";
 import { AutomationsDialog } from "@/components/chat/automations-dialog";
 import { PageAsk } from "@/components/chat/composer";
 import { WelcomeDialog } from "@/components/chat/first-run";
-import { StartJobDialog, useCurrentClients, useTaken } from "@/components/home/job-dialogs";
-import { Need } from "@/components/home/need";
+import { StartJobDialog, useTaken } from "@/components/home/job-dialogs";
+import { cardLine, Need, NeedLine } from "@/components/home/need";
 import { Heading, many, Nothing, row, TextButton } from "@/components/home/rows";
 import { everyWords } from "@/lib/every-words";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Progress } from "@/components/ui/progress";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, tasksQueryKey, useAutomations, useConversations, useMe, useSavedJobs, useTasks, useWorking, type Working } from "@/lib/api";
 import { useNeeds } from "@/lib/needs";
@@ -35,62 +36,126 @@ const TABS = [
   ["done", "Done"],
 ] as const;
 
-// Home: say what you need, or start a job. What's running, what waits on them and what's finished are a tab away.
+// Home: say what you need, in one box. Under it only what waits on them, what's running and a few jobs to start; every
+// job, with what's running, waiting and finished, is a page of its own (?tab=)
 export function HomePage() {
-  const router = useRouter();
   const needs = useNeeds();
   const stops = useStop();
   const doing = useDoing(stops);
   const asked = useSearchParams().get("tab");
-  // opens on what needs them, else on what they can start, and stays there once the last of it is done
-  const [first, setFirst] = useState<string>();
-  if (!first && needs.ready) setFirst(needs.count ? "need" : "start");
-  const tab = TABS.some(([t]) => t === asked) ? asked! : (first ?? "start");
-  const count: Record<string, number> = { doing: doing.length, need: needs.count };
+  const tab = TABS.find(([t]) => t === asked)?.[0];
   const [file, setFile] = useState<Parameters<typeof FilePanel>[0]["file"]>(null);
   return (
     <OpenFileProvider value={setFile}>
     <div className="flex min-h-0 flex-1">
-    <div className="under-tabs min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-6 pb-4 md:pt-14">
-        <SidebarTrigger className="absolute top-3 left-3" />
-        {/* beside the menu on a computer */}
+    {/* keyed: each opens at its top */}
+    <div key={tab ? "jobs" : "home"} className="under-tabs min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <SidebarTrigger className="absolute top-3 left-3 max-md:hidden" />
+      {tab ? <Jobs tab={tab} needs={needs} doing={doing} /> : <Front needs={needs} doing={doing} />}
+    </div>
+    <FilePanel file={file} onClose={() => setFile(null)} />
+    {stops.dialog}
+    <WelcomeDialog settled={false} />
+    </div>
+    </OpenFileProvider>
+  );
+}
+
+type Views = { needs: ReturnType<typeof useNeeds>; doing: Item[] };
+
+function Front({ needs, doing }: Views) {
+  const jobs = useSavedJobs().data;
+  const tasks = useTasks().data;
+  const credit = useCreditStatus().data;
+  // one put off till later isn't running
+  const running = doing.filter((i) => !i.later);
+  return (
+    <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-8 pb-6 md:pt-[14vh]">
+      {/* beside the menu on a computer, and under More: here only once it's about to stop them */}
+      {credit && (credit.paused || credit.usedPct >= 95) && (
         <div className="empty:hidden md:hidden">
           <CreditMeter />
         </div>
-        <h1 className="text-2xl font-semibold md:text-3xl">What do you need?</h1>
-        <div data-tip="home-box" data-tip-side="bottom">
-          <PageAsk inline />
-        </div>
-        <Tabs value={tab} onValueChange={(t: string) => router.replace(`/home?tab=${t}`, { scroll: false })} className="gap-1">
-          <TabsList variant="line" data-tip="home-tabs" data-tip-side="bottom" className="h-12! w-full justify-between border-b p-0">
-            {TABS.map(([t, label]) => (
-              <TabsTrigger key={t} value={t} className="h-12 px-1 text-base font-semibold after:bottom-[-1px]! after:bg-primary!">
-                {label}
-                {count[t] ? <span className={t === "need" ? "min-w-5 rounded-full bg-warning px-1.5 text-center text-xs leading-5 text-background" : "text-muted-foreground"}>{count[t]}</span> : null}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="start">
-            <Start />
-          </TabsContent>
-          <TabsContent value="doing">
-            <Doing items={doing} />
-          </TabsContent>
-          <TabsContent value="need">
-            {needs.ready ? <Need needs={needs} doing={doing.length} /> : <Loading />}
-          </TabsContent>
-          <TabsContent value="done">
-            <Done />
-          </TabsContent>
-        </Tabs>
+      )}
+      <h1 className="text-3xl font-semibold">What do you need?</h1>
+      <div data-tip="home-box" data-tip-side="bottom">
+        <PageAsk inline />
       </div>
-      {stops.dialog}
-      <WelcomeDialog settled={false} />
+      {/* together, so nothing moves under their finger as the lists come in */}
+      {!jobs || !tasks || !needs.ready ? (
+        <Loading />
+      ) : (
+        <>
+          {(needs.count > 0 || running.length > 0) && (
+            <div className="divide-y overflow-hidden rounded-3xl border bg-card">
+              <NeedLine needs={needs} />
+              {running.length > 0 && (
+                <Link href="/home?tab=doing" className={cardLine}>
+                  <span className="grid size-8 shrink-0 place-items-center">
+                    <Spinner className="size-5 text-muted-foreground" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{running.length === 1 ? running[0]!.title : `Doing ${many(running.length, "job")}`}</span>
+                  <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                </Link>
+              )}
+            </div>
+          )}
+          <section data-tip="home-jobs" data-tip-side="top" className="mt-1">
+            {jobs.length > 0 && <Heading>Or start a job</Heading>}
+            {usual(jobs, tasks).map((j) => (
+              <JobRow key={j.key} job={j} quiet />
+            ))}
+            <TextButton nativeButton={false} render={<Link href="/home?tab=start" />} className="text-base text-muted-foreground">
+              See all
+            </TextButton>
+          </section>
+        </>
+      )}
     </div>
-    <FilePanel file={file} onClose={() => setFile(null)} />
+  );
+}
+
+// The few to start from Home: due in the next days, then what they start most, then as they're listed (their own first)
+function usual(jobs: SavedJob[], tasks: Task[]) {
+  const times = (j: SavedJob) => tasks.filter((t) => t.job === j.key).length;
+  const soon = (j: SavedJob) => !!j.dueOn && daysAway(j.dueOn) >= 0 && daysAway(j.dueOn) <= 3;
+  return [...jobs].sort((a, b) => Number(soon(b)) - Number(soon(a)) || times(b) - times(a) || Number(a.readyMade) - Number(b.readyMade)).slice(0, 3);
+}
+
+function Jobs({ tab, needs, doing }: Views & { tab: string }) {
+  const router = useRouter();
+  const count: Record<string, number> = { doing: doing.length, need: needs.count };
+  return (
+    <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-3 pb-4 md:pt-14">
+      <div className="flex items-center gap-1">
+        <Button variant="ghost" size="icon" className="-ml-2.5 size-11" aria-label="Back to Home" nativeButton={false} render={<Link href="/home" />}>
+          <ArrowLeftIcon className="size-5" />
+        </Button>
+        <h1 className="text-2xl font-semibold md:text-3xl">Jobs</h1>
+      </div>
+      <Tabs value={tab} onValueChange={(t: string) => router.replace(`/home?tab=${t}`, { scroll: false })} className="gap-1">
+        <TabsList variant="line" className="h-12! w-full justify-between border-b p-0">
+          {TABS.map(([t, label]) => (
+            <TabsTrigger key={t} value={t} className="h-12 px-1 text-base font-semibold after:bottom-[-1px]! after:bg-primary!">
+              {label}
+              {count[t] ? <span className={t === "need" ? "min-w-5 rounded-full bg-warning px-1.5 text-center text-xs leading-5 text-background" : "text-muted-foreground"}>{count[t]}</span> : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="start">
+          <Start />
+        </TabsContent>
+        <TabsContent value="doing">
+          <Doing items={doing} />
+        </TabsContent>
+        <TabsContent value="need">
+          {needs.ready ? <Need needs={needs} doing={doing.length} /> : <Loading />}
+        </TabsContent>
+        <TabsContent value="done">
+          <Done />
+        </TabsContent>
+      </Tabs>
     </div>
-    </OpenFileProvider>
   );
 }
 
@@ -98,13 +163,21 @@ function Line({ title, about, onOpen, children }: { title: string; about?: React
   return (
     <div className={row}>
       <button type="button" onClick={onOpen} className="min-w-0 flex-1 cursor-pointer text-left">
-        <span className="block text-lg leading-snug font-semibold break-words">{title}</span>
+        <span className="line-clamp-2 text-lg leading-snug font-semibold break-words">{title}</span>
         {about && <span className="block truncate text-muted-foreground">{about}</span>}
       </button>
       {children ?? <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
     </div>
   );
 }
+
+// Start, at a job's end: green words on a soft pill, so a list of them stays calm. Easy to hit: it takes taps from around it
+const startLook = "relative h-9 shrink-0 rounded-full bg-primary/12 px-4 text-base font-semibold text-primary after:absolute after:-inset-2 hover:bg-primary/20 hover:text-primary dark:hover:bg-primary/20";
+const StartButton = (props: React.ComponentProps<typeof Button>) => (
+  <Button variant="ghost" className={startLook} {...props}>
+    Start
+  </Button>
+);
 
 const repeats = (a: Automation) =>
   a.when === "schedule" ? everyWords(a.schedule ?? "") : a.when === "new client" ? "For each new client" : a.when === "trigger" ? "By itself, when something comes in" : "";
@@ -137,9 +210,7 @@ function Start() {
       {others.map((a) => (
         <Line key={a.name} title={(a.prompt.split("\n")[0] ?? a.name).replace(/^#+\s*/, "")} about={`↻ ${repeats(a)}`} onOpen={() => (owner ? setAuto(true) : undefined)}>
           {owner && (
-            <Button className="h-11 px-5 text-base font-semibold" disabled={run.isPending && run.variables?.name === a.name} onClick={() => run.mutate(a)}>
-              Start
-            </Button>
+            <StartButton disabled={run.isPending && run.variables?.name === a.name} onClick={() => run.mutate(a)} />
           )}
         </Line>
       ))}
@@ -163,28 +234,40 @@ function Start() {
               </Collapsible>
             );
           })}
-      {!jobs.data.length && !others.length && <Nothing title="No jobs yet">Say what you need above. Done once, it can be saved here to start again.</Nothing>}
+      {!jobs.data.length && !others.length && <Nothing title="No jobs yet">Say what you need on Home. Done once, it can be saved here to start again.</Nothing>}
       <AutomationsDialog open={auto} onOpenChange={setAuto} />
     </>
   );
 }
 
 // A job to start, right where it's listed: what it asks for is a dialog over the page, and once it runs they're taken to it
-export function JobRow({ job, repeats, client }: { job: SavedJob; repeats?: string; client?: string }) {
+// (quiet: on Home, a plain line to tap)
+export function JobRow({ job, repeats, client, quiet }: { job: SavedJob; repeats?: string; client?: string; quiet?: boolean }) {
   const [open, setOpen] = useState(false);
   const mine = new Set(useNeeds().tasks.map((t) => t.id));
   const taken = useTaken(job);
-  const clients = useCurrentClients() ?? [];
   // what's on now, to go to: the row itself is for starting another
   const on = (useTasks().data ?? []).filter((t) => t.job === job.key && !t.assigneeId && ["todo", "doing", "waiting", "review"].includes(t.status) && !(t.status === "todo" && t.dueAt && daysAway(t.dueAt) > 0) && (!client || t.client === client));
   const need = on.filter((t) => mine.has(t.id)).length;
   const all = on.length > 0 && need === on.length;
-  const whom = client ? [client] : clients.map((c) => c.slug);
-  // nobody left to start it for; one that isn't for a client can always be started
-  const left = !job.forClient || !whom.length || whom.some((c) => !taken.has(c));
+  // on a client's page: running or done for them. Anywhere else there's always someone to start it for: the firm itself, a new client
+  const left = !job.forClient || !client || !taken.has(client);
   const days = job.dueOn ? daysAway(job.dueOn) : -1;
   const soon = left && days >= 0 && days <= 3;
-  const about = [left && days >= 0 && days <= 14 && `Due ${dayText(job.dueOn!)}`, left || client ? job.hint : "Running or done for everyone", repeats && `↻ ${repeats}`].filter(Boolean).join(". ");
+  const about = [left && days >= 0 && days <= 14 && `Due ${dayText(job.dueOn!)}`, job.hint, repeats && `↻ ${repeats}`].filter(Boolean).join(". ");
+  if (quiet)
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)} className={cn(row, "min-h-16 cursor-pointer py-2.5")}>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{job.name}</span>
+            <span className={cn("block truncate text-sm", soon ? "text-warning" : "text-muted-foreground")}>{soon ? `Due ${dayText(job.dueOn!)}` : job.hint}</span>
+          </span>
+          <span className={cn(startLook, "grid place-items-center")}>Start</span>
+        </button>
+        <StartJobDialog job={job} client={client} open={open} onOpenChange={setOpen} />
+      </>
+    );
   return (
     <div className={cn(row, "py-4 last:border-b-0")}>
       <div className="min-w-0 flex-1">
@@ -203,11 +286,9 @@ export function JobRow({ job, repeats, client }: { job: SavedJob; repeats?: stri
         )}
       </div>
       {left ? (
-        <Button onClick={() => setOpen(true)} className="h-11 px-5 text-base font-semibold" aria-label={`Start: ${job.name}`}>
-          Start
-        </Button>
+        <StartButton onClick={() => setOpen(true)} aria-label={`Start: ${job.name}`} />
       ) : (
-        whom.some((c) => taken.get(c) !== "Already running") && (
+        taken.get(client!) !== "Already running" && (
           <Button variant="secondary" onClick={() => setOpen(true)} className="h-11 px-4 text-base font-semibold" aria-label={`Do it again: ${job.name}`}>
             Do it again
           </Button>
@@ -235,7 +316,7 @@ export function useOpenTask() {
   };
 }
 
-type Item = { id: string; title: string; about: string; at: string; open: () => void; step?: string | null; progress?: number | null; stop: () => void };
+type Item = { id: string; title: string; about: string; at: string; open: () => void; step?: string | null; progress?: number | null; later?: boolean; stop: () => void };
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
@@ -251,7 +332,7 @@ function useDoing({ stopTask, stopChat, stopWork }: ReturnType<typeof useStop>):
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
   return [
-    ...tasks.map((t) => ({ id: t.id, title: t.title, about: t.clientName ?? "", step: t.status === "todo" ? stateOf(t).label : (t.step ?? "Working on it"), progress: t.progress, at: t.updatedAt, open: () => void openTask(t), stop: () => stopTask(t) })),
+    ...tasks.map((t) => ({ id: t.id, title: t.title, about: t.clientName ?? "", step: t.status === "todo" ? stateOf(t).label : (t.step ?? "Working on it"), progress: t.progress, later: t.status === "todo", at: t.updatedAt, open: () => void openTask(t), stop: () => stopTask(t) })),
     ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`), stop: () => stopChat(c) })),
     ...working
       .filter((w) => !inTasks.has(w.chatId))

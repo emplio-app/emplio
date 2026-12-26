@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, filledIn, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 import { toast } from "sonner";
 
@@ -85,6 +85,7 @@ import { RecentOnPhone } from "@/components/chat/recent";
 // The server words the common failures for people (chat.ts replyError); anything else (a browser's "Failed to
 // fetch", a JSON body) gets the general line.
 const replyFailed = (message: string) =>
+  message.includes("network connection") ? "Couldn't reach Emplio. Check your internet, then try again." :
   /^[A-Z][^{}<>]{10,300}\.$/.test(message.trim()) ? message.trim() : "Something went wrong while generating a reply.";
 import {
   approvalsQueryKey,
@@ -278,7 +279,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   // nor is a task's own chat: its task says it. An answered card sets Emplio off again there by itself
   const { data: allTasks } = useTasks();
   const work = allTasks?.find((t) => t.workConversationId === id);
-  const { dialog: stopJobDialog, stopTask, again } = useStop();
+  const { dialog: stopJobDialog, stopTask, again, accept } = useStop();
   const change = summary ? `${summary.updatedAt}|${summary.running}` : work && `${work.updatedAt}|${work.replying}`;
   const seen = useRef(change);
   // bumped on every send: a load that started before it would wipe the sent message off the screen (a queued
@@ -287,11 +288,13 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
 
   // The connection was cut (a phone does this to an app in the background), but the reply goes on at the server:
   // no error. Once the app is back on screen, load what was written and follow the rest. The error only shows if
-  // the server can't be reached after a few tries, never got the message, or ended without replying.
+  // the server can't be reached after a few tries, or ended without replying. A message cut off on its way there is
+  // sent again by itself, once: asked twice first, as one that did arrive takes a moment to be saved.
   const dropped = error instanceof TypeError && error.message.includes("network connection");
   const [gaveUpOn, setGaveUpOn] = useState<Error>();
   const reconnecting = dropped && gaveUpOn !== error;
   const tries = useRef(0);
+  const resent = useRef<string>(undefined);
   // back from a drop: messages waiting in line go out as if the reply had just ended
   const recovered = useRef(false);
   useEffect(() => {
@@ -301,6 +304,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     if (!dropped) return;
     let left = false;
     let loading = false;
+    let missing = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attempt = async () => {
       clearTimeout(timer);
@@ -309,10 +313,19 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       loading = true;
       const at = sends.current;
       try {
-        const d = await fetchChat();
+        // a new chat's first message cut off: the server has no such chat yet
+        const d = await fetchChat().catch((e: { status?: number }) => {
+          if (e.status === 404) return { messages: [] as UIMessage[], running: false, older: null };
+          throw e;
+        });
         if (left || sends.current !== at) return;
         const sent = messages.findLast((m) => m.role === "user");
-        if (sent && !d.messages.some((m) => m.id === sent.id)) return setGaveUpOn(error);
+        if (sent && !d.messages.some((m) => m.id === sent.id)) {
+          if (++missing < 2) return void (timer = setTimeout(attempt, 2000));
+          if (resent.current === sent.id || messages.at(-1) !== sent) return setGaveUpOn(error);
+          resent.current = sent.id;
+          return void regenerate();
+        }
         setMessages(d.messages);
         setOlder(d.older);
         // no reply yet: one picked up after a restart has saved its message but takes a moment to start
@@ -1024,6 +1037,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const thinking = (message?: UIMessage) => {
     const now = summarizing ? "Summarizing the conversation…" : doing(message);
     if (!now) return null;
+    // a job just started, with nothing said or done yet: its model reads for a few seconds first
+    if (now === "Thinking…" && work?.job && messages.filter((m) => m.role === "user").length === 1 && !message?.parts.some((p) => isStep(p.type))) return <ThinkingLine text="Reading how to do this…" />;
     if (now === "Thinking…") return <ThinkingLine text={now} />;
     return (
       <div key={now} className="type-in" style={{ "--type-len": now.length } as React.CSSProperties}>
@@ -1085,6 +1100,14 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
         <span className="h-px min-w-6 flex-1 bg-border" />
       </div>
     );
+    // a job opens with what it was started with
+    if (work?.job && i === 0 && text.startsWith(TASK_PREFIX))
+      return (
+        <Fragment key={message.id}>
+          {line(stamp ? `${divider} · ${stamp}` : `${divider}`, undefined, `m-${message.id}`)}
+          <JobCard title={work.title} client={work.clientName} filled={filledIn(text)} />
+        </Fragment>
+      );
     if (divider) return line(stamp ? `${divider} · ${stamp}` : divider, message.id, `m-${message.id}`);
     // in a job's chat: what Emplio told it, labelled, beside what the person wrote to it themselves
     const fromEmplio = message.role === "user" && text.startsWith(FROM_EMPLIO);
@@ -1303,7 +1326,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       roomy={empty}
       // not on phones: the keyboard would cover half the chat the moment it opens
       autoFocus={typeof window !== "undefined" && matchMedia("(pointer: fine)").matches}
-      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : (job ? `Message ${job.agent ?? "Emplio"}…` : from?.open && empty ? `Ask Emplio about ${from.open.title}…` : "Ask Emplio anything…")}
+      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : work?.status === "review" ? "Or say what to change" : (job ? `Message ${job.agent ?? "Emplio"}…` : from?.open && empty ? `Ask Emplio about ${from.open.title}…` : "Ask Emplio anything…")}
       above={
         <>
           {stopDialog}
@@ -1532,7 +1555,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
                     {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
-                      <BrowserStrip key={browser.chat} chat={browser.chat} name={agentBrowsers.find((b) => b.chatId === shownTab)?.name} onOpen={browser.show} />
+                      <BrowserStrip key={browser.chat} chat={browser.chat} name={agentBrowsers.find((b) => b.chatId === shownTab)?.name} resting={shownTab ? !busyJobs.some((w) => w.chatId === shownTab) : !busy} onOpen={browser.show} />
                     )}
                   </div>
                 </div>
@@ -1578,7 +1601,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 ) : (
                   <>
                     {!job && !onCall() && !barItems.length && <Offers messages={messages} />}
-                    {work?.job && (work.status === "done" || work.status === "review") && !busy && <DoAgain task={work} />}
+                    {work?.status === "review" && !busy && !work.replying && (
+                      <Button className="mb-2 h-11 rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
+                        Looks good
+                      </Button>
+                    )}
+                    {work?.job && work.status === "done" && !busy && <DoAgain task={work} />}
                     {work?.status === "cancelled" && !busy && !work.replying && (
                       <Button variant="outline" className="mb-2 h-10 rounded-full bg-card" disabled={again.isPending} onClick={() => again.mutate(work)}>
                         <RotateCcwIcon />
@@ -1603,6 +1631,26 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     </BrowserProvider>
   );
 }
+
+// What a job was started with, at the top of its chat: there from the first moment
+const JobCard = ({ title, client, filled }: { title: string; client: string | null; filled: { label: string; value: string }[] }) => (
+  <section className="flex flex-col gap-3 rounded-3xl border bg-card p-4">
+    <div>
+      <p className="font-medium">{title}</p>
+      {client && <p className="text-sm text-muted-foreground">{client}</p>}
+    </div>
+    {filled.length > 0 && (
+      <dl className="flex flex-col gap-2 text-sm">
+        {filled.map((f) => (
+          <div key={f.label}>
+            <dt className="text-muted-foreground">{f.label}</dt>
+            <dd className="line-clamp-3 break-words whitespace-pre-wrap">{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+    )}
+  </section>
+);
 
 function QueuePanel({
   queue,

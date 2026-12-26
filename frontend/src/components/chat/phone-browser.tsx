@@ -65,26 +65,27 @@ function useShot(chat: string) {
   return { shot, gone };
 }
 
-// A window onto the part of the page Emplio is working on, big enough to read. A tap opens all of it
-export function BrowserStrip({ chat, name, onOpen }: { chat: string; name?: string; onOpen: () => void }) {
+// A window onto the part of the page Emplio is working on, big enough to read; once it's done working, the
+// top of the page at its full width. A tap opens all of it
+export function BrowserStrip({ chat, name, resting, onOpen }: { chat: string; name?: string; resting: boolean; onOpen: () => void }) {
   const { shot } = useShot(chat);
   const way = useWay(chat);
   const at = way?.path.at(-1) ?? { x: 330, y: 150 };
   const size = shot?.size ?? { width: 1280, height: 900 };
   // the picture is 2.2 times as wide as the window, held inside its edges
-  const zoom = 2.2;
+  const zoom = resting ? 1 : 2.2;
   const share = 0.5625 / (size.height / size.width);
   const left = Math.min(Math.max(at.x / size.width - 0.5 / zoom, 0), 1 - 1 / zoom);
-  const top = Math.min(Math.max(at.y / size.height - (0.5 * share) / zoom, 0), Math.max(0, 1 - share / zoom));
+  const top = resting ? 0 : Math.min(Math.max(at.y / size.height - (0.5 * share) / zoom, 0), Math.max(0, 1 - share / zoom));
   return (
     <Button variant="outline" onClick={onOpen} aria-label="See the website" className="flex h-auto w-full max-w-md flex-col items-stretch gap-0 overflow-hidden rounded-2xl p-0 lg:hidden">
       <span className="relative block aspect-video overflow-hidden bg-muted">
         {shot ? (
-          <span className="absolute top-0 left-0 block origin-top-left transition-transform duration-700 ease-out motion-reduce:transition-none" style={{ width: `${zoom * 100}%`, aspectRatio: size.width / size.height, transform: `translate(${-left * 100}%, ${-top * 100}%)` }}>
+          <span className="absolute top-0 left-0 block origin-top-left transition-[width,transform] duration-700 ease-out motion-reduce:transition-none" style={{ width: `${zoom * 100}%`, aspectRatio: size.width / size.height, transform: `translate(${-left * 100}%, ${-top * 100}%)` }}>
             {/* a data address, not a file of ours */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={shot.picture} alt="" className="size-full" />
-            {way && <Cursor {...way} />}
+            {way && !resting && <Cursor {...way} />}
           </span>
         ) : (
           <Spinner className="absolute inset-0 m-auto size-6 text-muted-foreground" />

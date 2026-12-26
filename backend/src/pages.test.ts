@@ -36,7 +36,7 @@ mkdirSync(join(dir, "Default"));
 mkdirSync(join(dir, "got"));
 writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: join(dir, "got"), prompt_for_download: false } }));
 // CI's Ubuntu doesn't let Chromium make its sandbox, and it won't start without one; it only opens the page above
-const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdout: "ignore", stderr: Bun.file(join(dir, "chrome.log")) }) : null;
+const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI ? ["--no-sandbox"] : []), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--host-resolver-rules=MAP plain-site.test 127.0.0.1", "--no-first-run", "about:blank"], { stdout: "ignore", stderr: Bun.file(join(dir, "chrome.log")) }) : null;
 test("buttons that can't be undone, and ones that only look it", () => {
   for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
   for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
@@ -54,7 +54,7 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   // a first start on CI can take a while
   for (let i = 0; i < 400 && !existsSync(at) && chrome!.exitCode === null; i++) await Bun.sleep(100);
   if (!existsSync(at)) throw new Error(`${CHROME} didn't start (${chrome!.exitCode}): ${readFileSync(join(dir, "chrome.log"), "utf8").slice(-1500)}`);
-  await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "");
+  await pages.attach("t", "b1", `http://127.0.0.1:${readFileSync(at, "utf8").split("\n")[0]}`, "", join(dir, "got"));
   const pictures: unknown[] = [];
   const asked: string[] = [];
   let yes = false;
@@ -97,6 +97,8 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   await expect(act("eval", ["document.querySelector('button + button').click()"])).rejects.toThrow('"Delete" can\'t be pressed from eval');
   expect(await act("texts", ["#o"])).not.toEqual(["gone"]);
   expect(asked).toContain("Delete");
+  // with that part of the page as it looks
+  expect(await act("press", ["text=Delete"]).catch((e: pages.AskFirst) => e.picture)).toStartWith("data:image/jpeg;base64,");
   yes = true;
   // OK is pressed only when told to
   await act("press", ["text=Delete"]);
@@ -127,7 +129,8 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
   await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
   // what it downloads stays in the browser's own folder, and is noticed
-  await act("open", [`http://127.0.0.1:${site.port}/files`]);
+  // (on a site without https: Chrome holds those until someone taps Keep, unless it's told where they go)
+  await act("open", [`http://plain-site.test:${site.port}/files`]);
   // (Chrome's bare shell takes no downloads)
   for (const [name, saved] of CHROME!.includes("headless-shell") ? [] : [["Excel", "2b.xlsx"], ["Made here", "made.txt"]] as const) {
     const had = pages.downloadsOf("t");

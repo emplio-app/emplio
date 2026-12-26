@@ -9,7 +9,9 @@ import { devtools, openBrowser, sig, type Owner } from "./browser";
 import { runner } from "./computer";
 import { apiBase } from "./devices";
 
-export type HostedBrowser = { id: string; liveUrl: string; cdpUrl: string; timeoutAt: string; startedAt?: string };
+// downloads: the folder there its files land in, for pages.ts to allow (one that allows them by itself leaves it out)
+export type HostedBrowser = { id: string; liveUrl: string; cdpUrl: string; timeoutAt: string; startedAt?: string; downloads?: string };
+const DOWNLOADS = "/downloads";
 // what the agent is told its browser is (sandbox.ts)
 export const BROWSER_KIND: string = "a Chromium browser on this server";
 
@@ -41,7 +43,7 @@ export async function startHosted(conversationId: string, owner: Owner, _size?: 
   const r = await runner("/browsers", { method: "POST", body: JSON.stringify({ chat: conversationId, workspaceId: owner.workspaceId, userId: owner.userId }) });
   const b = (await r.json()) as Started;
   await ready(b.cdpUrl);
-  return { ...b, liveUrl: liveUrlOf(conversationId, b.timeoutAt) };
+  return { ...b, liveUrl: liveUrlOf(conversationId, b.timeoutAt), downloads: DOWNLOADS };
 }
 
 // No proxies here: the browser stays on this server's own connection.
@@ -49,7 +51,7 @@ export const useProxy = async (_id: string, _owner: Owner) => false;
 
 export async function listHosted(conversationId: string): Promise<HostedBrowser[]> {
   const found = (await (await runner(`/browsers?${new URLSearchParams({ chat: conversationId })}`)).json()) as Started[];
-  return found.map((b) => ({ ...b, liveUrl: liveUrlOf(conversationId, b.timeoutAt) }));
+  return found.map((b) => ({ ...b, liveUrl: liveUrlOf(conversationId, b.timeoutAt), downloads: DOWNLOADS }));
 }
 
 export const stopHosted = (id: string) => runner(`/browsers/${id}`, { method: "DELETE" });
