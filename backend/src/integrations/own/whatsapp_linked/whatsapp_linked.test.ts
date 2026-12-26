@@ -59,6 +59,17 @@ test("a linked account is labelled with its number and name; an unlinked one has
   await expect(whatsapp_linked.check("not-an-id")).rejects.toBeInstanceOf(AppsError);
 });
 
+test("old messages of an unlinked account aren't passed off as the chats now; a passing hiccup still shows what was saved", async () => {
+  const read = () => own.run("whatsapp_linked.list_recent_messages", { limit: 10 }, login, "o");
+  stub(() => json({ messages: [], note: "showing what was saved: WhatsApp was unlinked from the phone; link it again" }));
+  const e = (await read().catch((x) => x)) as AppsError;
+  expect(e).toBeInstanceOf(AppsError);
+  expect(e.expired).toBe(true);
+  expect(e.message).toContain("Connect button");
+  stub(() => json({ messages: [], note: "showing what was saved: couldn't reach WhatsApp just now; try again in a minute" }));
+  expect(await read()).toMatchObject({ messages: [] });
+});
+
 test("the sign-in goes to our own QR page, and only a code that page made finishes it", async () => {
   const { url } = await own.startSignIn("whatsapp_linked", "o", "https://api.test/connections/x/done");
   const state = new URL(url).searchParams.get("state")!;

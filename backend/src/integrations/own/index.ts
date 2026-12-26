@@ -146,6 +146,8 @@ export type OwnApp = {
   keyField?: KeyField;
   // throws an AppsError if the key doesn't work; may answer whose account it is, to label the connection
   check(key: string): Promise<string | void>;
+  // its link can be ended elsewhere without us being told, and `check` is quick and free: asked when apps are listed too
+  endsElsewhere?: boolean;
   // can also be signed in to on the app's own page (OAuth), where the server has our client id and secret
   oauth?: {
     ready(): boolean;
