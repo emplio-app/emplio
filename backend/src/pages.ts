@@ -362,7 +362,7 @@ function hide(w: Window, text: string) {
 }
 const plain = (e: unknown) => {
   const m = (e as Error).message.split("\n")[0]!.replace(/^\w+\.\w+: /, "");
-  return /ERR_SOCKS|ERR_NAME|ERR_CONN|ERR_PROXY|ERR_BLOCKED/.test(m) ? "that address can't be reached." : /^\d+ things fit/.test(m) ? m.slice(0, 500) : /strict mode/.test(m) ? "more than one thing fits that: use its ref, or add >> nth=0." : /^gone$|aria-ref/.test(m) ? "that ref isn't on this page any more: pages that load again get new ones. Say it in words, like text=Next, or look again." : /Timeout/.test(m) ? "that isn't there to use right now. Look at the page again: something may be covering it." : m.slice(0, 200);
+  return /ERR_SOCKS|ERR_NAME|ERR_CONN|ERR_PROXY|ERR_BLOCKED/.test(m) ? "that address can't be reached." : /^\d+ things fit|^no "/.test(m) ? m.slice(0, 500) : /strict mode/.test(m) ? "more than one thing fits that: use its ref, or add >> nth=0." : /^gone$|aria-ref/.test(m) ? "that ref isn't on this page any more: pages that load again get new ones. Say it in words, like text=Next, or look again." : /Timeout/.test(m) ? "that isn't there to use right now. Look at the page again: something may be covering it." : m.slice(0, 200);
 };
 // a ref from the outline, or Playwright's own way of saying which: role=button[name="Next"], text=Next, #next
 const isRef = (ref: string) => /^(f\d+)?e\d+$/.test(ref);
@@ -376,6 +376,8 @@ const bareRef = (ref: string) => ref.match(/\[ref=((?:f\d+)?e\d+)\]/)?.[1] ?? re
 const el = (w: Window, given: string) => {
   const ref = bareRef(given);
   if (isRef(ref)) return w.page.locator(`aria-ref=${ref}`);
+  // a box by its label, as a person reads it: Financial Year. An element's own name (input, select) is never capitalized
+  if (/^[A-Z][^=#>[\]:"]*$/.test(ref)) return (["textbox", "combobox", "checkbox"] as const).reduce((l, r) => l.or(w.page.getByRole(r, { name: ref, exact: true })), w.page.getByLabel(ref, { exact: true }));
   const ways = eitherWay(ref);
   return ways ? ways.slice(1).reduce((l, r) => l.or(w.page.locator(r)), w.page.locator(ways[0]!)) : w.page.locator(ref);
 };
@@ -788,6 +790,21 @@ async function press(w: Window, args: unknown[], o: Flags, may?: Pictures["may"]
   await arrive(w);
   return h.click({ timeout: 6000, ...how, modifiers });
 }
+// A list without that choice yet: it may fill up after the one before it (state, then city), so it's waited for while it's
+// empty or the page is loading. Otherwise the choice isn't there, and what is gets said at once: a tool gave 2026 for
+// "2026-27" and waited 20 seconds to hear something may be covering the list
+async function choose(w: Window, ref: string, value: string) {
+  for (const start = Date.now(); ; await Bun.sleep(100)) {
+    const l = await handle(w, ref);
+    if ((await l.evaluate(PUT, value)).in) return;
+    const { has, off } = await l.evaluate((e) => ({ has: [...(e as HTMLSelectElement).options].map((o) => o.text.replace(/\s+/g, " ").trim()).filter(Boolean), off: e.matches(":disabled") }));
+    const filling = off || has.length < 2 || w.loading.size > 0;
+    if (Date.now() - start < (filling ? 10_000 : 1000)) continue;
+    // several at once, or one Playwright can still reach
+    if (has.includes(value.replace(/\s+/g, " ").trim())) return void (await l.selectOption({ label: value }, { timeout: 4000 }));
+    throw new Error(`no "${value.slice(0, 60)}" in ${ref}, which has: ${has.slice(0, 15).join(" | ") || "nothing yet"}${has.length > 15 ? " | ..." : ""}`);
+  }
+}
 async function fill(w: Window, args: unknown[]) {
   const [a, b] = args;
   const boxes = Array.isArray(a) ? (a as { ref: string; value: unknown }[]) : a && typeof a === "object" ? Object.entries(a).map(([ref, value]) => ({ ref, value })) : [{ ref: str(a, 'fill takes a ref and what to put in it: fill("e4", "Acme"), or many at once: fill({ e4: "Acme", e5: "yes" })'), value: b }];
@@ -798,10 +815,13 @@ async function fill(w: Window, args: unknown[]) {
     aim(w, at, "Filling in the form", false);
     if (kind === "password" && value) w.secrets.add(value);
     if (put[i]!.in) continue;
+    if (kind === "list") {
+      await choose(w, ref, value);
+      continue;
+    }
     const l = await handle(w, ref);
-    // what didn't take: Playwright's careful way, which also waits for a list to fill up after the one before it
-    if (kind === "list") await l.selectOption({ label: value }).catch(() => l.selectOption(value));
-    else if (kind === "tick") await l.setChecked(!/^(no|off|false|untick)/i.test(value), { timeout: 4000 });
+    // what didn't take: Playwright's careful way
+    if (kind === "tick") await l.setChecked(!/^(no|off|false|untick)/i.test(value), { timeout: 4000 });
     else await l.fill(value);
   }
 }

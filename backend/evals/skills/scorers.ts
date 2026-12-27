@@ -4,17 +4,17 @@ import type { ModelMessage } from "ai";
 import type { Said } from "../emplio";
 import type { Case } from "./cases";
 
-export type Input = { chat: ModelMessage[]; world: [string, string][]; job?: { agent: string; brief: string } };
+export type Input = { chat: ModelMessage[]; world: [string, string][] };
 type Args = { input: Input; output: Said; expected: Case["expect"] };
 type Score = { name: string; score: number | null; metadata?: Record<string, unknown> };
 
 // the skills listed for the made-up business (cases.ts SKILLS), by name
 const LISTED = ["gst-quote", "courier-booking", "weekly-sales-summary"];
-// the skills it read (`emplio skills use <name>`, or the file itself), in order. Emplio as manager hands a job that a
-// skill fits to an agent, naming the skill in the brief (src/jobs.ts MANAGER_PROMPT): that counts as using it.
+// the skills it read (`emplio skills use <name>`, or the file itself), in order. One named in the brief
+// of a job it starts (src/work.ts CHAT_PROMPT) counts as using it.
 export const readOf = (commands: string[]) =>
   commands.flatMap((c) =>
-    /\bemplio hand\b/.test(c)
+    /\bemplio tasks add\b/.test(c)
       ? LISTED.filter((n) => c.includes(n))
       : [...c.matchAll(/emplio skills use\s+["']?([\w-]+)|(?:cat|head|less)\s+\S*skill(?:set|s)\/([\w-]+)\/SKILL\.md/g)].map((m) => (m[1] ?? m[2])!),
   );
@@ -22,7 +22,7 @@ export const readOf = (commands: string[]) =>
 export const savedOf = (commands: string[]) =>
   commands.flatMap((c) =>
     /(>|\btee)\s*\S*SKILL\.md|SKILL\.md'?\s*<</.test(c) ? [/skill(?:set|s)\/([\w-]+)/.exec(c)?.[1] ?? "(unnamed)"]
-    // a job keeps what worked as a tool (src/jobs.ts RULES: emplio.tools.save), which counts as saving how it's done
+    // a job keeps what worked as a tool (emplio.tools.save), which counts as saving how it's done
     : /\btools[ .]save\b/.test(c) ? ["(tool)"]
     : [],
   );

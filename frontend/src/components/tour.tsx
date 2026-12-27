@@ -46,17 +46,6 @@ const TOURS: TourDef[] = [
     ],
   },
   {
-    id: "job",
-    when: () => !!document.querySelector(tip("job")),
-    steps: [
-      {
-        title: "Emplio handed this to an agent",
-        body: "An agent is doing this job for Emplio. Tap here to see each step it takes, or open its chat to follow along.",
-        at: tip("job"),
-      },
-    ],
-  },
-  {
     id: "made",
     when: () => !!document.querySelector(tip("made")),
     steps: [

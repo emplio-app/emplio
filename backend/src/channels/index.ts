@@ -20,7 +20,7 @@ import { db } from "../db";
 import { channelLinks, conversations, users, workspaceMembers, workspaces } from "../db/schema";
 import { readStored } from "../files";
 import { phoneAppUrl } from "../logins";
-import { notify } from "../live";
+import { isLooking, notify } from "../live";
 import { pushTo } from "../push";
 import { sendEmail } from "../mail";
 import { telegram, toHtml } from "./telegram";
@@ -165,10 +165,13 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise. `buttons: false`: what it asks waits on a card in its own chat, and
-// a second one here would outlive the answer given there.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; buttons?: boolean } = {}) {
-  const links = await reachHere(workspaceId, userId, o.channel);
-  const id = await mainChat(workspaceId, userId);
+// a second one here would outlive the answer given there. `chat`: the chat it was asked in, told there and not in the main
+// one; `files`: what was made, shown under it.
+export async function post(workspaceId: string, userId: string, markdown: string, o: { chat?: string; files?: { url: string; filename: string; id?: string }[]; inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; buttons?: boolean } = {}) {
+  const main = await mainChat(workspaceId, userId);
+  const id = o.chat ?? main;
+  // asked in a chat of its own in the app: their phone's chat has nothing to do with it
+  const links = id === main ? await reachHere(workspaceId, userId, o.channel) : [];
   // a phone or an inbox gets the first lines only; the rest waits in the chat
   const brief = shortNote(markdown, chatLink(id));
   for (const l of links) await CHANNELS()[l.channel].send(l.address, brief, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
@@ -180,6 +183,8 @@ export async function post(workspaceId: string, userId: string, markdown: string
       parts: [
         { type: "text", text: markdown },
         ...[o.from ?? []].flat().map((data) => ({ type: "data-from" as const, data })),
+        // asked for in this chat: the answer, with what was made
+        ...(o.chat ? [{ type: "data-made" as const, data: o.files ?? [] }] : []),
         // an automation's: "Stop telling me" under it (automations.ts quiet)
         ...(o.automation ? [{ type: "data-automation" as const, data: o.automation }] : []),
       ],
@@ -189,7 +194,7 @@ export async function post(workspaceId: string, userId: string, markdown: string
     if (o.buttons !== false) void noteCard(workspaceId, userId, id, messageId, markdown).catch((error) => console.error("note card failed", error));
   }
   notify(userId, ["chats"]);
-  void pushTo(userId, brief, id);
+  if (!isLooking(userId, `/chat/${id}`)) void pushTo(userId, brief, id);
   if (!links.length && o.email) {
     const user = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { email: true } });
     // sendEmail never throws: a lost email mustn't stop the check-in

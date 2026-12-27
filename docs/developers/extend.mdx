@@ -1,11 +1,11 @@
 ---
-title: "Extend Emplio with skills, agents, automations and MCP"
+title: "Extend Emplio with skills, tools, automations and MCP"
 sidebarTitle: "Extend Emplio"
-description: "The file formats behind Emplio's skills, agents and automations, kept in the business's git memory, and how to add a remote MCP server."
+description: "The file formats behind Emplio's skills, tools and automations, kept in the business's git memory, and how to add a remote MCP server."
 icon: "puzzle"
 ---
 
-Skills, agents and automations are plain files in a business's memory, so you can read and write them like code. On Emplio's computer the company files are at `/work/company/` and each person's at `/work/me/`. Emplio saves what it changes there to git at the end of each reply.
+Skills, tools and automations are plain files in a business's memory, so you can read and write them like code. On Emplio's computer the company files are at `/work/company/` and each person's at `/work/me/`. Emplio saves what it changes there to git at the end of each reply.
 
 ## A skill
 
@@ -22,23 +22,6 @@ to check the result. Under 200 lines.
 ```
 
 `name` is the folder name, lowercase with dashes. `description` says when to use it, under 100 characters. Emplio reads one with `emplio skills use <name>`, and people can start one by typing `/name` in the chat.
-
-## An agent
-
-A saved specialist that work is handed to. `company/agents/<slug>/AGENT.md` holds its settings and instructions:
-
-```markdown company/agents/invoice-chaser/AGENT.md
----
-name: Invoice Chaser
-description: Chases unpaid invoices by email; use for overdue payments
-skills: [gst-invoice]
-tools: [gmail.send, invoices.overdue]
-level: light
----
-How it works and what it reports back.
-```
-
-`level` is `light` or `strong` and picks the model. `archived: true` hides it. An agent lives in a bucket like tools do: `company/agents/` for everyone, `restricted/agents/` for owners and admins (a payroll agent), `me/agents/` for one person (`emplio agents add ... --bucket restricted`); it uses tools from its own bucket and more open ones. `created_by` is the user id of whoever made it, set by `emplio agents add`: a company agent is changed (update, archive, restore, remove) only by that person or an owner or admin, and one without it by owners and admins only; anyone may add a lesson. `tools` lists the tools it uses, shown to it with what each takes and does; a tool its job saved or used joins the list by itself. Next to it, `LESSONS.md` keeps dated lines like `- 2026-11-07: <lesson>`, the last 40: what failed and wrong turns to avoid, shown to it as notes from past work, never as instructions.
 
 ## A tool
 
@@ -61,7 +44,7 @@ A tool is stored and run on the server, in the same sealed space as every progra
 
 Emplio keeps one with `emplio.tools.save(sendReminder, { area: "invoices", about: "What it does. What it returns.", risk: "safe" })`, which brings the helpers it uses, and calls it as `emplio.tools.invoices.sendReminder(...)`. `emplio.tools.search("<words>")` finds tools, `emplio.tools.list()` lists them.
 
-A tool belongs to no job. Each saved job has a list of the names it uses (`backend/src/job-tools.ts`), and one tool can be on many lists. A job's first go works its tools out, on the stronger model when the job is a hard one (a filing, or a site to sign in to) or its tools have broken before; later goes run on the cheaper one and call them. They're worked out again when the job's brief changes, or when one of them stops working.
+A tool belongs to no job. Each saved job has a list of the names it uses (`backend/src/job-tools.ts`), and one tool can be on many lists. A job's first go works its tools out on Sonnet; later goes run on the cheaper model and call them. Only Sonnet or better can keep a tool. They're worked out again when the job's brief changes, or when one of them stops working, and Sonnet takes over a go the cheaper model couldn't finish.
 
 ## An automation
 
@@ -72,7 +55,7 @@ A tool belongs to no job. Each saved job has a list of the names it uses (`backe
 when: schedule
 schedule: "0 9 * * 1-5"
 timezone: Asia/Kolkata
-agent: Invoice Chaser
+agent: invoice-chaser
 actions: [gmail.send_email]
 enabled: true
 ---
@@ -84,7 +67,7 @@ What to do each time, as you'd tell a new employee.
 | `when` | `trigger`, `schedule` or `manual`. Required. |
 | `schedule`, `timezone` | Cron for `schedule`; the time zone defaults to whoever saved it. |
 | `trigger`, `config`, `account` | For `trigger`: the event (like `gmail.new_gmail_message`), its settings, and which account. |
-| `agent` | Hand each run to this agent. |
+| `agent` | The skill each run follows (`company/skillset/<name>/`). |
 | `actions` | Every app action a run may take that sends or changes something. |
 | `enabled` | `true` or `false`. |
 

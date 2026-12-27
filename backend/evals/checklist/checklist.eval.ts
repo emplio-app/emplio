@@ -1,13 +1,13 @@
 // Does a job tick its checklist as it goes, not all at the end? Live (Nov 24): of 56 jobs with a checklist, 18
 // ticked everything in one go before the report and 5 never ticked. The person watches that list fill in.
-// Runs a job's own instructions (../emplio.ts jobSystem, src/jobs.ts RULES) from its brief to its report, with the
+// Runs a job's own instructions (../emplio.ts jobSystem, src/work.ts DOER_PROMPT) from its brief to its answer, with the
 // server's 10-command reminder (src/stuck.ts progressGuard) and the step field's ticking (src/plan.ts reachStep).
 // `bun run evals checklist` in backend.
 import { MODEL_SETS } from "@emplio/shared";
 import type { PlanStep } from "@emplio/shared";
 import { Eval } from "braintrust";
 import { appendFileSync } from "node:fs";
-import { cases, type Case } from "./cases";
+import { cases, JOB_WORLD, type Case } from "./cases";
 
 type Output = { commands: number; ticks: number[]; steps: number; done: number; report: string };
 
@@ -21,11 +21,11 @@ const stepsOf = (command: string) => {
 
 // the app's files, loaded once when first needed: cases starting together mustn't each import them (a half-loaded
 // module throws "Cannot access ... before initialization")
-let app: Promise<[typeof import("../emplio"), typeof import("@emplio/shared"), typeof import("../../src/jobs"), typeof import("../../src/stuck"), typeof import("../../src/chat"), typeof import("../job-report/cases")]> | undefined;
-const load = () => (app ??= (async () => [await import("../emplio"), await import("@emplio/shared"), await import("../../src/jobs"), await import("../../src/stuck"), await import("../../src/chat"), await import("../job-report/cases")] as const)() as never);
+let app: Promise<[typeof import("../emplio"), typeof import("../../src/stuck"), typeof import("../../src/chat")]> | undefined;
+const load = () => (app ??= (async () => [await import("../emplio"), await import("../../src/stuck"), await import("../../src/chat")] as const)() as never);
 
 export async function task(c: Case): Promise<Output> {
-  const [{ reply, pretend, person }, { FROM_EMPLIO }, { jobCard }, { progressGuard }, { notCounted }, { JOB_WORLD }] = await load();
+  const [{ reply, pretend, person }, { progressGuard }, { notCounted }] = await load();
   let plan: PlanStep[] = [];
   const { PLAN_TIP, planText } = await import("../../src/plan");
   const guard = progressGuard(null);
@@ -52,15 +52,7 @@ export async function task(c: Case): Promise<Output> {
     const out = /\bemplio plan\b/.test(command) ? `${planText(plan)}${plan.some((x) => x.status !== "done") ? `\n${PLAN_TIP}` : ""}` : pretend(command, [...c.world, ...JOB_WORLD]);
     return note ? `${out}\n\n${note}` : out;
   };
-  const card = jobCard([{ role: "user", parts: [{ type: "text", text: FROM_EMPLIO + c.brief }] }], []);
-  const job = { agent: c.agent, card };
-  const first = [person(FROM_EMPLIO + c.brief)];
-  const said = await reply({}, first, standIn, 40, false, undefined, job);
-  // a Done report with steps unticked: the app asks once, in a quiet run (src/jobs.ts openSteps), as here
-  const open = plan.filter((s) => s.status !== "done").map((s) => s.text);
-  const { openSteps, statusOf } = await import("../../src/checks");
-  if (open.length && statusOf(said.last ?? "") === "done")
-    await reply({}, [...first, ...(said.messages ?? []), person(FROM_EMPLIO + openSteps(open))], standIn, 6, false, undefined, job);
+  const said = await reply({}, [person(c.brief)], standIn, 40, false, undefined, true);
   const output = { commands: ticks.length, ticks, steps: plan.length, done: done(), report: said.last ?? "" };
   if (process.env.EVAL_DUMP) appendFileSync(process.env.EVAL_DUMP, `${JSON.stringify({ name: c.name, output, commands: said.commands })}\n`);
   return output;

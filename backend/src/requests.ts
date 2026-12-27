@@ -7,10 +7,10 @@ type Area = { tag: string; keep?: boolean; leaf?: boolean };
 const RECORDS: Area = { tag: "CLIENT", keep: true };
 const AREAS: Record<string, Area> = {
   clients: RECORDS, contacts: RECORDS, notes: RECORDS,
-  tasks: { tag: "TASK" }, jobs: { tag: "JOBS" }, automations: { tag: "AUTO" }, agents: { tag: "AGENTS" }, team: { tag: "TEAM" },
+  tasks: { tag: "TASK" }, jobs: { tag: "JOBS" }, automations: { tag: "AUTO" }, team: { tag: "TEAM" },
   apps: { tag: "APPS" }, mcp: { tag: "MCP" }, web: { tag: "WEB" }, db: { tag: "DB" }, logins: { tag: "LOGIN" }, settings: { tag: "SETTINGS" },
-  history: { tag: "HIST" }, channels: { tag: "CHAN" }, plan: { tag: "PLAN" }, threads: { tag: "WORK" }, files: { tag: "FILES" }, skills: { tag: "SKILLS" },
-  hand: { tag: "WORK", keep: true, leaf: true }, ask: { tag: "ASK", leaf: true }, report: { tag: "REPORT", leaf: true }, activity: { tag: "ACT", leaf: true }, search: { tag: "SEARCH", leaf: true },
+  history: { tag: "HIST" }, channels: { tag: "CHAN" }, plan: { tag: "PLAN" }, files: { tag: "FILES" }, skills: { tag: "SKILLS" },
+  ask: { tag: "ASK", leaf: true }, report: { tag: "REPORT", leaf: true }, activity: { tag: "ACT", leaf: true }, search: { tag: "SEARCH", leaf: true },
 };
 // put a file on the computer for the step to open, or are read there; and the team's changes, which are asked another way
 export const THERE = /^(files\.get|skills\.show|db\.(export|import)|team\.(?!list$).*)$/;
@@ -37,14 +37,11 @@ export function request(path: string, args: unknown[], flags: Record<string, unk
   if (area === "plan" && args.length === 1 && Array.isArray(args[0])) args = args[0];
   // a "-" of their own for "read it from the input"
   if (input !== null && args.at(-1) === "-") args = args.slice(0, -1);
-  // a brief, an agent's instructions: after the flags
-  const last = area === "hand" || path === "agents.add" || path === "agents.update";
   const words = [...(a.keep ? [area] : []), ...(sub ? [sub.replace(/_+$/, "").replaceAll("_", "-")] : []), ...args.map(word)];
-  // emplio.hand reads as its own command
   if (input !== null) {
     if (area === "ask") words.unshift("--text", input);
-    else if (["db.sql", "db.script", "automations.add", "automations.update", "apps.run", "mcp.call", "plan.set", "threads.notify", "report"].includes(path)) words.push(input);
-    else if (!last) return null;
+    else if (["db.sql", "db.script", "automations.add", "automations.update", "apps.run", "mcp.call", "plan.set", "report"].includes(path)) words.push(input);
+    else return null;
   }
   for (const [k, v] of Object.entries(flags)) {
     if (v === null && k === "client" && area === "tasks") words.push(`--${k}`, "none");
@@ -53,7 +50,6 @@ export function request(path: string, args: unknown[], flags: Record<string, unk
     if (v === true) words.push(flag);
     else words.push(flag, listed(k, v));
   }
-  if (last && input !== null) words.push(input);
   return { tag: a.tag, words };
 }
 

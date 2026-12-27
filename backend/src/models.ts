@@ -2,7 +2,7 @@
 // MODEL_PROVIDERS and to models that read text and images, write only text and can use tools (the agent
 // works through tools). PDFs and other files reach every one of them: OpenRouter passes them to a model
 // that reads files and turns them into text for one that doesn't.
-import { MODEL_PROVIDERS, modelFor, type ModelJob, type ModelOption, type Settings } from "@emplio/shared";
+import { MODEL_SETS, MODEL_PROVIDERS, modelFor, type ModelJob, type ModelOption, type Settings } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { APICallError, wrapLanguageModel, type LanguageModelMiddleware } from "ai";
 import type { FastifyInstance } from "fastify";
@@ -237,6 +237,10 @@ export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bil
 // The model a job runs on (modelFor), ready to call.
 export const modelForJob = <J extends ModelJob>(settings: Pick<Settings, "modelSet" | "openrouterKey" | J>, job: J, bill: Bill) =>
   model(settings, modelFor(settings, job), bill);
+
+// Saved tools are made by Sonnet (a job's first go) or better, never by a smaller model: every later go runs on them
+export const TOOL_MODEL = MODEL_SETS.default.chatModel;
+export const makesTools = (id: string) => /claude-(sonnet|opus|fable)/.test(id);
 
 export async function modelRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { kind?: string } }>("/models", async (req, reply) => {

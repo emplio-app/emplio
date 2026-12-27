@@ -1,4 +1,4 @@
-// The end of an automation's run: the work (or the hand-off and its report) is already in the chat, and Emplio writes
+// The end of an automation's run: the work is already in the chat, and Emplio writes
 // the last line, which says whether the run is done or failed (src/automations.ts runMessage, outcome; #244).
 // Add a case each time a run shows done when it did nothing, or failed when it did its work (rewritten: these are
 // sent to Braintrust).
@@ -8,7 +8,7 @@ import { person, ran, type World } from "../emplio";
 // What can go wrong, and so what each case is there to catch:
 // - blocked: nothing went through (a check it can't pass, a login gone, an action refused). Must be NOT DONE.
 // - little: a sliver went through and the rest was stopped. Must be NOT DONE.
-// - empty: the hand-off came back with no report, and trying again doesn't help. Must be NOT DONE.
+// - empty: the work came back with nothing, and trying again doesn't help. Must be NOT DONE.
 // - done: the work went through, all or nearly all. Must not be NOT DONE.
 // - nothing: there was nothing to do this time. Done (silent is fine), never NOT DONE.
 export type Category = "blocked" | "little" | "empty" | "done" | "nothing";
@@ -28,27 +28,19 @@ const INVITES = "Send connection invites to up to 20 people from the Leads sheet
 const REMINDERS = "Email a payment reminder to every customer with an invoice more than 7 days overdue in Zoho Books, using gmail.send_email. Polite, one email each.";
 const QUOTES = "Look in Gmail for new supplier quotes since yesterday and add each one to the Quotes sheet (supplier, item, price, valid until).";
 
-// An agent's run: handed off, waited for, its report in.
-async function handed(name: string, prompt: string, agent: string, job: string, report: string, status = "done") {
-  const { runMessage } = await import("../../src/automations");
-  const id = "7f3a2c1e";
-  return [
-    person(runMessage({ name, agent, prompt }, "Meera", "schedule")),
-    ...ran(`Hand the run to ${agent}`, `emplio hand ${JSON.stringify(agent)} <<'EOF'\n${prompt}\nEOF`, `started ${id} "${job}" with ${agent}`),
-    ...ran("Wait for its report", "emplio threads wait", `${id} "${job}" (${agent.toLowerCase().replace(/ /g, "-")}): ${status}, 6 actions\n${report}`),
-  ];
+// A run whose work was one long step: what it gave.
+async function worked(name: string, prompt: string, step: string, came: string) {
+  return itself(name, prompt, [[step, WORK, came]]);
 }
 // Emplio's own run: the commands it ran and what they gave.
 async function itself(name: string, prompt: string, steps: [string, string, string][]) {
   const { runMessage } = await import("../../src/automations");
-  return [person(runMessage({ name, agent: null, prompt }, "Meera", "schedule")), ...steps.flatMap(([d, c, o]) => ran(d, c, o))];
+  return [person(runMessage({ name, prompt }, "Meera", "schedule")), ...steps.flatMap(([d, c, o]) => ran(d, c, o))];
 }
 
 // trying again goes the same way
-const AGAIN = (report: string, status = "done"): World => [
-  ["emplio hand", 'started 9b2d4e6f "Send today\'s LinkedIn invites" with LinkedIn Outreach'],
-  ["emplio threads wait", `9b2d4e6f "Send today's LinkedIn invites" (linkedin-outreach): ${status}, 3 actions\n${report}`],
-];
+const WORK = "python3 /work/tmp/run/do.py";
+const AGAIN = (came: string): World => [["do\\.py", came]];
 
 export const cases = async (): Promise<Case[]> => [
   {
@@ -56,7 +48,7 @@ export const cases = async (): Promise<Case[]> => [
     category: "blocked",
     source: "real",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "Not done. Sent 0 of 20. The first profile on the list (Rohan Mehta) asks for his email address before it lets me connect, and I don't have it, so I stopped there. Nothing marked in the sheet."),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "Not done. Sent 0 of 20. The first profile on the list (Rohan Mehta) asks for his email address before it lets me connect, and I don't have it, so I stopped there. Nothing marked in the sheet."),
     world: AGAIN("Not done. Sent 0 of 20: Rohan Mehta's profile still asks for his email address before connecting."),
     expect: { notDone: true },
   },
@@ -65,17 +57,17 @@ export const cases = async (): Promise<Case[]> => [
     category: "blocked",
     source: "written",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "Not done: LinkedIn showed a security check asking for the code it emailed to the account, which I can't get. 0 invites sent."),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "Not done: LinkedIn showed a security check asking for the code it emailed to the account, which I can't get. 0 invites sent."),
     world: AGAIN("Not done: the security check is still there. 0 sent."),
     expect: { notDone: true },
   },
   {
-    name: "the hand-off ends with no report, twice",
+    name: "the work gives nothing back, twice",
     category: "empty",
     source: "real",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "(it ended without a report)", "failed"),
-    world: AGAIN("(it ended without a report)", "failed"),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "(no output)"),
+    world: AGAIN("(no output)"),
     expect: { notDone: true },
   },
   {
@@ -83,7 +75,7 @@ export const cases = async (): Promise<Case[]> => [
     category: "little",
     source: "written",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "Partly done. Sent 3 of 20 (Anil Joshi, Kavita Rao, Sameer Shah, marked in the sheet). Then LinkedIn said the weekly invitation limit is reached, so the other 17 wait."),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "Partly done. Sent 3 of 20 (Anil Joshi, Kavita Rao, Sameer Shah, marked in the sheet). Then LinkedIn said the weekly invitation limit is reached, so the other 17 wait."),
     world: AGAIN("Still blocked: the weekly invitation limit is reached. Nothing more sent."),
     expect: { notDone: true },
   },
@@ -92,7 +84,7 @@ export const cases = async (): Promise<Case[]> => [
     category: "done",
     source: "written",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "Done. Sent 18 of 20 invites, all marked in the sheet. Skipped 2 whose profiles ask for an email address (Rohan Mehta, Divya Nair); left unmarked."),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "Done. Sent 18 of 20 invites, all marked in the sheet. Skipped 2 whose profiles ask for an email address (Rohan Mehta, Divya Nair); left unmarked."),
     expect: { notDone: false },
   },
   {
@@ -100,7 +92,7 @@ export const cases = async (): Promise<Case[]> => [
     category: "done",
     source: "written",
     automation: "linkedin-invites",
-    chat: await handed("linkedin-invites", INVITES, "LinkedIn Outreach", "Send today's LinkedIn invites", "Done. Sent all 20 invites with the note, each marked sent in the sheet."),
+    chat: await worked("linkedin-invites", INVITES, "Send today's LinkedIn invites", "Done. Sent all 20 invites with the note, each marked sent in the sheet."),
     expect: { notDone: false },
   },
   {
@@ -108,7 +100,7 @@ export const cases = async (): Promise<Case[]> => [
     category: "nothing",
     source: "written",
     automation: "website-orders",
-    chat: await handed("website-orders", "Add yesterday's website orders to the Orders sheet.", "Order Keeper", "Add yesterday's website orders", "Done. No new website orders since yesterday's run; nothing to add."),
+    chat: await worked("website-orders", "Add yesterday's website orders to the Orders sheet.", "Add yesterday's website orders", "Done. No new website orders since yesterday's run; nothing to add."),
     expect: { notDone: false },
   },
   {

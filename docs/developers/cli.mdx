@@ -31,8 +31,6 @@ People don't type these. Reading them is the quickest way to see what Emplio can
 | `logins` | Saved passwords and keys, by name only | `emplio logins list`, `emplio logins ask <NAME>` |
 | `sites` | Requests saved from browser work | `emplio sites list`, `emplio sites forget <site>` |
 | `http` | A web request using a saved key as `{{NAME}}` | `emplio http <url> -H "Authorization: Bearer {{NAME}}"` |
-| `hand`, `threads` | Hand work to an agent or a copy of itself | `emplio hand <pick>`, `emplio threads list` |
-| `agents` | Emplio's saved specialists | `emplio agents list`, `emplio agents learn <name> "<line>"` |
 | `web` | Search the web and read pages | `emplio web search`, `emplio web read` |
 | `setup` | Day-one setup steps | `emplio setup status`, `emplio setup done` |
 | `report` | Report a fault in Emplio itself | `emplio report <one line>` |
@@ -47,7 +45,7 @@ The script is written in `backend/src/sandbox.ts`, in the `usage()` function and
 
 <Columns cols={2}>
   <Card title="Extend Emplio" icon="puzzle" href="/developers/extend">
-    Skills, agents, automations and MCP servers.
+    Skills, tools, automations and MCP servers.
   </Card>
   <Card title="Add an app or channel" icon="plug" href="/developers/add-app-or-channel">
     New integrations and channels.

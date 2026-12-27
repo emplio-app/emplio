@@ -46,7 +46,7 @@ Each business's records database is its own SQLite file in `app-data`, which Emp
 
 ## Background work
 
-The API runs check-ins, the morning brief, the end-of-day report and task reminders (`heartbeat.ts`), Emplio's own tasks when they fall due (`tasks.ts`), scheduled and triggered automations (`automations.ts`), and hand-offs to agents, each a thread of its own (`jobs.ts`).
+The API runs check-ins, the morning brief, the end-of-day report and task reminders (`heartbeat.ts`), Emplio's jobs and its own tasks when they fall due, each a chat of its own (`tasks.ts`), and scheduled and triggered automations (`automations.ts`).
 
 <Columns cols={2}>
   <Card title="Project map" icon="folder-tree" href="/developers/project-map">

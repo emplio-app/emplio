@@ -140,7 +140,7 @@ async function chrome(dir: string) {
 
 // loaded once: several runs importing at the same time hit a module still initialising
 let mods: Promise<any[]> | undefined;
-const load = () => (mods ??= (async () => [await import(join(SRC, "chat.ts")), await import(join(SRC, "sandbox.ts")), await import(join(SRC, "jobs.ts")), await import(join(SRC, "settings.ts"))])());
+const load = () => (mods ??= (async () => [await import(join(SRC, "chat.ts")), await import(join(SRC, "sandbox.ts")), await import(join(SRC, "jobs.ts")).catch(() => ({ RULES: "" })), await import(join(SRC, "settings.ts"))])());
 
 async function runOne(task: Task, trial: number, home: string): Promise<Row> {
   const [{ emplioPrompt, agentRules, BASH_DESCRIPTION, bashInput }, { sandboxPrompt, browserGuide, EZ }, { RULES }, { DEFAULTS }] = await load();

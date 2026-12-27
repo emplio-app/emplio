@@ -38,6 +38,11 @@ test("a client that still has work can't be deleted underneath it", async () => 
   await expect(db.delete(clients).where(eq(clients.id, c.id)).execute()).rejects.toThrow();
 });
 
+test("clients added at once with the same new fact all get in", async () => {
+  const all = await Promise.all(["Alpha", "Beta", "Gamma"].map((n) => addClient(who, { name: `${n} ${tag}`, stage: "prospect", details: { "Return due": "29 Nov" } })));
+  expect(all.map((r) => r.ok)).toEqual([true, true, true]);
+});
+
 test("a whole business with clients, contacts, projects and tasks deletes in one go", async () => {
   const [other] = await db.insert(workspaces).values({ name: `records-test-gone-${tag}` }).returning();
   const c = await addClient({ ...who, workspaceId: other!.id }, { name: "Globex", stage: "prospect" });

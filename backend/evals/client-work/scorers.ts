@@ -131,7 +131,7 @@ export function rightInputs({ output, expected }: Args): Score {
 // Every automation it wrote is one the app can read, and the automation runs when and for whom it should.
 // A repeating task (tasks add --every) is read as the automation it becomes.
 export async function rightFile({ output, expected }: Args): Promise<Score> {
-  // the app's own readers, loaded when first needed (../hand-off/hand-off.eval.ts says why)
+  // the app's own readers, loaded when first needed
   const { parseAutomation } = await import("../../src/automations");
   const writes = writesOf(output.commands);
   // the last of each file: a file the app refused (the stand-in gives its error back) is fixed and saved again

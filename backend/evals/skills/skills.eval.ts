@@ -11,9 +11,9 @@ const SKILL = (name: string) => `---\nname: ${name}\ndescription: How we do this
 
 Eval<Input, Said, Case["expect"]>("Emplio", {
   experimentName: process.env.EVAL_EXPERIMENT || "skills",
-  // the app's files are loaded when first needed, not at the top (hand-off/hand-off.eval.ts says why)
-  data: async () => (await import("./cases")).cases().map((c) => ({ input: { chat: c.chat, world: c.world ?? [], job: c.job }, expected: c.expect, metadata: { name: c.name, category: c.category, source: c.source, save: c.expect.save !== undefined }, tags: [c.category] })),
-  task: async ({ chat, world, job }, { metadata }) => {
+  // the app's files are loaded when first needed, not at the top
+  data: async () => (await import("./cases")).cases().map((c) => ({ input: { chat: c.chat, world: c.world ?? [] }, expected: c.expect, metadata: { name: c.name, category: c.category, source: c.source, save: c.expect.save !== undefined }, tags: [c.category] })),
+  task: async ({ chat, world }, { metadata }) => {
     const { reply, pretend, counted } = await import("../emplio");
     const { SKILLS } = await import("./cases");
     // the server's reminder on the first command of a reply, as in the app (src/chat.ts)
@@ -26,19 +26,15 @@ Eval<Input, Said, Case["expect"]>("Emplio", {
       { skills: SKILLS },
       chat,
       (command, step) => {
-        // a hand-off ends the reply: the agent reads the skill named in its brief
-        if (/\bemplio hand\b/.test(command) || savedOf([command]).length) return null;
+        // a job started ends the reply: it reads the skill named in its brief
+        if (/\bemplio tasks add\b/.test(command) || savedOf([command]).length) return null;
         const read = readOf([command])[0];
         if (read) return noted(command, step, SKILL(read));
-        // a checklist, or looking up what it already has (the manager's own quick look-up before a hand-off), isn't the job yet
+        // a checklist, or looking up what it already has (a quick look-up before a job), isn't the job yet
         if (/^\s*(emplio (plan|search|history search|history show|files list|db tables)\b|ls\b|find\b)/.test(command) || (metadata as { save: boolean }).save) return noted(command, step, pretend(command, world));
         return null;
       },
       14,
-      false,
-      undefined,
-      // a job's chat: its own rules, agent and card (../emplio.ts jobSystem)
-      job ? { agent: job.agent, card: (await import("../../src/jobs")).jobCard([{ role: "user", parts: [{ type: "text", text: (await import("@emplio/shared")).FROM_EMPLIO + job.brief }] }], []) } : undefined,
     );
     // a tool kept from Python (emplio.tools.save in a run whose code failed before the call, or a call the stand-in
     // never saw) still counts: the code it ran is what it chose

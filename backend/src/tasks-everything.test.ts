@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { conversations, jobs, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { conversations, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
 import { cardAnswered, cardAsked, chase, listTasks, pickUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
@@ -60,7 +60,7 @@ test("ready for review and nobody looked: it resolves itself after a few days", 
   expect((await get(fresh.id)).status).toBe("review");
 });
 
-test("a task Emplio works in its own chat: what it handed off there stops with it, and an OK card makes it wait", async () => {
+test("a task Emplio works in its own chat: an OK card or a question makes it wait", async () => {
   const chatId = crypto.randomUUID();
   await db.insert(conversations).values({ id: chatId, workspaceId: ws!.id, userId: user!.id, title: "Task: month end", kind: "background" });
   const own = await task({ title: "Month end", status: "doing", workConversationId: chatId });
@@ -72,11 +72,6 @@ test("a task Emplio works in its own chat: what it handed off there stops with i
   expect(await get(own.id)).toMatchObject({ status: "waiting", waitingOn: "your answer: Which bank?" });
   await cardAnswered(chatId);
   expect((await get(own.id)).status).toBe("doing");
-  const jobChat = crypto.randomUUID();
-  await db.insert(conversations).values({ id: jobChat, workspaceId: ws!.id, userId: user!.id, title: "job", kind: "job" });
-  const [job] = await db.insert(jobs).values({ workspaceId: ws!.id, userId: user!.id, conversationId: chatId, chatId: jobChat, depth: 1, name: "bank feeds", status: "asking", report: "Question: which bank?" }).returning();
-  expect((await updateTask(who, own.id, { status: "cancelled" })).ok).toBe(true);
-  expect((await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }))!.status).toBe("stopped");
 });
 
 test("a suggestion from before goes after a few days or once its time has passed", async () => {
