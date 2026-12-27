@@ -13,22 +13,21 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Cron } from "croner";
 import { generateId, type UIMessage } from "ai";
-import { and, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, ne } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { AUTOMATION_PREFIX, TEST_DONE_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
+import { AUTOMATION_PREFIX, SILENT, TEST_DONE_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
 import { context, type Ctx } from "./auth";
-import { generateReply, lastWords, quiet } from "./chat";
+import { generateReply, lastWords, loadMessages, quiet, wake } from "./chat";
 import { chatLink, heldBack, post } from "./channels";
-import { SILENT } from "./reader";
 import { db } from "./db";
 import { record } from "./activity";
-import { activity, automationRuns, automations, connections, conversations, jobs, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { automationRuns, automations, connections, conversations, tasks, users, workspaceMembers, workspaces, jobTools } from "./db/schema";
 import { listClients, pickClients } from "./clients";
 import { lastAuthor, listFolder, readFile, writeFile } from "./gitea";
 import { connectCard, getAction, getTrigger, listTriggers, runAction, startTrigger, stopTrigger, triggerPlan } from "./integrations";
 import { APPS as OWN_APPS, freshSecret, type Delivery, type WebhookEvent } from "./integrations/own";
 import { approve } from "./approvals";
-import { findAgent, findTools, safeTool, toolsUsed } from "./agents";
+import { findTools, safeTool, slugOf, toolsUsed } from "./toolset";
 import type { Session } from "./sandbox";
 import { pollConfig, pollOnce } from "./integrations/polls";
 import * as githubHooks from "./integrations/own/github/triggers";
@@ -38,7 +37,6 @@ import { AppsError } from "./integrations/types";
 import { DEFAULT_ZONE, timezoneOf } from "./time";
 import { cloud } from "./cloud";
 import { listTeam } from "./team";
-import { JOB_MINUTES, reportsDue, wake } from "./jobs";
 
 const REPO = "company";
 const FOLDER = "automations";
@@ -76,7 +74,7 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   if (typeof enabled !== "boolean") return { error: "enabled: must be true or false" } as const;
   if (when === "trigger" && typeof s.trigger !== "string") return { error: "trigger: is missing (like gmail.new_gmail_message)" } as const;
   if (typeof config !== "object" || Array.isArray(config)) return { error: "config: must be key: value settings" } as const;
-  if (s.agent !== undefined && typeof s.agent !== "string") return { error: 'agent: must be an agent\'s name, like "Supplier Finder" (emplio agents list)' } as const;
+  if (s.agent !== undefined && typeof s.agent !== "string") return { error: 'agent: must be a skill\'s name, like supplier-finder (emplio skills list)' } as const;
   if (s.account !== undefined && typeof s.account !== "string") return { error: 'account: must be an account name, like "me@work.com"' } as const;
   const actions = s.actions ?? [];
   if (!Array.isArray(actions) || actions.some((a) => typeof a !== "string" || !ACTION.test(a)))
@@ -92,7 +90,7 @@ export function parseAutomation(text: string, zone = DEFAULT_ZONE) {
   // job: a saved job to start each time (saved-jobs.ts), for each client or once
   if (s.job !== undefined && (typeof s.job !== "string" || !s.job.trim() || s.who !== undefined || s.agent !== undefined || s.for !== undefined))
     return { error: "job: is a saved job's id or name (emplio jobs list), without who:, agent: or for:" } as const;
-  if (s.who !== undefined && (typeof s.who !== "string" || !s.who.trim())) return { error: "who: is handler, owner, a person's name or email, or an agent's name" } as const;
+  if (s.who !== undefined && (typeof s.who !== "string" || !s.who.trim())) return { error: "who: is handler, owner, a person's name or email, or a skill's name (Emplio does it that way)" } as const;
   if (due !== null && (!Number.isInteger(due) || (due as number) < 0 || (due as number) > 400)) return { error: "due: must be a number of days, like 30" } as const;
   // for: someone on the team the run is for: it runs as them, so it sees only what they may see, and comes to them
   if (s.for !== undefined && (typeof s.for !== "string" || !s.for.trim())) return { error: "for: is a person on the team, by email" } as const;
@@ -144,12 +142,13 @@ export function periodOf(schedule: string, timezone: string, at = new Date()) {
 // Runs that make tasks rather than a chat (for clients, for each new client, or with who:).
 export const makesTasks = (row: Pick<Row, "clients" | "when" | "who" | "job">) => !!row.clients || row.when === "new client" || !!row.who || !!row.job;
 
-// who: in words, as who does it: handler (of the client), owner, emplio, a person by name or email, or one of Emplio's
-// agents. Someone no longer there: fallback, with a line saying so.
+// who: in words, as who does it: handler (of the client), owner, emplio, a person by name or email, or one of its
+// skills. Someone no longer there: fallback, with a line saying so.
 const memberNamed = (team: { id: string; name: string | null; email: string }[], q: string) => {
   const s = q.trim().toLowerCase();
   return team.find((m) => m.email.toLowerCase() === s || m.name?.toLowerCase() === s) ?? team.find((m) => m.name?.toLowerCase().split(/\s+/)[0] === s);
 };
+const guideText = (workspaceId: string, name: string) => readFile(workspaceId, REPO, `skillset/${slugOf(name)}/SKILL.md`).catch(() => null);
 async function assign(workspaceId: string, who: string, handlerId: string | null | undefined, fallback: string | null) {
   const w = who.trim().toLowerCase();
   if (w === "emplio") return { assigneeId: null, agent: null, missing: "" };
@@ -160,12 +159,12 @@ async function assign(workspaceId: string, who: string, handlerId: string | null
   }
   const m = memberNamed(await listTeam(workspaceId), who);
   if (m) return { assigneeId: m.id, agent: null, missing: "" };
-  const a = await findAgent(workspaceId, who, { admin: true });
-  if (a) return { assigneeId: null, agent: a.slug, missing: "" };
+  // a kind of work they've a skill for: Emplio does it that way
+  if (await guideText(workspaceId, who)) return { assigneeId: null, agent: slugOf(who), missing: "" };
   return { assigneeId: fallback, agent: null, missing: `(${who} was to do this, but nobody by that name is on the team now.)` };
 }
 
-// One run that makes work: for each client it's for (clients:, or just the new one), or once: its saved job, or one task (the first line its title, the rest how; who: does it, else whoever handles the client, or the agent
+// One run that makes work: for each client it's for (clients:, or just the new one), or once: its saved job, or one task (the first line its title, the rest how; who: does it, else whoever handles the client, or the skill
 // named), due dueDays later, titled with the period on a schedule. Never twice for one client and period. Every task
 // is made by makeTask (tasks.ts), as any task is.
 async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: unknown; client?: string } = {}) {
@@ -322,6 +321,7 @@ export function syncAutomations(workspaceId: string): Promise<void> {
     for (const row of rows)
       if (!files.some((f) => f.name === `${row.name}.md`)) {
         await db.delete(automations).where(eq(automations.id, row.id));
+        await db.delete(jobTools).where(and(eq(jobTools.workspaceId, workspaceId), eq(jobTools.job, `automation:${row.id}`)));
         await stopWatching(row);
       }
     for (const f of files) {
@@ -374,16 +374,6 @@ export function outcome(error: string | null, words: string | null) {
   return { status: "done", error: null, said: words!.includes(SILENT) ? null : words!.trim() } as const;
 }
 
-// Runs whose reply ended with hand-offs still out: each ends with the reply their reports wake (woke, from jobs.ts).
-// ponytail: in memory; a restart leaves such a run "running", as one cut off mid-reply already is
-const handedOff = new Map<string, (error: string | null) => Promise<void>>();
-export async function woke(conversationId: string, error: string | null) {
-  const finish = handedOff.get(conversationId);
-  if (!finish || (!error && (await reportsDue(conversationId)))) return;
-  handedOff.delete(conversationId);
-  await finish(error);
-}
-
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max)}\n... (${text.length - max} more characters cut)`);
 const LABEL = { trigger: "an app event", schedule: "its schedule", manual: "someone ran it", "new client": "a new client" };
 
@@ -398,19 +388,17 @@ const testReport = (name: string, status: string, error: string | null, words: s
   `${TEST_DONE_PREFIX}[Test run of automation "${name}" ${status === "failed" ? `failed: ${error}` : "finished"}. What it said:\n\n${words?.trim() || "(nothing)"}\n\nIts chat: ${chatLink(chat)}. Something wrong in how it's set up (the prompt, a missing action, a step that broke): fix it with emplio automations update and test again. Still failing after 3 tries: turn it off (emplio automations off) and tell them why. All fine: tell them in a line it's tested and on.]`;
 
 // A run's first message: the automation's prompt, the event that started it, and how to end.
-export const runMessage = (row: Pick<Row, "name" | "agent" | "prompt">, userName: string, reason: (typeof WHEN)[number], event?: unknown, test = false) =>
+export const runMessage = (row: Pick<Row, "name" | "prompt">, userName: string, reason: (typeof WHEN)[number], event?: unknown, test = false) =>
   [
     ...(test ? [TEST_RUN, ""] : []),
-    row.agent
-      ? `${AUTOMATION_PREFIX}Automation "${row.name}" started (${LABEL[reason]}). Hand this to your ${row.agent} agent: emplio hand ${JSON.stringify(row.agent)}, with the work below and the event as its brief. Wait for it, check its report, then finish what's left yourself:`
-      : `${AUTOMATION_PREFIX}Automation "${row.name}" started (${LABEL[reason]}). Do this:`,
+    `${AUTOMATION_PREFIX}Automation "${row.name}" started (${LABEL[reason]}). Do this:`,
     "",
     row.prompt,
     ...(event === undefined ? [] : ["", "The event that started it:", "```json", clip(JSON.stringify(event, null, 2), 20_000), "```"]),
     "",
     test
       ? TEST_END
-      : `End with exactly ${SILENT} unless ${userName} must do or decide something now; then one line of under 12 simple words saying only that. What you did goes in the day's report, not to them. If the work didn't get done (something blocked it so little or none of it went through, a hand-off came back empty or failed and you couldn't finish it), start that line with ${NOT_DONE} and say why in under 12 simple words, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done, and so is nothing to do this time.`,
+      : `End with exactly ${SILENT} unless ${userName} must do or decide something now; then one line of under 12 simple words saying only that. What you did goes in the day's report, not to them. If the work didn't get done (something blocked it so little or none of it went through), start that line with ${NOT_DONE} and say why in under 12 simple words, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done, and so is nothing to do this time.`,
   ].join("\n");
 
 // Start a run in a new chat; returns once the chat exists, while the reply carries on in the background.
@@ -447,7 +435,7 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
         title: row.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()).slice(0, 300),
         notes: row.prompt,
         status: "doing",
-        agent: row.agent ? ((await findAgent(row.workspaceId, row.agent, { userId: person.userId, admin: person.role !== "member" }))?.slug ?? null) : null,
+        agent: row.agent && slugOf(row.agent),
         requesterId: person.userId,
         conversationId,
         workConversationId: conversationId,
@@ -457,6 +445,8 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
     // the markers anywhere count, even after a line ("No new notes this run. [SILENT]")
     const words = failure ? null : await lastWords(conversationId);
     const { status, error, said } = outcome(failure, words);
+    // its steps, kept as tools on its first go, are its own from now on (job-tools.ts)
+    if (status === "done" && !testFrom) await import("./job-tools").then((m) => m.goEnded(person, conversationId, [], async () => (await loadMessages(conversationId)).flatMap((m) => m.parts as never), true)).catch((e) => console.error(`automation ${row.name}: keeping its tools failed`, e));
     // its task: failed, it waits on a look with why; done, ready for review with what came of it. A routine run with
     // nothing to say leaves no task behind.
     // ponytail: routine runs' tasks are deleted so an hourly one doesn't fill Resolved; its runs stay in automation_runs
@@ -468,7 +458,7 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
     if (testFrom) {
       await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));
       await quiet(testFrom);
-      await wake({ id: run!.id, workspaceId: row.workspaceId, userId: person.userId, conversationId: testFrom }, testReport(row.name, status, error, words, conversationId));
+      await wake({ workspaceId: row.workspaceId, userId: person.userId, conversationId: testFrom }, testReport(row.name, status, error, words, conversationId));
       return;
     }
     // what came of it too, even when they weren't told: the end-of-day report reads it (heartbeat.ts taskResults)
@@ -491,13 +481,6 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
     let error: string | null = null;
     for await (const chunk of (await generateReply(person, conversationId, message, log, row.name))!)
       if (chunk.type === "error") error = chunk.errorText;
-    // handed off and didn't wait them out: what came of it is in the reply their reports wake
-    if (!error && (await reportsDue(conversationId))) {
-      handedOff.set(conversationId, finish);
-      // reports that never come (a thread stopped by hand goes back to nobody) still end it, past a thread's own time
-      setTimeout(() => void woke(conversationId, "its hand-offs never reported back").catch(() => {}), (JOB_MINUTES + 15) * 60_000).unref?.();
-      return;
-    }
     await finish(error);
   })().catch((error) => finish(String(error)).catch(() => {}));
   return { runId: run!.id, conversationId };
@@ -559,12 +542,12 @@ async function changesNamed(prompt: string, workspaceId: string) {
 }
 
 // The risky saved tools it uses, already kept when it's set up: the ones its prompt names
-// and its agent's. Listed like app actions, so they're allowed once for every run the same way. A tool made later
+// and its skill's. Listed like app actions, so they're allowed once for every run the same way. A tool made later
 // isn't on the list, and its runs use it anyway (approvals.ts).
 async function toolsThatChange(workspaceId: string, a: { prompt: string; agent: string | null }, member?: { id: string; role: string }) {
   const who = { workspaceId, userId: member?.id, admin: member?.role === "owner" || member?.role === "admin" };
-  const agent = a.agent ? await findAgent(workspaceId, a.agent, who).catch(() => null) : null;
-  const names = [...toolsUsed([{ input: { code: a.prompt } }]), ...[...a.prompt.matchAll(/\btools\.([a-z][a-z0-9_]*\.[A-Za-z]\w*)/g)].map((m) => m[1]!), ...(agent?.tools ?? [])];
+  const text = [a.prompt, (a.agent && (await guideText(workspaceId, a.agent))) ?? ""].join("\n");
+  const names = [...toolsUsed([{ input: { code: text } }]), ...[...text.matchAll(/\btools\.([a-z][a-z0-9_]*\.[A-Za-z]\w*)/g)].map((m) => m[1]!)];
   const tools = await findTools(who, [...new Set(names)]).catch(() => []);
   return tools.filter((t) => !safeTool(t)).map((t) => `tools.${t.name}`);
 }
@@ -1081,7 +1064,7 @@ config:                            # the trigger's settings (emplio automations 
   query: "from:@acme.com"
 account: "me@work.com"             # when: trigger, and the person has several accounts of that app (emplio apps list)
 schedule: "0 9 * * 1-5"            # when: schedule; cron, minute hour day month weekday
-agent: Supplier Finder             # optional: each run hands the work to this agent (emplio agents list)
+agent: supplier-finder             # optional: the skill each run follows (emplio skills list)
 actions: [gmail.send_email]        # every app action its runs take that sends or changes something
 for: sarah@work.com                # for someone else on the team: runs as them, sees only what they may see, and its last
                                    #   message goes to them (never channels.send it); it can't send or change anything
@@ -1090,7 +1073,7 @@ clients: [Files=monthly]           # schedule only: once for each client: all, n
 job: Monthly report                # instead: starts this saved job each run (emplio jobs list), for each of the clients: or once;
                                    #   the prompt is its name, and under it only what to add to the job
 who: Sarah                         # instead: a task for them each run (handler: whoever looks after the client, the
-                                   #   default with clients; owner; a person; an agent); left out: you do it in a chat
+                                   #   default with clients; owner; a person; emplio); left out: you do it in a chat
 due: 7                             # days each task has (default 7 per client, 1 otherwise)
 enabled: true
 ---

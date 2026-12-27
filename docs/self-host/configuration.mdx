@@ -33,6 +33,16 @@ Emplio's settings live in `~/emplio/.env`, which the installer writes from `.env
 | `NEXT_PUBLIC_API_URL` | empty | Only with your own proxy that serves the API somewhere else. Fixed at build time, so use `./setup.sh --build`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Where ports 3000 and 4000 listen. Change it only behind your own HTTPS proxy. |
 
+## AI models
+
+Leave these out to use the defaults. They apply to every business on your server.
+
+| Name | What it does |
+|---|---|
+| `EMPLIO_MODEL_SET` | `save` (the default): Claude Haiku for everything. `default`: Claude Sonnet for chats. `best`: Claude Opus for chats. |
+| `EMPLIO_CHAT_MODEL`, `EMPLIO_JOB_MODEL`, `EMPLIO_BACKGROUND_MODEL` | One OpenRouter model, like `anthropic/claude-sonnet-5.5`, for chats, for hard jobs, or for tasks and automations. |
+| `EMPLIO_IMAGE_MODEL` | The OpenRouter model that makes pictures. |
+
 ## Optional
 
 | Name | What it turns on |

@@ -10,7 +10,7 @@ import type { NextStep } from "@emplio/shared";
 import { z } from "zod";
 import type { Fork } from "./compact";
 
-// the same word reader.ts uses; kept here so this file stays free of the database
+// the same word @emplio/shared has; kept here so this file stays free of the database
 const SILENT = "[SILENT]";
 
 // Change these only with the evals: `bun run eval evals/next-step-card` in backend (.claude/skills/evals).

@@ -1,7 +1,7 @@
 // Every eval at once, each in its own process (in one process, evaluators loading the app side by side race on its
 // imports), each with its cases run side by side too (EVAL_CONCURRENCY, default 24). Logs in .evals/<name>.log, the
 // scores printed at the end. `bun run evals` in backend; extra arguments go to each `bt eval` (--no-send-logs).
-// Some evals only: `bun run evals manager job-report`.
+// Some evals only: `bun run evals skills client-work`.
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

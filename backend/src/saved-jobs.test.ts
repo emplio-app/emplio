@@ -4,9 +4,10 @@ import { parseAutomation } from "./automations";
 import { addClient } from "./clients";
 import { cloud } from "./cloud";
 import { db } from "./db";
-import { conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { conversations, logins, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { clientLogins } from "./logins";
 import { filledIn } from "@emplio/shared";
-import { addJob, briefFor, forMonth, jobsCommand, jobsNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
+import { addJob, alike, briefFor, forMonth, jobsCommand, jobsNote, keepNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
 
 // against the local database, with no model
 const tag = crypto.randomUUID().slice(0, 8);
@@ -113,4 +114,46 @@ test("a job for any piece of work is on Home, not in what a chat can start", asy
   cloud.jobPacks.accounting!.push({ key: "any", group: "Everyday", name: "Do anything", hint: "", brief: "Ask what.", homeOnly: true });
   expect(await names(boss)).toContain("Do anything");
   expect(await jobsNote(boss)).not.toContain("Do anything");
+});
+
+test("past work that reads the same is found, whoever it was for and whichever month; other work isn't", () => {
+  const past = ["October sales summary for Sunrise Foods", "Call Sunrise Foods about the office party", "Book a flight to Pune"].map((title) => ({ title }));
+  expect(alike("November sales report for Harbor Logistics", past, ["Sunrise Foods", "Harbor Logistics"]).map((t) => t.title)).toEqual([past[0]!.title]);
+  expect(alike("Sunrise Foods lease renewal", past, ["Sunrise Foods"])).toEqual([]);
+});
+
+test("a job that's done is asked whether to keep it, with what it did before; a saved job's own go isn't", async () => {
+  const work = async (title: string, more: Partial<typeof tasks.$inferInsert> = {}) => {
+    const [c] = await db.insert(conversations).values({ id: crypto.randomUUID(), workspaceId: ws!.id, userId: owner!.id, title, kind: "background" }).returning();
+    await db.insert(tasks).values({ workspaceId: ws!.id, title, status: "done", doneAt: new Date(), requesterId: owner!.id, workConversationId: c!.id, ...more });
+    return c!.id;
+  };
+  await work("October payroll sheet");
+  await work("November payroll sheet", { requesterId: ana!.id });
+  const now = await work("December payroll sheet");
+  const note = await keepNote(boss, now);
+  expect(note).toContain("- October payroll sheet");
+  expect(note).not.toContain("- November payroll sheet"); // a colleague's own
+  expect(await keepNote(boss, await work("Payroll sheet", { job: "ready:ret" }))).toBeNull();
+  expect(await keepNote(boss, await work("Payroll sheet again", { status: "doing", doneAt: null }))).toBeNull();
+  // kept as it closes: only theirs; asked for in a chat: the team's
+  await jobsCommand(boss, now, ["add", "Payroll sheet", "--brief", "Make it."]);
+  await jobsCommand(boss, chat!.id, ["add", "Team lunch", "--brief", "Book it."]);
+  const jobs = await listJobs(boss);
+  expect(jobs.find((j) => j.name === "Payroll sheet")!.private).toBe(true);
+  expect(jobs.find((j) => j.name === "Team lunch")!.private).toBe(false);
+});
+
+test("a job's chat is about its client, and is told which sign-ins are theirs", async () => {
+  const [a, b] = await Promise.all(["Fern Bakery", "Quarry Motors"].map(async (name) => {
+    const c = await addClient(boss, { name });
+    return c.ok ? c.client : null;
+  }));
+  await db.insert(logins).values({ workspaceId: ws!.id, userId: owner!.id, name: "TAX_SITE", kind: "login", site: "tax.example", clientId: a!.id, value: "x" });
+  const job = await addJob(boss, { name: "Tax form", brief: "File it." });
+  const [t] = await startJob(boss, job.key, { clients: [b!.slug] });
+  const c = await db.query.conversations.findFirst({ where: eq(conversations.id, t!.workConversationId!) });
+  expect(c!.clientId).toBe(b!.id);
+  expect(await clientLogins(boss, b!.id)).toStartWith("No sign-in is saved for Quarry Motors.");
+  expect(await clientLogins(boss, a!.id)).toStartWith("Sign-ins saved for Fern Bakery: TAX_SITE (tax.example).");
 });

@@ -60,6 +60,10 @@ test("money and dates are written the person's way", async () => {
   expect((await run('(1234567.5).toLocaleString("en-IN")')).output).toBe("12,34,567.5\n");
   expect((await run('new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(150000)')).output).toBe("₹1,50,000\n");
   expect((await run('new Date("2026-12-24T20:00:00Z").toLocaleDateString("en-GB")')).output).toBe("25/12/2026\n");
+  // web addresses: the next page of a list, and a query changed
+  expect((await run('new URL("page-2.html", "https://a.com/books/index.html").href')).output).toBe("https://a.com/books/page-2.html\n");
+  expect((await run('const u = new URL("https://a.com/x?q=1&p=2"); u.searchParams.set("p", "a b"); u.hash = "top"; print(u.href, u.searchParams.get("q"), `${new URLSearchParams({ a: 1, b: "é" })}`)')).output).toStartWith("https://a.com/x?q=1&p=a+b#top 1 a=1&b=%C3%A9\n");
+  expect((await run('new URL("nope")')).output).toContain("not a web address: nope");
   expect((await run("now().date.length")).output).toBe("10\n");
 });
 

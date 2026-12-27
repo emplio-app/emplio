@@ -158,3 +158,19 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(watched - alone).toBeGreaterThan(250);
   expect(watched).toBeLessThan(2500);
 }, 60_000);
+
+test.skipIf(!CHROME)("a wrong choice in a list is said at once, one that fills up later is waited for, and a box goes by its label", async () => {
+  const act = (what: string, args: unknown[] = []) => pages.act("t", what, args, {}, { may: async () => false, picture: async () => {}, pdf: async () => null, file: async () => ({ name: "", mimeType: "", buffer: Buffer.from("") }) } as never);
+  await act("open", [`http://127.0.0.1:${site.port}/`]);
+  const type = String(await act("read")).match(/"Type"[^\n]*?\[ref=(\w+)\]/)![1]!;
+  // a choice that isn't in a list is said at once, with those that are; a box goes by its label too
+  const asked1 = Date.now();
+  await expect(act("fill", [type, "Trave"])).rejects.toThrow(/no "Trave" in \w+, which has: Food \| Travel/);
+  await act("fill", [{ Type: "Food" }]);
+  await act("fill", [{ Type: "Travel" }]);
+  expect(Date.now() - asked1).toBeLessThan(4000);
+  // one that fills up later is waited for
+  await act("eval", ["(() => { const s = document.createElement('select'); s.id = 'late'; document.body.append(s); setTimeout(() => (s.innerHTML = '<option>Pune<option>Delhi'), 1500) })()"]);
+  await act("fill", ["#late", "Delhi"]);
+  expect(await act("eval", ["late.value"])).toBe("Delhi");
+});

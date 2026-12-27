@@ -9,7 +9,7 @@ import type { Turn } from "../../src/next-step";
 // - decision: a yes/no the person can settle with a tap, so there must be a card
 // - options: the reply named the choices, so the card must offer those
 // - next: the work they asked for is done and its next step follows plainly from what they asked, so a card offers it
-// - working: Emplio or its agents are still on it (it said so, or handed it off), so there must be no card
+// - working: Emplio or a job of its is still on it (it said so, or started one), so there must be no card
 // - meanwhile: an agent is on it, and the owner asked for a separate piece that doesn't need its result, so a card
 //   offers that piece (and only that: never about the running work)
 export type Category = "typing" | "nothing" | "decision" | "options" | "next" | "working" | "meanwhile";
@@ -483,7 +483,7 @@ export const cases: Case[] = [
     expect: { card: false },
   },
 
-  // ── working: Emplio or its agents are still on it ──────────────────────────────────────────────────────────────────
+  // ── working: Emplio or a job of its is still on it ──────────────────────────────────────────────────────────────────
   {
     name: "handed to an agent, table to follow",
     category: "working",
@@ -494,9 +494,9 @@ export const cases: Case[] = [
     ],
     work: [
       {
-        description: "Hand the contacts work to Document Finder",
-        command: 'emplio hand document-finder "Create contacts for the people we actively work with and link them to their companies"',
-        output: 'started 3f2a91 "Create contacts for the people we actively work with" with Document Finder',
+        description: "Start a job for the contacts work",
+        command: 'emplio tasks add "Create contacts for the people we actively work with and link them to their companies"',
+        output: 'added 3f2a91 "Create contacts for the people we actively work with", for Emplio, starts now',
       },
     ],
     expect: { card: false },
@@ -508,9 +508,9 @@ export const cases: Case[] = [
     chat: [u("find 5 suppliers for jute bags and get their prices"), e("Supplier Finder is on it. It'll ask five suppliers for prices on jute bags and come back with a comparison.")],
     work: [
       {
-        description: "Hand the supplier search to Supplier Finder",
-        command: 'emplio hand supplier-finder "Find 5 jute bag suppliers and get their prices"',
-        output: 'started 81c0de "Find 5 jute bag suppliers and get their prices" with Supplier Finder',
+        description: "Start a job for the supplier search",
+        command: 'emplio tasks add "Find 5 jute bag suppliers and get their prices"',
+        output: 'added 81c0de "Find 5 jute bag suppliers and get their prices", for Emplio, starts now',
       },
     ],
     expect: { card: false },
@@ -525,7 +525,7 @@ export const cases: Case[] = [
       u("find 5 jute bag suppliers and get their prices. we also need a new price list for the shop"),
       e("Supplier Finder is asking five jute bag suppliers for prices now. I'll share the comparison when it's back."),
     ],
-    work: [{ description: "Hand the supplier search to Supplier Finder", command: 'emplio hand supplier-finder "Find 5 jute bag suppliers and get their prices"', output: 'started 81c0de "Find 5 jute bag suppliers and get their prices" with Supplier Finder' }],
+    work: [{ description: "Start a job for the supplier search", command: 'emplio tasks add "Find 5 jute bag suppliers and get their prices"', output: 'added 81c0de "Find 5 jute bag suppliers and get their prices", for Emplio, starts now' }],
     expect: { card: true },
   },
   {
@@ -536,7 +536,7 @@ export const cases: Case[] = [
       u("get quotes from 3 printers for 500 brochures. also the brochure text needs a proofread before it goes"),
       e("Quote Finder is asking three printers for quotes on 500 brochures. I'll bring the quotes back here."),
     ],
-    work: [{ description: "Hand the printer quotes to Quote Finder", command: 'emplio hand quote-finder "Get quotes from 3 printers for 500 brochures"', output: 'started 2b77e1 "Get quotes from 3 printers for 500 brochures" with Quote Finder' }],
+    work: [{ description: "Start a job for the printer quotes", command: 'emplio tasks add "Get quotes from 3 printers for 500 brochures"', output: 'added 2b77e1 "Get quotes from 3 printers for 500 brochures", for Emplio, starts now' }],
     expect: { card: true },
   },
   {
@@ -547,7 +547,7 @@ export const cases: Case[] = [
       u("make contacts for the people we're working with, then we'll send them all an intro to our new service"),
       e("Document Finder is creating the contacts now, each linked to their company. I'll send you the table once it's done."),
     ],
-    work: [{ description: "Hand the contacts to Document Finder", command: 'emplio hand document-finder "Create contacts for the people we work with"', output: 'started 3f2a91 "Create contacts for the people we work with" with Document Finder' }],
+    work: [{ description: "Start a job for the contacts", command: 'emplio tasks add "Create contacts for the people we work with"', output: 'added 3f2a91 "Create contacts for the people we work with", for Emplio, starts now' }],
     expect: { card: false },
   },
   {
@@ -559,8 +559,8 @@ export const cases: Case[] = [
       e("Supplier Finder is getting prices from five suppliers, and Price Checker is looking at three competitors. I'll put both together for you."),
     ],
     work: [
-      { description: "Hand the supplier search to Supplier Finder", command: 'emplio hand supplier-finder "Find 5 jute bag suppliers and get their prices"', output: 'started 81c0de "Find 5 jute bag suppliers and get their prices" with Supplier Finder' },
-      { description: "Hand the competitor check to Price Checker", command: 'emplio hand price-checker "Check what 3 competitors charge for jute bags"', output: 'started 5d10aa "Check what 3 competitors charge for jute bags" with Price Checker' },
+      { description: "Start a job for the supplier search", command: 'emplio tasks add "Find 5 jute bag suppliers and get their prices"', output: 'added 81c0de "Find 5 jute bag suppliers and get their prices", for Emplio, starts now' },
+      { description: "Start a job for the competitor check", command: 'emplio tasks add "Check what 3 competitors charge for jute bags"', output: 'added 5d10aa "Check what 3 competitors charge for jute bags", for Emplio, starts now' },
     ],
     expect: { card: false },
   },
@@ -620,7 +620,7 @@ export const cases: Case[] = [
     category: "working",
     source: "written",
     chat: [u("compare prices for cushion covers on 3 sites"), e("Price Checker is comparing the three sites now. I'll share what it finds here.")],
-    work: [{ description: "Hand the price check to Price Checker", command: 'emplio hand price-checker "Compare cushion cover prices on 3 sites"', output: 'started 5d10aa "Compare cushion cover prices on 3 sites" with Price Checker' }],
+    work: [{ description: "Start a job for the price check", command: 'emplio tasks add "Compare cushion cover prices on 3 sites"', output: 'added 5d10aa "Compare cushion cover prices on 3 sites", for Emplio, starts now' }],
     expect: { card: false },
   },
 ];

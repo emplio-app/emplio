@@ -1,6 +1,6 @@
 ---
 name: evals
-description: Write, run and improve Emplio's evals - the checks on what the model does, not the code. Use when asked to add evals for a behaviour ("write evals for the card", "eval the hand-off decision"), when changing any instructions the model reads or the model behind them, when a wrong answer from Emplio is reported ("it showed a card when it shouldn't", "it picked the wrong command"), or to compare models on a behaviour.
+description: Write, run and improve Emplio's evals - the checks on what the model does, not the code. Use when asked to add evals for a behaviour ("write evals for the card", "eval when it starts a job"), when changing any instructions the model reads or the model behind them, when a wrong answer from Emplio is reported ("it showed a card when it shouldn't", "it picked the wrong command"), or to compare models on a behaviour.
 ---
 
 # Evals
@@ -9,7 +9,7 @@ Input: a behaviour of Emplio that a model decides. Output: one PR with its cases
 score, and the instructions changed until the score holds.
 
 Everything lives in `backend/evals/`, one folder per behaviour; `backend/evals/next-step-card/` is the worked example
-to copy for a single model call, `backend/evals/hand-off/` for a choice Emplio makes while working. Results go to Braintrust (org and project from `.bt/config.json`); the cases stay in the repo so anyone can
+to copy for a single model call, `backend/evals/skills/` for a choice Emplio makes while working. Results go to Braintrust (org and project from `.bt/config.json`); the cases stay in the repo so anyone can
 run them and they're reviewed like code.
 
 ## 1. Pick one decision, and make it callable
@@ -105,14 +105,14 @@ Add the behaviour to the tree in `backend/evals/README.md`.
 ## Behaviours where Emplio runs commands
 
 The card is one model call. Most of what Emplio decides shows in the commands it runs: handing off, reading a skill,
-saving one, filing a fact. `backend/evals/emplio.ts` is the harness for those; `hand-off/`, `skills/` and
+saving one, filing a fact. `backend/evals/emplio.ts` is the harness for those; `skills/` and
 `background-round/` are the examples to copy.
 
 - **The app's own instructions, for a made-up business.** `reply()` builds the prompt with the app's functions
   (`emplioPrompt`, `agentRules`, `sandboxPrompt`, the note on each message) and offers the same bash tool. When the
   wording you need is built inline in the app, move it into an exported function there and call it from both: a pure
   move, no words changed.
-- **Nothing is run.** Each command gets a stand-in result and the markers read the commands: `emplio hand <pick>`,
+- **Nothing is run.** Each command gets a stand-in result and the markers read the commands: `emplio tasks add <title>`,
   `emplio skills use <name>`, a write to `skills/<name>/SKILL.md`. Mark by code; no judge was needed.
 - **The stand-in computer is the weak point, not Emplio.** Emplio looks around before it decides, and when its
   commands come back with nonsense it notices and stops ("my tools returned placeholder text"). The first runs of

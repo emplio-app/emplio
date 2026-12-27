@@ -3,7 +3,7 @@
 import { copyText, uuid } from "@/lib/utils";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, filledIn, isHidden, type Approval, type AskCard as AskCardData, type ChatJob, type Mention, type NextStep, type SentFrom, type JobSummary, type WorkingJob } from "@emplio/shared";
+import { type SaveLoginCard, loginSaved, CARD_DONE_PREFIX, AUTOMATION_PREFIX, TEST_DONE_PREFIX, BRIEF_PREFIX, CHECK_IN_PREFIX, LEARNED_PREFIX, REPORT_PREFIX, RESUMED_PREFIX, TAKEN_OVER_PREFIX, TASK_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, KEEP_TOOLS_PREFIX, keptNothing, SHOWN_PREFIX, WORKERS_DONE_PREFIX, FROM_EMPLIO, filledIn, isHidden, type Approval, type AskCard as AskCardData, type Mention, type NextStep, type SentFrom, type WorkingJob } from "@emplio/shared";
 import { WebSocketChatTransport, type FileUIPart, type UIMessage } from "ai";
 import { toast } from "sonner";
 
@@ -58,9 +58,9 @@ import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep, ThinkingLine } from "@/components/chat/tool-calls";
 import { ChatSendContext } from "@/components/chat/connect-card";
 import { InBarContext, ReplyContext } from "@/components/chat/ask-card";
-import { BrowserChip, BrowserPanel, BrowserProvider, keepPanel, useLiveBrowser, type BrowserTab } from "@/components/chat/browser-panel";
+import { BrowserChip, BrowserPanel, BrowserProvider, useLiveBrowser } from "@/components/chat/browser-panel";
 import { WhereWorking } from "@/components/chat/where-working";
-import { FilePanel, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
+import { FilePanel, MadeCards, OpenFileProvider, type Shown } from "@/components/files/file-viewer";
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
 import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
@@ -73,7 +73,7 @@ import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/
 import { QuoteButton, QuotedText, addQuote } from "@/components/chat/quote";
 import { DraftQuoteContext } from "@/components/chat/quote-draft";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
 import { type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -136,9 +136,7 @@ const sentLinks = (message: UIMessage) =>
           ? [[`@${m.label}`, `/chat/${m.id}`]]
           : m.kind === "task"
             ? [[`@${m.label}`, `/tasks?task=${m.id}`]]
-            : m.kind === "agent"
-              ? [[`@${m.label}`, "/team"]]
-              : [],
+            : [],
     ),
   );
 
@@ -155,11 +153,10 @@ function greeting(name?: string) {
   return `${words}${name ? `, ${name}` : ""}${end}`;
 }
 
-// job: this is a job's own chat (backend jobs.ts): its header names the agent, and it closes out of the sidebar
-type Props = { id: string; title?: string; initialMessages: UIMessage[]; initialOlder?: string | null; isNew?: boolean; job?: ChatJob };
+type Props = { id: string; title?: string; initialMessages: UIMessage[]; initialOlder?: string | null; isNew?: boolean };
 
 
-export function ChatView({ id, title, initialMessages, initialOlder, isNew, job }: Props) {
+export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Props) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { data: me } = useMe();
@@ -273,10 +270,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
 
   // A message or reply that came from elsewhere while this chat is open (Telegram, a task, a check-in): the
   // chat list's nudge shows it changed, so load what's new and follow a reply still being written.
-  // a job's chat isn't in the chat list: its line in the jobs list (the sidebar's query) says the same
-  const { data: jobList } = useQuery({ queryKey: ["jobs"], queryFn: () => api<JobSummary[]>("/jobs"), enabled: !!job });
-  const summary = job ? jobList?.find((j) => j.chatId === id) : conversations?.find((c) => c.id === id);
-  // nor is a task's own chat: its task says it. An answered card sets Emplio off again there by itself
+  const summary = conversations?.find((c) => c.id === id);
+  // a job's own chat isn't in the chat list: its task says it. An answered card sets Emplio off again there by itself
   const { data: allTasks } = useTasks();
   const work = allTasks?.find((t) => t.workConversationId === id);
   const { dialog: stopJobDialog, stopTask, again, accept } = useStop();
@@ -426,41 +421,13 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const callChat = call.chatId;
   // the call screen is over this chat and shows its Allow card itself: the bar sits out, so one card answers, not two
   const callUp = call.expanded && callChat === id;
-  // a job's chat: its line in the sidebar spins while it replies
-  useEffect(() => {
-    if (job) void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-  }, [job, status, queryClient]);
-  // its agents at work (a strip over the message box) and their browsers: Emplio has none of its own, so theirs show
-  // here, a tab each, the first time each opens
-  const { data: working = [] } = useQuery({
+  // the jobs it started here, still going: a strip over the message box
+  const { data: busyJobs = [] } = useQuery({
     queryKey: ["working", id],
     queryFn: () => api<WorkingJob[]>(`/conversations/${id}/working`),
-    enabled: !job,
     refetchInterval: 5_000,
   });
-  // finished ones only come back for their still-open browser: not on the strip
-  const busyJobs = useMemo(() => working.filter((w) => w.status !== "done"), [working]);
-  const agentBrowsers = useMemo<BrowserTab[]>(() => working.filter((w) => w.browser).map((w) => ({ chatId: w.chatId, name: w.agent })), [working]);
-  const [tab, setTab] = useState<string | null>(null);
-  const seenTabs = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    // ponytail: browsers already open when the chat loads don't pop up; a new one does
-    const first = !seenTabs.current;
-    seenTabs.current ??= new Set();
-    for (const b of agentBrowsers) {
-      if (seenTabs.current.has(b.chatId)) continue;
-      seenTabs.current.add(b.chatId);
-      if (first) continue;
-      keepPanel(b.chatId, true);
-      setTab(b.chatId);
-    }
-  }, [agentBrowsers]);
-  const shownTab = agentBrowsers.find((b) => b.chatId === tab)?.chatId ?? agentBrowsers[0]?.chatId;
-  const pickTab = useCallback((chatId: string) => {
-    keepPanel(chatId, true);
-    setTab(chatId);
-  }, []);
-  const browser = useLiveBrowser(shownTab ?? id, messages);
+  const browser = useLiveBrowser(id, messages);
   const narrow = useNarrow();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
@@ -510,7 +477,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
     else sendMessage(text ? { text, files } : { files });
   };
 
-  // What one of our pages left for the chat to send as it opens (Settings' "Brief your AI employee", the welcome page:
+  // What one of our pages left for the chat to send as it opens (the welcome page:
   // a new chat; Today's message box: the main chat)
   useEffect(() => {
     if (isNew && messages.length) return;
@@ -711,21 +678,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
   const quiet = asking && !input && !attachments.items.length && !quotes.length;
   const barItems: BarItem[] = [
     ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
-    // an agent's questions: the answer goes into the agent's own chat and it carries on
-    ...busyJobs.flatMap((w) =>
-      w.status === "asking" && w.asks?.length
-        ? [{
-            kind: "ask" as const,
-            key: `job-${w.id}-${w.asks[0]!.id}`,
-            cards: w.asks,
-            from: w.agent,
-            reply: (text: string) =>
-              void api(`/jobs/${w.id}/answer`, { text })
-                .catch(() => toast.error(`Couldn't send your answer to ${w.agent}. Try again.`))
-                .finally(() => void queryClient.invalidateQueries({ queryKey: ["working", id] })),
-          }]
-        : [],
-    ),
     ...(status === "ready"
       ? openLogins.map((l, i) => ({
           kind: "login" as const,
@@ -1076,6 +1028,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       [JOB_NOTE_PREFIX, "Message from Emplio's work"],
       [WORKERS_DONE_PREFIX, "Work finished"],
       [RESUMED_PREFIX, "Picked up after a restart"],
+      [TAKEN_OVER_PREFIX, "Trying another way"],
       [AUTOMATION_PREFIX, "Automation started"],
       [TEST_DONE_PREFIX, "Automation tested"],
       [TASK_PREFIX, "Started"],
@@ -1175,7 +1128,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             ) : (
               <>
                 {/* a note nobody asked for (a brief, a check-in, an automation's result): its first lines, Show more for the rest */}
-                <Folded when={message.parts.some((p) => p.type === "data-from" || p.type === "data-automation")}>
+                <Folded when={!madeOf(message) && message.parts.some((p) => p.type === "data-from" || p.type === "data-automation")}>
                   <ReplyContext value={messages[i + 1]?.role === "user" && !isHidden(messages[i + 1]!) ? userFacingText(textOf(messages[i + 1]!)) : undefined}>
                     <AssistantParts
                       message={message}
@@ -1189,6 +1142,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                     />
                   </ReplyContext>
                 </Folded>
+                {!!madeOf(message)?.length && <MadeCards files={madeOf(message)!} />}
                 {/* a note Emplio posted on its own: where it worked it out, and (automations) a way to quieten it */}
                 {(fromOf(message) || automationOf(message)) && (
                   <div className="flex items-center gap-3 text-xs">
@@ -1326,12 +1280,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
       roomy={empty}
       // not on phones: the keyboard would cover half the chat the moment it opens
       autoFocus={typeof window !== "undefined" && matchMedia("(pointer: fine)").matches}
-      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : work?.status === "review" ? "Or say what to change" : (job ? `Message ${job.agent ?? "Emplio"}…` : from?.open && empty ? `Ask Emplio about ${from.open.title}…` : "Ask Emplio anything…")}
+      placeholder={quotes.length > 1 ? "Anything else? (optional)" : busy ? "Queue a follow-up…" : work?.status === "review" ? "Or say what to change" : (from?.open && empty ? `Ask Emplio about ${from.open.title}…` : "Ask Emplio anything…")}
       above={
         <>
           {stopDialog}
           {stopJobDialog}
-          {/* what's still going, however far up it was asked: each opens its chat */}
+          {/* what's still going: each opens its chat */}
           {busyJobs.length > 0 && (
             <div className="mb-2 flex flex-col gap-1">
               {busyJobs.map((w) => (
@@ -1339,29 +1293,27 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <div className="flex min-w-0 items-center rounded-lg border bg-card text-xs text-muted-foreground">
                     <Link href={`/chat/${w.chatId}`} title={w.name} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 hover:text-foreground">
                       {w.status === "working" ? <Spinner className="size-3.5" /> : <CircleHelpIcon className="size-3.5 shrink-0" />}
-                      <span className="shrink-0 font-medium text-foreground">{w.agent}</span>
                       {w.status === "working" ? (
-                        <Shimmer as="span" className="min-w-0 flex-1 truncate">{`· ${w.name}`}</Shimmer>
+                        <Shimmer as="span" className="min-w-0 flex-1 truncate">{w.name}</Shimmer>
                       ) : (
-                        <span className="min-w-0 flex-1 truncate">· waiting for your answer</span>
+                        <span className="min-w-0 flex-1 truncate">{`${w.name} · waiting for your answer`}</span>
                       )}
                     </Link>
-                    {/* a question they won't answer: stop it waiting, and the line goes. Still working: stop it (the
-                        work it started stops too), Dec 14: there was no way to stop one from here */}
+                    {/* a question they won't answer: stop it waiting, and the line goes. Still working: stop it, Dec 14: there was no way to stop one from here */}
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={w.status === "asking" ? `Stop ${w.agent} waiting` : `Stop ${w.agent}`}
+                      aria-label={w.status === "asking" ? `Stop ${w.name} waiting` : `Stop ${w.name}`}
                       title={w.status === "asking" ? "Stop waiting" : "Stop"}
                       onClick={() =>
                         confirmStop({
-                          title: w.status === "asking" ? `Stop ${w.agent} waiting?` : `Stop ${w.agent}?`,
-                          description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now, along with anything it started. Work it already finished stays.",
+                          title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
+                          description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now. Work it already finished stays.",
                           action: "Stop",
                           onConfirm: () =>
-                            void api(`/jobs/${w.id}/${w.status === "asking" ? "close" : "stop"}`, {}).then(() => {
+                            void api(`/tasks/${w.id}`, { status: "cancelled" }, "PATCH").then(() => {
                               void queryClient.invalidateQueries({ queryKey: ["working", id] });
-                              void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+                              void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
                             }),
                         })
                       }
@@ -1391,37 +1343,10 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
           )}
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
             <SidebarTrigger className="max-md:hidden" />
-            {!job?.from && (
-              <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={() => router.push(lastPage())}>
-                <ArrowLeftIcon />
-              </Button>
-            )}
-            {job ? (
-              // an agent's chat: the agent's name in full, then the job's title in grey taking whatever room is left (it
-              // used to squeeze the name to "Reddit …"), and under them the chat that started it, one tap back
-              <>
-                {job.from && (
-                  <Link
-                    href={`/chat/${job.from.id}`}
-                    aria-label={`Back to ${job.from.title}`}
-                    className={buttonVariants({ variant: "ghost", size: "icon", className: "size-8 shrink-0 text-muted-foreground" })}
-                  >
-                    <ArrowLeftIcon />
-                  </Link>
-                )}
-                <div className="flex min-w-0 flex-col justify-center px-1 leading-tight" title={job.name}>
-                  <h1 className="flex min-w-0 items-baseline gap-1.5 font-sans text-sm font-medium tracking-normal">
-                    <span className="max-w-[70%] shrink-0 truncate">{job.agent ?? job.name}</span>
-                    {job.agent && <span className="min-w-0 truncate font-normal text-muted-foreground">· {job.name}</span>}
-                  </h1>
-                  {job.from && (
-                    <Link href={`/chat/${job.from.id}`} className="truncate text-xs text-muted-foreground hover:text-foreground hover:underline">
-                      Started from {job.from.title}
-                    </Link>
-                  )}
-                </div>
-              </>
-            ) : work && !work.assigneeId ? (
+            <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={() => router.push(lastPage())}>
+              <ArrowLeftIcon />
+            </Button>
+            {work && !work.assigneeId ? (
               // one of Emplio's jobs: what, for whom, and how it's going
               <div className="flex min-w-0 flex-col justify-center px-1 leading-tight">
                 <h1 className="truncate font-sans text-sm font-medium tracking-normal" title={work.title}>
@@ -1488,8 +1413,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                 {/* folds away once typing starts (kept mounted so the picked category survives); grid rows 1fr→0fr
                     animates the height without measuring it, and the heading and box above glide with it */}
                 {!task && <div
-                  inert={!!job || !!input.trim()}
-                  className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${job || input.trim() ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
+                  inert={!!input.trim()}
+                  className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${input.trim() ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}
                 >
                   {/* -mx-4 px-4: the phone's sideways chip row still runs to the screen edge inside the clip */}
                   <div className="-mx-4 min-h-0 overflow-hidden px-4 sm:mx-0 sm:px-0">
@@ -1555,7 +1480,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
                     {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
-                      <BrowserStrip key={browser.chat} chat={browser.chat} name={agentBrowsers.find((b) => b.chatId === shownTab)?.name} resting={shownTab ? !busyJobs.some((w) => w.chatId === shownTab) : !busy} onOpen={browser.show} />
+                      <BrowserStrip key={browser.chat} chat={browser.chat} resting={!busy} onOpen={browser.show} />
                     )}
                   </div>
                 </div>
@@ -1600,7 +1525,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
                   <TelegramOnly />
                 ) : (
                   <>
-                    {!job && !onCall() && !barItems.length && <Offers messages={messages} />}
+                    {!onCall() && !barItems.length && <Offers messages={messages} />}
                     {work?.status === "review" && !busy && !work.replying && (
                       <Button className="mb-2 h-11 rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
                         Looks good
@@ -1621,8 +1546,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew, job 
             </>
           )}
         </div>
-        {!job && <WelcomeDialog settled={status === "ready" && messages.some((m) => m.role === "assistant")} />}
-        <BrowserPanel tabs={agentBrowsers} active={shownTab} onPick={pickTab} />
+        <WelcomeDialog settled={status === "ready" && messages.some((m) => m.role === "assistant")} />
+        <BrowserPanel />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>
     </ApprovalsContext>
@@ -1763,6 +1688,8 @@ const fromOf = (m: UIMessage) =>
     ? undefined
     : // several tasks' notes sent as one: no single place to point at
       (m.parts.filter((p) => p.type === "data-from") as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
+// a job's answer, back in the chat that asked for it (backend channels post): what it made, if anything
+const madeOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-made") as { data?: { id?: string; url: string; filename: string }[] } | undefined)?.data;
 // the automation a note came from (backend channels post), for its "Stop telling me"
 const automationOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-automation") as { data?: string } | undefined)?.data;
 

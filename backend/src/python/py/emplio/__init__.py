@@ -8,7 +8,7 @@ area's commands, help(emplio) all of them.
 
     rows = emplio.apps.run("googlesheets.get_values", {"spreadsheet_id": sid, "range": "A1:F200"})
     emplio.tasks.add("Send Acme the revised quote", to="raj@example.com", due="2026-10-25")
-    emplio.hand("Researcher", input="Find three suppliers of ...")
+    emplio.tasks.add("Find three suppliers of ...", notes="...")
     results = emplio.map(send_one, rows, limit=5)
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, threading
@@ -264,7 +264,7 @@ _root = _Area([])
 
 
 def __getattr__(name):
-    # emplio.apps, emplio.tasks, emplio.hand ...: every area the command line has
+    # emplio.apps, emplio.tasks ...: every area the command line has
     if name.startswith("__"):
         raise AttributeError(name)
     if name == "tools":
