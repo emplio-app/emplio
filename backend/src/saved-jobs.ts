@@ -111,12 +111,30 @@ export const listJobs = async (w: Who) => (await all(w)).map(shown);
 
 // the kinds of work there are, with each message to Emplio, so one that fits is started and not made up again
 export const JOBS_HEADING = "Saved jobs (one fits what they ask: `emplio jobs start \"<name>\"`, never loose tasks or a new automation for work one already does):";
-export const jobsNote = async (w: Who) => {
+const LISTED = 40;
+const forChat = async (w: Who) => {
   // homeOnly: a job for any piece of work asks what to do; in a chat they've just said it, so it's done and not started as one
   const homeOnly = new Set((await packFor(w.workspaceId)).flatMap((p) => (p.homeOnly ? [READY + p.key] : [])));
-  const list = (await listJobs(w)).filter((j) => !homeOnly.has(j.key));
-  // ponytail: the first 40, their own before the ready-made ones; emplio jobs list has the rest
-  return list.length ? [JOBS_HEADING, list.slice(0, 40).map((j) => j.name + (j.hint ? ` (${j.hint})` : "")).join("; ") + (list.length > 40 ? "; more: emplio jobs list" : "")].join("\n") : "";
+  return (await listJobs(w)).filter((j) => !homeOnly.has(j.key));
+};
+const named = (jobs: SavedJob[]) => jobs.map((j) => j.name + (j.hint ? ` (${j.hint})` : "")).join("; ");
+// the first of them, their own before the ready-made ones; the same with every message, so it's sent once a chat
+export const jobsNote = async (w: Who) => {
+  const list = await forChat(w);
+  return list.length ? [JOBS_HEADING, named(list.slice(0, LISTED)) + (list.length > LISTED ? "; more: emplio jobs list" : "")].join("\n") : "";
+};
+// Of the ones past that list, those that read like this message, closest first
+// ponytail: by shared words; by meaning, if a job said in other words keeps being missed
+export const jobsNear = async (w: Who, said: string) => {
+  const words = workWords(said);
+  if (!words.size) return "";
+  const near = (await forChat(w))
+    .slice(LISTED)
+    .map((j) => ({ j, n: [...workWords(`${j.name} ${j.hint}`)].filter((x) => words.has(x)).length }))
+    .filter((x) => x.n)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 8);
+  return near.length ? `More saved jobs, close to this message (start one if it fits): ${named(near.map((x) => x.j))}` : "";
 };
 
 // by its key, the start of its id, or its name
