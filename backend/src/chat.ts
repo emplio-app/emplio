@@ -984,6 +984,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     ...(client && doer && { logins: await import("./logins").then((m) => m.clientLogins(ctx, client)).catch((error) => (log.error(error, "listing the client's sign-ins failed"), "")) }),
     ...(chat.kind === "main" && { chats: await otherChats(ctx) }),
     jobs: await import("./saved-jobs").then((m) => m.jobsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role })).catch((error) => (log.error(error, "listing saved jobs failed"), "")),
+    near: await import("./saved-jobs").then((m) => m.jobsNear({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role }, textOf(message))).catch((error) => (log.error(error, "matching saved jobs failed"), "")),
     started: await startedNote(id).catch((error) => (log.error(error, "listing what this chat started failed"), "")),
     ...(doer && !starting && { open: await reopenedNote(id).catch(() => "") }),
     // more asked of a job whose start is folded into notes: what it was first told, word for word
