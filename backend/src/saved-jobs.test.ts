@@ -7,7 +7,7 @@ import { db } from "./db";
 import { conversations, logins, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { clientLogins } from "./logins";
 import { filledIn } from "@emplio/shared";
-import { addJob, alike, briefFor, forMonth, jobsCommand, jobsNote, keepNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
+import { addJob, alike, briefFor, forMonth, jobsCommand, jobsNear, jobsNote, keepNote, listJobs, parseFill, startAsk, startJob, timing } from "./saved-jobs";
 
 // against the local database, with no model
 const tag = crypto.randomUUID().slice(0, 8);
@@ -156,4 +156,13 @@ test("a job's chat is about its client, and is told which sign-ins are theirs", 
   expect(c!.clientId).toBe(b!.id);
   expect(await clientLogins(boss, b!.id)).toStartWith("No sign-in is saved for Quarry Motors.");
   expect(await clientLogins(boss, a!.id)).toStartWith("Sign-ins saved for Fern Bakery: TAX_SITE (tax.example).");
+});
+
+test("a job past the ones every message lists is named when the message reads like it", async () => {
+  await addJob(boss, { name: "Check all provider credits", hint: "Balances across all providers", brief: "Read them.", forClient: false });
+  for (let i = 0; i < 40; i++) await addJob(boss, { name: `Newer ${i}`, brief: "x", forClient: false });
+  expect(await jobsNote(boss)).not.toContain("provider credits");
+  expect(await jobsNear(boss, "login to plivo and check credits please.")).toContain("Check all provider credits (Balances across all providers)");
+  expect(await jobsNear(boss, "yes")).toBe("");
+  expect(await jobsNear(staff, "newer")).not.toContain("Newer 39");
 });
