@@ -5,13 +5,13 @@
 //   bun scripts/agents-to-jobs.ts            what it would do (changes nothing, asks no AI)
 //   bun scripts/agents-to-jobs.ts --apply    do it
 //   --workspace <id>                         one business only
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, Output } from "ai";
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../src/db";
 import { automations, jobs, tasks, users, workspaceMembers, workspaces } from "../src/db/schema";
 import { ensureRepo, listPaths, readFile, UPKEEP, writeFiles } from "../src/gitea";
-import { model } from "../src/models";
 import { addJob, JobError, listJobs } from "../src/saved-jobs";
 
 const USED = 5; // handed work this often: worth keeping
@@ -87,7 +87,8 @@ async function move(w: typeof workspaces.$inferSelect, apply: boolean) {
       const given = await db.select({ name: jobs.name }).from(jobs).where(and(eq(jobs.workspaceId, w.id), eq(jobs.agent, a.slug), ...(repo === "company" ? [] : [eq(jobs.userId, whose!.id)])));
       const have = (await listJobs(who)).map((j) => j.name);
       const { output } = await generateText({
-        model: model({}, MODEL, { workspaceId: w.id, agent: "upkeep" }),
+        // on us, not off the business's credit
+        model: createOpenRouter()(MODEL),
         output: Output.object({ schema: JOBS }),
         system: SYSTEM,
         prompt: `The specialist: ${a.name}\n${a.description}\n\nWhat it was told:\n${a.instructions.slice(0, 8000)}\n\nWork it was given:\n${given.slice(-60).map((g) => `- ${g.name}`).join("\n")}\n\nAlready in their list:\n${have.map((n) => `- ${n}`).join("\n") || "(nothing)"}`,
