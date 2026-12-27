@@ -2,6 +2,12 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.80 (2026-12-27)
+
+### What's new
+
+- **Long chats use less** of your plan: the buttons under a reply no longer cost as much as reading the whole chat again.
+
 ## 1.4.79 (2026-12-26)
 
 ### What's new
