@@ -57,6 +57,46 @@ const Intl = {
     resolvedOptions() { return { timeZone: __s.now().timeZone }; }
   },
 };
+// web addresses: the server reads them, the room holds the plain parts
+const URLSearchParams = class {
+  constructor(v = "", then) {
+    this.__p = typeof v === "string" ? __s.query(v) : (v[Symbol.iterator] ? [...v] : Object.entries(v)).map(([k, x]) => [String(k), String(x)]);
+    this.__then = then;
+  }
+  __now(p) { this.__p = p; this.__then?.(this.toString()); }
+  get(k) { return this.__p.find((x) => x[0] === String(k))?.[1] ?? null; }
+  getAll(k) { return this.__p.filter((x) => x[0] === String(k)).map((x) => x[1]); }
+  has(k) { return this.__p.some((x) => x[0] === String(k)); }
+  append(k, v) { this.__now([...this.__p, [String(k), String(v)]]); }
+  delete(k) { this.__now(this.__p.filter((x) => x[0] !== String(k))); }
+  set(k, v) {
+    const at = this.__p.findIndex((x) => x[0] === String(k));
+    if (at < 0) return this.append(k, v);
+    this.__now(this.__p.filter((x, i) => i <= at || x[0] !== String(k)).map((x, i) => (i === at ? [x[0], String(v)] : x)));
+  }
+  forEach(f) { this.__p.forEach(([k, v]) => f(v, k, this)); }
+  keys() { return this.__p.map((x) => x[0])[Symbol.iterator](); }
+  values() { return this.__p.map((x) => x[1])[Symbol.iterator](); }
+  entries() { return this.__p.map((x) => [...x])[Symbol.iterator](); }
+  [Symbol.iterator]() { return this.entries(); }
+  toString() { return __s.query(this.__p); }
+  toJSON() { return this.toString(); }
+};
+const URL = class {
+  constructor(u, base) {
+    this.__u = __s.url(String(u), base === undefined ? null : String(base), null, null);
+    if (!this.__u) throw new TypeError("not a web address: " + u);
+  }
+  static canParse(u, base) { return !!__s.url(String(u), base === undefined ? null : String(base), null, null); }
+  get searchParams() { return (this.__q ??= new URLSearchParams(this.__u.search, (s) => void (this.__u = __s.url(this.__u.href, null, "search", s)))); }
+  toString() { return this.__u.href; }
+  toJSON() { return this.__u.href; }
+};
+for (const k of ["href", "origin", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash"])
+  Object.defineProperty(URL.prototype, k, {
+    get() { return this.__u[k]; },
+    set(v) { const u = __s.url(this.__u.href, null, k, String(v)); if (u) (this.__u = u), (this.__q = undefined); },
+  });
 const now = () => __s.now();
 const sleep = (seconds) => __call("sleep", seconds);
 const setTimeout = (f, ms = 0) => void sleep(ms / 1000).then(() => f());

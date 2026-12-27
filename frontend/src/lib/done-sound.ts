@@ -4,23 +4,16 @@ import { useEffect, useRef } from "react";
 import { onCall } from "@/components/chat/voice-call";
 
 // A short chime when a chat's reply or a job finishes while Emplio isn't in front of the person (a background tab, or
-// another window has focus). Web only: the Mac and phone apps' own notifications make their sound. On unless turned
-// off in Settings, kept per device.
+// another window has focus). Web only: the Mac and phone apps' own notifications make their sound. Off only on a
+// device where it was turned off while Settings had a switch for it.
 const KEY = "emplio-done-sound";
 
-export function doneSoundOn() {
+function doneSoundOn() {
   try {
     return localStorage.getItem(KEY) !== "off";
   } catch {
     return true;
   }
-}
-
-export function setDoneSoundOn(on: boolean) {
-  try {
-    if (on) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, "off");
-  } catch {}
 }
 
 // The ids that were running in `before` and aren't in `after`, though still listed (a deleted chat didn't finish).

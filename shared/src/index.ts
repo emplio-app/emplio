@@ -30,9 +30,6 @@ export type MeResponse = { user: User; workspaces: Workspace[] };
 // waiting: an Allow card in it is open
 // kind main: the person's main chat (the same one on their phone), listed first
 export type ConversationSummary = { id: string; title: string; updatedAt: string; running: boolean; unread: boolean; channel: "web" | "telegram" | "whatsapp"; kind: "chat" | "main"; archived: boolean; waiting: boolean };
-// A job's own chat, as GET /conversations/:id adds it: the job it is
-// from: the chat that started it, for the way back in its header (the main chat is called that, not by its title)
-export type ChatJob = { id: string; name: string; agent: string | null; status: JobInfo["status"]; from: { id: string; title: string } | null };
 export type UpdateConversationRequest = { title?: string; archived?: boolean };
 
 export type Role = Workspace["role"];
@@ -133,7 +130,7 @@ export const isRisky = (action: string, detail?: Pick<ActionDetail, "readOnly" |
 // GET /mentions?q=: something the chat box's @ menu offers. id: a teammate's user id, a file's path under /work
 // (company/..., me/..., restricted/...), a chat id, a connection id or a table name. Picked ones go in the
 // message as a part { type: "data-mentions", data: Mention[] }.
-export type MentionKind = "person" | "agent" | "record" | "task" | "file" | "chat" | "app" | "table";
+export type MentionKind = "person" | "record" | "task" | "file" | "chat" | "app" | "table";
 export type Mention = { kind: MentionKind; id: string; label: string; detail?: string; logo?: string };
 // A message sent from one of the app's pages (Today, Clients, …) rather than the chat: which page, and what was open on
 // it. Goes in the message as a part { type: "data-sent-from", data: SentFrom }; the server words the note the model gets.
@@ -206,9 +203,9 @@ export type Automation = {
   prompt: string;
   // each run starts this saved job (its key)
   job: string | null;
-  // who does the task each run makes (handler, owner, a person, an agent); null: Emplio, in a chat of its own
+  // who does the task each run makes (handler, owner, a person); null: Emplio, in a chat of its own
   who: string | null;
-  // the agent its runs hand the work to
+  // the skill its runs follow
   agent: string | null;
   // the app actions its runs take that send or change something (gmail.send_email), and those of them allowed: runs do
   // those without asking; anything else they're refused
@@ -237,8 +234,8 @@ export type SearchHit = {
 // A client or contact found by the search box: line is a few of its details; href opens it
 export type RecordHit = { kind: "client" | "contact"; slug: string; name: string; line: string; href: string };
 
-// The few things about how the AI employee behaves that a business may want to tune: the Settings screen
-// draws itself from this list and the server checks against it. A workspace stores only what it changed;
+// How the AI employee behaves. Few are a business's to change (the rest are `locked`): the server checks against this
+// list, and the console draws itself from it. A workspace stores only what it changed;
 // everything else is the default (the server's env can move a default, see backend/src/settings.ts).
 export const SETTING_SECTIONS = [
   { key: "work", label: "Emplio", help: "How it works." },
@@ -256,7 +253,7 @@ export const REPORT_PREFIX = "[End-of-day report] ";
 export const JOBS_DONE_PREFIX = "[Jobs done] ";
 // What the person did in the live browser with "Show Emplio how", handed to Emplio; shown as "You showed Emplio how".
 export const SHOWN_PREFIX = "[Shown] ";
-// A thread telling Emplio something the person said in its chat (`emplio threads notify`); shown as "Message from Emplio's work".
+// Old chats (agents, gone Dec 2026): a thread telling Emplio something the person said in its chat; shown as "Message from Emplio's work".
 // The prefixes keep their old words: they're in saved chats, and matched there.
 export const JOB_NOTE_PREFIX = "[From a job] ";
 // In a job's own chat: a message from Emplio (its brief, or a follow-up); the rest are the person's, written to it
@@ -271,6 +268,8 @@ export const isHidden = (m: { parts: { type: string }[] }) => m.parts.some((p) =
 export const WORKERS_DONE_PREFIX = "[Workers done] ";
 // A reply a server restart cut off, carried on once it's back (resume.ts); shown as "Picked up after a restart".
 export const RESUMED_PREFIX = "[Resumed] ";
+// A job the cheap model couldn't finish, carried on by the strong one (job-tools.ts); shown as "Trying another way".
+export const TAKEN_OVER_PREFIX = "[Taken over] ";
 // Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
 export type Note = { id: string; text: string; place: string; at: string };
 
@@ -280,7 +279,7 @@ export const LEARNED_PREFIX = "[Learned] ";
 export const AUTOMATION_PREFIX = "[Automation] ";
 // what an automation's test run came to, told to the chat that set it up (automations.ts): shown as a label there
 export const TEST_DONE_PREFIX = "[Test run done] ";
-// A job's run after its report that keeps reusable steps as tools (backend jobs.ts SAVE_TOOL); shown as a line, and its
+// A job's run after its report that keeps reusable steps as tools (old chats); shown as a line, and its
 // answer when it kept nothing isn't shown at all
 export const KEEP_TOOLS_PREFIX = "[Keep tools] ";
 export const NOTHING_TO_KEEP = "Nothing to keep.";
@@ -294,8 +293,9 @@ export type SettingField = {
   section: (typeof SETTING_SECTIONS)[number]["key"];
   label: string;
   help: string;
-  // not in the Settings window: what a business picked before still counts, and Emplio can change it when asked
-  advanced?: boolean;
+  // ours to decide: nobody can pick a value, in Settings or by asking Emplio. What a business picked while it could
+  // still counts, and can only go back to the default (backend settings.ts); the console can set any
+  locked?: boolean;
 } & (
   | { type: "number"; default: number; min: number; max: number; unit: string }
   // hint: one line on what picking it means, shown under the choice while it's picked
@@ -313,6 +313,7 @@ export const KEY_MASK = "••••••••";
 export const SETTING_FIELDS = [
   {
     key: "modelSet",
+    locked: true,
     section: "work",
     label: "Quality",
     help: "Better models handle harder jobs but cost more.",
@@ -329,7 +330,7 @@ export const SETTING_FIELDS = [
   {
     key: "chatModel",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Chat model",
     help: "Runs chats people type in.",
     type: "model",
@@ -338,7 +339,7 @@ export const SETTING_FIELDS = [
   {
     key: "backgroundModel",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Background model",
     help: "Runs check-ins, automations and tasks, with nobody waiting on the reply.",
     type: "model",
@@ -347,7 +348,7 @@ export const SETTING_FIELDS = [
   {
     key: "jobModel",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Job model",
     help: "Runs the work Emplio hands off in a chat.",
     type: "model",
@@ -356,7 +357,7 @@ export const SETTING_FIELDS = [
   {
     key: "imageModel",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Image model",
     help: "Makes and edits pictures when asked.",
     type: "imageModel",
@@ -365,7 +366,7 @@ export const SETTING_FIELDS = [
   {
     key: "openrouterKey",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Your OpenRouter key",
     help: "Bill AI use to your own OpenRouter account. Empty uses ours.",
     type: "key",
@@ -375,9 +376,9 @@ export const SETTING_FIELDS = [
   {
     key: "reasoning",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Reasoning effort",
-    help: "How much Emplio thinks before replying to you. Its agents think a little before each step, whatever this says.",
+    help: "How much Emplio thinks before replying to you. Its jobs think a little before each step, whatever this says.",
     type: "choice",
     default: "medium",
     options: [
@@ -390,7 +391,7 @@ export const SETTING_FIELDS = [
   {
     key: "maxSteps",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Max steps per reply",
     help: "Stops a reply after this many actions, so a stuck one can't run up costs. A thread that hits it carries on in a fresh run.",
     type: "number",
@@ -401,6 +402,7 @@ export const SETTING_FIELDS = [
   },
   {
     key: "approvals",
+    locked: true,
     section: "work",
     label: "Before sending or changing things",
     help: "Emails, messages, edits and deletes in your apps. Lookups never ask.",
@@ -414,7 +416,7 @@ export const SETTING_FIELDS = [
   {
     key: "compactAt",
     section: "memory",
-    advanced: true,
+    locked: true,
     label: "Compact at",
     help: "Past this size, older messages are summarised to keep replies cheap. Nothing is deleted.",
     type: "number",
@@ -426,7 +428,7 @@ export const SETTING_FIELDS = [
   {
     key: "summaryModel",
     section: "work",
-    advanced: true,
+    locked: true,
     label: "Compaction model",
     help: "Writes those summaries. A cheap, fast one is fine.",
     type: "model",
@@ -462,6 +464,7 @@ export const SETTING_FIELDS = [
   },
   {
     key: "staffBriefs",
+    locked: true,
     section: "schedule",
     label: "Staff briefs and reports",
     help: "Each team member gets their own morning brief (their meetings, tasks and emails) and end-of-day report (their day, and tomorrow), at the same times as yours. Silent when there's nothing for them.",
@@ -487,7 +490,7 @@ export const SETTING_FIELDS = [
   {
     key: "commandSeconds",
     section: "computer",
-    advanced: true,
+    locked: true,
     label: "Command timeout",
     help: "Stops a command that runs longer than this, unless the AI asks for longer (up to 10 minutes, or an hour in the background).",
     type: "number",
@@ -547,59 +550,8 @@ export const isReport = (command?: string) => /^\s*emplio report\b/.test(command
 // One step of the checklist the agent keeps for a long job (emplio plan), as a command's output carries it.
 export type PlanStep = { text: string; status: "todo" | "doing" | "done" };
 
-// GET /agents: Emplio's agents, read-only for the Team window (made and changed by Emplio in chat)
-// createdBy: the user id of whoever made it (a team member), when known
-export type AgentInfo = { slug: string; name: string; description: string; skills: string[]; tools: string[]; bucket: "company" | "restricted" | "me"; lessons: string[]; createdBy?: string; strong?: boolean };
-
-// GET /jobs/:id: a piece of work Emplio handed off (emplio hand), shown live in the chat.
-// GET /jobs: the person's latest jobs (Emplio's own, not theirs), nested under Chat in the sidebar
-// startedIn: the chat it nests under in the sidebar, through any jobs that started it
-export type JobSummary = Pick<JobInfo, "id" | "name" | "agent" | "status" | "chatId"> & { startedIn: string; updatedAt: string; running: boolean };
-
-// A hand-off's card, in a command's output: the job and the run its prompt started (`job/run`, the prompt's message
-// id in the job's chat). Each prompt is its own run, so an earlier card stays finished. Older ones: the job alone.
-export const runRef = (job: string, run: string) => `${job}/${run}`;
-export const splitRef = (ref: string) => {
-  const [id, run] = ref.split("/");
-  return { id: id!, run };
-};
-
 // A job still at work for a chat, or waiting on an answer (GET /conversations/:id/working)
-// done: finished, but its browser is still open, so its tab stays until that closes
-// asks: its unanswered question cards (emplio ask), answered over the chat box (POST /jobs/:id/answer)
-export type WorkingJob = { id: string; chatId: string; name: string; agent: string; status: "working" | "asking" | "done"; browser: boolean; asks?: AskCard[] };
-
-export type JobInfo = {
-  id: string;
-  name: string;
-  // the agent it runs as, by name ("Supplier Finder"); null: Emplio's own copy
-  agent: string | null;
-  // asking: it ended with a question and waits for the answer
-  status: "working" | "done" | "asking" | "failed" | "stopped";
-  // saved/connect: files it offered the person and apps it asked them to connect, as a command's output has them
-  actions: {
-    id: string;
-    description: string;
-    exitCode?: number;
-    error?: boolean;
-    done: boolean;
-    saved?: { url: string; filename: string; id?: string }[];
-    connect?: ConnectCard[];
-    logins?: SaveLoginCard[];
-    approvals?: Approval[];
-    // jobs it started (workers: the same, saved before jobs were called workers)
-    jobs?: string[];
-    workers?: string[];
-  }[];
-  report: string | null;
-  // the job was given more work after this run: whatever this run ended on, it isn't waiting on anyone
-  carriedOn?: boolean;
-  // its own chat (a conversation of kind "job"), where it works and the person can talk to it; null: a job
-  // from before jobs were chats
-  chatId: string | null;
-  // how long this run has taken: so far while it works, in all once finished
-  ms?: number;
-};
+export type WorkingJob = { id: string; chatId: string; name: string; status: "working" | "asking" };
 
 // GET /knowledge: the notes (.md files) this person can see, by folder (a git repo)
 export type KnowledgeFolder = { repo: string; label: string; files: string[] };
@@ -611,8 +563,7 @@ export type DbTable = { name: string; type: string; rows: number | null; private
 export type DbRows = { columns: string[]; rows: (string | number | null)[][]; total: number; offset: number; limit: number };
 
 // GET /settings; PUT /settings takes Partial<Record<key, value | null>>, null putting it back to the default
-// modelLock: why the business runs on other models than these for now (the free trial), shown above Quality
-export type SettingsResponse = { values: Settings; defaults: Settings; canEdit: boolean; modelLock?: string };
+export type SettingsResponse = { values: Settings; canEdit: boolean };
 
 // Tasks for people and for the AI (assigneeId null).
 // suggested: Emplio's own idea nobody asked for, waiting for a Start (it runs then) or a Hide (hidden: never again);
@@ -626,9 +577,6 @@ export type Task = {
   status: TaskStatus;
   waitingOn: string | null;
   assigneeId: string | null;
-  // the AI's own, done by this agent of its: its id (slug, "inbox-triage") and what it's called now
-  agent: string | null;
-  agentName: string | null;
   assigneeName: string;
   requesterId: string | null;
   requesterName: string | null;
@@ -662,7 +610,7 @@ export type Task = {
 };
 // client: a slug (or, from commands, a name). updatedAt: as read (the app),
 // refusing the change when it's older than the task's.
-export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; agent?: string | null; dueAt?: string | null; client?: string | null; updatedAt?: string };
+export type TaskInput = { title?: string; notes?: string | null; private?: boolean; status?: TaskStatus; waitingOn?: string | null; assigneeId?: string | null; dueAt?: string | null; client?: string | null; updatedAt?: string };
 
 // A job to start again (backend saved-jobs.ts): ready-made for the kind of business, or saved from work done before.
 // What to fill in before it starts. each: differs from client to client, so with several clients Emplio asks in each one's chat

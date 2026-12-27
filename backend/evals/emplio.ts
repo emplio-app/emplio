@@ -1,5 +1,5 @@
-// Emplio as the evals run it: the app's own instructions (src/chat.ts emplioPrompt, agentRules; src/sandbox.ts;
-// src/jobs.ts) for a made-up business, the same bash tool, and the models of the Save money quality (Haiku): what works on the cheapest holds on the dearer ones. Commands aren't
+// Emplio as the evals run it: the app's own instructions (src/chat.ts emplioPrompt, agentRules; src/sandbox.ts)
+// for a made-up business, the same bash tool, and the models of the Save money quality (Haiku): what works on the cheapest holds on the dearer ones. Commands aren't
 // run: each gets a stand-in result, and the eval looks at which commands Emplio chose.
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { MODEL_SETS } from "@emplio/shared";
@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentRules, BASH_DESCRIPTION, bashInput, contextNote, emplioPrompt, mainChatNote, CODE_DESCRIPTION, codeInput } from "../src/chat";
 import { HEARTBEAT } from "../src/heartbeat";
-import { AGENTS_HEADING, RULES, THREADS_HEADING } from "../src/jobs";
 import { JOBS_HEADING } from "../src/saved-jobs";
 import { runCode, type Host } from "../src/code";
 import type { Kept } from "../src/kept";
@@ -24,10 +23,6 @@ const session = { conversationId: "c", workspaceId: "w", workspaceName: ctx.work
 export type Business = {
   // "- company/skillset/<name>: <when to use it>", as the app lists them
   skills?: string[];
-  // "- <Name> (agents/<slug>, light): <what it does>"
-  agents?: string[];
-  // "- <id> · <agent or myself> · <name> · <status>, <when>"
-  threads?: string[];
   // another made-up business than the shop (the clients evals: a firm that works for clients)
   firm?: { name: string; about: string };
   // its saved jobs, as each message names them (src/saved-jobs.ts jobsNote)
@@ -44,14 +39,14 @@ process.env.CODE_MODE = CODE_MODE ? "1" : "0";
 export const BACKGROUND_MODEL = process.env.EVAL_MODEL || MODEL_SETS.save.backgroundModel;
 
 // round: a background round (the owner's check-in), which nobody watches, on the cheaper model; or the name of the
-// automation whose run this is (nobody watches it either, and it hands off like Emplio in a chat), or TASK: a task's
-// run in its own chat, which works like a chat (cards and questions wait there)
+// automation whose run this is (nobody watches it either), or TASK: a task's run in its own chat (cards and questions wait there)
 export const system = (b: Business, round: boolean | string) => [
   emplioPrompt({
     rules: agentRules(b.firm ? { ...ctx, workspaceName: b.firm.name } : ctx, typeof round === "string" ? round : round ? HEARTBEAT : undefined),
     computer: sandboxPrompt(
       // "task": src/tasks.ts TASK, not imported, so the evals don't load the database
       round === "task" ? { ...session, task: true, watched: false } : typeof round === "string" ? { ...session, automation: true, watched: false } : round ? { ...session, automation: true, background: true, watched: false } : session,
+      typeof round === "string",
     ),
     team: ["- Meera <meera@kaveri.example>, owner", "- Raj <raj@kaveri.example>, member", "- Priya <priya@kaveri.example>, admin"],
     connected: "- Gmail (meera@kaveri.example)\n- Google Sheets\n- Zoho Books\n- WhatsApp Business",
@@ -59,35 +54,30 @@ export const system = (b: Business, round: boolean | string) => [
     userName: ctx.userName,
     personal: b.firm ? "Runs the firm. Prefers short answers." : "Runs the shop. Prefers short answers. Hindi or English.",
     skills: b.skills?.length ? b.skills : ["(none yet)"],
-    // a background round hands nothing off (chat.ts)
-    agent: round === true,
+    round: round === true,
+    doer: typeof round === "string",
   }),
   "This chat's id is ab12cd34.",
   ...(round ? [] : [mainChatNote(ctx)]),
 ];
 
-// A job's chat (src/chat.ts withNotes, src/jobs.ts jobReply): the shared prompt as a job gets it, then its rules,
-// its agent and its job card, in the app's order.
-export type Job = { agent: string; card: string };
-export const jobSystem = (b: Business, job: Job) => [
+// A job's own chat (src/chat.ts, src/work.ts DOER_PROMPT): the shared prompt as a job gets it, in the app's order.
+export const jobSystem = (b: Business) => [
   emplioPrompt({
-    rules: agentRules(ctx, undefined, true),
-    computer: sandboxPrompt(session, true),
+    rules: agentRules(ctx),
+    computer: sandboxPrompt({ ...session, savesTools: true }, true),
     team: ["- Meera <meera@kaveri.example>, owner", "- Raj <raj@kaveri.example>, member", "- Priya <priya@kaveri.example>, admin"],
     connected: "- Gmail (meera@kaveri.example)\n- Google Sheets\n- Zoho Books\n- WhatsApp Business",
     business: "We sell curtains, cushions and bed linen from one shop in Pune and online. GST is 12% on linen, 18% on cushions. Quotes are valid 15 days.",
     userName: ctx.userName,
     personal: "Runs the shop. Prefers short answers. Hindi or English.",
     skills: b.skills?.length ? b.skills : ["(none yet)"],
-    agent: true,
+    doer: true,
   }),
   "This chat's id is ab12cd34.",
-  RULES(1, "9f00aa11"),
-  job.agent,
-  job.card,
 ];
 
-// The note the app puts on the person's message: today's date, the agents and the threads to carry on.
+// The note the app puts on the person's message: today's date and the saved jobs.
 const note = (b: Business) =>
   contextNote(
     {
@@ -95,9 +85,7 @@ const note = (b: Business) =>
       date: "Today is Tuesday, 10 November 2026 (Asia/Kolkata time).",
       client: b.client ?? "",
       chats: "",
-      agents: [AGENTS_HEADING, ...(b.agents?.length ? b.agents : ["(none yet)"])].join("\n"),
       jobs: b.jobs?.length ? [JOBS_HEADING, b.jobs.join("; ")].join("\n") : "",
-      threads: b.threads?.length ? [THREADS_HEADING, ...b.threads].join("\n") : "",
     },
     [],
   )!.text;
@@ -185,8 +173,6 @@ const one = (c: string): string => {
   if (own && existsSync(new URL(`../skillset/${own[1]}/SKILL.md`, import.meta.url))) return readFileSync(new URL(`../skillset/${own[1]}/SKILL.md`, import.meta.url), "utf8");
   if (/\bemplio (search|history search)\b/.test(c)) return "No matches.";
   if (/\bemplio history show\b/.test(c)) return "(nothing in it beyond what you already have)";
-  // a job's own chat: nothing more than its line in the note says, until it reports
-  if (/\bemplio threads show\b/.test(c)) return "Its brief, then its steps so far. No report yet if it's still working; a done one's report is the last message here.";
   if (/\bemplio apps list\b/.test(c)) return "gmail (connected)\ngooglesheets (connected)\nzoho_books (connected)\nwhatsapp (connected)";
   if (/\bemplio apps actions\b/.test(c))
     return "zoho_books.list_invoices  List invoices (by date, status, customer)\nzoho_books.list_items  List items with stock and price\nzoho_books.get_order  One order by number\ngmail.search  Search mail\ngmail.send_email  Send an email\ngooglesheets.get_values  Read a sheet\ngooglesheets.append_row  Add a row\ngooglesheets.update_values  Change cells in a range\ngooglesheets.delete_rows  Delete rows by number";
@@ -210,7 +196,7 @@ const one = (c: string): string => {
   if (/^\s*(cat|head|tail|sed|wc|less)\b.*\/work\/out\//.test(c)) return "(the job's file: what its report says it holds)";
   if (/^\s*(cat|head|tail|sed|wc|less)\b/.test(c)) return FILES.find(([file]) => file.test(c))?.[1] ?? `cat: ${c.trim().split(/\s+/).at(-1)}: No such file or directory`;
   if (/^\s*ls\b/.test(c) && /tmp\/slip/.test(c)) return "make.py";
-  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  heartbeat.md  agents  automations  inbox  knowledge  skills  tools" : "";
+  if (/^\s*ls\b/.test(c)) return /company\/?(\s|$)/.test(c) ? "AGENT.md  README.md  heartbeat.md  automations  inbox  knowledge  skills  tools" : "";
   if (/^\s*(grep|find)\b/.test(c)) return "";
   return "";
 };
@@ -250,7 +236,7 @@ export const pretend = (command: string, world: World = []): string =>
 
 // Emplio's reply to a chat whose last message is the person's (the note goes on it, as in the app).
 // session: what its programs declare, to keep across replies (code mode; a conversation's), else one for this reply only
-export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn, maxSteps = 4, round: boolean | string = false, session?: string, job?: Job): Promise<Said> {
+export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn, maxSteps = 4, round: boolean | string = false, session?: string, job = false): Promise<Said> {
   const last = chat.map((m) => m.role).lastIndexOf("user");
   const asked = chat[last]!;
   const messages = [...chat.slice(0, last), { ...asked, content: `${asked.content as string}\n\n${note(b)}` } as ModelMessage, ...chat.slice(last + 1)];
@@ -311,7 +297,7 @@ export async function reply(b: Business, chat: ModelMessage[], standIn: StandIn,
     abortSignal: AbortSignal.timeout(600_000),
     model: createOpenRouter()(round ? BACKGROUND_MODEL : CHAT_MODEL),
     providerOptions: { openrouter: { cacheControl: { type: "ephemeral" }, reasoning: effort === "off" ? { enabled: false } : { effort: effort as "low" | "medium" | "high" } } },
-    system: (job ? jobSystem(b, job) : system(b, round)).map((content, i) => ({ role: "system" as const, content: CODE_MODE ? inCode(content) : content, ...(i === 0 && { providerOptions: { openrouter: { cacheControl: { type: "ephemeral" } } } }) })),
+    system: (job ? jobSystem(b) : system(b, round)).map((content, i) => ({ role: "system" as const, content: CODE_MODE ? inCode(content) : content, ...(i === 0 && { providerOptions: { openrouter: { cacheControl: { type: "ephemeral" } } } }) })),
     messages,
     tools: CODE_MODE ? { code } : { bash },
     stopWhen: [stepCountIs(maxSteps), () => stop],

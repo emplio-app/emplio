@@ -3,30 +3,33 @@
 // Owner and admins see and change all of them; staff the ones they asked for or have to do.
 // Chasing (`chase`, run by the check-in timer, in each person's own work hours): once a person's task is due they get a reminder
 // on their channel, once (their morning brief lists it as late after that); two days late, whoever asked (or the owner) is told, once.
-// One of the AI's own can name the agent of its that does it (`agent`): its run hands it over (`emplio hand`).
+// One of the AI's own can name a skill it follows (`agent`, from when that was an agent of its).
 // The AI's own tasks (`startDueTasks`) start on their own at their due time (straight away without one), as whoever
 // asked, with their apps and view: back in the chat they came from, with everything said there,
-// or in a new background chat when there's none (added on the Tasks page, or the chat was deleted). The background agent's hand-offs always get a new one.
+// or in a new background chat when there's none (added on the Tasks page, or the chat was deleted).
 // Its last words reach that person in their main chat (and on their phone), with a link when it was done elsewhere.
 import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { RESUMED_PREFIX, TASK_PREFIX, TASK_STATUSES, connectedBy, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus } from "@emplio/shared";
+import { RESUMED_PREFIX, TAKEN_OVER_PREFIX, TASK_PREFIX, TASK_STATUSES, connectedBy, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus, type WorkingJob } from "@emplio/shared";
 import { record } from "./activity";
-import { findAgent, listAgents } from "./agents";
 import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
-import { generateReply, lastWords, noteCard, quiet, stopReply } from "./chat";
+import { generateReply, lastWords, loadMessages, noteCard, postMessage, quiet, replyFromNotification, steer, stopReply, theirsNext } from "./chat";
 import { isReplying, notify } from "./live";
 import { heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
-import { clients, conversations, jobs, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { clients, conversations, messages, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { findClient, labelChat, listClients, oneClientChat } from "./clients";
 import { handles, stale, visibleProject } from "./records";
 import { listTeam } from "./team";
+import { takeOver } from "./job-tools";
+import { jobIn } from "./saved-jobs";
+import { creditLeft } from "./models";
 import { RESUMED } from "./resume";
+import { settingsFor } from "./settings";
 
 type Who = { workspaceId: string; userId: string; role: Role };
 type Row = typeof tasks.$inferSelect;
@@ -56,14 +59,6 @@ export function parseDue(s: string, tz = DEFAULT_ZONE) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-// what each task's agent is called now, as whoever asked sees their agents (the run hands it over as them)
-async function agentNames(rows: Row[], workspaceId: string) {
-  const names = new Map<string, string>();
-  for (const userId of new Set(rows.flatMap((t) => (t.agent && t.requesterId ? [t.requesterId] : []))))
-    for (const a of await listAgents(workspaceId, { userId, admin: true }).catch(() => [])) names.set(`${userId}/${a.slug}`, a.name);
-  return names;
-}
-
 // where Emplio is with the ones it's on: the step it's doing, and how far through its checklist (plan.ts)
 async function stepsOf(rows: Row[]) {
   const chats = rows.flatMap((t) => (!t.assigneeId && (t.status === "doing" || t.status === "waiting") && t.workConversationId ? [t.workConversationId] : []));
@@ -79,22 +74,19 @@ async function stepsOf(rows: Row[]) {
 
 async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
   const names = new Map((await listTeam(workspaceId)).map((m) => [m.id, m.name ?? m.email]));
-  const agents = await agentNames(rows, workspaceId);
   const ids = [...new Set(rows.flatMap((t) => (t.clientId ? [t.clientId] : [])))];
   const clientRows = ids.length ? await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids)) : [];
   const clientOf = new Map(clientRows.map((c) => [c.id, c]));
   const steps = await stepsOf(rows);
   const chats = rows.flatMap((t) => t.workConversationId ?? []);
   const unread = new Set(chats.length ? (await db.select({ id: conversations.id }).from(conversations).where(and(inArray(conversations.id, chats), eq(conversations.unread, true)))).map((c) => c.id) : []);
-  return rows.map((t) => withName({
+  return rows.map((t) => ({
     id: t.id,
     title: t.title,
     notes: t.notes,
     status: t.status,
     waitingOn: t.waitingOn,
     assigneeId: t.assigneeId,
-    agent: t.agent,
-    agentName: t.agent ? (agents.get(`${t.requesterId}/${t.agent}`) ?? t.agent) : null,
     requesterId: t.requesterId,
     requesterName: t.requesterId ? (names.get(t.requesterId) ?? "(left the team)") : null,
     dueAt: t.dueAt?.toISOString() ?? null,
@@ -118,7 +110,6 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     assigneeName: t.assigneeId ? (names.get(t.assigneeId) ?? "(left the team)") : AI,
   }));
 }
-const withName = (t: Task): Task => (t.agentName ? { ...t, assigneeName: `the ${t.agentName} agent` } : t);
 
 // assignee: a user id, null for the AI, undefined for anyone. open: not done or cancelled. due: due by now. clientId,
 // Finished ones only from the last 30 days unless old: a firm with 80 clients finishes hundreds of steps a month, and
@@ -169,15 +160,6 @@ async function check(w: Who, input: TaskInput) {
     });
     if (!m) return "that person isn't on the team";
   }
-  if (input.agent) {
-    if (input.assigneeId) return "a task goes to a person or to an agent, not both";
-    // by its id (slug) or its name, renamed ones too; saved by id, which stays when it's renamed
-    const viewer = { userId: w.userId, admin: isAdmin(w) };
-    const q = input.agent.trim().toLowerCase();
-    const a = (await findAgent(w.workspaceId, input.agent, viewer)) ?? (await listAgents(w.workspaceId, viewer)).find((x) => x.name.toLowerCase() === q);
-    if (!a || a.archived) return `no agent named "${input.agent}" (emplio agents list)`;
-    input.agent = a.slug;
-  }
   return null;
 }
 
@@ -221,7 +203,7 @@ async function ownChat(row: Row, by?: string) {
     (await db.query.workspaceMembers.findFirst({ where: and(eq(workspaceMembers.workspaceId, row.workspaceId), eq(workspaceMembers.role, "owner")) }))?.userId;
   if (!userId) return null;
   const id = crypto.randomUUID();
-  await db.insert(conversations).values({ id, workspaceId: row.workspaceId, userId, title: await chatTitle(row), kind: "background" });
+  await db.insert(conversations).values({ id, workspaceId: row.workspaceId, userId, title: await chatTitle(row), kind: "background", clientId: row.clientId });
   await db.update(tasks).set({ workConversationId: id }).where(eq(tasks.id, row.id));
   return id;
 }
@@ -246,7 +228,6 @@ export async function addTask(w: Who, input: TaskInput, conversationId?: string,
       status,
       waitingOn: input.waitingOn?.trim() || null,
       assigneeId: input.assigneeId ?? null,
-      agent: input.agent || null,
       requesterId: w.userId,
       dueAt: input.dueAt ? parseDue(input.dueAt, await timezoneOf(w.userId)) : null,
       conversationId: conversationId || null,
@@ -266,8 +247,8 @@ const find = (w: Who, id: string) =>
 // The AI runs a task as whoever asked for it, with their apps and what they may see. So anyone else who writes what it
 // should do, or hands it to the AI, becomes who asked: nobody gets to borrow someone's access by rewriting their task.
 export function takesOver(w: Pick<Who, "userId">, t: Pick<Row, "assigneeId" | "requesterId">, input: TaskInput) {
-  const forAI = input.agent ? true : (input.assigneeId === undefined ? t.assigneeId : input.assigneeId) === null;
-  const steered = input.title !== undefined || input.notes !== undefined || input.assigneeId !== undefined || input.agent !== undefined;
+  const forAI = (input.assigneeId === undefined ? t.assigneeId : input.assigneeId) === null;
+  const steered = input.title !== undefined || input.notes !== undefined || input.assigneeId !== undefined;
   return forAI && steered && t.requesterId !== w.userId;
 }
 
@@ -290,10 +271,8 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
     set.private = input.private;
   }
   if (input.assigneeId !== undefined) set.assigneeId = input.assigneeId;
-  // a person or an agent: picking one drops the other
+  // a person does it their own way
   if (input.assigneeId) set.agent = null;
-  if (input.agent !== undefined) set.agent = input.agent || null;
-  if (input.agent) set.assigneeId = null;
   if (takesOver(w, t, input)) set.requesterId = w.userId;
   if (input.status !== undefined) {
     set.status = input.status;
@@ -308,12 +287,11 @@ export async function updateTask(w: Who, id: string, input: TaskInput, conversat
   const task = await one(row!);
   const what = input.status === "done" ? "Finished" : input.status === "cancelled" ? "Cancelled" : "Changed";
   record({ workspaceId: w.workspaceId, userId: w.userId, conversationId, kind: "task", summary: `${what} task "${task.title}"` });
-  // one Emplio was working on in its chat stops there: its reply (unless that's what stopped it), what it handed off,
-  // and the cards it asked with, which would still do the thing if tapped later
+  // one Emplio was working on in its chat stops there: its reply (unless that's what stopped it) and
+  // the cards it asked with, which would still do the thing if tapped later
   if (input.status === "cancelled" && t.workConversationId && OPEN.includes(t.status)) {
     if (conversationId !== t.workConversationId) stopReply(t.workConversationId, true);
     (await import("./approvals")).moveOn(t.workConversationId);
-    await import("./jobs").then((j) => j.stopJobsIn(t.workConversationId!)).catch((error) => console.error("stopping its hand-offs failed", t.id, error));
   }
   if (!task.assigneeId) void startDueTasks().catch((error) => console.error("starting tasks failed", error));
   return { ok: true, task };
@@ -334,7 +312,8 @@ export async function removeTask(w: Who, id: string, conversationId?: string) {
 // A few due tasks at a time per business: a pile due at once (6 pm) would otherwise all start together, crowd its
 // computer and fail. The rest start on later ticks as these finish, soonest due first.
 // ponytail: counted in memory, so one server; a restart forgets runs cut off by it (they're left as doing anyway)
-const AT_ONCE = 2;
+// (a round for many clients keeps to these too; one asked for in a chat runs beside the others)
+const AT_ONCE = 5;
 const running = new Map<string, number>();
 const busy = (workspaceId: string, by: number) => running.set(workspaceId, (running.get(workspaceId) ?? 0) + by);
 
@@ -367,7 +346,10 @@ export async function startDueTasks() {
 const QUIET_MS = 2 * 60_000;
 const MAX_HOLD_MS = 10 * 60_000;
 const held = new Map<string, { lines: string[]; from: string[]; first: number; notice: Notice; timer?: ReturnType<typeof setTimeout> }>();
-function report(workspaceId: string, userId: string, line: string, from: string, notice: Notice) {
+// chat: the one it was asked in, told there; none: their main chat. files: what it made, shown under it
+function report(workspaceId: string, userId: string, line: string, from: string, notice: Notice, chat?: string, files: Made[] = []) {
+  // asked for in a chat, someone's waiting on it: told at once
+  if (chat) return void post(workspaceId, userId, line, { chat, files, from, notice, buttons: false }).catch((e) => console.error("task report failed", e));
   const key = `${workspaceId}/${userId}`;
   const h = held.get(key) ?? { lines: [], from: [], first: Date.now(), notice };
   clearTimeout(h.timer);
@@ -382,6 +364,17 @@ function report(workspaceId: string, userId: string, line: string, from: string,
     void post(workspaceId, userId, text, { from: h.from, notice, buttons: false }).catch((e) => console.error("task report failed", e));
   };
   h.timer = setTimeout(send, Math.max(0, Math.min(QUIET_MS, h.first + MAX_HOLD_MS - Date.now())));
+}
+
+type Made = { url: string; filename: string; id?: string };
+// The files its last reply showed them (emplio files show), each once
+// The files shown since the person last asked for something here (a send-back is still the same go), the newest of each name
+async function shownFiles(chatId: string): Promise<Made[]> {
+  const all = await loadMessages(chatId);
+  const text = (m: UIMessage) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+  const asks = all.filter((m) => m.role === "user" && !text(m).startsWith(TAKEN_OVER_PREFIX));
+  const made = all.slice(all.indexOf(asks.at(-1)!) + 1).flatMap((m) => (m.parts as { output?: { saved?: Made[] } }[]).flatMap((p) => p.output?.saved ?? []));
+  return [...new Map(made.map((f) => [f.filename, f])).values()];
 }
 
 // The Tasks page's "Needs you" cards: what one of Emplio's tasks waiting on the person (or done, for a check) asks,
@@ -420,6 +413,44 @@ export async function taskAsk(w: Who, id: string): Promise<{ card: NextStep | nu
 }
 const writing = new Map<string, Promise<NextStep | null>>();
 
+// The chat it was asked for in, to start there and then: what comes of it goes back there, whatever it is
+async function askedIn(t: Pick<Row, "conversationId" | "requesterId" | "repeatKey" | "dueAt">) {
+  if (!t.conversationId || !t.requesterId || t.repeatKey || t.dueAt) return null;
+  return (await db.query.conversations.findFirst({ where: and(eq(conversations.id, t.conversationId), eq(conversations.userId, t.requesterId), inArray(conversations.kind, ["chat", "main"])), columns: { id: true, kind: true } })) ?? null;
+}
+
+const OLD_MS = 3 * 86_400_000;
+// What Emplio started from this chat, for its note there: open ones, and those just finished, so more of the same goes to
+// the one that did it and not to a new one
+export async function startedNote(chatId: string) {
+  const rows = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.conversationId, chatId), isNull(tasks.assigneeId), isNotNull(tasks.workConversationId), or(inArray(tasks.status, OPEN), gte(tasks.updatedAt, new Date(Date.now() - OLD_MS)))))
+    .orderBy(desc(tasks.updatedAt))
+    .limit(12);
+  if (!rows.length) return "";
+  return ["Jobs you started from this chat (more for one, or what it waits for: `emplio tasks answer <id> \"<all they said for it>\"`; it carries on with all it knew):", ...rows.map((t) => `- ${t.id.slice(0, 8)} ${t.status === "review" ? "done" : t.status}: ${t.title}${t.waitingOn ? ` (waiting on ${t.waitingOn})` : ""}`)].join("\n");
+}
+
+// In a job's own chat, with more asked of it after its first message: it's open again, and how to leave it right
+export async function reopenedNote(chatId: string) {
+  const t = await db.query.tasks.findFirst({ where: and(ownTask(chatId), eq(tasks.status, "doing")) });
+  if (!t) return "";
+  const id = t.id.slice(0, 8);
+  return `Task ${id} is open again for what they just wrote. Do all of it, show any file you made or changed again (\`emplio files show\`), then \`emplio tasks done ${id}\` in the same command. It can't be finished yet: update it as its first message says.`;
+}
+
+// The strip over the message box: jobs at work for this chat, or waiting on them, each opening its own chat
+export async function workingFrom(w: Who, chatId: string): Promise<WorkingJob[]> {
+  const rows = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.conversationId, chatId), eq(tasks.workspaceId, w.workspaceId), eq(tasks.requesterId, w.userId), isNull(tasks.assigneeId), isNotNull(tasks.workConversationId), inArray(tasks.status, ["doing", "waiting"]), isNull(tasks.repeatKey)))
+    .orderBy(asc(tasks.createdAt));
+  return rows.map((t) => ({ id: t.id, chatId: t.workConversationId!, name: t.title, status: t.status === "waiting" ? "asking" : "working" }));
+}
+
 // A tap or a few words on one of those cards: the task carries on in its own chat, told what they said. Not an OK it
 // waits on (an Allow card still up): that one is only given on the card itself, in its chat
 export async function answerTask(w: Who, id: string, text: string) {
@@ -430,15 +461,22 @@ export async function answerTask(w: Who, id: string, text: string) {
     return { ok: false as const, error: "It's waiting on your OK: tap the card in its chat" };
   const paused = await heldBack(w.workspaceId);
   if (paused) return { ok: false as const, error: paused };
+  const who = await db.query.users.findFirst({ where: eq(users.id, w.userId), columns: { name: true } });
+  const said = t.requesterId === w.userId ? text : `${who?.name ?? "They"}: ${text}`;
+  // at work on it now: it reads this after the step it's on, as if written in its chat, and its run ends with what comes of it
+  if (t.status === "doing" && t.requesterId && t.workConversationId && isReplying(t.workConversationId)) {
+    steer(t.workConversationId);
+    const error = await replyFromNotification(t.requesterId, t.workConversationId, said, { error: (obj: unknown, msg: string) => console.error(`task ${t.id}: ${msg}`, obj) });
+    return error ? { ok: false as const, error } : { ok: true as const, task: await one(t) };
+  }
   const [claimed] = await db
     .update(tasks)
-    .set({ status: "doing", waitingOn: null, summary: null, updatedAt: new Date() })
-    // put off till later too: what they said may be what it lacked
-    .where(and(eq(tasks.id, t.id), inArray(tasks.status, ["waiting", "review", ...(t.workConversationId ? (["todo"] as const) : [])])))
+    .set({ status: "doing", waitingOn: null, summary: null, doneAt: null, updatedAt: new Date() })
+    // put off till later too: what they said may be what it lacked. Finished: more of the same work, with all it knew
+    .where(and(eq(tasks.id, t.id), inArray(tasks.status, ["waiting", "review", ...(t.workConversationId ? (["todo", "done", "cancelled"] as const) : [])])))
     .returning();
   if (!claimed) return { ok: false as const, error: "it's already being worked on or finished" };
-  const who = await db.query.users.findFirst({ where: eq(users.id, w.userId), columns: { name: true } });
-  void work(claimed, false, t.requesterId === w.userId ? text : `${who?.name ?? "They"}: ${text}`).catch((error) => console.error("task run failed", t.id, error));
+  void work(claimed, false, said).catch((error) => console.error("task run failed", t.id, error));
   return { ok: true as const, task: await one(claimed) };
 }
 
@@ -472,12 +510,17 @@ export async function startTask(w: Who, id: string) {
   return { ok: true as const, task: await one(row) };
 }
 
-// An Allow card or a question asked in a task's own chat, by Emplio or an agent it handed to: the task waits on the
+// An Allow card or a question asked in a task's own chat, : the task waits on the
 // person until it's answered (Needs input), and the card waits in that chat
 const OK = "your OK: ";
 const ANSWER = "your answer: ";
-// a go of a saved job has this chat to itself
-export const isSavedJob = async (chatId: string) => !!(await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId), isNotNull(tasks.job)), columns: { id: true } }));
+// a task of Emplio's own has this chat to itself
+export const isOwnWork = async (chatId: string) => !!(await db.query.tasks.findFirst({ where: ownTask(chatId), columns: { id: true } }));
+// the skills the work in this chat follows: its saved job's, and the one its task or automation names
+export async function guideOf(w: Who, chatId: string) {
+  const t = await db.query.tasks.findFirst({ where: ownTask(chatId), columns: { agent: true } });
+  return [...new Set([...((await jobIn(w, chatId))?.skills ?? []), ...(t?.agent ? [t.agent] : [])])];
+}
 const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
 const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
 // their open pages show it at once, wherever it was asked or answered
@@ -516,10 +559,19 @@ export async function carryOn(chatId: string, workspaceId: string, text: string)
   return !!claimed;
 }
 
+// The person gave the browser back after a job here had stopped waiting for it: it goes on
+export async function goOn(chatId: string, workspaceId: string, text: string) {
+  const t = await db.query.tasks.findFirst({ where: and(ownTask(chatId), eq(tasks.workspaceId, workspaceId)) });
+  if (!t) return;
+  if (isReplying(chatId)) return void steer(chatId), t.requesterId ? void (await replyFromNotification(t.requesterId, chatId, text, { error: (obj: unknown, msg: string) => console.error(`task ${t.id}: ${msg}`, obj) })) : undefined;
+  const [claimed] = await db.update(tasks).set({ status: "doing", waitingOn: null, updatedAt: new Date() }).where(and(eq(tasks.id, t.id), eq(tasks.status, "waiting"))).returning();
+  if (claimed) await work(claimed, true, text);
+}
+
 // The result reaches the person straight away only when it needs them (it's waiting on someone, or it failed) or
 // they started it by hand (`asked`). Otherwise (done, or put off to try again) it's left for their morning brief
 // and end-of-day report, which read the activity log: a pile of tasks no longer means a pile of messages.
-// Tasks whose run is under way, from its start (before its reply begins) to its end (waiting on agents included):
+// Tasks whose run is under way, from its start (before its reply begins) to its end:
 // shown as working, with no Start button
 // ponytail: in memory, one server; a restart drops them, and their tasks show as idle with Start
 const working = new Set<string>();
@@ -534,6 +586,21 @@ async function work(t: Row, asked = false, told?: string) {
     // ponytail: told to whoever asked; a task nobody asked for runs as the owner, whose list catches up on its next load
     if (t.requesterId) notify(t.requesterId, ["tasks"]);
   }
+}
+const CREDIT_POLL = 2 * 60_000;
+const CREDIT_WAIT = 12 * 60 * 60_000;
+const CREDIT_BACK = `${TAKEN_OVER_PREFIX}Your last run stopped because the AI credit ran out; it's topped up now. Carry on from where you stopped, without redoing what's done: check the last things you changed before changing them again.`;
+const lowCredit = async () => ((await creditLeft()) ?? 100) <= 1;
+// True once there's credit again; false if that wasn't what stopped it, it never came, or the task moved on meanwhile
+async function creditBack(chatId: string, taskId: string) {
+  if (!(await lowCredit())) return false;
+  await postMessage(chatId, { id: generateId(), role: "assistant", parts: [{ type: "text", text: "Paused: the AI credit ran out. I'll carry on by myself as soon as it's topped up." }] }).catch(() => {});
+  for (const end = Date.now() + CREDIT_WAIT; Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, CREDIT_POLL));
+    if (!(await db.query.tasks.findFirst({ where: and(eq(tasks.id, taskId), eq(tasks.status, "doing")), columns: { id: true } }))) return false;
+    if (!(await lowCredit())) return true;
+  }
+  return false;
 }
 async function run(t: Row, asked: boolean, told?: string) {
   // as whoever asked (their apps, what they may see); the owner when nobody did
@@ -564,11 +631,12 @@ async function run(t: Row, asked: boolean, told?: string) {
   const chatId = own?.id ?? crypto.randomUUID();
   if (!own) await db.insert(conversations).values({ id: chatId, workspaceId: t.workspaceId, userId: person.userId, title: await chatTitle(t), kind: "background" });
   await db.update(tasks).set({ workConversationId: chatId }).where(eq(tasks.id, t.id));
+  // whose work it is, so it's told about them (chat.ts); chats from before Dec 26 weren't labelled
+  await labelChat(chatId, t.clientId);
   // they may be answering in its chat right now: generateReply waits for that reply (holdChat)
   // ponytail: waits in memory; a restart meanwhile leaves it doing (shown as such), like any task cut off by one
   const id = t.id.slice(0, 8);
-  // its agent's own chat (the agent added it there): it does it itself, rather than hand it to a copy of itself
-  const handTo = t.agent ? (await one(t)).agentName : null;
+  const back = await askedIn(t);
   const text = told ?? taskMessage({
     id,
     title: t.title,
@@ -576,10 +644,8 @@ async function run(t: Row, asked: boolean, told?: string) {
     due: t.dueAt ? when(t.dueAt, await timezoneOf(person.userId)) : null,
     run: t.chases,
     notes: t.notes,
-    here: false,
-    mainChat: from?.kind === "main" ? from.id.slice(0, 8) : null,
-    handTo,
-    agent: t.agent,
+    chat: from ? from.id.slice(0, 8) : null,
+    back: !!back,
   });
   // the files it was started with, once: they stay in its chat
   const files = told === undefined && t.chases <= 1 ? (t.files ?? []) : [];
@@ -587,14 +653,36 @@ async function run(t: Row, asked: boolean, told?: string) {
   const log = { error: (obj: unknown, msg: string) => console.error(`task ${id}: ${msg}`, obj) };
   let error: string | null = null;
   let stopped = false;
-  try {
-    for await (const chunk of (await generateReply(person, chatId, message, log, TASK))!)
-      if (chunk.type === "error") error = chunk.errorText;
-      else if (chunk.type === "abort") stopped = true;
-    // the reply is saved when it lets go of the chat (holdChat)
+  const say = async (message: UIMessage) => {
+    error = null;
+    try {
+      for await (const chunk of (await generateReply(person, chatId, message, log, TASK))!)
+        if (chunk.type === "error") error = chunk.errorText;
+        else if (chunk.type === "abort") stopped = true;
+      // the reply is saved when it lets go of the chat (holdChat)
+      await quiet(chatId);
+    } catch (e) {
+      error = String(e);
+    }
+  };
+  await say(message);
+  // they wrote while it worked: their message goes first, and its reply carries on with the work (chat.ts cutOff)
+  let wrote = false;
+  while (await theirsNext(chatId)) {
+    wrote = true;
+    stopped = false;
+    error = null;
     await quiet(chatId);
-  } catch (e) {
-    error = String(e);
+  }
+  // our AI account ran dry (chat.ts creditAlert mails us): it carries on by itself once that's topped up
+  if (error && !stopped && (await creditBack(chatId, t.id))) await say({ id: generateId(), role: "user", parts: [{ type: "text", text: CREDIT_BACK }] });
+  // it ended with nothing said about the task: it couldn't finish, or only said what's next. A job done before: Sonnet carries on
+  // there (job-tools.ts); any other is sent back to it. Once
+  const open = !stopped && !error && (await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), eq(tasks.status, "doing")), columns: { id: true } }));
+  if (open && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
+    // stopped by a message, not stuck: no need for the better model
+    const over = wrote ? null : await takeOver(person, chatId, async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never));
+    await say({ id: generateId(), role: "user", parts: [{ type: "text", text: over ?? NOT_FINISHED(person.userName) }] });
   }
 
   // left as doing (it didn't say how it went, or it failed): waiting on the person, never retried in a loop
@@ -616,31 +704,35 @@ async function run(t: Row, asked: boolean, told?: string) {
   // chat with the way to where it was done, so it reads in context and an answer can follow it up there
   // nothing new since its last run ("Adam still hasn't replied" again): no message, the task shows it
   const again = !!last && !!now?.summary && sameAsk(last, now.summary);
-  if (!note || !(needsThem || asked) || (again && !error)) return;
+  if (!note || !(needsThem || asked || back) || (again && !error)) return;
   const inMain = chatId === (await mainChat(t.workspaceId, person.userId));
   const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
   if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
-  report(t.workspaceId, person.userId, error ? note : last!, chatId, notice);
+  report(t.workspaceId, person.userId, error ? note : last!, chatId, notice, back?.id, back && !error ? await shownFiles(chatId) : []);
 }
 
 // Work on a task is over for now: its last words are what the person reads on it, and one still "doing" waits on them.
-// left: null keeps it doing (agents it handed to may still be at it). again: it was a stopped one, which stays stopped
-async function ended(id: string, chatId: string, left: string | null, again = false) {
-  if (left) await db.update(tasks).set({ ...(again ? { status: "cancelled" as const } : { status: "waiting" as const, waitingOn: left }), updatedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.status, "doing")));
+// again: it was a stopped one, which stays stopped
+async function ended(id: string, chatId: string, left: string, again = false) {
+  await db.update(tasks).set({ ...(again ? { status: "cancelled" as const } : { status: "waiting" as const, waitingOn: left }), updatedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.status, "doing")));
   const last = await lastWords(chatId);
   const [t] = last ? await db.update(tasks).set({ summary: last.replace(/\s+/g, " ").trim().slice(0, 300) }).where(eq(tasks.id, id)).returning() : [];
   // its question and buttons are written now, so they're there when Needs you is opened
-  if (left && t?.status === "waiting" && t.requesterId) void taskAsk({ workspaceId: t.workspaceId, userId: t.requesterId, role: "member" }, id).catch((error) => console.error("writing a job's card failed", id, error));
+  if (t?.status === "waiting" && t.requesterId) void taskAsk({ workspaceId: t.workspaceId, userId: t.requesterId, role: "member" }, id).catch((error) => console.error("writing a job's card failed", id, error));
   return last;
 }
 // The same after a reply to something they wrote in its chat, which no run of ours (work) is waiting for
-export async function repliedIn(chatId: string, person: { userId: string; userName: string }, doer: boolean, again: boolean) {
+// cut: what they wrote stopped it partway. Its reply left the work open: sent back to it, once
+export async function repliedIn(chatId: string, person: { userId: string; userName: string }, again: boolean, cut = false) {
   await quiet(chatId);
-  const t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
+  let t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
   if (!t || working.has(t.id)) return;
-  // with nothing of it still at work, it's waiting on them, not "doing"
-  const { stillWorking } = await import("./jobs");
-  await ended(t.id, chatId, doer || !(await stillWorking(chatId)) ? `a look from ${person.userName}` : null, again);
+  // they wrote again meanwhile: that message's reply sees to it
+  if (await theirsNext(chatId)) return;
+  t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
+  if (!t || working.has(t.id)) return;
+  if (cut && !again && t.status === "doing") return work(t, true, NOT_FINISHED(person.userName));
+  await ended(t.id, chatId, `a look from ${person.userName}`, again);
   notify(person.userId, ["tasks"]);
 }
 
@@ -652,34 +744,36 @@ export async function resumeTasks() {
 }
 export async function pickUp(t: Row) {
   const chatId = t.workConversationId!;
-  // an agent it handed to carries on by itself (jobs.ts markOrphanedJobs) and reports back there
-  if (await db.query.jobs.findFirst({ where: and(eq(jobs.conversationId, chatId), eq(jobs.status, "working")), columns: { id: true } })) return;
   const last = await db.query.messages.findFirst({ where: and(eq(messages.conversationId, chatId), eq(messages.role, "user")), orderBy: desc(messages.createdAt) });
   const tried = (last?.parts as { text?: string }[] | undefined)?.some((p) => p.text?.startsWith(RESUMED_PREFIX));
   if (last && !tried && Date.now() - last.createdAt.getTime() < 30 * 60_000) return void work(t, !!t.job && !t.repeatKey, RESUMED).catch((error) => console.error("task run failed", t.id, error));
   await ended(t.id, chatId, "a fix: it was cut off");
 }
 
+// A go that ended with its task still open
+const NOT_FINISHED = (name: string) =>
+  `${TAKEN_OVER_PREFIX}This isn't finished: its task is still open. Carry on from where you stopped, to the end, then update it as its first message says. What was already sent, filed, paid or saved is done, never twice. Something only ${name} can settle: ask them now. ${name} told you to stop or leave it: don't carry on, set it cancelled.`;
+
 // What the AI is told when one of its tasks starts (work, above); the evals send the same words.
-export function taskMessage(o: { id: string; title: string; asker: string; due: string | null; run: number; notes: string | null; here: boolean; mainChat: string | null; handTo: string | null; agent: string | null }) {
+// chat: the one it was set up in; back: asked for there to start at once, so its last words go back there as the answer
+export function taskMessage(o: { id: string; title: string; asker: string; due: string | null; run: number; notes: string | null; chat: string | null; back: boolean }) {
   return [
     `${TASK_PREFIX}Task ${o.id} from the Tasks list, for you, asked by ${o.asker}: ${o.title}`,
     ...(o.due ? [`Due: ${o.due}`] : []),
     ...(o.run > 1 ? [`This is run ${o.run} of this task.`] : []),
     ...(o.notes ? ["", "How to do it:", o.notes] : []),
-    ...(o.here ? ["", "You set it up earlier in this chat: what was said above is its background."] : []),
-    ...(o.mainChat ? ["", `You set it up in your main chat with ${o.asker}; for what was said there: \`emplio history search <words> --chat ${o.mainChat}\`.`] : []),
+    ...(o.chat ? ["", `You set it up in a chat with ${o.asker}; something missing above: \`emplio history search <words> --chat ${o.chat}\`.`] : []),
     "",
-    `First check it's still needed: ${o.asker} may have answered it or done it since (\`emplio history search <words>\`, recent messages first). If so, mark it done and say so in one line.`,
+    ...(o.back && o.run <= 1 ? [] : [`First check it's still needed: ${o.asker} may have answered it or done it since (\`emplio history search <words>\`, recent messages first). If so, mark it done and say so in one line.`]),
     ...(o.run > 2 ? [`It has run ${o.run - 1} times already: if nothing has changed, don't push it again; set it waiting on ${o.asker} instead of rescheduling.`] : []),
-    o.handTo
-      ? `Hand it to your ${o.handTo} agent now: \`emplio hand ${JSON.stringify(o.agent)}\`, with the task and how to do it as its brief. Wait for its report and check it, then update the task:`
-      : "Do it now. Then update the task:",
+    "Do it now. Then update the task:",
     `- finished: \`emplio tasks done ${o.id}\``,
     `- needs a person (a decision, an OK, a reply): \`emplio tasks update ${o.id} --status waiting --waiting "<who and what>"\``,
     `- only time will help (a reply due, a site that's down): \`emplio tasks update ${o.id} --status todo --due <when to try again>\` (it starts again then). Stuck on anything ${o.asker} could settle: ask them now instead`,
     `When ${o.asker} writes here later, leave it right again the same way. They say not now, or to wait: \`--status todo --due <the day they gave, else tomorrow 10:00>\`, so it stops asking them.`,
-    `End with one line of under 12 simple words for ${o.asker}: the result, or what they must decide. Nothing new since the last run: say so in under 12 simple words.`,
+    o.back
+      ? `Your last message goes back to that chat as your answer to ${o.asker}: what they asked for itself (the figures, the names, the list), first and in full, in few plain words. A file they asked for: \`emplio files show\` it. Nothing about how you did it. Something waits on ${o.asker} (an OK, a question): say what, never where its card is.`
+      : `End with one line of under 12 simple words for ${o.asker}: the result, or what they must decide. Nothing new since the last run: say so in under 12 simple words.`,
   ].join("\n");
 }
 
@@ -808,8 +902,6 @@ options: --to <email, name, me or ai>  who does it (default: ai)
          --private yes|no              only the owner, admins, who does it and who asked see it (and a private client's handlers)
          --client <name>               the client it's for (emplio clients list); "none" clears it. Added in a
                                        client's chat: theirs unless said otherwise
-         --agent <name>                the agent of yours that does it (emplio agents list); "none": you
-                                       do it yourself
          --actions a,b                 with --every: every app action its runs take that sends or changes something
                                        (gmail.send_email); the person allows them once on a card, and runs may do
                                        only those
@@ -823,7 +915,7 @@ options: --to <email, name, me or ai>  who does it (default: ai)
                                        Files=quarterly: those whose Files detail is quarterly): each
                                        time it comes round, one task per client, titled with the client and the
                                        period ("Monthly report · Northwind · Nov 2026"), for who handles them
-                                       (or the AI with --agent), never twice for one client and period
+                                       (or you with --to ai), never twice for one client and period
          --due-days <n>                with --clients: each of those tasks is due n days after (default 7)`;
 
 export const line = (t: Task, tz: string) =>
@@ -837,11 +929,11 @@ export const line = (t: Task, tz: string) =>
 
 // A repeating task is an automation underneath (automations.ts): `repeat` saves one, as this chat's person.
 // asked by code (the Python library): a task as data
-const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt ? new Date(t.dueAt).toISOString() : null, assignee: t.assigneeName, agent: t.agentName, waiting_on: t.waitingOn ?? null, asked_by: t.requesterName ?? null, client: t.clientName ?? null });
+const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.status, due: t.dueAt ? new Date(t.dueAt).toISOString() : null, assignee: t.assigneeName, waiting_on: t.waitingOn ?? null, asked_by: t.requesterName ?? null, client: t.clientName ?? null });
 
 // Emplio finishing one of its own tasks leaves it ready for review: the person resolves it (or it resolves itself after
-// REVIEW_DAYS). A person's task it marks done for them (they said so) is done.
-const finishedAs = (t: Pick<Row, "assigneeId"> | undefined): TaskStatus => (t && !t.assigneeId ? "review" : "done");
+// REVIEW_DAYS), unless they get it as the answer in the chat they asked in. A person's task it marks done for them (they said so) is done.
+const finishedAs = async (t: Row | undefined): Promise<TaskStatus> => (t && !t.assigneeId && !(await askedIn(t)) ? "review" : "done");
 
 export async function tasksCommand(w: Who, conversationId: string, args: string[], repeat?: (name: string, file: string) => Promise<string>, data = false) {
   const finished = async (id: string) => finishedAs(await find(w, id));
@@ -887,7 +979,6 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     if (opts.status !== undefined) i.status = opts.status as TaskStatus;
     if (opts.waiting !== undefined) i.waitingOn = opts.waiting;
     if (opts.title !== undefined) i.title = opts.title;
-    if (opts.agent !== undefined) i.agent = opts.agent === "none" ? null : opts.agent;
     if (opts.private !== undefined) i.private = !/^(no|false|off|0)$/i.test(opts.private.trim());
     return i;
   };
@@ -915,8 +1006,8 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     // run once couldn't find the reminder it had just set up with --all, and set it up twice more)
     const plain = !["done", "due", "who"].some((k) => k in opts);
     const repeating = plain ? (await listAutomations(w.workspaceId).catch(() => [])).filter((a) => a.enabled && !a.error && a.when !== "manual") : [];
-    if (data) return JSON.stringify([...list.map(asData), ...repeating.map((a) => ({ repeats: a.when === "schedule" ? a.schedule : a.when === "new client" ? "for each new client" : `on ${a.trigger}`, agent: a.agent ?? null, who: a.who, job: a.job, name: a.name }))]);
-    const rep = repeating.map((a) => `repeats\t${a.when === "schedule" ? `"${a.schedule}"` : a.when === "new client" ? "for each new client" : `on ${a.trigger}`}\t${a.job ? "a saved job" : (a.agent ?? a.who ?? "you")}\t${a.name}${a.clients ? ` (for ${a.clients.includes("*") ? "every active client" : a.clients.join(", ")})` : ""}`);
+    if (data) return JSON.stringify([...list.map(asData), ...repeating.map((a) => ({ repeats: a.when === "schedule" ? a.schedule : a.when === "new client" ? "for each new client" : `on ${a.trigger}`, who: a.who, job: a.job, name: a.name }))]);
+    const rep = repeating.map((a) => `repeats\t${a.when === "schedule" ? `"${a.schedule}"` : a.when === "new client" ? "for each new client" : `on ${a.trigger}`}\t${a.job ? "a saved job" : (a.who ?? "you")}\t${a.name}${a.clients ? ` (for ${a.clients.includes("*") ? "every active client" : a.clients.join(", ")})` : ""}`);
     if (!list.length && !rep.length) return "No tasks match.";
     return [...list.map((t) => line(t, tz)), ...rep, "", "In full: emplio tasks show <id>; repeating ones: emplio automations show <name>."].join("\n");
   }
@@ -948,7 +1039,6 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
       "---",
       "when: schedule",
       `schedule: ${JSON.stringify(opts.every)}`,
-      ...(opts.agent ? [`agent: ${JSON.stringify(opts.agent)}`] : []),
       ...(who ? [`who: ${JSON.stringify(who)}`] : []),
       ...(opts.clients ? [`clients: ${opts.clients.trim().toLowerCase() === "all" ? "all" : JSON.stringify(opts.clients.split(",").map((c) => c.trim()).filter(Boolean))}`] : []),
       ...(opts["due-days"] ? [`due: ${Number.parseInt(opts["due-days"], 10) || 7}`] : []),
@@ -982,7 +1072,7 @@ export async function tasksCommand(w: Who, conversationId: string, args: string[
     const now = await find(w, words[0]);
     // done in its own chat: "doing" set from another one starts nothing, and it would say so for good
     if (now && i.status === "doing" && !now.assigneeId && now.status !== "doing" && now.workConversationId && now.workConversationId !== conversationId)
-      return `error: it's worked on in its own chat. emplio tasks answer ${now.id.slice(0, 8)} "<all they said for it>" carries it on there; don't do it here too, or hand it to an agent`;
+      return `error: it's worked on in its own chat. emplio tasks answer ${now.id.slice(0, 8)} "<all they said for it>" carries it on there; don't do it here too`;
     // its card is up (an OK, a code, a question): what the task waits on stays the card's, so Home shows it and the answer
     // carries the task on. Emplio's own words for it would hide it
     if (now?.status === "waiting" && i.status === "waiting" && [OK, ANSWER].some((x) => now.waitingOn?.startsWith(x))) delete i.waitingOn;
@@ -1025,7 +1115,6 @@ const BODY = {
     status: { type: "string", enum: [...TASK_STATUSES] },
     waitingOn: { type: ["string", "null"], maxLength: 300 },
     assigneeId: { type: ["string", "null"], format: "uuid" },
-    agent: { type: ["string", "null"], maxLength: 100 },
     dueAt: { type: ["string", "null"], maxLength: 40 },
     client: { type: ["string", "null"], maxLength: 200 },
     updatedAt: { type: "string", maxLength: 40 },
@@ -1039,6 +1128,11 @@ export async function taskRoutes(app: FastifyInstance) {
     return listTasks(ctx, {});
   });
 
+  // the jobs at work for this chat, or waiting on an answer: a strip over its message box. Polled while the chat is open.
+  app.get<{ Params: { id: string } }>("/conversations/:id/working", { schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } }, async (req, reply) => {
+    const w = await context(req, reply);
+    if (w) return workingFrom(w, req.params.id);
+  });
   app.post<{ Body: TaskInput }>("/tasks", { schema: { body: { ...BODY, required: ["title"] } } }, async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;

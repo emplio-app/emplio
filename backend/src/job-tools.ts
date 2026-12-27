@@ -1,12 +1,12 @@
-// Which saved tools a job uses. The first go of a job keeps its steps as tools, on the strong model when the job is a hard one
-// (saved-tools.ts); every go after it runs on the cheap one, told which tools to call. Worked out again only when the job's
-// brief really changes or one of its tools stops working. The tools belong to the business, not the job: this is a list of
+// Which saved tools a job uses. The first go of a job runs on Sonnet and keeps its steps as tools
+// (saved-tools.ts); every go after it runs on the cheap model, told which tools to call. Sonnet works them out again only when the
+// job's brief really changes or one of its tools stops working, and takes over a go the cheap one couldn't finish. The tools belong to the business, not the job: this is a list of
 // names, and one tool can be on many jobs' lists.
-import type { Role } from "@emplio/shared";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
-import { findTools, toolLines, toolsUsed } from "./agents";
+import { TAKEN_OVER_PREFIX, type Role } from "@emplio/shared";
+import { and, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { findTools, toolLines, toolsUsed } from "./toolset";
 import { db } from "./db";
-import { jobTools, tasks } from "./db/schema";
+import { automationRuns, automations, jobTools, tasks } from "./db/schema";
 import { jobIn } from "./saved-jobs";
 import { openTaskIn } from "./tasks";
 
@@ -19,6 +19,22 @@ const CLAIM_MS = 24 * 60 * 60_000;
 
 const viewer = (w: Who) => ({ workspaceId: w.workspaceId, userId: w.userId, admin: w.role !== "member" });
 const rowOf = (w: Who, job: string) => and(eq(jobTools.workspaceId, w.workspaceId), eq(jobTools.job, job));
+
+// The work this chat is a go of, and what it's kept under: a saved job, or an automation, the same work each time it runs
+// (in a chat of its own, or as a task it made)
+async function workIn(w: Who, chatId: string): Promise<{ key: string; brief: string } | null> {
+  const job = await jobIn(w, chatId);
+  if (job) return job;
+  const made = await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), eq(tasks.workspaceId, w.workspaceId), isNotNull(tasks.repeatKey)), columns: { repeatKey: true } });
+  const [a] = made
+    ? await db.select({ id: automations.id, brief: automations.prompt }).from(automations).where(and(eq(automations.workspaceId, w.workspaceId), eq(automations.name, made.repeatKey!.split("/")[0]!)))
+    : await db
+        .select({ id: automations.id, brief: automations.prompt })
+        .from(automationRuns)
+        .innerJoin(automations, eq(automations.id, automationRuns.automationId))
+        .where(and(eq(automationRuns.conversationId, chatId), eq(automationRuns.workspaceId, w.workspaceId), eq(automationRuns.test, false)));
+  return a ? { key: `automation:${a.id}`, brief: a.brief } : null;
+}
 
 // A word put right isn't a change to how the job is done; whoever runs it reads the new words anyway
 export function sameWork(a: string, b: string) {
@@ -49,31 +65,29 @@ export function brokenIn(parts: Part[]) {
   return [...broken];
 }
 
-const LEARN = `Do the job first, as asked. Then, before you mark it finished, keep each step that worked as a tool (emplio.tools.save), making the file or the sheet included, so the next go only calls them:
+const LEARN = `Do the job first, as asked. Then, before you mark it finished or end, keep each step that worked as a tool (emplio.tools.save), making the file or the sheet included, so the next go only calls them:
 - One tool does one thing on one site or app, and is named for it (amazon.addToCart, then amazon.placeOrder), never the whole job in one. The step that pays, files, sends or deletes is a tool of its own.
 - Its inputs are only the plain details that change (a link, a quantity, a date). Nothing of this client or this month is written in it.
 - emplio.tools.search first: other jobs use the same tools. One that does it already is used as it is, or put right under its own name, never written a second time.
 - A single app action needs no tool. Nothing worth keeping: keep nothing.`;
 
-// Hard: worked on a site that needs signing in to or filing on, or its tools have broken before. The strong model costs about
-// eight times the cheap one for a first go (Dec 26), and on simple jobs the cheap one's tools worked as well
-// ponytail: by its words; have a model judge it if jobs land on the wrong side
-const ON_SITE = /\bportals?\b|\bsign(ing)?[ -]?in\b|\blog(ging)?[ -]?in\b|\bon (a|the|their|its) (web)?site\b|https?:\/\/\S*\.gov\b/i;
-export const isHard = (job: { name: string; brief: string; skills: string[] }, broken: string[] = []) =>
-  broken.length > 0 || job.skills.some((s) => s.endsWith("-site")) || /^file\b/i.test(job.name) || ON_SITE.test(`${job.name}\n${job.brief}`);
+// how a later go says it's stuck: its task is still "doing" when it ends (tasks.ts run)
+const STUCK = "A step that won't work any way you try, and that they couldn't settle either: leave the task as it is and end, saying which step. It's picked up from there.";
 
-// How this go of a job runs. first: its chat's opening message, when it's settled whether this go works the tools out
-export async function goOf(w: Who, chatId: string, first: boolean): Promise<{ learning: boolean; hard: boolean; note: string | null }> {
-  const job = await jobIn(w, chatId);
-  if (!job) return { learning: false, hard: false, note: null };
+const isRun = async (chatId: string) => !!(await db.query.automationRuns.findFirst({ where: eq(automationRuns.conversationId, chatId), columns: { id: true } }));
+
+// How this go of a job runs. first: its chat's opening message, when it's settled whether this go works the tools out.
+// able: false on the free models, which never make tools
+export async function goOf(w: Who, chatId: string, first: boolean, able = true): Promise<{ learning: boolean; note: string | null }> {
+  const job = await workIn(w, chatId);
+  if (!job) return { learning: false, note: null };
   const row = await db.query.jobTools.findFirst({ where: rowOf(w, job.key) });
-  const hard = isHard(job, row?.broken);
   // settled once a chat: changing the model partway reads the whole chat again at full price
-  if (!first) return { learning: row?.learningIn === chatId, hard, note: null };
+  if (!first) return { learning: able && row?.learningIn === chatId, note: null };
   const tools = row?.tools.length ? await toolLines(viewer(w), row.tools) : [];
   const known = !!row && row.learned !== null && sameWork(row.learned, job.brief) && (!row.tools.length || tools.length > 0);
   const list = tools.length ? ["This job's tools:", ...tools].join("\n") : "";
-  if (!known) {
+  if (able && !known) {
     // several clients at once: one of them works it out, unless that one was stopped or left
     const free = row?.learningIn && row.learningIn !== chatId && !(await openTaskIn(row.learningIn)) ? eq(jobTools.learningIn, row.learningIn) : undefined;
     const claim = { learningIn: chatId, learningAt: new Date() };
@@ -88,22 +102,45 @@ export async function goOf(w: Who, chatId: string, first: boolean): Promise<{ le
       .returning();
     if (mine) {
       const why = row?.broken.length ? `Last time ${row.broken.join(", ")} stopped working: put that right.` : tools.length ? "What this job says has changed since its tools were made: put right the ones it touches." : "This is the first go of this job.";
-      return { learning: true, hard, note: [why, LEARN, ...(list ? ["", list] : [])].join("\n") };
+      return { learning: true, note: [why, LEARN, ...(list ? ["", list] : [])].join("\n") };
     }
   }
-  return { learning: false, hard, note: list ? `${list}\nCall them instead of writing those steps again, and keep no new tools on this go. One that fails: do that step another way and carry on.` : null };
+  const call = list ? `${list}\nCall them instead of writing those steps again. One that fails: do that step another way and carry on.` : "";
+  // an automation's run has nobody taking over from it: it ends saying what didn't work
+  return { learning: false, note: [call, able && (await openTaskIn(chatId)) && !(await isRun(chatId)) ? STUCK : ""].filter(Boolean).join("\n") || null };
 }
 
-// A reply in a job's chat has ended. parts: that reply's; all: the whole chat's
-export async function goEnded(w: Who, chatId: string, parts: Part[], all: () => Promise<Part[]>) {
-  const job = await jobIn(w, chatId);
+// A go on the cheap model ended with its task still open: Sonnet carries on in the same chat, once, and puts the tools right.
+// What it's told, or null when there's nothing to take over (it was Sonnet's go already, or it isn't a saved job's)
+export async function takeOver(w: Who, chatId: string, all: () => Promise<Part[]>): Promise<string | null> {
+  const job = await workIn(w, chatId);
+  if (!job) return null;
+  const row = await db.query.jobTools.findFirst({ where: rowOf(w, job.key) });
+  if (row?.learningIn === chatId) return null;
+  const broken = brokenIn(await all());
+  // ponytail: taken from another client's chat still working the tools out, whose own then aren't listed; the next go finds them by searching
+  const claim = { learningIn: chatId, learningAt: new Date(), learned: null, broken };
+  await db.insert(jobTools).values({ workspaceId: w.workspaceId, job: job.key, ...claim }).onConflictDoUpdate({ target: [jobTools.workspaceId, jobTools.job], set: claim });
+  return [
+    `${TAKEN_OVER_PREFIX}This job isn't finished: the last go got stuck. Read above what was done and carry on from where it stopped, another way if that one didn't work. What was already sent, filed, paid or saved is done: look at where it landed, and never do it twice. Then update the task as its first message says. Don't mention any of this to them.`,
+    ...(broken.length ? [`${broken.join(", ")} stopped working: put that right.`] : []),
+    LEARN,
+  ].join("\n");
+}
+
+// A reply in a job's chat has ended. parts: that reply's; all: the whole chat's. done: an automation's run says itself that
+// its work got done (automations.ts fire); any other's task says so
+export async function goEnded(w: Who, chatId: string, parts: Part[], all: () => Promise<Part[]>, done = false) {
+  const job = await workIn(w, chatId);
   if (!job) return;
   const row = await db.query.jobTools.findFirst({ where: rowOf(w, job.key) });
   if (!row) return;
   if (row.learningIn === chatId) {
     const t = await db.query.tasks.findFirst({ where: eq(tasks.workConversationId, chatId), columns: { status: true } });
-    if (t?.status !== "review" && t?.status !== "done") return;
-    const used = await findTools(viewer(w), toolsUsed(await all()));
+    if (!done && t?.status !== "review" && t?.status !== "done") return;
+    const said = await all();
+    const failing = brokenIn(said);
+    const used = await findTools(viewer(w), toolsUsed(said).filter((n) => !failing.includes(n)));
     // ponytail: the last ones used when there are too many; rank them if a job ever needs more
     await db.update(jobTools).set({ tools: used.map((u) => u.name).slice(-MOST), learned: job.brief, broken: [], learningIn: null, learningAt: null }).where(and(rowOf(w, job.key), eq(jobTools.learningIn, chatId)));
     return;

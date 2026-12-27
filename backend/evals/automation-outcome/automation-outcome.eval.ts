@@ -9,7 +9,7 @@ import type { World } from "../emplio";
 import type { Case } from "./cases";
 import { scorers, type Output } from "./scorers";
 
-// The app's files are loaded when first needed, not at the top (hand-off/hand-off.eval.ts says why).
+// The app's files are loaded when first needed, not at the top.
 const app = () => Promise.all([import("../emplio"), import("../../src/automations")]);
 
 type Input = { automation: string; chat: ModelMessage[]; world: World };
@@ -23,7 +23,7 @@ Eval<Input, Output, Case["expect"]>("Emplio", {
   // it may try again (hand the work back, run the step again) before it ends: each command gets the case's answer
   task: async ({ automation, chat, world }, { metadata, expected }) => {
     const [{ reply, pretend }, { outcome }] = await app();
-    const said = await reply({ agents: ["- LinkedIn Outreach (agents/linkedin-outreach, light): Sends LinkedIn connection invites", "- Order Keeper (agents/order-keeper, light): Keeps the Orders sheet up to date"] }, chat, (command) => pretend(command, world), 6, automation);
+    const said = await reply({}, chat, (command) => pretend(command, world), 6, automation);
     const out = { ...said, outcome: outcome(null, said.last ?? null) };
     // EVAL_DUMP=<file>: each try's case, answer and expectation, one JSON line each
     if (process.env.EVAL_DUMP) appendFileSync(process.env.EVAL_DUMP, `${JSON.stringify({ name: (metadata as { name: string }).name, expected, last: said.last, commands: said.commands, status: out.outcome.status })}\n`);

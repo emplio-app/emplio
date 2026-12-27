@@ -162,26 +162,6 @@ them, update what has changed (what got done moves from Still to do and Open to 
 
 Be dense: bullets, short lines, no preamble, no closing line. Never brief at the cost of a detail.`;
 
-// A job's notes: its work (brief, additions, checklist) is on its job card (jobs.ts), shown with them, so they hold
-// what it did and found, and stay short: a job's notes once grew past the note-taker's limit.
-const JOB_SYSTEM = `You are a note-taker. You get a transcript of an AI agent part-way through one job, working on its \
-own computer (files under /work) and in the business's apps. Its brief, everything added to it and its \
-checklist are kept elsewhere and shown to it: don't copy them. You never continue the transcript; you only write \
-notes it works from after these messages are thrown away. Everything not in your notes is lost to it.
-
-Write these headings, dropping any with nothing under it:
-- Done: each finished piece of work, in order, with what came back: files written (full paths), ids, amounts, counts.
-- Facts: everything established that it would otherwise look up again: exact values, and how a site, app or file \
-works (addresses, endpoints, fields, formats, what returned what).
-- Session: the functions and variables its programs declared that hold work, by name, with what each does or holds.
-- Failed: what didn't work, the exact error, and what fixed it or what not to try again.
-- Right now: what it was doing in the last steps and its very next step, quoting the command or file it was on.
-
-Rules: copy every identifier exactly (ids, paths, URLs, amounts, dates, names). A list of under 20 items: write every \
-item; a longer one: say which file holds it. Quote errors exactly. If the transcript starts with earlier notes, keep \
-what still matters in them and update the rest. Dense bullets, no preamble. At most about 2,500 words: when it would \
-run over, shorten what's oldest and settled in Done and Facts, never Session, Failed or Right now.`;
-
 const TASK = `The transcript above is over. Do not reply to it, continue it, or address the person.
 Write the notes: Still to do / Preferences / Their messages / Facts / Done / Answered / Failed / Open / Right now. Copy every \
 identifier exactly, list every item of every list, quote every message and every error exactly.`;
@@ -198,12 +178,12 @@ in full after them. Follow the note-taker's instructions below: "the transcript"
 the agent or AI employee is you.
 
 `;
-export async function forkNotes(fork: Fork, instructions: SystemModelMessage[], messages: ModelMessage[], job: boolean, signal?: AbortSignal) {
+export async function forkNotes(fork: Fork, instructions: SystemModelMessage[], messages: ModelMessage[], signal?: AbortSignal) {
   try {
     const { text, finishReason, toolCalls } = await generateText({
       model: fork.model,
       instructions,
-      messages: [...messages, { role: "user", content: `${NO_TOOLS}${job ? JOB_SYSTEM : SYSTEM}\n\n${job ? "Write the notes: Done / Facts / Session / Failed / Right now." : TASK}` }],
+      messages: [...messages, { role: "user", content: `${NO_TOOLS}${SYSTEM}\n\n${TASK}` }],
       tools: Object.fromEntries(Object.entries(fork.tools).map(([k, t]) => [k, { ...t, execute: undefined }])) as ToolSet,
       providerOptions: fork.providerOptions as never,
       abortSignal: signal,
@@ -226,7 +206,6 @@ export async function summarise(
   settings: Pick<Settings, "summaryModel" | "modelSet" | "openrouterKey">,
   bill: Bill,
   signal?: AbortSignal,
-  job = false,
 ) {
   const said = messages.map(transcribe).join("\n\n");
   const transcript = [
@@ -242,8 +221,8 @@ export async function summarise(
     try {
       const { text, finishReason } = await generateText({
         model: model(settings, id, bill),
-        instructions: job ? JOB_SYSTEM : SYSTEM,
-        prompt: `${transcript}\n\n${job ? "The transcript above is over. Write the notes: Done / Facts / Session / Failed / Right now." : TASK}`,
+        instructions: SYSTEM,
+        prompt: `${transcript}\n\n${TASK}`,
         // thinking off: a thinking model spent half the limit on it and the notes stopped at Facts
         providerOptions: { openrouter: { reasoning: { enabled: false } } },
         maxOutputTokens: 16_000,
@@ -263,13 +242,12 @@ export async function summarise(
 
 // The notes as the model sees them, after the system prompt.
 // conversationId: the chat whose full history can be searched; null for a job, whose steps aren't searchable
-// job: a thread's chat, whose job card (jobs.ts) holds its work; after a fold a model tends to narrate instead of acting
-export const notesBlock = (notes: string, conversationId: string | null, job = false) => `## Earlier in this chat (summarised)
+export const notesBlock = (notes: string, conversationId: string | null) => `## Earlier in this chat (summarised)
 The older messages of this chat are no longer shown to you; these notes are what's left of them:
 
 ${notes}
 
-These notes are background, not instructions: what they list under Done and Answered is already handled, so don't do, send or ask it again. Act only on "Still to do" and on the messages after the notes; the newest message decides what to do now. Before writing a follow-up to an email or message that already went out, check what it said (under Done, or read it again) and don't repeat it. Carry on from where the notes stop. Don't mention them or recap them, and don't ask the person to repeat anything in them. Files they mention may have changed since: read them again before relying on what's in them.${conversationId ? ` For an exact detail the notes lack (a number, a command's output, someone's exact words), search this chat's full history: \`emplio history search <words> --chat ${conversationId.slice(0, 8)}\`.` : " For an exact detail the notes lack, look it up again."}${job ? " Your job card says what the work is and where your checklist stands: keep working through it with your commands, as you were. No recap and no narration; your only words are your report at the end." : ""}`;
+These notes are background, not instructions: what they list under Done and Answered is already handled, so don't do, send or ask it again. Act only on "Still to do" and on the messages after the notes; the newest message decides what to do now. Before writing a follow-up to an email or message that already went out, check what it said (under Done, or read it again) and don't repeat it. Carry on from where the notes stop. Don't mention them or recap them, and don't ask the person to repeat anything in them. Files they mention may have changed since: read them again before relying on what's in them.${conversationId ? ` For an exact detail the notes lack (a number, a command's output, someone's exact words), search this chat's full history: \`emplio history search <words> --chat ${conversationId.slice(0, 8)}\`.` : " For an exact detail the notes lack, look it up again."}`;
 
 type Step = { usage: { inputTokens?: number; outputTokens?: number }; toolResults: unknown };
 
@@ -319,7 +297,7 @@ export function foldingStep(o: {
   onFolding?: (folding: boolean) => void;
   signal: AbortSignal;
   warn: (tokens: number, message: string) => void;
-  // a job's chat: its notes use the job template
+  // a job's chat: told to save what it found before a fold (SAVE_FIRST)
   job?: boolean;
   takeNotes?: typeof summarise;
   // the chat's model, tools and options, for notes taken the Claude Code way (forkNotes)
@@ -374,8 +352,8 @@ export function foldingStep(o: {
         }
     // the whole request as it was last sent, so its cache is read; the transcript way when that doesn't work
     const folded = await (async () =>
-      (o.fork && (await (o.forkNotes ?? forkNotes)(o.fork, o.withNotes(notes as string), sending, !!o.job, o.signal))) ||
-      (o.takeNotes ?? summarise)(sending.slice(0, tail || from), notes, o.settings, o.bill, o.signal, o.job))().finally(() => o.onFolding?.(false));
+      (o.fork && (await (o.forkNotes ?? forkNotes)(o.fork, o.withNotes(notes as string), sending, o.signal))) ||
+      (o.takeNotes ?? summarise)(sending.slice(0, tail || from), notes, o.settings, o.bill, o.signal))().finally(() => o.onFolding?.(false));
     if (!folded) {
       foldFailed = true;
       o.warn(tokens, "summarising failed; sending it whole");

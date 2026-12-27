@@ -70,8 +70,10 @@ export async function nextDetails(tx: Tx, w: Who, kind: FieldKind, fields: Clien
       const [row] = await tx
         .insert(clientFields)
         .values({ workspaceId: w.workspaceId, kind, key, name: clean(raw).slice(0, 60), position: fields.length })
+        // several records added at once, each with the same new fact: the first one's is everyone's
+        .onConflictDoUpdate({ target: [clientFields.workspaceId, clientFields.kind, clientFields.key], set: { key } })
         .returning();
-      f = { ...row!, type: "text" };
+      f = row!;
       fields.push(f);
       added.push(f.name);
     }

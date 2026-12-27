@@ -1,7 +1,5 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import type { JobSummary } from "@emplio/shared";
 import { CreditMeter } from "@cloud/client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -9,7 +7,7 @@ import { useState } from "react";
 import { FirmSwitch, SearchButton } from "@/components/chat/firm";
 import { RecentInMenu } from "@/components/chat/recent";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail } from "@/components/ui/sidebar";
-import { api, useConversations, useLiveEvents } from "@/lib/api";
+import { useConversations, useLiveEvents, useMe, useTasks } from "@/lib/api";
 import { useDoneSound } from "@/lib/done-sound";
 import { MENU, menuAt } from "@/lib/menu";
 import { useNeeds } from "@/lib/needs";
@@ -22,14 +20,11 @@ export function AppSidebar() {
   const { data: conversations } = useConversations();
   const { count } = useNeeds();
   useLiveEvents();
-  const { data: jobs } = useQuery({
-    queryKey: ["jobs"],
-    queryFn: () => api<JobSummary[]>("/jobs"),
-    refetchInterval: (q) => (q.state.data?.some((j) => j.status === "working") ? 3000 : false),
-  });
+  const me = useMe().data?.user.id;
+  const { data: tasks } = useTasks();
   // a chime when a reply or a job finishes while they're away from Emplio
   useDoneSound(conversations);
-  useDoneSound(jobs?.map((j) => ({ id: j.id, running: j.status === "working" })));
+  useDoneSound(tasks?.filter((t) => !t.assigneeId && t.requesterId === me).map((t) => ({ id: t.id, running: t.running })));
   return (
     <Sidebar collapsible="offcanvas">
       <SidebarHeader className="flex-row items-center justify-between gap-1 px-2 pt-3">

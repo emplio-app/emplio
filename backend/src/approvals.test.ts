@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { alwaysAllowedNamed, approve, decide, moveOn, outcome, TEST_NOT_DONE, waitingIn } from "./approvals";
 import { withoutCards } from "./chat";
 import { db } from "./db";
-import { approvals, conversations, jobs, users, workspaceMembers, workspaces } from "./db/schema";
+import { approvals, conversations, users, workspaceMembers, workspaces } from "./db/schema";
 import type { Session } from "./sandbox";
 
 test("only risky app actions ask: sending, deleting for good, money, sharing, catch-alls; uploads and trash just run", () => {
@@ -30,25 +30,24 @@ test("an action that can't be looked up is refused, not run without an OK", asyn
   expect(carded).toBe(false);
 });
 
-test("an ask is kept on the server from the moment it's shown to how the action went, also for a job's card", async () => {
+test("an ask is kept on the server from the moment it's shown to how the action went", async () => {
   const tag = crypto.randomUUID().slice(0, 8);
   const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
   const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com` }).returning();
   const who = { workspaceId: ws!.id, userId: user!.id };
   try {
-    const [main, jobChat] = [crypto.randomUUID(), crypto.randomUUID()];
-    await db.insert(conversations).values([{ id: main, ...who, title: "main", kind: "main" }, { id: jobChat, ...who, title: "job", kind: "job" }]);
-    await db.insert(jobs).values({ ...who, conversationId: main, chatId: jobChat, depth: 1, name: "send it" });
+    const main = crypto.randomUUID();
+    await db.insert(conversations).values({ id: main, ...who, title: "main", kind: "main" });
     const shown: Approval[] = [];
-    const s = { conversationId: jobChat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, notify: (a: Approval) => shown.push(a) } as unknown as Session;
+    const s = { conversationId: main, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, notify: (a: Approval) => shown.push(a) } as unknown as Session;
     const own = { title: "Send the invoice", readOnly: false, appName: "Mail", alwaysAsk: true, run: async () => {} };
     const row = (id: string) => db.query.approvals.findFirst({ where: eq(approvals.id, id) });
 
-    // asked from a job: waiting, and shown in the chat the person is in
+    // asked: waiting, in the chat it was asked in
     const asked = approve(s, "mail.send", { to: "priya@acme.com" }, { own });
     while (!shown.length) await new Promise((r) => setTimeout(r, 10));
     const id = shown[0]!.id;
-    expect(await row(id)).toMatchObject({ conversationId: jobChat, showIn: main, decision: null, result: null });
+    expect(await row(id)).toMatchObject({ conversationId: main, showIn: main, decision: null, result: null });
     expect(await waitingIn(main)).toBe(true);
 
     // allowed: the command goes on, and how it went lands on the card
@@ -152,31 +151,6 @@ test("Settings names an always-allowed action as its card did, or from its code 
   }
 });
 
-test("an agent that stopped waiting on its card carries on once the person answers it", async () => {
-  const tag = crypto.randomUUID().slice(0, 8);
-  const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
-  const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com`, name: "Asha" }).returning();
-  const who = { workspaceId: ws!.id, userId: user!.id };
-  try {
-    const [main, jobChat] = [crypto.randomUUID(), crypto.randomUUID()];
-    await db.insert(conversations).values([{ id: main, ...who, title: "main", kind: "main" }, { id: jobChat, ...who, title: "job", kind: "job" }]);
-    const [job] = await db.insert(jobs).values({ ...who, conversationId: main, chatId: jobChat, depth: 1, name: "send it", status: "done", report: "Waiting for Asha's OK" }).returning();
-    const shown: Approval[] = [];
-    const s = { conversationId: jobChat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, live: true, notify: (a: Approval) => shown.push(a) } as unknown as Session;
-    const own = { title: "Send the invoice", readOnly: false, appName: "Mail", run: async () => "sent to priya@acme.com" };
-    await approve(s, "mail.send", {}, { own, wait: false });
-    expect(await decide(shown[0]!.id, ws!.id, user!.id, "once")).toContain("Done");
-    // the job is sent what came of it and runs again (here nobody can run it, so it ends at once)
-    const waitingReport = (r?: { report: string | null }) => r?.report === "Waiting for Asha's OK";
-    let row = await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) });
-    for (let i = 0; i < 100 && waitingReport(row); i++) await new Promise((r) => setTimeout(r, 20)), (row = await db.query.jobs.findFirst({ where: eq(jobs.id, job!.id) }));
-    expect(row?.report).toBe("It couldn't start: nobody to run it as");
-  } finally {
-    await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
-    await db.delete(users).where(eq(users.id, user!.id));
-  }
-});
-
 test("Emplio reads a command's result without its Allow cards", () => {
   expect(withoutCards({ exitCode: 0, output: "sent", approvals: [{ id: "1", decision: "once" }] })).toEqual({ exitCode: 0, output: "sent" });
   expect(withoutCards({ exitCode: 0, output: "sent" })).toEqual({ exitCode: 0, output: "sent" });
@@ -208,29 +182,6 @@ test("an automation's test run does no risky step, even an allowed one, and says
   expect(await approve(s, "tools.leads.send_invite", { to: "a@b.co" }, { own })).toBe(TEST_NOT_DONE("tools.leads.send_invite", { to: "a@b.co" }));
   // reading still runs
   expect(await approve(s, "tools.leads.find", {}, { own: { ...own, readOnly: true } })).toBeNull();
-});
-
-test("a message in the chat a job's card is shown in skips that card too, not only one in the job's own chat", async () => {
-  const tag = crypto.randomUUID().slice(0, 8);
-  const [ws] = await db.insert(workspaces).values({ name: `approvals-test-${tag}` }).returning();
-  const [user] = await db.insert(users).values({ email: `approvals-test-${tag}@example.com` }).returning();
-  const who = { workspaceId: ws!.id, userId: user!.id };
-  try {
-    const [main, jobChat] = [crypto.randomUUID(), crypto.randomUUID()];
-    await db.insert(conversations).values([{ id: main, ...who, title: "main", kind: "main" }, { id: jobChat, ...who, title: "job", kind: "job" }]);
-    await db.insert(jobs).values({ ...who, conversationId: main, chatId: jobChat, depth: 1, name: "send it" });
-    const shown: Approval[] = [];
-    const s = { conversationId: jobChat, workspaceId: ws!.id, user: { id: user!.id, name: "Asha" }, settings: { approvals: "ask" }, notify: (a: Approval) => shown.push(a) } as unknown as Session;
-    const own = { title: "Send the invoice", readOnly: false, appName: "Mail", alwaysAsk: true, run: async () => {} };
-    const asked = approve(s, "mail.send", { to: "priya@acme.com" }, { own });
-    while (!shown.length) await new Promise((r) => setTimeout(r, 10));
-    expect(moveOn(crypto.randomUUID()).ids).toEqual([]); // another chat leaves it alone
-    expect(moveOn(main)).toEqual({ ids: [shown[0]!.id], waited: true });
-    expect(await asked).toContain("sent a message instead");
-  } finally {
-    await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
-    await db.delete(users).where(eq(users.id, user!.id));
-  }
 });
 
 test("anything on an editable card, nested too, can be changed before allowing, and the action runs what was allowed", async () => {

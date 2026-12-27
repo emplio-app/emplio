@@ -1,6 +1,6 @@
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gt, isNull, like, max, notInArray, notLike, or } from "drizzle-orm";
-import { BRIEF_PREFIX, REPORT_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, WORKERS_DONE_PREFIX, type Settings, type Task } from "@emplio/shared";
+import { BRIEF_PREFIX, REPORT_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, SILENT, WORKERS_DONE_PREFIX, type Settings, type Task } from "@emplio/shared";
 import { personFor } from "./automations";
 import { foldIdleChats, generateReply, quiet } from "./chat";
 import { heldBack, mainChat, post } from "./channels";
@@ -10,10 +10,9 @@ import { isReplying, notify } from "./live";
 import { settingsFor } from "./settings";
 import { chase, line, listTasks } from "./tasks";
 import { phoneAppUrl } from "./logins";
-import { readChats, SILENT } from "./reader";
 import { at, dayIn as day, hourIn, minuteIn, timezoneOf, when as time } from "./time";
 
-// Everyone on the team, the owner too, gets a morning brief and an end-of-day report (Settings → Schedule), on their own
+// Everyone on the team, the owner too, gets a morning brief and an end-of-day report (settings checkIns), on their own
 // clock, run as them in their main chat: made with what they may see (their tasks, their calendar and email) and only
 // for them. It says nothing when there's nothing for them. The same timer sends people's task reminders (`chase`).
 // Nothing here sees everyone's things: an agent that read every chat as the owner once put a private amount from an
@@ -95,7 +94,7 @@ async function taskResults(workspaceId: string, since: Date, tz: string, userId?
   ].join("\n");
 }
 
-// A business's working day (Settings → Schedule): from its morning brief to an hour after its report, 8pm
+// A business's working day (settings briefHour, reportHour): from its morning brief to an hour after its report, 8pm
 // without one. Rounds, briefs and the report happen only inside it.
 export const workingDay = (s: Pick<Settings, "briefHour" | "reportHour">) => {
   const report = s.reportHour === "off" ? null : Number(s.reportHour);
@@ -107,8 +106,6 @@ export const startMinute = (id: string) => (parseInt(id.replace(/[^0-9a-f]/gi, "
 const waitsToStart = (id: string, hour: number, start: number, tz: string) => hour === start && minuteIn(tz) < startMinute(id);
 
 async function tick() {
-  // readers run at any hour
-  await readChats().catch((error) => console.error("reading chats failed", error));
   // not awaited: the notes can take a while, and each chat is claimed so the next tick skips it
   void foldIdleChats().catch((error) => console.error("compacting idle chats failed", error));
   // each person's reminders, in their own work hours (tasks.ts)

@@ -50,7 +50,7 @@ export const canStop = (t: Task) => !t.assigneeId && (["doing", "waiting"].inclu
 export function useStop() {
   const queryClient = useQueryClient();
   const [dialog, confirm] = useConfirm();
-  const refresh = () => Promise.all([tasksQueryKey, conversationsQueryKey, ["working"]].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+  const refresh = () => Promise.all([tasksQueryKey, conversationsQueryKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   const again = useMutation({
     mutationFn: (t: Task) => api<Task>(`/tasks/${t.id}/start`, {}),
     onError: (e) => toast.error(e.message),
@@ -83,6 +83,5 @@ export function useStop() {
     // a reply it's giving in the chat of one that's finished or stopped: only that ends
     stopTask: (t: Task) => ask(t.title, ["todo", "doing", "waiting"].includes(t.status) ? { path: `/tasks/${t.id}`, body: { status: "cancelled" }, method: "PATCH" } : { path: `/conversations/${t.workConversationId}/stop` }),
     stopChat: (c: { id: string; title: string }) => ask(c.title, { path: `/conversations/${c.id}/stop` }),
-    stopWork: (w: { id: string; name: string }) => ask(w.name, { path: `/jobs/${w.id}/stop` }),
   };
 }

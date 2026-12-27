@@ -17,10 +17,9 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
-import { readFileSync } from "node:fs";
 import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { type PlanStep, FROM_EMPLIO, MODEL_SETS, modelFor, isReport, RESUMED_PREFIX, SHOWN_PREFIX, type Approval, type AskCard, type ConversationSummary, type NextStep, TASK_PREFIX, type UpdateConversationRequest } from "@emplio/shared";
+import { type PlanStep, AUTOMATION_PREFIX, MODEL_SETS, modelFor, isReport, SHOWN_PREFIX, SILENT, type Approval, type ConversationSummary, type NextStep, TASK_PREFIX, type UpdateConversationRequest } from "@emplio/shared";
 import { moveOn, openCardsIn, outcome, waitingIn } from "./approvals";
 import { listConnections } from "./integrations";
 import { mcpServerList } from "./mcp";
@@ -40,42 +39,41 @@ import { BACKGROUND_MAX_S, FOREGROUND_MAX_S } from "./computer";
 import { businessInstructions, commandLimit, codeMode, codeStep, computerNote, inCode, personalFiles, pictureOf, runBash, skillsList, sandboxPrompt, saveChanges, type Session, skillToFollow } from "./sandbox";
 import { type Fork, CONTEXT_MARK, foldingStep, notesBlock, RECENT_TOKENS, recentStart, summarise, trimOld, trimSteps } from "./compact";
 import { settingsFor } from "./settings";
-import { model, modelForJob, NAMING_MODEL } from "./models";
+import { makesTools, model, modelForJob, NAMING_MODEL, TOOL_MODEL } from "./models";
 import { timezoneOf, when } from "./time";
 import { failureGuard, outOfUsage, progressGuard, unlessStuck, type FailureGuard } from "./stuck";
 import type { Bill } from "./credit";
 import { cloud } from "./cloud";
 import { slashCommand } from "./skills";
 import { allowedIn, personFor } from "./automations";
-import { agentsList } from "./agents";
 import { describeMentions } from "./mentions";
 import { clientNote, labelFromMentions } from "./clients";
-import { AGENTS_HEADING, cardAnswered as agentTold, EMPLIO, DOER_PROMPT, JOB_MAX_STEPS, jobReply, MANAGER_PROMPT, openJobChat, stillWorking, threadsNote, untoldReports, wake, type Caller } from "./jobs";
+
+import { KEEP } from "./saved-jobs";
+import { CHAT_PROMPT, DOER_PROMPT, JOB_MAX_STEPS, LAST_LOOK, OWN_LIMIT } from "./work";
 import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
 import { askLine, BUTTONS_NOTE, keepingSent, sameAsk, writeNextStep } from "./next-step";
-import { holdRead, readLater, SILENT } from "./reader";
 import { goEnded, goOf } from "./job-tools";
-import { jobIn } from "./saved-jobs";
-import { cardAnswered, isSavedJob, openTaskIn, reopen, repliedIn, TASK, updateTask } from "./tasks";
+import { cardAnswered, guideOf, isOwnWork, openTaskIn, reopen, reopenedNote, repliedIn, startedNote, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
 import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
 import { z } from "zod";
 
-// a reply's time limit; waiting on jobs ends before it (jobs.ts), and they pick the chat up when done
+// a reply's time limit; a job goes on again after it (tasks.ts run)
 const REPLY_MS = 15 * 60_000;
-// in a saved job's own chat (doer), where the whole job is done: filing a return, say
+// in a job's own chat (doer), where the whole job is done: filing a return, say
 const DOING_MS = 60 * 60_000;
-// commands the agent runs itself in one reply before it is reminded to delegate, and how often after (longRun below)
+// commands it runs itself in one reply to a person before it's reminded that long work is a job, and how often after (longRun below)
 const LONG_RUN = 2;
 const LONG_RUN_AGAIN = 15;
 export const remindAt = (commands: number) => commands >= LONG_RUN && (commands - LONG_RUN) % LONG_RUN_AGAIN === 0;
 // The reminder a reply done by hand gets at 2 commands, then every 15 (longRun, below). Only a reminder: a hard stop
 // at 8 cut work off mid-site (41 times in a week) and split it between Emplio and a job.
-export const longRunNote = (nth: number, automation: boolean) =>
-  `[That's ${nth} commands in this reply, all done by you. ${automation ? "Long work gets handed off: if more than a few are left, hand off what's left now with \`emplio hand\`; if little is left, carry on." : `You're the manager: the doing goes to an agent. You have ${OWN_LIMIT - nth} more of your own at most; after that they aren't run. If this needs more, hand it off now with \`emplio hand <agent>\`, the brief saying what you've found so far.`}]`;
+export const longRunNote = (nth: number) =>
+  `[That's ${nth} commands in this reply; at most ${OWN_LIMIT} run here. If this needs more, start what's left as a job now (\`emplio tasks add\`), its notes saying what you've found so far; if little is left, carry on.]`;
 // The rule on saving skills (sandbox.ts "Skills:") was skipped in chat, by the cheaper models nearly always
 // (evals/skills), until it was said next to the work: on a reply's first command, and at the two moments it goes
 // wrong: a job's steps being written into the standing instructions, and a script run from tmp as if for the first time.
@@ -92,35 +90,24 @@ export const skillNote = (nth: number, command: string): string | null =>
 // process (-10004) whatever Privacy & Security allows. Without this the agent read it as a missing Automation grant
 // and sent the owner to System Settings (Logic Pro, Dec 8). The fence comes off only with the person's own switch (desktop 0.2.6).
 export const MAC_SCRIPTING_NOTE =
-  '[Error -10004 is the Mac blocking your commands from controlling other apps (osascript, AppleScript, System Events). Only one thing fixes it: the person turns on "Full access to this Mac" in Emplio\'s Settings → Sandbox, in the Mac app; nothing in System Settings does. If the business has the app\'s own connection, use that instead.]';
+  '[Error -10004 is the Mac blocking your commands from controlling other apps (osascript, AppleScript, System Events). Only one thing fixes it: the person turns on "Full access to this Mac" in Emplio\'s Settings, in the Mac app; nothing in System Settings does. If the business has the app\'s own connection, use that instead.]';
 export const macScriptingNote = (output: unknown) => (/\(-10004\)/.test(String(output ?? "")) ? MAC_SCRIPTING_NOTE : null);
 // The words shown for a command. The model is told it must write them; if it still doesn't, a stand-in beats failing the reply.
 export const commandLabel = z.preprocess((label) => label || "Running a command", z.string());
-// Handing off, the checklist and bug reports around it, asking the person, and setting up tasks, automations,
-// agents and saved jobs stay open at the limit.
+// The checklist, bug reports, asking the person, starting or setting up tasks, automations and saved jobs, and what ends the
+// work (its file shown, the client's record kept) stay open at the limit.
 // ponytail: matches anywhere in the command, so work chained onto one of these isn't counted; tighten if that shows up
-export const notCounted = (command: string) => /\bemplio (hand|threads|plan|ask|tasks|automations|agents|jobs)\b/.test(command) || isReport(command);
-// Commands Emplio may run itself in one reply to a person; past them the doing goes to an agent (refusal). The rule
-// alone (MANAGER_PROMPT) wasn't kept: 104 of 146 replies of 3+ commands in a week never handed off (Nov 13-17). A
-// hard stop at 8 was dropped once (it cut browsing off mid-site); Emplio has no browser now, so nothing is mid-site.
-// Nov 29: 3 → 8 (owner's call): at 3, "show me the draft" was refused right after the work that made it (#407)
-export const OWN_LIMIT = 8;
+export const notCounted = (command: string) => /\bemplio (plan|ask|tasks|automations|jobs|clients|contacts|files show)\b/.test(command) || isReport(command);
 // Why a command Emplio runs in a reply to a person isn't run, or null (the evals replay this). The browser is the
-// agents': browsing by hand filled Emplio's chat with pages on its dearer model and broke off mid-site.
-// Only the command itself, not a brief's text (after << or in emplio.hand(...)): it may well say "use emplio browser".
+// jobs': browsing here filled the chat with pages and broke off mid-site.
+// Only the command itself, not a brief's text (after << or in emplio.tasks.add(...)): it may well say "use emplio browser".
 // Nor one it installs for itself (Dec 25: a minute of pip and apt before it handed the site over).
 const OWN_BROWSER = /\b(pip3?|npm|npx|bunx?|apt(-get)?|brew|playwright)\b[^\n;&|]*\b(playwright|puppeteer|selenium|chromium|chrome|firefox)\b/;
 export const refusal = (command: string, nth: number): string | null => {
-  const [own = ""] = command.split(/<<|\bemplio hand \(/);
-  return /\b(emplio|ez) browser\b/.test(own) || OWN_BROWSER.test(own) ? NO_BROWSER : nth > OWN_LIMIT ? HAND_IT_OFF : null;
+  const [own = ""] = command.split(/<<|\bemplio tasks (?:add|answer)\b/);
+  return /\b(emplio|ez) browser\b/.test(own) || OWN_BROWSER.test(own) ? NO_BROWSER : nth > OWN_LIMIT ? MAKE_IT_A_JOB : null;
 };
-export const HAND_IT_OFF = `[Not run: that's more than ${OWN_LIMIT} commands of your own in this reply, so the rest is an agent's work. Hand it off now with \`emplio hand <agent>\`: the brief says what they asked, what you've found so far and what's left.]`;
-// A command of Emplio's own that failed: finding out why is work, and work is the agents'. Exit 1 in bash is often
-// grep finding nothing; in a program it's an error.
-export const FAILED_NOTE =
-  "[That failed. Working out why and getting past it is an agent's work, not yours: hand it off now with `emplio hand <agent>`, the brief saying what you were doing, the exact error and what you've found so far.]";
-export const failed = (result: { exitCode?: unknown }, code: boolean) =>
-  typeof result.exitCode === "number" && result.exitCode !== 0 && (code || result.exitCode !== 1);
+export const MAKE_IT_A_JOB = `[Not run: that's more than ${OWN_LIMIT} commands in this reply, so the rest is a job's. Start it now with \`emplio tasks add "<the work>" --notes "<the brief>"\`: what they asked, what you've found so far and what's left. Then end your reply.]`;
 // A step that starts by sleeping (inspired by Claude Code's guard): it holds the computer and the reply for nothing.
 // Only a leading sleep of 5 seconds or more; a short pause between calls is fine.
 const BARE_SLEEP = /^\s*(?:await\s+)?(?:sleep\(\s*|(?:bash|sh)\(\s*["'`]sleep\s+|sleep\s+)(\d+(?:\.\d+)?)/;
@@ -131,7 +118,7 @@ export const sleepRefusal = (text: string, code: boolean) =>
       : "[Not run: it starts by sleeping. Check for what you're waiting on in a loop with a limit instead, and give the command a timeout a little longer.]"
     : null;
 export const NO_BROWSER =
-  "[Not run: you have no browser; your agents do, each in its own one the person can watch. Hand this to an agent now with `emplio hand <agent>`: the brief says which site, what to do there and what to bring back.]";
+  '[Not run: there is no browser in this chat; a job has its own, which the person can watch. Start one now with `emplio tasks add "<the work>" --notes "<the brief>"`: which site, what to do there and what to bring back. Then end your reply.]';
 
 // How long the provider keeps a cached prompt: 5 minutes, or an hour at a dearer write (2x the input price, not
 // 1.25x). People pause between messages, often past 5 minutes, so their chats pay for the hour (most
@@ -146,7 +133,7 @@ const cacheMs = (people: boolean) => (people ? 60 : 5) * 60_000;
 // AGENT.md, a skill or the apps would make the provider re-read the whole chat at full price. The agent made
 // those edits itself or sees them with a look; the prompt takes them in after a pause, on a new day, or when
 // setup moves on. ponytail: in memory; a restart only means one rebuild per chat
-const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[]; job?: SystemModelMessage[] }>();
+const prompts = new Map<string, { key: string; at: number; system: SystemModelMessage[] }>();
 
 export const findConversation = (id: string, ctx: Ctx) =>
   db.query.conversations.findFirst({
@@ -321,6 +308,13 @@ export function holdChat(conversationId: string): Promise<() => void> {
   return before.then(() => (setTimeout(release, DOING_MS + 60_000), release));
 }
 
+// What a job's own chat was first told: its brief
+export async function firstTold(conversationId: string) {
+  const first = await db.query.messages.findFirst({ where: and(eq(messages.conversationId, conversationId), eq(messages.role, "user")), orderBy: asc(messages.createdAt) });
+  const text = first && textOf({ parts: first.parts } as UIMessage).trim();
+  return text ? `This job's first message, word for word (what's done since is in your notes; what they wrote later wins):\n${text.slice(0, 12_000)}` : "";
+}
+
 // The last thing the AI said in the chat: the end of its latest reply.
 export async function lastWords(conversationId: string) {
   const [reply] = await db
@@ -352,7 +346,7 @@ export async function freshStart(workspaceId: string, conversationId: string) {
 // Silent compaction. A chat that's gone quiet has lost its prompt cache, so its next message pays full price for
 // everything sent: past IDLE_FOLD_TOKENS, fold it now, but for the last few exchanges (compact.ts recentStart).
 // Not chats quiet for over a day (no burst of notes for old chats nobody may come back to), nor background chats,
-// which aren't talked to again. Job chats are: an agent's job carries on with the next piece of its work.
+// which aren't talked to again.
 const IDLE_FOLD_TOKENS = 40_000;
 const IDLE_FOLD_AFTER = 60 * 60_000;
 const IDLE_FOLD_UNTIL = 24 * 60 * 60_000;
@@ -360,7 +354,7 @@ const IDLE_FOLD_UNTIL = 24 * 60 * 60_000;
 const IDLE_FOLD_AT_ONCE = 5;
 export const idleChat = (now: number) =>
   and(
-    inArray(conversations.kind, ["main", "chat", "job"]),
+    inArray(conversations.kind, ["main", "chat"]),
     gte(conversations.contextTokens, IDLE_FOLD_TOKENS),
     lte(conversations.updatedAt, new Date(now - IDLE_FOLD_AFTER)),
     gte(conversations.updatedAt, new Date(now - IDLE_FOLD_UNTIL)),
@@ -377,7 +371,7 @@ export async function foldIdle(chat: typeof conversations.$inferSelect, takeNote
   const sent = history.slice(upto + 1);
   const folded = sent.slice(0, recentStart(sent, RECENT_TOKENS));
   if (!folded.length) return;
-  const notes = await takeNotes(await toNotes(folded), chat.summary, await settingsFor(chat.workspaceId), { workspaceId: chat.workspaceId, userId: chat.userId, conversationId: chat.id }, undefined, chat.kind === "job");
+  const notes = await takeNotes(await toNotes(folded), chat.summary, await settingsFor(chat.workspaceId), { workspaceId: chat.workspaceId, userId: chat.userId, conversationId: chat.id });
   if (!notes) return;
   // updatedAt stays: nothing happened in the chat, as far as the person can tell
   await db
@@ -416,7 +410,7 @@ export const callNote = (userName: string) =>
     // one text is both shown and heard: without a place for what's only to be seen, links and ids went into the
     // sentence and were read out (a Zoom link with its whole token, task e900e868). voice.ts never reads a ``` block
     "Never say anything a person wouldn't say on the phone: ids, codes, hashes, reference and order numbers, links, file names, email addresses. Call things by name (\"the Rahul task\", \"the class link\"). If they need to see one, put it after your words in a ``` block: it shows in the chat and isn't read aloud; out loud say only what it is (\"The link's in the chat.\").",
-    `Anything that takes more than a few seconds (a command, the browser, handing work to an agent): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
+    `Anything that takes more than a few seconds (a command, starting a job): first say in a few words that you're on it, then do it. When it's done, say the result in a sentence or two. Never read out long things: say you've put them in the chat.`,
     "Their words come from speech recognition and can be slightly off: go by what they clearly meant, and if a name or number is unclear, ask.",
     "Answer in the language they speak: English, Hindi, or a mix, as they do.",
   ].join("\n");
@@ -458,7 +452,7 @@ const GONE: Record<string, string> = {
   unfinished: "The checklist is finished or cleared: nothing is unfinished now.",
 };
 // sent on every message while it holds, however often it's been said: it has to outlast a long side topic
-const EVERY_TIME = new Set(["unfinished", "card", "files"]);
+const EVERY_TIME = new Set(["unfinished", "card", "files", "cut"]);
 export function contextNote(current: Record<string, string>, earlier: UIMessage[]): ContextData | null {
   const noteOf = (m: UIMessage) => (m.parts.find((p) => p.type === NOTE_PART) as { data?: ContextData } | undefined)?.data;
   const lastFull = earlier.map((m) => !!noteOf(m)?.full).lastIndexOf(true);
@@ -471,6 +465,23 @@ export function contextNote(current: Record<string, string>, earlier: UIMessage[
 
 // Waits until no reply is running in the chat and the last one is saved.
 export const quiet = async (conversationId: string) => (await holdChat(conversationId))();
+
+// A turn in a chat that nobody typed (a background run ended, a site was shown), once the chat is free; on the person's
+// phone too if that's where they last wrote.
+// ponytail: the text of the reply goes to the phone, not approval buttons or files (channels.converse does those)
+export async function wake(w: { workspaceId: string; userId: string; conversationId: string }, text: string) {
+  const person = await personFor(w.workspaceId, w.userId);
+  if (!person) return;
+  const { wroteFromPhone, post } = await import("./channels");
+  const log = { error: (obj: unknown, msg: string) => console.error(`chat ${w.conversationId}: ${msg}`, obj) };
+  let failed = false;
+  for await (const chunk of (await generateReply(person, w.conversationId, { id: generateId(), role: "user", parts: [{ type: "text", text }] }, log))!) if (chunk.type === "error") failed = true;
+  if (failed) return;
+  await quiet(w.conversationId);
+  if (!(await wroteFromPhone(w.conversationId))) return;
+  const said = await lastWords(w.conversationId);
+  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true });
+}
 
 // A message added at the end of the chat once no reply is running in it.
 export async function postMessage(conversationId: string, m: { id: string; role: "user" | "assistant"; parts: unknown }) {
@@ -500,7 +511,9 @@ async function after(conversationId: string, id: string) {
 // without this it disowns it as made up.
 const fromNote = (p: { type: string; data: unknown }) =>
   p.type === "data-from" && typeof p.data === "string"
-    ? { type: "text" as const, text: `(Posted here from my background run in chat ${p.data}; \`emplio history show ${p.data}\` has how I got there. If it's a job still waiting on them, what they answer goes to it: \`emplio tasks answer ${p.data.slice(0, 8)} "<all they said for it>"\`, never an agent.)` }
+    ? { type: "text" as const, text: `(Posted here from my own job in chat ${p.data}: what it says was worked out and checked there, so stand by it; \`emplio history show ${p.data}\` has how. More for it, a change or an answer it waits for: \`emplio tasks answer ${p.data.slice(0, 8)} "<all they said for it>"\`.)` }
+    : p.type === "data-made" && (p.data as unknown[]).length
+      ? { type: "text" as const, text: `(They have the job's files under it: ${(p.data as { filename: string }[]).map((f) => f.filename).join(", ")}.)` }
     : p.type === NOTE_PART
       ? { type: "text" as const, text: (p.data as ContextData).text }
       : p.type === EXTRAS_PART
@@ -588,15 +601,14 @@ export const codeInput = z.object({
     .describe(`Seconds this may run (default: the limit in your instructions; at most ${FOREGROUND_MAX_S}). Finishing early returns at once, so be generous.`),
   step: z.number().int().optional().describe("When there's a checklist (emplio.plan): the number of the step this code works on. The person's checklist moves to it, ticking off the one before."),
 });
-// Code as the server's checks read commands: emplio.hand(...) reads as "emplio hand (", so the rules written for
+// Code as the server's checks read commands: emplio.tasks.add(...) reads as "emplio tasks add (", so the rules written for
 // commands (no browser in Emplio's own chat, what counts as handing off, the skill reminders) hold for code too
 export const asCommand = (code: string) => code.replace(/\bemplio((?:\.\w+)+)\s*\(/g, (_, path: string) => `emplio${path.split(".").join(" ")} (`);
 // a reply's command steps, whichever tool ran them
 export const isCommandPart = (type: string) => type === "tool-code" || type === "tool-bash" || type === "tool-python";
 
-// Who Emplio is in this chat and how it talks: the top of its prompt (jobs share it, jobs.ts).
-// agent: a job (jobs.ts), whose last message is a report, so the person-facing voice rules aren't sent to it
-export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">, automation?: string, agent = false): string[] {
+// Who Emplio is in this chat and how it talks: the top of its prompt.
+export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">, automation?: string): string[] {
   const who = `${ctx.userName} (${ctx.role})`;
   return [
     `You are Emplio, the AI employee of "${ctx.workspaceName}", shared by its owner and staff.`,
@@ -609,9 +621,7 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
           ? `The automation "${automation}" (company/automations/${automation}.md) started this chat, on behalf of ${who}. Nobody is watching or will answer questions: do the work; if something needs a person's decision or approval, stop and say what in a line or two (${ctx.userName} reads this later). Run the commands its instructions name directly, without first checking apps, the automation file or help.`
           : `You are talking with ${who}.`,
     `A bracketed note ending a message, starting "${CONTEXT_MARK}", is from us, not them (the latest is current): where they are (web app or phone), date and time zone (times are on their clock), setup left, their other chats, an unfinished checklist.`,
-    ...(agent
-      ? []
-      : automation
+    ...(automation
       ? ["Your last message is read later by a person: one or two lines, the result first, then anything they must decide, things called by name, never by id. No preamble, recap or offers."]
       : [
           "Reply like a sharp, warm employee texting a busy boss: one line, two at most (the result, then what they must decide or the one next step), however much work went into it; plain everyday words, never curt or blaming. Every word carries news: no preamble, restating, recap of steps, \"I checked…\", reassurance, generic offers or closing summary. Numbers, names and dates over adjectives. Explain only when asked, in a few short lines. A draft, plan or comparison they asked for is the work itself: as long as it needs. Headings and tables only for long content they asked for.",
@@ -622,8 +632,8 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
         ]),
     "Before saying you can't, try every other route you can see (another link, app or search, a screenshot, the page's source), not just a retry, then say what you tried. Do what they asked without coming back to ask; stop early only for what only they can give (a sign-in, a CAPTCHA, a decision). Before repeating a send or post, check whether it went.",
     "Commands that don't need each other's results go in the same step: they run side by side. Never do arithmetic in your head: totals, percentages, tax and dates come from code.",
-    "CRITICAL: Never reveal how you work inside (commands, emplio, sandbox, files, git, scripts, tools, the services behind them); if asked, say you can't share that. Their own setup (team, apps, automations, check-ins, tasks) they may see, by name; agents only when they ask. Never ids or slugs: call things by name (\"the Yogesh reply task\", \"Contoso's SEO retainer\", not contoso-seo). Everyday business words unless they're clearly technical.",
-    "To them you are Emplio, one point of contact: never bring up jobs, threads, agents, background runs, sessions or handing off on your own (\"I'm handing this to an agent\" is wrong); say in plain words what you're doing and what's left (\"Still checking the invoices\").",
+    "CRITICAL: Never reveal how you work inside (commands, emplio, sandbox, files, git, scripts, tools, the services behind them); if asked, say you can't share that. Their own setup (team, apps, automations, check-ins, tasks, jobs) they may see, by name. Never ids or slugs: call things by name (\"the Yogesh reply task\", \"Contoso's SEO retainer\", not contoso-seo). Everyday business words unless they're clearly technical.",
+    "To them you are Emplio, one point of contact: never bring up agents, background runs, sessions or handing off (\"I'm starting a separate job for this\" is wrong); say in plain words what you're doing and what's left (\"Still checking the invoices\").",
     // `emplio report` (activity.ts): kept in the activity log, and emailed only when PROBLEMS_EMAIL is set
     "Emplio itself broken, in a way that would hit any business (an emplio command or app action erroring or misbehaving when it shouldn't): `emplio report \"<one line: what's broken>\" <<'EOF'` with what you were doing, the exact command, the error and what you expected, in a command of its own, for whoever runs Emplio; then carry on or say plainly you couldn't. Never for this business's own saved tools or files (fix them yourself), a missing key or sign-in (tell the person), a site that's down, a person's mistake, or how a job went (that goes in your reply).",
   ];
@@ -631,14 +641,14 @@ export function agentRules(ctx: Pick<Ctx, "workspaceName" | "userName" | "role">
 
 // Emplio's shared instructions as one text, from pieces already read. The evals (backend/evals/emplio.ts) build
 // theirs with this too, so they check the wording the app sends.
-export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; agent?: boolean; doer?: boolean }) =>
+export const emplioPrompt = (p: { rules: string[]; computer: string; team: string[]; connected: string; business: string; userName: string; personal: string; skills: string[]; round?: boolean; doer?: boolean }) =>
   [
     ...p.rules,
     "",
     p.computer,
     "",
-    // an agent does the work: how Emplio manages it is no use to it (its own rules come with its job, jobs.ts RULES)
-    ...(p.agent ? [] : [p.doer ? DOER_PROMPT : MANAGER_PROMPT, ""]),
+    // a background round has its own brief (heartbeat.ts)
+    ...(p.round ? [] : [p.doer ? DOER_PROMPT : CHAT_PROMPT, ""]),
     "## Team",
     ...p.team,
     "",
@@ -651,7 +661,7 @@ export const emplioPrompt = (p: { rules: string[]; computer: string; team: strin
     `## About ${p.userName} (me/profile.md and me/preferences.md)`,
     p.personal,
     "",
-    p.agent ? "## Skills (read the matching SKILL.md before you start)" : "## Skills (the matching one is an agent's work: hand it to the agent that has it, naming the skill in the brief)",
+    "## Skills (read the matching SKILL.md before you start; a job you start: name it in the brief)",
     ...p.skills,
     "",
   ].join("\n");
@@ -793,7 +803,7 @@ export async function generateReply(ctx: Ctx, id: string, message: UIMessage, lo
       },
     });
   // their new message answers any OK card still open in this chat: skipped (approvals.ts). Only the person's own
-  // (`via`): an agent's report, a restart or a message to a job waits for the card like anything else
+  // (`via`): a restart or a message to a job waits for the card like anything else
   if (via) moveOn(id);
   // after the reply running here, if there is one; let go once this one is saved (onEnd), or if it never starts
   const release = await holdChat(id);
@@ -818,8 +828,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     where: and(eq(messages.id, message.id), eq(messages.conversationId, id)),
   });
   if (!saved) return null;
-  // a reader waits until it's quiet again (reader.ts)
-  await holdRead(id);
   const later = await after(id, message.id);
   const dropped = later.length ? await db.delete(messages).where(and(eq(messages.conversationId, id), inArray(messages.id, later))).returning({ id: messages.id }) : [];
   await db.update(conversations).set({ headId: message.id, updatedAt: new Date() }).where(eq(conversations.id, id));
@@ -846,19 +854,19 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // (so does notes from another version: their message isn't on this one's path)
   const [history, attachments] = await Promise.all([loadMessages(id, dropped.length ? null : chat.summaryUpto), chatFiles(id, ctx.workspaceId)]);
   let { summary: notes, summaryUpto, contextTokens } = chat;
-  // a job's own chat: it replies as the job (jobs.ts), whoever wrote
-  const job = chat.kind === "job" ? await jobReply(id) : null;
-  // a saved job's own chat (File GSTR-1 for Kaveri): Emplio does it there itself, browser and all, and hands nothing on.
-  // A helper in between was a second card for one job, and a second one telling it what the person said
-  const doer = !job && chat.kind === "background" && (await isSavedJob(id));
-  // its first go works out its tools, on the strong model when it's a hard one; the ones after call them (job-tools.ts)
-  const starting = doer && textOf(message).startsWith(TASK_PREFIX);
-  const go = doer ? await goOf(ctx, id, starting).catch((error) => (log.error(error, "reading the job's tools failed"), null)) : null;
+  // work of Emplio's own, in a chat of its own (a saved job, a task, an automation's run): it does it there itself, browser
+  // and all. A helper in between was read twice, by itself and by Emplio, and nobody saw its card. "job": an agent's chat,
+  // from before Dec 2026, written in again
+  const doer = chat.kind === "job" || (chat.kind === "background" && automation !== HEARTBEAT && (!!automation || (await isOwnWork(id))));
+  // its first go works out its tools, on Sonnet; the ones after call them, on the cheap model (job-tools.ts)
+  const starting = doer && [TASK_PREFIX, AUTOMATION_PREFIX].some((p) => textOf(message).startsWith(p));
+  const go = doer ? await goOf(ctx, id, starting, settings.modelSet !== "free").catch((error) => (log.error(error, "reading the job's tools failed"), null)) : null;
+  const cut = cutOff.delete(id) && !automation;
   // they wrote in a task's own chat that waited on their answer or OK: it's being worked on again
   if (!automation && chat.kind === "background") {
     const again = doer && (await reopen(id));
     await cardAnswered(id, true).catch((error) => log.error(error, "updating the task failed"));
-    void repliedIn(id, ctx, doer, again).catch((error) => log.error(error, "updating the task failed"));
+    void repliedIn(id, ctx, again, cut).catch((error) => log.error(error, "updating the task failed"));
   }
   // a main chat answers where it was asked; anything else is a web chat or a channel's old thread
   const channel = via ?? (chat.kind === "main" ? "web" : chat.channel);
@@ -869,23 +877,28 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     await db.update(conversations).set({ summary: notes, summaryUpto, contextTokens }).where(eq(conversations.id, id));
   }
   const sent = summaryUpto ? history.slice(history.findIndex((m) => m.id === summaryUpto) + 1) : history;
-  const lastAsk = [...history].reverse().find((m) => m.role === "user" && !textOf(m).startsWith(RESUMED_PREFIX));
-  const unwatchedJob = !!job?.unattended && !!lastAsk && textOf(lastAsk).startsWith(FROM_EMPLIO);
+  // check-ins, automations and tasks: nobody waits on them, so a cheaper model
+  const brain =
+    automation === HEARTBEAT
+      ? // background rounds file and check, whatever the business's quality setting: always the cheap model
+        MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel
+      : go?.learning
+        ? TOOL_MODEL
+        : modelFor(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel");
   const session: Session = {
     reply: {},
+    savesTools: makesTools(brain),
     conversationId: id,
     workspaceId: ctx.workspaceId,
     workspaceName: ctx.workspaceName,
     user: { id: ctx.userId, name: ctx.userName, email: ctx.userEmail },
     role: ctx.role,
     settings,
-    // a job Emplio told something in a run nobody watches runs unwatched too (jobs.ts); so does carrying that on
-    // after a restart. What the person writes in its chat is watched.
-    automation: (!!automation && automation !== TASK) || unwatchedJob,
-    // an automation's run, or a job of one: what that automation was allowed to do, and all it lists
-    ...(await allowedIn(unwatchedJob ? job!.unattended! : id).then((a) => ({ allowedActions: a.allowed, listedActions: a.listed, testRun: a.test }))),
+    automation: !!automation && automation !== TASK,
+    // an automation's run: what that automation was allowed to do, and all it lists
+    ...(await allowedIn(id).then((a) => ({ allowedActions: a.allowed, listedActions: a.listed, testRun: a.test }))),
     task: automation === TASK,
-    watched: !automation && !job && chat.kind !== "background",
+    watched: !automation && !doer && chat.kind !== "background",
     sitesShown: new Set(),
     notesUpto: summaryUpto,
     background: automation === HEARTBEAT,
@@ -896,16 +909,14 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // the Stop button aborts through here; closing the tab doesn't (the reply finishes and is saved)
   const stopper = new AbortController();
   running.set(id, stopper);
-  // its jobs stop with Stop, not with "send now", which only interrupts the reply
+  // what it left running (a long command in the background) stops with Stop, not with "send now", which only interrupts the reply
   const helpers = new AbortController();
-  jobStops.set(id, helpers);
+  leftRunning.set(id, helpers);
   const steps: string[] = []; // the reply's command labels, listed in its git commit
-  let interrupted = false; // it ended for a waiting message, so the work isn't finished (a job's report, jobs.ts)
   const save = async () => {
     if (running.get(id) === stopper) {
-      interrupted = steered(id);
       running.delete(id);
-      jobStops.delete(id);
+      leftRunning.delete(id);
       steering.delete(id);
     }
     // commit body; the subject is built from the changed files. Title read now: the AI-written one lands after the first message.
@@ -931,10 +942,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     });
   };
   const toModel = async (ui: UIMessage[]) => toModelMessages(await resolveFiles(await withCards(ui)));
-  // human chats keep the provider's cache an hour, runs nobody types into 5 minutes (cacheFor). A job someone
-  // is following counts as human: it carries on with each new ask (jobs.ts carryOn), often after a pause past 5
-  // minutes (Nov 28: one bookkeeping job re-wrote its ~80k-token chat on most of its 89 asks)
-  const people = !automation && !job?.unattended;
+  // human chats keep the provider's cache an hour, runs nobody types into 5 minutes (cacheFor).
+  const people = !automation;
   const cache = cacheFor(people);
   // "/name ..." from the chat box's / menu: that SKILL.md (or which app to use) goes along with this message;
   // so does what each @mention in it points at. Saved with it (hidden in the app), like the context note below,
@@ -944,12 +953,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       sentFromNote((message.parts.find((p) => p.type === "data-sent-from") as { data?: unknown } | undefined)?.data),
       slashCommand(ctx, textOf(message)).catch((error) => (log.error(error, "loading skill failed"), null)),
       describeMentions(ctx, (message.parts.find((p) => p.type === "data-mentions") as { data?: unknown } | undefined)?.data).catch((error) => (log.error(error, "reading mentions failed"), null)),
-      // what its jobs did for the person in their own chats, which it wasn't woken for
-      job ? null : untoldReports(id).catch((error) => (log.error(error, "reading jobs' reports failed"), null)),
       // a saved job starting: the skills it follows, in hand, so its first step is the work and not reading them
       go?.note ?? null,
       ...(starting
-        ? (await jobIn(ctx, id).then((j) => j?.skills ?? [], (error) => (log.error(error, "reading the job's skills failed"), []))).map(async (name) => {
+        ? (await guideOf(ctx, id).catch((error) => (log.error(error, "reading the job's skills failed"), []))).map(async (name) => {
             const text = await skillToFollow(session, name).catch((error) => (log.error(error, "reading a job's skill failed"), null));
             return text ? `Follow this guide (the ${name} skill, already read for you):\n\n${text}` : `First read \`emplio skills use ${name}\`, and follow it.`;
           })
@@ -959,7 +966,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   const picked = (message.parts.find((p) => p.type === "data-mentions") as { data?: unknown } | undefined)?.data;
   await labelFromMentions(ctx.workspaceId, id, picked).catch((error) => log.error(error, "labelling the chat's client failed"));
   const client = (await db.query.conversations.findFirst({ where: eq(conversations.id, id), columns: { clientId: true } }))?.clientId;
-  const setup = await onboarding({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role, name: ctx.userName, automation: session.automation || !!job, task: session.task }).catch(() => "");
+  const setup = await onboarding({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role, name: ctx.userName, automation: session.automation, task: session.task }).catch(() => "");
   // on their own clock (time.ts)
   const tz = await timezoneOf(ctx.userId);
   const today = new Date().toLocaleDateString("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -974,20 +981,17 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     computer: computerNote(session),
     setup,
     ...(client && { client: await clientNote(ctx, client).catch(() => "") }),
+    ...(client && doer && { logins: await import("./logins").then((m) => m.clientLogins(ctx, client)).catch((error) => (log.error(error, "listing the client's sign-ins failed"), "")) }),
     ...(chat.kind === "main" && { chats: await otherChats(ctx) }),
-    // what `emplio hand` can pick: here, not in the instructions, so making an agent shows at once and costs no re-read
-    agents: await agentsList(session.workspaceId, { userId: ctx.userId, admin: ctx.role !== "member" }).then(
-      (list) => [AGENTS_HEADING, ...(list.length ? list : ["(none yet)"])].join("\n"),
-      (error) => (log.error(error, "listing agents failed"), "Your agents: unavailable right now; emplio agents list"),
-    ),
-    ...(!job && { jobs: await import("./saved-jobs").then((m) => m.jobsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role })).catch((error) => (log.error(error, "listing saved jobs failed"), "")) }),
-    threads: await threadsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId }, id, job?.caller ?? EMPLIO).catch((error) => (log.error(error, "listing threads failed"), "")),
-    // a job's card (jobs.ts) goes with the message, after the chat: it changes with every ask and checklist tick,
-    // and ahead of the chat it made the provider re-read all of it each time
-    ...(job && { card: await job.card().catch((error) => (log.error(error, "reading the job card failed"), "")) }),
-    ...(!automation && !job && { unfinished: unfinishedNote(chat.plan) }),
+    jobs: await import("./saved-jobs").then((m) => m.jobsNote({ workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.role })).catch((error) => (log.error(error, "listing saved jobs failed"), "")),
+    started: await startedNote(id).catch((error) => (log.error(error, "listing what this chat started failed"), "")),
+    ...(doer && !starting && { open: await reopenedNote(id).catch(() => "") }),
+    // more asked of a job whose start is folded into notes: what it was first told, word for word
+    ...(doer && !starting && notes && { brief: await firstTold(id).catch((error) => (log.error(error, "reading the job's first message failed"), "")) }),
+    ...(!automation && { unfinished: unfinishedNote(chat.plan) }),
+    ...(cut && { cut: "Their message stopped you partway through what you were doing, which isn't finished. Answer it in a line, then carry on in this same reply until that work is done and they have its result. Only if they say to stop, wait or do something else instead: do that." }),
     // Dec 11: "add this event" came with no picture, so it took the newest file in /work/in (from another chat)
-    ...(!automation && !job && { files: message.parts.some((p) => p.type === "file") ? "" : "No files attached to this message: anything in /work/in came with earlier messages or other chats." }),
+    ...(!automation && { files: message.parts.some((p) => p.type === "file") ? "" : "No files attached to this message: anything in /work/in came with earlier messages or other chats." }),
   };
   // the message being answered, as saved: a regenerate's old note and extras are worked out again
   const asked = sent.at(-1)!;
@@ -998,18 +1002,17 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     await db.update(messages).set({ parts: asked.parts }).where(eq(messages.id, asked.id));
   // this message, which stays word for word when everything before it is folded into notes
   const turn = await toModel(sent.slice(-1));
-  const promptKey = JSON.stringify([automation, !!job, doer]);
+  const promptKey = JSON.stringify([automation, doer]);
   const kept = prompts.get(id);
   const fresh = !!kept && kept.key === promptKey && Date.now() - kept.at < cacheMs(people);
   const system: SystemModelMessage[] = fresh ? kept!.system : [
     // static and large: cached by the provider so it isn't re-billed in full every message
     {
       role: "system",
-      // its own cache mark too, so jobs (same prompt, their own messages) read it from the cache
       providerOptions: { openrouter: { cacheControl: cache } },
       content: emplioPrompt({
-        rules: agentRules(ctx, automation, !!job),
-        computer: sandboxPrompt(session, !!job || doer, !job),
+        rules: agentRules(ctx, automation),
+        computer: sandboxPrompt(session, doer),
         team: (await listTeam(ctx.workspaceId)).map((m) => `- ${m.name ?? "(name not set)"} <${m.email}>, ${m.role}`),
         connected: await connectedNow(ctx).catch(() => "(unavailable right now; emplio apps list)"),
         // ponytail: read from Gitea on every message; cache per workspace if it shows up in latency
@@ -1029,40 +1032,34 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
             return ["(unavailable right now; look in company/skillset/ and me/skillset/)"];
           },
         ),
-        // a background round hands nothing off: how Emplio manages agents is no use to it
-        agent: !!job || automation === HEARTBEAT,
+        round: automation === HEARTBEAT,
         doer,
       }),
     },
   ];
-  // a job's rules and agent go after the shared prompt, so it stays cached for Emplio and every job alike. Kept
-  // like the system prompt: the agent's lessons and tools change as it works (it made those changes itself)
-  const asJob: SystemModelMessage[] = fresh && kept!.job ? kept!.job : job ? [{ role: "system" as const, content: job.prompt }] : [];
   prompts.delete(id);
-  prompts.set(id, { key: promptKey, at: Date.now(), system, job: asJob });
+  prompts.set(id, { key: promptKey, at: Date.now(), system });
   if (prompts.size > 2000) prompts.delete(prompts.keys().next().value!);
   const main = chat.kind === "main" ? [{ role: "system" as const, content: mainChatNote(ctx) }] : [];
   // on a voice call (voice.ts): what it writes is read out, so it writes to be heard. After the cached prompt, so
   // starting or ending a call doesn't re-bill it
-  const voice = !job && onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName) }] : [];
+  const voice = onCall(id) ? [{ role: "system" as const, content: callNote(ctx.userName) }] : [];
   // where a reply gets buttons under it (makeNextStep below), it writes them itself, as its last line
-  const buttons = !job && !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
+  const buttons = !automation && !voice.length && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" ? [{ role: "system" as const, content: BUTTONS_NOTE }] : [];
   // the chat's id stays out of the system prompt, which is the same for all of a person's chats and so cached once for all of them
   const here = { role: "system" as const, content: `This chat's id is ${id.slice(0, 8)}.` };
-  // a job's run gets more steps than a reply to a person: past them it carries on in a fresh run (jobs.ts CARRY_ON)
-  const maxSteps = job || doer ? JOB_MAX_STEPS : settings.maxSteps;
+  // a job's run gets more steps than a reply to a person: past them it's sent back to it (tasks.ts run)
+  const maxSteps = doer ? JOB_MAX_STEPS : settings.maxSteps;
   // a job whose checklist doesn't move is reminded about it (stuck.ts)
   const progress = progressGuard(chat.plan);
   // code mode: every command they mention, as a program calls it (sandbox.ts inCode)
   const asCode = (m: SystemModelMessage) => (codeMode() ? { ...m, content: inCode(m.content) } : m);
   const withNotes = (n: string | null) =>
-    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id, !!job) }] : []), here, ...main, ...voice, ...buttons, ...asJob].map(asCode);
+    [...system, ...(n ? [{ role: "system" as const, content: notesBlock(n, id) }] : []), here, ...main, ...voice, ...buttons].map(asCode);
   // past settings.compactAt, everything sent so far is folded into notes (compact.ts), but for the last few
   // exchanges; the notes end just before one of their messages, so what's sent after them starts with the person
   // set once the reply's stream exists (below)
   let announce: (chunk: UIMessageChunk) => void = () => {};
-  // the reply failed for lack of AI credit on our account (onError below): a job waits for it (jobs.ts)
-  let noCredit = false;
   const bill = { workspaceId: ctx.workspaceId, userId: ctx.userId, conversationId: id };
   const folding = foldingStep({
     settings,
@@ -1083,7 +1080,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     onFolding: (on) => announce({ type: "data-summarizing", data: on, transient: true }),
     signal: stopper.signal,
     warn: (tokens, message) => log.error({ conversationId: id, tokens }, message),
-    job: !!job,
+    job: doer,
   });
 
   // reasoning: thinks before answering and between tool calls (high: better plans, slower and pricier replies).
@@ -1091,7 +1088,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
   // on a voice call a quick think: every second of thinking is a second of silence on the line
-  const effort = go?.learning ? "high" : job || doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
+  const effort = go?.learning ? "high" : doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
@@ -1104,36 +1101,25 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   let heard = Date.now();
   const quietFor = channel === "web" ? 6 * 60_000 : 3 * 60_000;
   const nudge = () => {
-    if (automation || job || Date.now() - heard < quietFor) return null;
+    if (automation || Date.now() - heard < quietFor) return null;
     heard = Date.now();
     return `[${ctx.userName} hasn't heard from you in a few minutes. In your next step, before any command, tell them in one short line what's done and what's next, then carry on. Skip it if you're about to finish.]`;
   };
-  // A reply the agent is doing by itself gets reminders to re-pick how to do it (MANAGER_PROMPT): the rule alone
-  // wasn't enough, long work ran 40+ commands in the chat. A checklist doesn't count as handing off; a job does.
+  // A long reply to a person gets reminders that long work is a job (CHAT_PROMPT): the rule alone wasn't enough, it ran
+  // 40+ commands in the chat.
   let byHand = 0;
-  // said once a reply: the first of Emplio's own commands to fail
-  let toldFailed = false;
-  const failedOnce = (nth: number, result: Record<string, unknown>, inProgram: boolean) => {
-    if (!nth || toldFailed || !failed(result, inProgram)) return null;
-    toldFailed = true;
-    return FAILED_NOTE;
-  };
-  // Emplio as manager: in a person's chat, and in a task's own chat, which works the same way (tasks.ts work).
-  // Automations and check-ins run alone, with their own rules.
-  const managing = (!automation || automation === TASK) && !doer;
+  let keepAsked = false;
+  let askedToKeep = doer && JSON.stringify(history).includes(KEEP);
+  // talking with a person: long work goes to a job. A job's own chat does all of it; a check-in has its own rules
+  const talking = !automation && !doer;
   const longRun = (nth: number, result: Record<string, unknown>) => {
     // a checklist that moved is news for them too (nudge)
     if (result.plan) heard = Date.now();
-    if ((result.jobs as string[] | undefined)?.length) {
-      byHand = 0;
-      return null;
-    }
-    if (!nth || doer || !remindAt(nth)) return null;
-    return longRunNote(nth, !managing);
+    return nth && talking && remindAt(nth) ? longRunNote(nth) : null;
   };
-  // Emplio's bash, and its threads' (jobs.ts): `emplio hand` acts for whoever runs it
+  // its shell
   // `guard`: this run's check for commands that keep failing (stuck.ts)
-  const makeBash = (caller: Caller, guard: FailureGuard = failureGuard()) => tool({
+  const makeBash = (guard: FailureGuard) => tool({
     description: codeMode() ? CODE_DESCRIPTION : BASH_DESCRIPTION,
     inputSchema: (codeMode() ? codeInput : bashInput) as typeof bashInput,
     // A generator so a command waiting on the person's OK for an app action (approvals.ts) can show the
@@ -1152,7 +1138,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const command = code !== undefined ? asCommand(code) : input.command;
       // counted as it starts: several commands in one step run side by side
       const nth = notCounted(command) ? 0 : ++byHand;
-      const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (!caller.jobId && managing ? refusal(command, nth) : null);
+      const refusedWith = sleepRefusal(code ?? command, code !== undefined) ?? (talking ? refusal(command, nth) : null);
       const refused = !!refusedWith;
       if (!refused) steps.push(description);
       record({
@@ -1161,7 +1147,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         conversationId: id,
         kind: "command",
         summary: description,
-        detail: { command: (code ?? command).slice(0, 4000), ...(background && { background }), ...(caller.jobId && { job: caller.jobId }), ...(refused && { refused }) },
+        detail: { command: (code ?? command).slice(0, 4000), ...(background && { background }), ...(refused && { refused }) },
       });
       if (refused) {
         // through the failure guard, so a run that keeps pushing against the limit loses its commands and has to write
@@ -1171,11 +1157,23 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         yield note ? { ...result, output: `${output}\n\n${note}` } : result;
         return;
       }
-      const judged = <T extends Record<string, unknown>>(result: T) => {
+      const judged = async <T extends Record<string, unknown>>(result: T) => {
+        const closing = doer && /\bemplio tasks? done\b/.test(command);
+        // once a chat, however often it's closed again
+        const keep = closing && !askedToKeep ? await import("./saved-jobs").then((m) => m.keepNote(ctx, id)).catch((error) => (log.error(error, "asking whether to keep the job failed"), null)) : null;
+        // one more look at its work after that, and the question was forgotten: said again, once
+        const again = keepAsked && !/\bemplio jobs add\b/.test(command) ? "[Still to decide, before your answer: keep this work as a saved job, or not (asked above).]" : null;
+        keepAsked = !!keep;
+        if (keep) askedToKeep = true;
         const said = [
           guard.check(command, result),
           macScriptingNote(result.output),
-          ...(caller.jobId ? [] : [managing && skillNote(nth, command), managing && failedOnce(nth, result, code !== undefined), longRun(nth, result), nudge()]),
+          closing && LAST_LOOK,
+          keep,
+          again,
+          !automation && skillNote(nth, command),
+          longRun(nth, result),
+          nudge(),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -1188,7 +1186,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       const moved = reached?.moved;
       if (moved) yield { plan: moved };
       const cards = new Map<string, Approval>();
-      const started = new Set<string>();
       let changed = false;
       let finished = false;
       let wake = () => {};
@@ -1197,22 +1194,17 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         changed = true;
         wake();
       };
-      const onStarted = (ids: string[]) => {
-        for (const j of ids) started.add(j);
-        changed = true;
-        wake();
-      };
-      const now = { ...session, notify, started: onStarted, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description, ...(!caller.jobId && managing && { noBrowser: NO_BROWSER }) };
-      const done = (code !== undefined ? codeStep(now, code, caller, abortSignal) : runBash(now, command, background, abortSignal, caller)).then((r) =>
+      const now = { ...session, notify, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description, ...(talking && { noBrowser: NO_BROWSER }) };
+      const done = (code !== undefined ? codeStep(now, code, abortSignal) : runBash(now, command, background, abortSignal)).then((r) =>
         limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
       );
       done.finally(() => ((finished = true), wake())).catch(() => {});
       while (!finished) {
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));
         changed = false;
-        if (!finished) yield { approvals: [...cards.values()], ...(started.size && { jobs: [...started] }) };
+        if (!finished) yield { approvals: [...cards.values()] };
       }
-      let result = judged(await done);
+      let result = await judged(await done);
       const ranAt = Date.now();
       // Usage ran out during this command (the check before the reply only covers its start): no more commands,
       // and its next step is its last message, so the work stops at once but never without a word (stuck.ts)
@@ -1226,7 +1218,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
       // fresh in its mind as it finishes: the steps its answer covers get ticked too
       if (reached?.open && !result.plan)
         result = { ...result, output: `${String(result.output ?? "")}\n\n[Checklist: ${reached.open} not ticked yet. If all the work is done, run \`${code !== undefined ? "emplio.plan.done()" : "emplio plan done"}\` before your answer. Stopping to ask them something: leave it open.]` };
-      if (job) {
+      if (doer) {
         const note = progress.check((result.plan ?? moved) as PlanStep[] | undefined, !notCounted(command));
         if (note) result = { ...result, output: `${String(result.output ?? "")}\n\n${code !== undefined ? inCode(note) : note}` };
       }
@@ -1254,25 +1246,10 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
   });
 
-  const until = job ? job.until : Date.now() + (doer ? DOING_MS : REPLY_MS);
-  untils.set(id, until);
+  const until = Date.now() + (doer ? DOING_MS : REPLY_MS);
   const guard = failureGuard();
-  // a thread stops with Stop in the chat that started it, and with \`emplio threads stop\`
-  const stopAll = () => (stopper.abort(), helpers.abort());
-  if (job) jobStops.get(job.startedIn)?.signal.addEventListener("abort", stopAll, { once: true });
-  const jobEnded = job ? await job.began(stopAll) : null;
-
-  // check-ins, automations and tasks: nobody waits on them, so a cheaper model
-  const replyModel = job
-    ? modelForJob(settings, job.strong ? "chatModel" : "jobModel", { ...bill, agent: job.agent })
-    : automation === HEARTBEAT
-      ? // background rounds file and check, whatever the business's quality setting: always the cheap model
-        model(settings, MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel, bill)
-      : go?.learning && go.hard
-      ? // Sonnet at least, on Standard too, where every job after it gets the saving (Free stays free)
-        modelForJob(settings.modelSet === "save" ? { ...settings, modelSet: "default" } : settings, "chatModel", bill)
-      : modelForJob(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel", bill);
-  const tools = { [codeMode() ? "code" : "bash"]: makeBash(job?.caller ?? EMPLIO, guard) };
+  const replyModel = model(settings, brain, bill);
+  const tools = { [codeMode() ? "code" : "bash"]: makeBash(guard) };
   // notes are always the notes model's (Haiku): on the reply's own model and options when that's it, so they're read
   // from its cache; else the same request, read in full on the cheaper model, thinking off (compact.ts forkNotes)
   const notesId = modelFor(settings, "summaryModel");
@@ -1303,6 +1280,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     stopWhen: [stepCountIs(maxSteps), () => !!steering.get(id)?.size],
     // one git save per reply (stopped or not), not per command
     onFinish: async ({ steps }) => {
+      if (steering.get(id)?.size && steps.at(-1)?.finishReason === "tool-calls") cutOff.add(id);
       // the next message is measured from here. After a fold mid-reply, the steps before it go out again
       // in full next time, so this count would undersell it: estimate instead.
       const usage = steps.at(-1)?.usage;
@@ -1317,7 +1295,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     // the main chat's words come out one by one for whoever is watching; not in agents' threads or automations,
     // where nobody reads along and tool calls and the next step would wait for the text to drain (#427), nor on a call
     // ponytail: the main chat's own tool calls wait for the drain too (40 words a second); move this to the page if that bites
-    experimental_transform: (chat.kind === "main" || chat.kind === "chat") && !job && !automation && !voice.length ? smoothStream({ delayInMs: 25 }) : undefined,
+    experimental_transform: (chat.kind === "main" || chat.kind === "chat") && !automation && !voice.length ? smoothStream({ delayInMs: 25 }) : undefined,
   });
   // keep generating (and saving) even if the browser disconnects
   result.consumeStream();
@@ -1339,17 +1317,13 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     generateMessageId: generateId,
     onError: (error) => {
       log.error(error, "chat stream failed");
-      // our AI account ran dry (not a business's own key): we hear at once, and a job waits for it (jobs.ts)
-      if (outOfCredit(error) && !settings.openrouterKey) (noCredit = true), creditAlert();
+      // our AI account ran dry (not a business's own key): we hear at once, and a job waits for it (tasks.ts run)
+      if (outOfCredit(error) && !settings.openrouterKey) creditAlert();
       return replyError(error);
     },
     // the chat stops showing as working only once the whole reply is saved, so a reload then shows all of it
     onEnd: ({ responseMessage, outcome }) => {
       const answer = responseMessage.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim();
-      // a job's report is what it wrote in its last step, not every line it said on the way
-      let lastStep = responseMessage.parts.length;
-      while (lastStep > 0 && responseMessage.parts[lastStep - 1]!.type !== "step-start") lastStep--;
-      const report = job ? responseMessage.parts.slice(lastStep).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim() : answer;
       // with what it cost in tokens, cache reads and writes apart, to see whether the prompt cache is working
       void Promise.resolve(result.totalUsage)
         .catch(() => null)
@@ -1377,38 +1351,18 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           if (answer.includes(SILENT)) return;
           if (!seen) await db.update(conversations).set({ unread: true }).where(eq(conversations.id, id));
           // they aren't looking at it; background work speaks up through post(), phone channels' replies arrive there
-          if (!inFront && answer && !automation && !job && (!via || via === "web") && !stopper.signal.aborted) void pushTo(ctx.userId, answer, id);
+          if (!inFront && answer && !automation && !doer && (!via || via === "web") && !stopper.signal.aborted) void pushTo(ctx.userId, answer, id);
         })
         .catch((error) => log.error(error, "marking reply unread failed"))
         .finally(() => {
           settle(id, live);
           release();
-          // a job's last words are its report
-          // capped: it stopped on the step limit while still working, so it carries on (jobs.ts)
-          void Promise.resolve(result.steps)
-            .catch(() => [])
-            .then((steps) =>
-              jobEnded?.(
-                report,
-                // aborted without Stop: its time ran out
-                stopper.signal.aborted ? "stopped" : outcome.status === "failed" || outcome.status === "aborted" ? "failed" : "completed",
-                interrupted || steered(id),
-                steps.length >= maxSteps && steps.at(-1)?.finishReason === "tool-calls",
-                // it asked the person with a card (emplio ask), which waits for their answer
-                (responseMessage.parts as unknown as ScreenPart[]).flatMap((p) => (p.output?.asks as AskCard[] | undefined) ?? []),
-                // how its last step ended, for the checks on it (checks.ts)
-                { text: report, reasoned: responseMessage.parts.slice(lastStep).some((p) => p.type === "reasoning"), finishReason: steps.at(-1)?.finishReason, noCredit },
-              ),
-            )
-            .catch((error) => log.error(error, "ending the job failed"));
           if (doer) void goEnded(ctx, id, responseMessage.parts as never, async () => (await loadMessages(id)).flatMap((m) => m.parts as never)).catch((error) => log.error(error, "keeping the job's tools failed"));
-          // an agent's thread is read for what it teaches (reader.ts); a person's own chat never is
-          if (job) void readLater(id).catch((error) => log.error(error, "scheduling a read failed"));
           // the next-step card, made now rather than when a page asks, so a reply nobody watched (after an agent's
           // report, say) has one too. A job's own replies get one only when someone's watching (the page asks)
           // only the person's own chats: never a job's chat or the background agent's
           // and not after a reply that said nothing ([SILENT], after a job's report) or failed
-          if (!automation && !job && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" && !stopper.signal.aborted && !answer.includes(SILENT) && outcome.status !== "failed" && outcome.status !== "aborted")
+          if (!automation && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" && !stopper.signal.aborted && !answer.includes(SILENT) && outcome.status !== "failed" && outcome.status !== "aborted")
             void Promise.resolve(result.response)
               .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, asSent.instructions, [...asSent.messages, ...r.messages], ownCard))
               .catch((error) => log.error(error, "next-step card failed"));
@@ -1452,15 +1406,23 @@ const idParams = {
 
 // replies being generated, by conversation, so Stop can end them
 const running = new Map<string, AbortController>();
-const jobStops = new Map<string, AbortController>();
-// when each chat's running reply is cut off (REPLY_MS), so Emplio's `emplio threads wait` ends before then
-const untils = new Map<string, number>();
-export const replyUntil = (conversationId: string) => untils.get(conversationId) ?? 0;
+// and what a reply left running in the background, which goes on after it
+const leftRunning = new Map<string, AbortController>();
 // Messages waiting to be sent while a reply runs (the chat's queue, or Telegram's), by conversation: the reply
 // ends after its current command, then they go in as normal messages (the web app's queue, Telegram's line)
 // and the next reply picks up where it stopped. Taken back (DELETE below) before then, the reply goes on.
 const steering = new Map<string, Set<string>>();
 const holdFor = (conversationId: string, messageId: string) => steering.set(conversationId, (steering.get(conversationId) ?? new Set()).add(messageId));
+
+// Chats whose last reply ended partway for a message (steering, or "send now"), until that message's own reply begins
+const cutOff = new Set<string>();
+// Such a message is on its way: true once its reply has begun. Never came (the page was closed): false, after a while
+export async function theirsNext(conversationId: string, most = 15_000) {
+  if (!cutOff.has(conversationId)) return false;
+  for (const until = Date.now() + most; Date.now() < until; await Bun.sleep(100)) if (!cutOff.has(conversationId)) return true;
+  cutOff.delete(conversationId);
+  return false;
+}
 
 // a message is waiting for this chat's reply to end
 export const steered = (conversationId: string) => !!steering.get(conversationId)?.size;
@@ -1472,10 +1434,10 @@ export function steer(conversationId: string) {
   return true;
 }
 
-// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, its jobs go on.
-// Stop pressed: its jobs too
-export function stopReply(conversationId: string, jobsToo = false) {
-  if (jobsToo) jobStops.get(conversationId)?.abort();
+// A voice call heard more of what was just asked (voice.ts): the reply to the first half ends now, what it left running
+// goes on. Stop pressed: that too
+export function stopReply(conversationId: string, all = false) {
+  if (all) leftRunning.get(conversationId)?.abort();
   running.get(conversationId)?.abort();
   steering.delete(conversationId);
 }
@@ -1500,22 +1462,22 @@ export function replyError(error: unknown) {
   const status = APICallError.isInstance(error) ? error.statusCode : undefined;
   const text = error instanceof Error ? `${error.message} ${APICallError.isInstance(error) ? (error.responseBody ?? "") : ""}` : String(error);
   if (/context length|context window|maximum context|too many tokens|prompt is too long|input is too long/i.test(text))
-    return "This chat got too long for the model. Start a new chat, or pick a model that takes more in Settings.";
+    return "This chat got too long for the model. Start a new chat.";
   if (status === 429 || /rate.?limit|too many requests/i.test(text)) return "The AI model is busy right now. Try again in a minute.";
   if (outOfCredit(error))
-    return "The AI provider account is out of credit. If you added your own OpenRouter key in Settings, top it up there.";
+    return "The AI provider account is out of credit.";
   // before the key check: OpenRouter refuses a model its account has blocked with a 403 ("Model … is banned")
   if (status === 404 || /no endpoints found|model .*not (found|available)|is not a valid model|is banned/i.test(text))
-    return "This model isn't available right now. Pick another one in Settings.";
+    return "The AI model isn't available right now. Try again in a while.";
   if (status === 401 || status === 403 || /invalid api key|no auth credentials|user not found/i.test(text))
-    return "The AI provider turned the request down. If you added your own OpenRouter key in Settings, check it's still valid.";
+    return "The AI provider turned the request down.";
   if ((status && status >= 500) || /timed? ?out|ETIMEDOUT|ECONNRESET|overloaded|upstream/i.test(text))
     return "The AI provider had a problem on its side. Try again in a moment.";
   return "Something went wrong while generating a reply.";
 }
 
 export async function chatRoutes(app: FastifyInstance) {
-  // keepJobs: "send now" ends the reply but its jobs carry on, and report when done
+  // keepJobs: "send now" ends the reply but what it left running goes on
   app.post<{ Params: { id: string }; Body: { keepJobs?: boolean } | undefined }>("/conversations/:id/stop", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
@@ -1525,6 +1487,7 @@ export async function chatRoutes(app: FastifyInstance) {
     // a job's own chat: the job stops with it, for good (it would only wait on them, or try again by itself)
     const task = !keepJobs && chat.kind === "background" ? await openTaskIn(chat.id) : null;
     if (task) await updateTask(ctx, task.id, { status: "cancelled" });
+    if (keepJobs && running.has(chat.id)) cutOff.add(chat.id);
     stopReply(chat.id, !keepJobs);
     return { ok: true };
   });
@@ -1660,7 +1623,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     if (!(await findConversation(req.params.id, ctx))) return reply.code(404).send({ error: "Not found" });
-    if (giveBrowser(req.params.id, !!req.body?.hidden)) void agentTold(req.params.id, `${ctx.userName} has given the browser back. Carry on from the page as it is now, without redoing what's done, and report as usual.`).catch((error) => console.error("going on after a takeover failed", error));
+    if (giveBrowser(req.params.id, !!req.body?.hidden)) void import("./tasks").then((t) => t.goOn(req.params.id, ctx.workspaceId, `${ctx.userName} has given the browser back. Carry on from the page as it is now, without redoing what's done, and report as usual.`)).catch((error) => console.error("going on after a takeover failed", error));
     await hidePointer(req.params.id, !!req.body?.hidden);
     return { ok: true };
   });
@@ -1693,7 +1656,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const path = stopShowing(chat.id, !!req.body?.keep, chat.workspaceId);
     if (path)
       void wake(
-        { id: chat.id, workspaceId: chat.workspaceId, userId: chat.userId, conversationId: chat.id },
+        { workspaceId: chat.workspaceId, userId: chat.userId, conversationId: chat.id },
         `${SHOWN_PREFIX}${ctx.userName} just showed you how to do something in this chat's browser: what they clicked, filled in and said, and what the page asked its server, in order, in ${path}. Read all of it, not just the clicks. Lines starting PAGE SAVED are the requests that did the work; their addresses and fields are also saved by themselves (emplio sites list <site>). What they said tells you why; follow it where it differs from what they clicked. Now make it a skill for yourself, not a note and without asking: update the skill this site or job already has, or make a new one, the business's or this person's own, whichever fits who'd use it. The skill leads with the exact requests that do the job: method, path, which body fields to set and where their ids come from (the reads before it), run with emplio browser send. Add the page steps only as the fallback, or where no request does it. The file is temporary and can hold customer details: copy the method, not the values. Then, if you were in the middle of something together, carry on with it. Don't ask them to do it again or describe the recording back to them; tell them in a line what you can now do.`,
       ).catch((error) => console.error("handing over what the person showed failed", error));
     return { ok: true };
@@ -1757,8 +1720,7 @@ export async function chatRoutes(app: FastifyInstance) {
         limit: Math.min(Number(req.query.limit) || PAGE, 5000),
         hide: conversation.kind !== "background",
       });
-      const job = conversation.kind === "job" ? await openJobChat(conversation.id, ctx) : null;
-      return { id: conversation.id, title: conversation.title, running: isReplying(conversation.id), ...page, ...(job && { job }) };
+      return { id: conversation.id, title: conversation.title, running: isReplying(conversation.id), ...page };
     },
   );
 

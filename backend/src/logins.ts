@@ -89,6 +89,15 @@ async function allLogins(w: Who) {
   }
 }
 
+// What a job for one client is told of sign-ins (chat.ts). Dec 26: a new client had none saved, so the job took the way in
+// from a past one's chat, that client's login included
+export async function clientLogins(w: Who, clientId: string) {
+  const c = await db.query.clients.findFirst({ where: and(eq(clients.id, clientId), eq(clients.workspaceId, w.workspaceId)), columns: { name: true } });
+  if (!c) return "";
+  const theirs = (await savedLogins(w)).filter((l) => l.client?.id === clientId);
+  return `${theirs.length ? `Sign-ins saved for ${c.name}: ${theirs.map((l) => `${l.name} (${l.site})`).join(", ")}.` : `No sign-in is saved for ${c.name}.`} One that's for another client opens that client's account: never use it here. This work needs a sign-in, tax number or file of ${c.name}'s that isn't saved: ask for it before you start on the site. Past work for others shows how it's done, never whose details to use.`;
+}
+
 export async function listLogins(w: Who) {
   return (await allLogins(w)).all;
 }

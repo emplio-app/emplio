@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { toolsIn } from "./agents";
+import { toolsIn } from "./toolset";
 import type { editFile } from "./gitea";
 import { saveTool } from "./saved-tools";
 

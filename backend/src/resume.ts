@@ -22,7 +22,7 @@ export async function resumeCutOff() {
       detail->>'byPerson' = 'true' as "byPerson"
     from activity
     where kind in ('message', 'reply') and conversation_id is not null and created_at > now() - ${WITHIN}::interval
-      -- a job's chat carries on through its job (jobs.ts markOrphanedJobs), so it isn't told twice
+      -- an old hand-off's chat (agents, gone Dec 2026): nobody waits for it
       and conversation_id not in (select id from conversations where kind = 'job')
       -- so does the chat of a task being worked on (tasks.ts resumeTasks)
       and conversation_id not in (select work_conversation_id from tasks where status = 'doing' and assignee_id is null and work_conversation_id is not null)
