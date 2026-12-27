@@ -21,7 +21,7 @@
 Emplio is one agent for a whole client-servicing business: an agency, an accounting or law firm, a consultancy, a studio. Everyone on the team talks to it, on the web, on WhatsApp or Telegram, or in the desktop app. It knows every client, hands out the work and chases it until it's done, on its own computer and browser and in your apps, and it writes what it learns about the business into git repos you can read.
 
 <p align="center">
-  <img src="docs/images/real-session.gif" alt="A real session: Emplio opens Hacker News, hands the job to a Web Researcher agent it sets up, returns a spreadsheet of the top 10 stories, then saves a rule to leave out crypto stories in its memory">
+  <img src="docs/images/real-session.gif" alt="A real session: Emplio opens Hacker News, returns a spreadsheet of the top 10 stories, then saves a rule to leave out crypto stories in its memory">
 </p>
 
 <p align="center"><sub>A real session on a fresh install from the ready-made images, recorded 13 Nov 2026. Waiting is sped up 4× and a two-minute idle pause is cut; nothing else is edited. <a href="docs/real-session.mp4">Video</a>.</sub></p>
@@ -67,15 +67,13 @@ The model gets one tool, `bash`, on its own computer: a Linux container, or your
 
 Models are good at shells, so we don't spend the prompt on dozens of tool schemas. Most `emplio` subcommands are thin calls to the API, which checks who may do what. The rules live on the server, not in the prompt. Adding a capability means adding a subcommand.
 
-### A manager that hands off and checks
+### Long work is a job of its own
 
-The main chat is a manager, not a worker. Anything long goes out with `emplio hand`: a thread with a fresh context on the same computer, briefed with what "done" means, that reports back when it's finished. Several run at once, and threads can hand off too, three levels deep. Each thread is a chat you can open, watch and write to, and people keep talking to the main chat while the work runs ([`jobs.ts`](backend/src/jobs.ts)). The main chat's context holds decisions and results, not every command's output.
+People talk to Emplio in a chat. Anything long becomes a job: a chat of its own that works on the server while the person keeps talking, ten clients as ten jobs side by side ([`tasks.ts`](backend/src/tasks.ts)). A job starts with a fresh context and a brief that says what "done" means, checks its result against that and against the server's own record of what was sent or changed through apps, and asks its questions in its own chat. The chat that started it hears how it went, not every command's output.
 
-The manager is also the checker. It holds each report against the brief's "Done when" and against the server's own record of what was sent or changed through apps, and sends unfinished work back to the same agent instead of redoing it. When an agent gets its kind of work wrong, the manager fixes that agent's instructions.
+A job worth doing again is saved with its brief ([`saved-jobs.ts`](backend/src/saved-jobs.ts)). While doing one, Emplio writes the steps it will need next time as tools: functions kept with `emplio.tools.save(fn, { area: "billing" })`, one file per area in `toolset/` folders, each kept once and shared by the jobs that list it. Work that repeats becomes a repeating job.
 
-Agents are saved roles named like job titles, such as Web Researcher or Invoice Chaser, and Emplio makes them itself as kinds of work come back. Each is `company/agents/<slug>/AGENT.md` with instructions, the skills and tools it uses and a level. A tool is a function an agent wrote and kept with one call, `emplio.tools.save(fn, area="billing")`, which brings every helper the function uses and checks that it loads, so a job done once is one call the next time; tools live one file per area in `toolset/` folders, each kept once and shared by the agents that use it. Next to it, `LESSONS.md` keeps the last 40 dated lessons from past jobs, what failed and what to avoid, shown to the agent as notes, never as instructions. Work that repeats becomes a repeating task on the work list, naming its agent.
-
-The split is also what keeps it affordable. On the default setting the manager runs on Claude Sonnet and light agents on Claude Haiku; a `strong` agent gets the manager's model ([`MODEL_SETS`](shared/src/index.ts)). The recording above shows a hand-off: the Web Researcher was made during that chat.
+That is also what keeps it affordable. A saved job's first go runs on Claude Sonnet, which works out the tools; later goes run on Claude Haiku and call them, and Sonnet takes over a go Haiku can't finish ([`MODEL_SETS`](shared/src/index.ts)).
 
 ### A computer and a browser per person, not per company
 
@@ -108,13 +106,13 @@ A skill is a folder with a `SKILL.md` and any scripts it needs, in `company/skil
 - **Records.** Each business also has its own SQLite database for anything else, like leads, queried with `emplio db`.
 - **Background work.** Morning briefs, end-of-day reports and reminders ([`heartbeat.ts`](backend/src/heartbeat.ts)), Emplio's own due tasks, and automations on a cron or an app event ([`automations.ts`](backend/src/automations.ts)), each as a Markdown file in `company/automations/`.
 
-File formats for skills, agents and automations are in [Extend Emplio](https://docs.emplio.app/developers/extend). Where everything lives is in the [project map](https://docs.emplio.app/developers/project-map).
+File formats for skills, tools and automations are in [Extend Emplio](https://docs.emplio.app/developers/extend). Where everything lives is in the [project map](https://docs.emplio.app/developers/project-map).
 
 ## Built for a team
 
 Most agents work for one person. Emplio works for a company, and that shows up in the code, not just the copy:
 
-- **Roles.** Owner, admin and staff. Staff can't see `restricted`, can't make agents or automations, and their changes to company notes and skills go to the owner as proposals.
+- **Roles.** Owner, admin and staff. Staff can't see `restricted`, can't make automations, and their changes to company notes and skills go to the owner as proposals.
 - **One memory.** Teach it a rule in one chat and it applies in everyone's.
 - **Work for people, too.** One task list for Emplio and for people. Every task Emplio works on has its own chat; it does its own, reminds people of theirs once, suggests work nobody asked for (Start or Hide), and knows who reports to whom.
 - **Goals.** The owner's goals live in `company/goals.md`. Every job can see them.
@@ -124,7 +122,7 @@ Most agents work for one person. Emplio works for a company, and that shows up i
 - **Talk to it:** the web app, WhatsApp, a Telegram bot, voice calls in the app, desktop apps for Mac, Windows and Linux, and an iPhone app for [Emplio Cloud](https://emplio.app). Voice notes are turned into text.
 - **Apps:** our own integrations for GitHub, Slack, Zoom, Notion, HubSpot, Stripe, Razorpay, Google Calendar, Docs, Sheets, Meet, Search Console, Analytics and Business Profile, Zoho Mail, Books and Invoice, and more in [`integrations/own`](backend/src/integrations/own). WhatsApp links the person's own number like WhatsApp Web, through Emplio's WhatsApp server in [`whatsapp`](whatsapp). Gmail, Outlook, Google Drive, OneDrive, Teams, the WhatsApp Business API and LinkedIn still go through [Composio](https://composio.dev).
 - **MCP:** any remote MCP server over Streamable HTTP or SSE. A header like `{{ACME_KEY}}` is filled from each person's own saved key on the server, so the token never enters the computer.
-- **Models:** anything on OpenRouter. Settings has three presets (Standard, Smarter, Best), or you pick a model for chat, for agents and for background work yourself.
+- **Models:** anything on OpenRouter. Set `EMPLIO_MODEL_SET` in the server's `.env` to `save`, `default` or `best`, or pick a model for chat, for jobs and for background work yourself ([configuration](docs/self-host/configuration.mdx)).
 
 ## Security
 
@@ -145,7 +143,6 @@ Emplio thinks with a model through [OpenRouter](https://openrouter.ai), so the m
 - what people send it in chat, files included
 - the notes it opens for a job (staff never get the restricted ones)
 - what its commands print, the text of pages it reads, and what it pulls from connected apps
-- an agent's finished thread, which a smaller model reads for what that agent should remember
 
 The model never gets:
 

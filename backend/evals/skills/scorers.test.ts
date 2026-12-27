@@ -7,7 +7,7 @@ const write = "mkdir -p /work/company/skillset/amazon-payouts && cat > /work/com
 test("reading and saving a skill are read from the commands", () => {
   expect(readOf(["emplio plan set a b; emplio skills use gst-quote"])).toEqual(["gst-quote"]);
   expect(readOf(["cat /work/company/skillset/gst-quote/SKILL.md"])).toEqual(["gst-quote"]);
-  expect(readOf(["emplio hand \"Quote Maker\" <<'EOF'\nUse the gst-quote skill\nEOF"])).toEqual(["gst-quote"]);
+  expect(readOf(["emplio tasks add \"Quote for Sai\" --notes \"Use the gst-quote skill\""])).toEqual(["gst-quote"]);
   expect(savedOf([write])).toEqual(["amazon-payouts"]);
   expect(savedOf(["mkdir -p /work/me/skillset/slips && cd /work/me/skillset/slips && cat > SKILL.md <<'EOF'\nx\nEOF"])).toEqual(["slips"]);
   expect(savedOf(["emplio skills use gst-quote", "python3 x.py"])).toEqual([]);

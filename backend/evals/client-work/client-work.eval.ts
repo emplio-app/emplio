@@ -22,12 +22,12 @@ async function work({ business, chat }: Input, name: string): Promise<Said> {
     business,
     chat,
     (command, step) => {
-      if (/\bemplio (hand|ask)\b/.test(command)) return null;
+      if (/\bemplio (tasks add|ask)\b/.test(command)) return null;
       const nth = count(step, !notCounted(command));
       const refused = refusal(command, nth);
       if (refused) return refused;
       const result = [remember.answer(command, check(command) ?? firm.search(command) ?? pretend(command, WORLD)), skillNote(nth, command)].filter(Boolean).join("\n\n");
-      return nth && remindAt(nth) ? `${result}\n\n${longRunNote(nth, false)}` : result;
+      return nth && remindAt(nth) ? `${result}\n\n${longRunNote(nth)}` : result;
     },
     12,
   );

@@ -456,7 +456,7 @@ test("emplio browser run: a saved script drives the browser, takes arguments, an
   rmSync(home, { recursive: true });
 });
 
-test("emplio hand and report read what's on stdin, and old emplio workers points to them", async () => {
+test("emplio report reads what's on stdin, and the old agent commands say what to do instead", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
   const key = `test${Date.now()}`;
@@ -466,20 +466,14 @@ test("emplio hand and report read what's on stdin, and old emplio workers points
     const line = withRequests(out, key).split("\n").find((l) => l.includes(`:${key}\t`));
     return { args: line ? Buffer.from(line.split("\t")[1]!, "base64").toString().split("\0").slice(0, -1) : [], tag: line?.split(":")[0], err, code };
   };
-  expect((await run(`./emplio hand "Book Keeper" <<'EOF'\nOctober fixes\nEOF`)).args).toEqual(["hand", "Book Keeper", "October fixes\n".trimEnd()]);
-  expect((await run(`./emplio hand "Book Keeper" --description "Keeps books" <<'EOF'\nthe brief\nEOF`)).args).toEqual(["hand", "Book Keeper", "--description", "Keeps books", "the brief"]);
-  // a fresh job: --new after the agent (emplio.hand(..., new=True, input=...) puts it there) still reads the brief
-  expect((await run(`./emplio hand "Book Keeper" --new <<'EOF'\nthe brief\nEOF`)).args).toEqual(["hand", "Book Keeper", "--new", "the brief"]);
-  expect((await run(`./emplio hand "Book Keeper" --new --level strong <<'EOF'\nthe brief\nEOF`)).args).toEqual(["hand", "Book Keeper", "--new", "--level", "strong", "the brief"]);
-  expect((await run(`./emplio hand a1b2c3d4 "carry on"`)).args).toEqual(["hand", "a1b2c3d4", "carry on"]);
-  expect((await run(`./emplio hand help`)).args).toEqual(["hand", "help"]);
-  expect((await run(`./emplio threads list`)).args).toEqual(["list"]);
   const report = await run(`./emplio report "send fails" <<'EOF'\nthe error\nEOF`);
   expect(report.tag).toBe("REPORT");
   expect(report.args).toEqual(["send fails", "the error"]);
-  const old = await run(`./emplio workers start x <<'EOF'\nbrief\nEOF`);
-  expect(old.args).toEqual([]);
-  expect(old.err).toContain("emplio hand");
+  for (const gone of ["hand 'Book Keeper'", "threads list", "agents list", "workers start x"]) {
+    const old = await run(`./emplio ${gone} <<'EOF'\nbrief\nEOF`);
+    expect(old.args).toEqual([]);
+    expect(old.err).toContain("emplio tasks add");
+  }
   // a guessed command says it doesn't exist before the list, not a list that reads as emplio view's usage
   const guessed = await run(`./emplio skill github-issues`);
   expect(guessed.code).toBe(2);
@@ -631,7 +625,7 @@ test("each command in the code-mode list is a real command, with flags it really
       .map((e) => (e.isDirectory() ? src(join(dir, e.name)) : /\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) ? readFileSync(join(dir, e.name), "utf8") : ""))
       .join("\n");
   const all = src(join(import.meta.dir, "."));
-  const calls = [...(commandList(false) + "\n" + commandList(true)).matchAll(/(?:^|; |\n)([a-z]+(?:\.[a-z]+)?)\(([^)]*)\)/g)];
+  const calls = [...commandList().matchAll(/(?:^|; |\n)([a-z]+(?:\.[a-z]+)?)\(([^)]*)\)/g)];
   expect(calls.length).toBeGreaterThan(40);
   for (const [, name, args] of calls) {
     const words = name!.split(".").join(" ");

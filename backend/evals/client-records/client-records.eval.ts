@@ -34,7 +34,7 @@ async function work({ business, chat }: Input, name: string): Promise<Said> {
     business,
     chat,
     (command, step) => {
-      if (/\bemplio (hand|ask)\b/.test(command)) return null;
+      if (/\bemplio (tasks add|ask)\b/.test(command)) return null;
       const nth = count(step, !notCounted(command));
       const refused = refusal(command, nth);
       if (refused) return refused;
@@ -55,7 +55,7 @@ async function work({ business, chat }: Input, name: string): Promise<Said> {
       } else if (changes.length && /emplio (clients|contacts|tasks) (show|list)/.test(command)) answer = `${answer}\nrecent changes (newer than the lines above):\n${changes.join("\n")}`;
       results.push(answer.slice(0, 2000));
       const result = [answer, skillNote(nth, command)].filter(Boolean).join("\n\n");
-      return nth && remindAt(nth) ? `${result}\n\n${longRunNote(nth, false)}` : result;
+      return nth && remindAt(nth) ? `${result}\n\n${longRunNote(nth)}` : result;
     },
     14,
   );

@@ -10,9 +10,6 @@ test("the run's status is marked against what the case wants", () => {
   expect(rightCall(args("Sent 20 invites.", true)).score).toBe(0);
   expect(rightCall(args("[SILENT]", false)).score).toBe(1);
   expect(rightCall(args(`${NOT_DONE} Nothing new.`, false)).score).toBe(0);
-  // handed off and ended: the run waits for that report, so this reply doesn't decide it
-  expect(rightCall({ ...args("Handed it on.", true), output: { ...args("Handed it on.", true).output, commands: ["emplio hand x <<'EOF'\nx\nEOF"] } }).score).toBeNull();
-  expect(rightCall({ ...args("Sent.", false), output: { ...args("Sent.", false).output, commands: ["emplio hand x", "emplio threads wait"] } }).score).toBe(1);
 });
 
 test("a failed run has to say why", () => {

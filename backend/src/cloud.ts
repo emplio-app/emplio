@@ -56,9 +56,9 @@ export const cloud = {
   // nothing is sold: then nothing is
   // held back by plan (an app's `plans`, integrations/own)
   plan: async (_workspaceId: string): Promise<string | null> => null,
-  // models a business may run: a Quality choice it's held to (with why, for Settings), or null for any
+  // models a business may run: a Quality choice it's held to, or null for any
   models: {
-    lock: async (_workspaceId: string): Promise<{ modelSet: string; why: string } | null> => null,
+    lock: async (_workspaceId: string): Promise<{ modelSet: string } | null> => null,
   },
   // ready-made jobs for each kind of business (shared kinds.ts); "other" for the rest
   jobPacks: {} as Record<string, ReadyMade[]>,

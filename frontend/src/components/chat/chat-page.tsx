@@ -1,7 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatJob } from "@emplio/shared";
+import { useQuery } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -12,8 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api, takeChatEarly } from "@/lib/api";
 
-// job: a job's own chat (opening it puts it in the sidebar, under Chat)
-type ConversationResponse = { id: string; title: string; messages: UIMessage[]; older: string | null; job?: ChatJob };
+type ConversationResponse = { id: string; title: string; messages: UIMessage[]; older: string | null };
 
 export function ChatPage() {
   const { id } = useParams<{ id?: string[] }>();
@@ -45,13 +43,6 @@ export function ChatPage() {
     gcTime: 0,
   });
 
-  // opening a job's chat put it in the sidebar, under Chat
-  const queryClient = useQueryClient();
-  const jobId = data?.job?.id;
-  useEffect(() => {
-    if (jobId) void queryClient.invalidateQueries({ queryKey: ["jobs"] });
-  }, [jobId, queryClient]);
-
   if (isDraft) return <ChatView key={draftId} id={draftId} initialMessages={[]} isNew />;
 
   if (error)
@@ -72,5 +63,5 @@ export function ChatPage() {
       </div>
     );
 
-  return <ChatView key={data.id} id={data.id} title={data.title} initialMessages={data.messages} initialOlder={data.older} job={data.job} />;
+  return <ChatView key={data.id} id={data.id} title={data.title} initialMessages={data.messages} initialOlder={data.older} />;
 }

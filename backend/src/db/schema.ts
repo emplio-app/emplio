@@ -1,4 +1,4 @@
-import type { JobInput, Approval, PlanStep, JobInfo, RecordChange, NextStep } from "@emplio/shared";
+import type { JobInput, Approval, PlanStep, RecordChange, NextStep } from "@emplio/shared";
 import { sql, type SQL } from "drizzle-orm";
 import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
@@ -170,7 +170,7 @@ export const conversations = pgTable(
     contextTokens: integer(),
     // a reply finished while nobody had the chat open; cleared when it's opened
     unread: boolean().notNull().default(false),
-    // reader.ts: when it's due a read (the chat quiet for a while), and the last message read so far
+    // unused since agents went (Dec 2026)
     readDueAt: timestamp({ withTimezone: true }),
     readAt: timestamp({ withTimezone: true }),
     // where the person talks in it: the web app, or a channel (channels/)
@@ -179,7 +179,7 @@ export const conversations = pgTable(
     wroteFrom: text({ enum: ["web", "telegram", "whatsapp"] }).notNull().default("web"),
     // main: the person's main chat; background: a check-in, task or automation working on its own,
     // whose result is posted to the main chat; chat: one the person started
-    // job: a job's own chat (jobs.ts), opened from its line in the chat that started it
+    // job: an old hand-off's chat (agents, gone Dec 2026)
     kind: text({ enum: ["chat", "main", "background", "job"] }).notNull().default("chat"),
     // archived (out of the sidebar's list, nothing deleted) until anything new happens in it: archived while
     // archivedAt is at or after updatedAt, so a new message brings it back with no extra step
@@ -400,7 +400,7 @@ export const automations = pgTable(
     // its person turned its messages off ("Stop telling me" under one): what came of it goes only in the evening report
     quiet: boolean().notNull().default(false),
     prompt: text().notNull(),
-    // the agent its runs hand the work to (company/agents/<slug>, agents.ts); null: Emplio does it
+    // the skill its runs follow (company/skillset/<slug>); null: none named
     agent: text(),
     // the app actions its runs take that send or change something (the file's actions:), and those of them an owner
     // or admin allowed: runs nobody watches do those without a card (approvals.ts). Allowed ones carry over a
@@ -532,7 +532,7 @@ export const pagePeople = pgTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.path, t.userId] })],
 );
 
-// What a reader saw in a stretch of someone's chat, for the background agent (reader.ts). Outlives the chat.
+// What a reader saw in a stretch of someone's chat, for the background agent. Unused since agents went (Dec 2026).
 export const chatNotes = pgTable(
   "chat_notes",
   {
@@ -590,8 +590,8 @@ export const dbQueries = pgTable(
   (t) => [index().on(t.workspaceId, t.createdAt)],
 );
 
-// Threads Emplio hands work to (`emplio hand`, jobs.ts), the hidden record of each. One row per thread: its brief, what
-// it's doing, its report, and its whole conversation, so `emplio hand <id>` can send it a message or a follow-up.
+// Old hand-offs to agents (gone Dec 2026), kept for the admin console; nothing writes here now. One row per thread: its brief, what
+// it's doing, its report, and its whole conversation, as it went.
 // An OK asked of the person before an action sends or changes something (approvals.ts): the card, their answer
 // and how the action went. The reply that asked holds the card as it was; what happened to it is only here.
 export const approvals = pgTable(
@@ -627,7 +627,7 @@ export const jobs = pgTable(
     // its own chat, where it works: Emplio's brief is the first message, and the person can write to it there
     chatId: uuid().references((): AnyPgColumn => conversations.id, { onDelete: "set null" }),
     name: text().notNull(),
-    // the agent it runs as (company/agents/<slug>, agents.ts); null: a plain copy of whoever started it
+    // the agent it ran as; null: a plain copy of whoever started it
     agent: text(),
     // no longer read or set: the agent's level picks the model (jobReply). Old rows hold what one hand-off asked for
     level: text({ enum: ["light", "strong"] }),
@@ -636,8 +636,8 @@ export const jobs = pgTable(
     // ponytail: summary, actions and messages are only for jobs from before jobs were chats (chatId null);
     // drop them once those are gone
     summary: text(),
-    // JobInfo["actions"], in order
-    actions: jsonb().$type<JobInfo["actions"]>().notNull().default([]),
+    // its steps, in order
+    actions: jsonb().$type<unknown[]>().notNull().default([]),
     // ModelMessage[]: the brief, every step and follow-up
     messages: jsonb().$type<unknown[]>().notNull().default([]),
     report: text(),
@@ -724,7 +724,7 @@ export const tasks = pgTable(
     notes: text(),
     // null: the AI's own
     assigneeId: uuid().references(() => users.id, { onDelete: "set null" }),
-    // the AI's own, done by one of its agents: the agent's slug ("inbox-triage"), its run hands it over (`emplio hand`)
+    // the skill the AI follows for it, by its slug (once the agent that did it)
     agent: text(),
     requesterId: uuid().references(() => users.id, { onDelete: "set null" }),
     // review: Emplio (or its agent) says it's finished; the person resolves it (done), or it resolves itself after

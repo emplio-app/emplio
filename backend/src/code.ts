@@ -72,6 +72,18 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
           const f = (x: Intl.DateTimeFormatOptions) => d.toLocaleString("sv-SE", { timeZone, ...x });
           return { date: f({ dateStyle: "short" }), time: f({ timeStyle: "short" }), weekday: d.toLocaleDateString("en", { timeZone, weekday: "long" }), timeZone };
         }) as never,
+        // null: not an address
+        url: ((u: string, base: string | null, set: "href" | null, to: string | null) => {
+          try {
+            const x = new URL(u, base ?? undefined);
+            if (set) x[set] = to!;
+            const { href, origin, protocol, username, password, host, hostname, port, pathname, search, hash } = x;
+            return { href, origin, protocol, username, password, host, hostname, port, pathname, search, hash };
+          } catch {
+            return null;
+          }
+        }) as never,
+        query: ((q: string | [string, string][]) => (typeof q === "string" ? [...new URLSearchParams(q)] : new URLSearchParams(q).toString())) as never,
         locale: ((v: { date?: number; number?: number }, how: "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString", a: [string?, Intl.DateTimeFormatOptions?]) =>
           v.date !== undefined ? new Date(v.date)[how](a[0] ?? undefined, { timeZone, ...a[1] }) : v.number!.toLocaleString(a[0] ?? undefined, a[1] as Intl.NumberFormatOptions)) as never,
       },

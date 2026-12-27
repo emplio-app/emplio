@@ -6,7 +6,7 @@
 //   // send(to, { cc }): Sends the reminder. Returns the message's id.
 //   const send = async (to, { cc } = {}) => { ... };
 import { type Node, parse } from "acorn";
-import { TOOL_NAME, type ToolInfo, toolsetFiles, toolsIn, type Viewer } from "./agents";
+import { TOOL_NAME, type ToolInfo, toolsetFiles, toolsIn, type Viewer } from "./toolset";
 import type { Area } from "./code";
 import { type Author, editFile } from "./gitea";
 import { type Kept, namesUsed } from "./kept";

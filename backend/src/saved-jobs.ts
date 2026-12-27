@@ -2,7 +2,7 @@
 // ones saved from work done before (saved_jobs). Starting one makes a task of Emplio's for each client (tasks.ts), so a go of
 // it has its own chat, its Allow cards and its questions like any task. The app and `emplio jobs` share these functions.
 import { JOB_ASK, JOB_FILES, JOB_FILLED, JOB_NOTE, type JobInput, type JobStart, type Role, type SavedJob } from "@emplio/shared";
-import { and, eq, isNotNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { record } from "./activity";
 import { context } from "./auth";
@@ -13,7 +13,7 @@ import { db } from "./db";
 import { automations, jobTools, savedJobs, tasks, workspaces } from "./db/schema";
 import { isOwnFile } from "./files";
 import { count, parseArgs } from "./records";
-import { makeTask } from "./tasks";
+import { isOwnWork, makeTask } from "./tasks";
 import { timezoneOf } from "./time";
 
 type Who = { workspaceId: string; userId: string; role: Role };
@@ -110,7 +110,7 @@ const shown = ({ job, period }: Found): SavedJob => ({
 export const listJobs = async (w: Who) => (await all(w)).map(shown);
 
 // the kinds of work there are, with each message to Emplio, so one that fits is started and not made up again
-export const JOBS_HEADING = "Saved jobs (one fits what they ask: `emplio jobs start \"<name>\"`, never an agent, loose tasks or a new automation for work one already does):";
+export const JOBS_HEADING = "Saved jobs (one fits what they ask: `emplio jobs start \"<name>\"`, never loose tasks or a new automation for work one already does):";
 export const jobsNote = async (w: Who) => {
   // homeOnly: a job for any piece of work asks what to do; in a chat they've just said it, so it's done and not started as one
   const homeOnly = new Set((await packFor(w.workspaceId)).flatMap((p) => (p.homeOnly ? [READY + p.key] : [])));
@@ -137,6 +137,45 @@ export const jobKey = async (w: Who, q: string) => (await find(w, q)).job.key;
 export async function jobIn(w: Who, chatId: string): Promise<SavedJob | null> {
   const t = await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), eq(tasks.workspaceId, w.workspaceId), isNotNull(tasks.job)), columns: { job: true } });
   return t ? ((await all(w)).find((f) => f.job.key === t.job)?.job ?? null) : null;
+}
+
+// Words that say what the work is: not small ones, not what any job says, not a month or a number, not a client's name
+const COMMON = new Set("make made create give send check find with from that this them their each every client clients please file files list using into about work today excel word document spreadsheet january february march april june july august september october november december".split(" "));
+export function workWords(text: string, names: string[] = []) {
+  const skip = new Set(names.flatMap((n) => n.toLowerCase().match(/\p{L}+/gu) ?? []));
+  // report, reports, reporting: the same word
+  return new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !COMMON.has(w) && !skip.has(w)).map((w) => w.slice(0, 6)));
+}
+// Theirs that are done and read like this one, closest first; whether it's really the same work is the job's own call (keepNote)
+// ponytail: by shared words over their last 300; by meaning, if same work in other words keeps being missed
+export function alike<T extends { title: string }>(title: string, past: T[], names: string[] = []): T[] {
+  const mine = workWords(title, names);
+  const share = (t: T) => {
+    const its = workWords(t.title, names);
+    return [...its].filter((w) => mine.has(w)).length / Math.max(1, Math.min(mine.size, its.size));
+  };
+  return past.map((t) => ({ t, s: share(t) })).filter((x) => x.s >= 0.3).sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.t);
+}
+
+// Asked as a job closes, once: is it one to keep? Whoever just did it knows the steps, and what past ones were like is
+// looked up here, not left to its memory. Null: it's a go of a saved job or an automation already, or it isn't done
+export const KEEP = "Will this work come again?";
+export async function keepNote(w: Who, chatId: string): Promise<string | null> {
+  const t = await db.query.tasks.findFirst({ where: and(eq(tasks.workConversationId, chatId), eq(tasks.workspaceId, w.workspaceId), isNull(tasks.assigneeId)) });
+  if (!t || t.job || t.repeatKey || (t.status !== "done" && t.status !== "review")) return null;
+  const past = await db
+    .select({ title: tasks.title, doneAt: tasks.doneAt })
+    .from(tasks)
+    .where(and(eq(tasks.workspaceId, w.workspaceId), eq(tasks.requesterId, w.userId), ne(tasks.id, t.id), isNull(tasks.assigneeId), isNotNull(tasks.workConversationId), isNull(tasks.job), isNull(tasks.repeatKey), inArray(tasks.status, ["done", "review"])))
+    .orderBy(desc(tasks.createdAt))
+    .limit(300);
+  const close = alike(t.title, past, (await listClients(w)).map((c) => c.name));
+  return [
+    `${KEEP} Decide it yourself, don't ask them. They rarely say so: judge by the kind of work. Yes when a business does it every month, quarter or year, or for each client, person or supplier (a sales summary, a filing, a welcome checklist, a payment reminder), and the same steps would do it with other details; yes too when it's been done before (below). Yes: keep it as a saved job now, before your answer.`,
+    ...(close.length ? ["Done for them before, and see if it's the same kind of work:", ...close.map((c) => `- ${c.title}${c.doneAt ? ` (${c.doneAt.toISOString().slice(0, 10)})` : ""}`)] : []),
+    "To keep it: `emplio jobs add \"<general name>\" --brief \"<the steps that worked, in order, and what a complete result has>\" --fill \"<what changes each time>\"`, for any client and month: no name, amount or date of this one. For the business itself, not a client: `--own yes`.",
+    "No, for something tied to one occasion or one person, a question, a test or a lookup, or when a saved job does it already: keep nothing. Either way, say nothing about this in your answer.",
+  ].join("\n");
 }
 
 // What Emplio reads when one starts: the job, what was filled in, and what it should do with what it learns
@@ -330,7 +369,11 @@ export async function jobsCommand(w: Who, conversationId: string, args: string[]
       const made = await startJob(w, words.join(" "), { clients: opts.client?.split(",").map((c) => c.trim()).filter(Boolean), note: opts.note, answers: [...pairs, ...Object.entries(opts).filter(([k]) => k !== "client" && k !== "note").map(([k, v]): [string, string] => [k.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()), v])].map(([label, value]) => ({ label, value })) }, { conversationId });
       return `started ${count(made.length, "task")}: ${made.map((t) => t.id.slice(0, 8)).join(", ")}. Each works in its own chat and shows under Doing on their Home; they're told there when it's done or needs them. Don't do it here too.`;
     }
-    if (sub === "add" && words.length) return `added ${line(await addJob(w, { ...change(), name: words.join(" ") }))}\nIt's on their Home now, to start again with a tap.`;
+    // kept by a job as it closes (keepNote), not asked for: only theirs, until they share it
+    if (sub === "add" && words.length) {
+      const own = await isOwnWork(conversationId);
+      return `added ${line(await addJob(w, { ...change(), ...(own && { private: true }), name: words.join(" ") }))}${own ? "" : "\nIt's on their Home now, to start again with a tap."}`;
+    }
     if (sub === "update" && words[0]) {
       const c = change();
       return Object.keys(c).length ? `updated ${line(await updateJob(w, words.join(" "), c))}` : USAGE;

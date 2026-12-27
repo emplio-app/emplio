@@ -22,7 +22,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, tasksQueryKey, useAutomations, useConversations, useMe, useSavedJobs, useTasks, useWorking, type Working } from "@/lib/api";
+import { api, useAutomations, useConversations, useMe, useSavedJobs, useTasks } from "@/lib/api";
 import { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { FilePanel, OpenFileProvider } from "@/components/files/file-viewer";
@@ -322,21 +322,17 @@ const ago = (iso: string) => {
   return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
 
-// everything Emplio is on now: jobs and tasks started, chats it's replying in, and its agents
-function useDoing({ stopTask, stopChat, stopWork }: ReturnType<typeof useStop>): Item[] {
+// everything Emplio is on now: jobs and tasks started, and chats it's replying in
+function useDoing({ stopTask, stopChat }: ReturnType<typeof useStop>): Item[] {
   const router = useRouter();
   const openTask = useOpenTask();
   // one nothing has touched for days isn't running: it's on the Tasks page. A job is only ever here, one put off till later too
   const tasks = (useTasks().data ?? []).filter((t) => !t.assigneeId && ((t.status === "doing" && (t.running || !!t.job || daysAway(t.updatedAt) >= -1)) || (t.status === "todo" && t.job)));
-  const working = (useWorking().data ?? []).filter((w) => w.status === "working");
   const inTasks = new Set(tasks.map((t) => t.workConversationId));
   const chats = (useConversations().data ?? []).filter((c) => c.running && !inTasks.has(c.id));
   return [
     ...tasks.map((t) => ({ id: t.id, title: t.title, about: t.clientName ?? "", step: t.status === "todo" ? stateOf(t).label : (t.step ?? "Working on it"), progress: t.progress, later: t.status === "todo", at: t.updatedAt, open: () => void openTask(t), stop: () => stopTask(t) })),
     ...chats.map((c) => ({ id: c.id, title: c.title, about: "In a chat", at: c.updatedAt, open: () => router.push(`/chat/${c.id}`), stop: () => stopChat(c) })),
-    ...working
-      .filter((w) => !inTasks.has(w.chatId))
-      .map((w) => ({ id: w.id, title: w.name, about: w.by ? `Started by ${w.by}` : "", at: w.startedAt, open: () => w.chatId && router.push(`/chat/${w.chatId}`), stop: () => stopWork(w) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 }
 

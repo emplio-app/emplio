@@ -15,7 +15,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import { BrowserPointer } from "./browser-pointer";
 import { isNarrow, PhoneBrowser, useNarrow } from "./phone-browser";
@@ -369,9 +368,6 @@ function VoiceWave({ level }: { level: () => number }) {
   );
 }
 
-// The agents at work for this chat with a browser open (chat-view.tsx): one tab each, the shown one first.
-export type BrowserTab = { chatId: string; name: string };
-
 // The desktop app draws its real browser in a layer of its own over the whole page, so nothing in the page can be
 // drawn on top of it: while an open dialog, menu, popover, select or tooltip overlaps it, it steps aside. Base UI
 // marks each open one with data-open; floating ones are fixed or absolute (themselves or the positioner around them),
@@ -385,7 +381,7 @@ export function coversBrowser(r: DOMRect) {
   });
 }
 
-export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[]; active?: string; onPick?: (chatId: string) => void }) {
+export function BrowserPanel() {
   const browser = useBrowser();
   const [control, setControl] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -489,7 +485,7 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
         ) : (
           <>
             <GlobeIcon className="size-4 text-muted-foreground max-lg:hidden" />
-            <span className="truncate text-sm font-medium">{tabs.length > 1 ? "Browsers" : (tabs.find((t) => t.chatId === active)?.name ?? "Browser")}</span>
+            <span className="truncate text-sm font-medium">Browser</span>
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <LiveDot />
               <span className="max-sm:sr-only">Live</span>
@@ -544,17 +540,6 @@ export function BrowserPanel({ tabs = [], active, onPick }: { tabs?: BrowserTab[
         </div>
       </header>
       {/* one tab per agent whose browser is open; its own row so the header's buttons never squeeze it */}
-      {tabs.length > 1 && onPick && !browser.showing && (
-        <Tabs value={active} onValueChange={(v) => onPick(String(v))} className="shrink-0 border-b px-3 py-2">
-          <TabsList className="max-w-full overflow-x-auto">
-            {tabs.map((t) => (
-              <TabsTrigger key={t.chatId} value={t.chatId} className="px-2.5 text-xs">
-                {t.name}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
       {browser.showing ? (
         <p className="shrink-0 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
           {browser.mic === "on"

@@ -2,7 +2,7 @@
 // Other writes (an upload, a new task) just run: asking for every one had people tapping Allow dozens of times a day.
 // `emplio apps run` asks here first; the chat shows a card with Allow / Always allow / Deny and the command waits
 // for the answer. Runs without asking: actions the provider marks read-only, ones this person said
-// "Always allow" to, and, in chats, businesses whose Settings say "Just do it". Runs nobody is watching
+// "Always allow" to, and, in chats, businesses that picked "Just do it" while Settings offered it. Runs nobody is watching
 // (automations, the background agent) get only the first two, plus what their automation lists and an owner or admin
 // allowed (automations.ts); anything else is refused.
 // Each ask is a row (the approvals table): the card, their answer and how the action went. The screens read that;
@@ -15,7 +15,6 @@ import { context } from "./auth";
 import { db } from "./db";
 import { approvals, users, workspaceMembers } from "./db/schema";
 import { postMessage } from "./chat";
-import { cardAnswered, startedIn } from "./jobs";
 import { connectCard, getAction, providerFor, runAction } from "./integrations";
 import { type Changed, notify } from "./live";
 
@@ -156,11 +155,11 @@ export async function approve(s: Session, action: string, input: unknown, { acco
     ...(job && { job }),
     ...(picture && { picture }),
   };
-  const showIn = await startedIn(s.conversationId);
+  const showIn = s.conversationId;
   await db.insert(approvals).values({ id: card.id, workspaceId: s.workspaceId, userId: s.user.id, conversationId: s.conversationId, showIn, card });
   notify(s.user.id, CARDS);
   s.notify(card);
-  // asked in a task's chat (by Emplio or an agent it handed to): the task waits on the person until it's answered
+  // asked in a task's chat: the task waits on the person until it's answered
   void import("./tasks").then((t) => t.cardAsked(showIn, card.title)).catch((error) => console.error("marking the task waiting failed", error));
   const keepLater = () => {
     const run = own?.run ?? (() => runAction({ workspaceId: s.workspaceId, userId: s.user.id }, action, input, { conversationId: s.conversationId, account }));
@@ -289,7 +288,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   await keep(id, userId, { decision });
   if (decision === "always" && !l.card.oneOff)
     await setAllowed(workspaceId, userId, sql`array_append(array_remove(${workspaceMembers.alwaysAllowed}, ${l.card.action}), ${l.card.action})`);
-  // what came of it, for the agent the card came from (it had stopped waiting): it carries on with this
+  // what came of it, for the chat the card came from (it had stopped waiting): it carries on with this
   let got = "";
   const text =
     decision === "deny"
@@ -306,15 +305,13 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   const told = `${name} has now answered the Allow card for ${l.card.title} (${l.card.action}) that you stopped waiting on: ${
     decision === "deny" ? (said ? `they didn't allow it as it is, so it wasn't done. What they said: "${said}". Do as they say: if it's to go out changed, run it again with the change.` : "they said no, so it wasn't done. Don't retry it unchanged or do it another way.") : text.startsWith("Done") ? `they allowed it and it was done.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
   }\nCarry on from where you stopped, without redoing what's done, and report as usual.`;
-  // in the chat, so the AI employee knows how it went; an agent's chat: the agent carries on, and its report goes up as usual
+  // in the chat, so the AI employee knows how it went
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
   // a task's chat whose run had ended: the task carries on there from this
-  void cardAnswered(l.conversationId, told)
-    .then(async (job) => {
-      const tasks = await import("./tasks");
-      if (job) await tasks.cardAnswered(l.showIn ?? l.conversationId);
+  void import("./tasks")
+    .then(async (tasks) => {
       // said here only when nothing carries on: a task's own next words say it
-      else if (!(await tasks.carryOn(l.conversationId, workspaceId, CARD_DONE_PREFIX + told))) await postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] });
+      if (!(await tasks.carryOn(l.conversationId, workspaceId, CARD_DONE_PREFIX + told))) await postMessage(l.conversationId, { id: generateId(), role: "assistant", parts: [{ type: "text", text }] });
     })
     .then(() => notify(userId, ["chats"]))
     .catch(() => {});

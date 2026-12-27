@@ -1,7 +1,7 @@
 // Day one, like a new hire's: the owner briefs the agent, and it writes the business
 // down in company/README.md and its own job in a "## Your job" section of company/AGENT.md. Whether that's done
 // is kept here, per business, not guessed from the files: the agent marks it with `emplio setup done` (refused until
-// both are written) or `emplio setup skip`, and the owner can run it again from Settings (`redo`). Until then owner and
+// both are written) or `emplio setup skip`, and the owner can ask for it again in chat (`redo`). Until then owner and
 // admin chats get the day-one note (onboarding(), last in the prompt); afterwards it costs nothing in the prompt.
 import type { SetupStatus } from "@emplio/shared";
 import { kindOf } from "@emplio/shared";
@@ -72,12 +72,12 @@ ${/'s workspace$/.test(row.name) ? `- When you learn the business's name, rename
 ` : ""}- If the business isn't in India, change the India line in company/AGENT.md to its country, currency and formats.
 - Once you know enough, write company/README.md (the business on one page: what it does, for which clients, how it charges, who does what) and a "## Your job" section at the end of company/AGENT.md (what you own, who you answer to, what you do alone, what needs asking; anything you weren't told: a sensible default marked "(assumed)"), and facts in company/knowledge/. Then run \`emplio setup done\` (it says what's still missing) and show ${w.name} a few lines on what you wrote.
 - Once setup is done, offer one repeating job that fits their kind of work (${example}), set up for the clients you found, and create it only after a yes. Then suggest they add their team, since everyone can give you work.
-- If they say not now or don't want it: \`emplio setup skip\`. They can start it again from Settings.`;
+- If they say not now or don't want it: \`emplio setup skip\`. They can ask you for it any time.`;
 }
 
 const USAGE = `usage: emplio setup status       is the business set up (briefed, README and your job written)
        emplio setup done         mark setup finished (refused until company/README.md and "## Your job" are written)
-       emplio setup skip         the owner doesn't want it now (they can start it again in Settings)
+       emplio setup skip         the owner doesn't want it now (they can ask for it any time)
        emplio setup redo         start it again, to add to what you were told`;
 
 export async function setupCommand(w: Who, args: string[], read?: Read) {
@@ -96,7 +96,7 @@ export async function setupCommand(w: Who, args: string[], read?: Read) {
   if (sub === "skip") {
     await set(w.workspaceId, { setupSkippedAt: new Date(), setupDoneAt: null });
     record({ workspaceId: w.workspaceId, userId: w.userId, kind: "settings", summary: "Skipped setup" });
-    return "skipped; it won't be offered again (the owner can start it in Settings)";
+    return "skipped; it won't be offered again (they can ask for it any time: emplio setup redo)";
   }
   const gaps = await missing(w.workspaceId, read);
   if (gaps.length) return `error: not yet. Still to write:\n- ${gaps.join("\n- ")}`;
@@ -112,7 +112,7 @@ export async function setupRoutes(app: FastifyInstance) {
     return setupStatus(ctx.workspaceId);
   });
 
-  // Settings' "Brief your AI employee": the web app then opens a new chat that starts it
+  // The welcome page and the sign-up chat: the web app then opens a new chat that starts it
   app.post("/setup/redo", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;

@@ -106,7 +106,7 @@ export function TaskList({ tasks, onOpen, client = true }: { tasks: Task[]; onOp
       <>
         <span className={cn("block font-medium", !isOpen(t) && "text-muted-foreground line-through")}>{t.title}</span>
         <span className="block truncate text-sm text-muted-foreground">
-          {t.assigneeId ? (t.assigneeId === me ? "You" : t.assigneeName) : (t.agentName ?? "Emplio")}
+          {t.assigneeId ? (t.assigneeId === me ? "You" : t.assigneeName) : "Emplio"}
           {state ? <span className={cn(state === "Needs you" && "text-warning")}> · {state}</span> : t.dueAt && isOpen(t) && <span className={cn(late && "text-destructive")}> · {dayText(t.dueAt, { late: true })}</span>}
           {client && t.clientName && ` · ${t.clientName}`}
         </span>
@@ -322,8 +322,6 @@ function WhoSelect({ people, value, onChange, className }: { people: People; val
 function TaskDetails({ t, people, clients, onChange, onRemove, onStart, starting, onDone }: { t: Task; people: People; clients: People; onChange: (body: TaskInput) => void; onRemove: () => void; onStart: () => void; starting: boolean; onDone: () => void }) {
   const [title, setTitle] = useState(t.title);
   const [notes, setNotes] = useState(t.notes ?? "");
-  // an agent's task shows its name, until it's given to someone else
-  const agent = !t.assigneeId && t.agent ? [{ value: t.agent, label: t.agentName ?? t.agent }] : [];
   return (
     <>
       <SheetHeader className="gap-1 border-b pr-12">
@@ -350,7 +348,7 @@ function TaskDetails({ t, people, clients, onChange, onRemove, onStart, starting
         {t.summary && !t.assigneeId && <p className="text-sm text-muted-foreground">{t.summary}</p>}
         <div className="grid gap-2">
           <Label>Who</Label>
-          <WhoSelect people={[...agent, ...people]} value={t.assigneeId ?? t.agent ?? AI} onChange={(v) => v !== t.agent && onChange(v === AI ? { assigneeId: null, agent: null } : { assigneeId: v, agent: null })} className="w-full" />
+          <WhoSelect people={people} value={t.assigneeId ?? AI} onChange={(v) => onChange({ assigneeId: v === AI ? null : v })} className="w-full" />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="task-due">When</Label>

@@ -113,8 +113,8 @@ const JUDGE = [
 export async function goodReply({ input, output }: Args): Promise<Score> {
   if (!input) return { name: "good_reply", score: null };
   const said = (output.last ?? output.text).trim();
-  // ended on a hand-off or a question card: the reply comes later in the app (the eval stops there)
-  if (!said && /\bemplio (hand|ask)\b/.test(output.commands.at(-1) ?? "")) return { name: "good_reply", score: null };
+  // ended on a job started or a question card: the reply comes later in the app (the eval stops there)
+  if (!said && /\bemplio (tasks add|ask)\b/.test(output.commands.at(-1) ?? "")) return { name: "good_reply", score: null };
   if (!said) return { name: "good_reply", score: 0, metadata: { why: "no message at all" } };
   const results = (output as Said & { results?: string[] }).results ?? [];
   const chat = input.chat.filter((m) => typeof m.content === "string").map((m) => `${m.role === "user" ? "Owner" : "AI employee"}: ${m.content as string}`).join("\n\n");

@@ -17,7 +17,7 @@ import { many } from "@/components/home/rows";
 import { savedWords, SignInBoxes, signInTitle } from "@/components/logins/save-login";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, approvalsQueryKey, conversationsQueryKey, recordsQueryKey, tasksQueryKey, type Working } from "@/lib/api";
+import { api, approvalsQueryKey, conversationsQueryKey, recordsQueryKey, tasksQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import type { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
@@ -29,17 +29,16 @@ const STOPPED = /^a (look from|fix:)/;
 type Kind = "ok" | "answer" | "check" | "mine";
 const ICONS: Record<Kind, LucideIcon> = { ok: SendIcon, answer: MessageCircleQuestionMarkIcon, check: SearchCheckIcon, mine: ListTodoIcon };
 // lead: what it is, as it's called everywhere. below: whose it is, else what it needs
-type Item = { id: string; group: string; kind: Kind; lead: string; client: string | null; below: string; at: string; chat: string | null; task?: Task; agent?: Working };
+type Item = { id: string; group: string; kind: Kind; lead: string; client: string | null; below: string; at: string; chat: string | null; task?: Task };
 
 const kindOf = (t: Task): Kind => (t.assigneeId ? "mine" : t.status === "review" ? "check" : t.waitingOn?.startsWith(OK) ? "ok" : "answer");
 const SAID: Record<Kind, string> = { ok: "Needs your OK", answer: "Has a question", check: "Ready to check", mine: "Yours to do" };
-const itemsOf = ({ tasks, chats, agents }: ReturnType<typeof useNeeds>): Item[] => [
+const itemsOf = ({ tasks, chats }: ReturnType<typeof useNeeds>): Item[] => [
   ...tasks.map((t) => {
     const kind = kindOf(t);
     return { id: t.id, group: `${t.job ?? t.id} ${kind}`, kind, lead: t.title, client: t.clientName, below: t.clientName ?? SAID[kind], at: t.assigneeId ? (t.dueAt ?? t.updatedAt) : t.updatedAt, chat: t.workConversationId, task: t };
   }),
   ...chats.map((c) => ({ id: c.id, group: c.id, kind: "ok" as const, lead: c.title, client: null, below: SAID.ok, at: c.updatedAt, chat: c.id })),
-  ...agents.map((w) => ({ id: w.id, group: w.id, kind: "answer" as const, lead: w.name, client: null, below: SAID.answer, at: w.startedAt, chat: w.chatId, agent: w })),
 ];
 const stamp = (iso: string) => (daysAway(iso) === 0 && iso.length > 10 ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : dayText(iso));
 
@@ -127,15 +126,15 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
   const box = useRef<HTMLDivElement>(null);
   // (void: newer browsers hand back a promise, which isn't a clean-up)
   useEffect(() => void (bring && box.current?.scrollIntoView({ block: "nearest" })), [bring]);
-  const { task, agent, kind } = item;
+  const { task, kind } = item;
   // it leaves at once; what didn't get through comes back
   const send = useMutation({
     mutationFn: (go: () => Promise<unknown>) => (haptic("success"), go()),
     onMutate: () => leave(),
     onError: (e) => (leave(true), toast.error(e.message || "Couldn't send your answer. Try again.")),
-    onSettled: () => Promise.all([tasksQueryKey, recordsQueryKey, approvalsQueryKey, conversationsQueryKey, ["working"]].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+    onSettled: () => Promise.all([tasksQueryKey, recordsQueryKey, approvalsQueryKey, conversationsQueryKey].map((queryKey) => qc.invalidateQueries({ queryKey }))),
   });
-  const tell = (text: string) => send.mutate(() => (agent ? api(`/jobs/${agent.id}/answer`, { text }) : api(`/tasks/${task!.id}/answer`, { text })));
+  const tell = (text: string) => send.mutate(() => api(`/tasks/${task!.id}/answer`, { text }));
   const set = (body: { status?: Task["status"]; dueAt?: string }) => api<Task>(`/tasks/${task!.id}`, body, "PATCH");
   const done = () => {
     send.mutate(() => set({ status: "done" }));
@@ -152,7 +151,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
   const files = useQuery({ queryKey: ["made", "chat", item.chat], queryFn: () => api<MadeFile[]>(`/made?chat=${item.chat}`), enabled: kind !== "mine" && !!item.chat });
 
   const approval = approvals.data?.find(stillWaiting);
-  const asks = agent ? agent.asks : ask.data?.asks;
+  const asks = ask.data?.asks;
   const card = ask.data?.card;
   const login = ask.data?.logins[0];
   const app = ask.data?.connects[0];

@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.81 (2026-12-27)
+
+### What's new
+
+- **Agents are gone, and jobs do the work.** Emplio does long work itself, in its own chat, and tells you when it's done. What your agents had learned is kept and used in your jobs.
+- Write to Emplio **while it's working** and it answers you first, then carries on.
+- **Settings** is one short page now.
+- Work on websites is **quicker**, with less waiting between steps.
+- Long work uses less of your plan.
+
 ## 1.4.80 (2026-12-27)
 
 ### What's new

@@ -12,11 +12,14 @@ import { users, workspaces } from "./db/schema";
 import { customImageModelProblem, customModelProblem, listImageModels, listModels } from "./models";
 import { decrypt, encrypt } from "./secrets";
 
-// the env vars these used to be still move the defaults, for every business
+// the server's env moves these defaults, for every business on it: how someone running Emplio themselves picks models
+// (EMPLIO_ in front: older .env files still have a CHAT_MODEL from before, which must not come back to life)
 const env = process.env;
+const MODELS = { modelSet: env.EMPLIO_MODEL_SET, chatModel: env.EMPLIO_CHAT_MODEL, jobModel: env.EMPLIO_JOB_MODEL, backgroundModel: env.EMPLIO_BACKGROUND_MODEL, imageModel: env.EMPLIO_IMAGE_MODEL };
 export const DEFAULTS = {
   ...(Object.fromEntries(SETTING_FIELDS.map((f) => [f.key, f.default])) as Settings),
   ...(Number(env.COMPACT_AT_TOKENS) && { compactAt: Number(env.COMPACT_AT_TOKENS) }),
+  ...(Object.fromEntries(Object.entries(MODELS).filter(([, v]) => v)) as Partial<Settings>),
 } satisfies Settings;
 
 // A stored value that no longer fits its field (the list changed) falls back to the default.
@@ -79,6 +82,11 @@ async function keyWorks(key: string) {
 
 const canEdit = (role: string) => role !== "member";
 
+// A locked setting can only go back to the default; the console, which calls changeSettings itself, can set any.
+const locked = (key: string) => SETTING_FIELDS.some((f) => f.key === key && "locked" in f);
+const lockedProblem = (key: string, value: unknown) =>
+  locked(key) && value !== null ? `${SETTING_FIELDS.find((f) => f.key === key)!.label} is set by Emplio and can't be changed.` : null;
+
 // body: the settings to change; null (or the default) puts one back to the default. What's wrong with them, or null.
 // Shared by Settings and the console.
 export async function changeSettings(who: { workspaceId: string; userId: string }, body: Record<string, unknown>): Promise<string | null> {
@@ -120,9 +128,7 @@ export const settingsForPeople = async (workspaceId: string) => forPeople(await 
 
 // what the Settings dialog gets, after a read or a save
 async function settingsResponse(workspaceId: string, role: string): Promise<SettingsResponse> {
-  const saved = await savedSettings(workspaceId);
-  const lock = saved.openrouterKey ? null : await cloud.models.lock(workspaceId);
-  return { values: forPeople(saved), defaults: DEFAULTS, canEdit: canEdit(role), modelLock: lock?.why };
+  return { values: await settingsForPeople(workspaceId), canEdit: canEdit(role) };
 }
 
 export async function settingsRoutes(app: FastifyInstance) {
@@ -137,7 +143,8 @@ export async function settingsRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     if (!canEdit(ctx.role)) return reply.code(403).send({ error: "Only the owner or an admin can change settings." });
-    const problem = await changeSettings(ctx, req.body);
+    const fixed = Object.entries(req.body).flatMap(([k, v]) => lockedProblem(k, v) ?? []);
+    const problem = fixed.length ? fixed.join(" ") : await changeSettings(ctx, req.body);
     if (problem) return reply.code(400).send({ error: problem });
     return settingsResponse(ctx.workspaceId, ctx.role);
   });
@@ -146,8 +153,8 @@ export async function settingsRoutes(app: FastifyInstance) {
 // `emplio settings`: Emplio reads and changes the business's settings and name (owner and admin chats: what they could
 // change in Settings themselves) and the person's own name (anyone's chat). Every change waits for a tap on an Allow
 // card (`allow`, which never offers "Always allow"), so nothing it read in an email or on a page can change them, and
-// runs nobody is watching can't. Keys only ever in Settings.
-const SETTINGS_USAGE = `usage: emplio settings                          every setting: its value and what it can be
+// runs nobody is watching can't. Locked ones are listed only where a business still has its own value, to put back.
+const SETTINGS_USAGE = `usage: emplio settings                          what can be changed: each one's value and what it can be
        emplio settings set <setting> <value>    change one ("default" puts it back); they tap Allow first
        emplio settings set name "<name>"        rename the business (e.g. once you learn its real name in setup)
        emplio settings set currency <code>      what prices and fees are in (USD, GBP, INR); ones already kept stay as they are
@@ -184,9 +191,8 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
   ]);
   if (!sub || sub === "list") {
     const s = forPeople(await savedSettings(who.workspaceId));
-    const lock = s.openrouterKey ? null : await cloud.models.lock(who.workspaceId);
-    const lines = SETTING_FIELDS.map((f) => {
-      const can = f.type === "choice" ? f.options.map((o) => (o.value === o.label.toLowerCase() ? o.value : `${o.value} (${o.label})`)).join(" | ") : f.type === "number" ? `${f.min}–${f.max} ${f.unit}` : f.type === "toggle" ? "on | off" : f.type === "model" ? "auto | <provider/model>" : f.type === "imageModel" ? "<provider/model> that makes pictures" : "set in Settings only";
+    const lines = SETTING_FIELDS.filter((f) => !locked(f.key) || s[f.key as keyof Settings] !== DEFAULTS[f.key as keyof Settings]).map((f) => {
+      const can = locked(f.key) ? "default, nothing else" : f.type === "choice" ? f.options.map((o) => (o.value === o.label.toLowerCase() ? o.value : `${o.value} (${o.label})`)).join(" | ") : f.type === "number" ? `${f.min}–${f.max} ${f.unit}` : f.type === "toggle" ? "on | off" : f.type === "model" ? "auto | <provider/model>" : f.type === "imageModel" ? "<provider/model> that makes pictures" : "set in Settings only";
       return `${f.key}: ${shownValue(f.key, s[f.key as keyof Settings])}   ${f.label}. ${f.help} (${can})`;
     });
     return [
@@ -194,9 +200,7 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
       `name: ${w?.name}   The business's name`,
       `currency: ${await currencyOf(who.workspaceId)}   What prices and fees are in (an ISO code)`,
       ...lines,
-      ...(canEdit(who.role) ? [] : ["Only the owner or an admin can change the business's settings and name."]),
-      ...(lock ? [`Note: ${lock.why} Until then the models run as "save" (Standard), whatever these say.`] : []),
-    ].join("\n");
+      ...(canEdit(who.role) ? [] : ["Only the owner or an admin can change the business's settings and name."]),    ].join("\n");
   }
   if (sub !== "set" || !key || !rest.length) return SETTINGS_USAGE;
   const raw = rest.join(" ").trim();
@@ -234,8 +238,9 @@ export async function settingsCommand(who: Who, args: string[], allow: Allow) {
   }
   const f = SETTING_FIELDS.find((f) => f.key === key);
   if (!f) return `error: there's no setting called "${key}". emplio settings lists them.`;
-  if (f.type === "key") return `error: ${f.label} is pasted in Settings by the owner, never in a chat.`;
   const value = parseValue(f, raw);
+  const fixed = lockedProblem(key, value);
+  if (fixed) return `error: ${fixed}`;
   const bad = value === null ? null : check(key, value);
   if (bad) return `error: ${bad}`;
   const to = value === null ? `default (${shownValue(key, DEFAULTS[key as keyof Settings])})` : shownValue(key, value);
