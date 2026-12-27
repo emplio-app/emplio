@@ -2,6 +2,13 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.82 (2026-12-27)
+
+### What's new
+
+- Emplio's browser on **your own computer** opens in several chats at once. One chat's open browser could stop the next one from starting.
+- With a long list of jobs, Emplio finds the **one that fits** what you ask, not just among the newest.
+
 ## 1.4.81 (2026-12-27)
 
 ### What's new

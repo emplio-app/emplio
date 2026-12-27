@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Conn
 import sharp from "sharp";
 import { siteOf } from "./site-calls";
 import { isRestoring, socketUrl } from "./browser";
+import { isDeviceBrowser } from "./device-browser";
 
 // A chat's browser, worked from here: the page's own words and boxes come to this server and presses go from it, with
 // nothing in between (it used to be a tool on the person's computer, a trip more for every step). Which browser that is,
@@ -56,10 +57,17 @@ const PAGE_CHARS = 14_000;
 const windows = new Map<string, Window>();
 const latest = <T>(list: T[], item: T) => void (list.push(item) > 300 && list.shift());
 
+// On a person's computer every chat's browser is in one Chrome, and Playwright has Chrome hold each new page until it says go.
+// Another chat's page is hidden from us (desktop cdp-filter.js), so nobody would: that chat's browser never opened. None is held there
+type Sent = Parameters<ConnectOverCDPTransport["send"]>[0];
+export const holdingNone = (m: Sent): Sent => {
+  const { method, params, sessionId } = m as { method?: string; params?: object; sessionId?: string };
+  return method === "Target.setAutoAttach" && !sessionId ? ({ ...(m as object), params: { ...params, waitForDebuggerOnStart: false } } as Sent) : m;
+};
 // The line to a browser, on Bun's own socket: Playwright's hangs in Bun on a plain ws:// address
-async function lineTo(url: string) {
+async function lineTo(url: string, shared: boolean) {
   const ws = new WebSocket(/^wss?:/.test(url) ? url : await socketUrl(url.replace(/\/$/, "")));
-  const line: ConnectOverCDPTransport = { send: (m) => ws.send(JSON.stringify(m)), close: () => ws.close() };
+  const line: ConnectOverCDPTransport = { send: (m) => ws.send(JSON.stringify(shared ? holdingNone(m) : m)), close: () => ws.close() };
   await new Promise<void>((done, no) => {
     ws.onopen = () => done();
     ws.onerror = () => no(new Error("the browser can't be reached"));
@@ -85,7 +93,7 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   if (now?.id === id && now.browser.isConnected()) return void (now.used = Date.now());
   if (now) await detach(chat);
   // noDefaults: a download stays where the browser keeps its own (browser.ts newDownloads), not in a folder of Playwright's
-  const browser = await chromium.connectOverCDP(await lineTo(cdpUrl), { timeout: 30_000, noDefaults: true });
+  const browser = await chromium.connectOverCDP(await lineTo(cdpUrl, isDeviceBrowser(id)), { timeout: 30_000, noDefaults: true });
   // Chrome holds a file from a site without https until someone taps Keep, and nobody sees that here. Told where files go it
   // asks nothing, for as long as this line is open
   if (downloads) await browser.newBrowserCDPSession().then((cdp) => cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads })).catch((error) => console.error("downloads not allowed:", error));

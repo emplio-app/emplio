@@ -174,3 +174,11 @@ test.skipIf(!CHROME)("a wrong choice in a list is said at once, one that fills u
   await act("fill", ["#late", "Delhi"]);
   expect(await act("eval", ["late.value"])).toBe("Delhi");
 });
+
+test("on a person's computer one chat's browser doesn't hold another chat's new page", () => {
+  const params = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+  expect(pages.holdingNone({ id: 1, method: "Target.setAutoAttach", params })).toEqual({ id: 1, method: "Target.setAutoAttach", params: { ...params, waitForDebuggerOnStart: false } });
+  // a page's own workers and frames are ours, and let go by us
+  const own = { id: 2, method: "Target.setAutoAttach", params, sessionId: "S" };
+  expect(pages.holdingNone(own)).toBe(own);
+});
