@@ -55,7 +55,7 @@ import { reachStep, unfinishedNote } from "./plan";
 import { record } from "./activity";
 import { sendEmail } from "./mail";
 import { HEARTBEAT, hideSilent } from "./heartbeat";
-import { askLine, BUTTONS_NOTE, sameAsk, writeNextStep } from "./next-step";
+import { askLine, BUTTONS_NOTE, keepingSent, sameAsk, writeNextStep } from "./next-step";
 import { holdRead, readLater, SILENT } from "./reader";
 import { goEnded, goOf } from "./job-tools";
 import { jobIn } from "./saved-jobs";
@@ -1283,20 +1283,20 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     : { model: model(settings, notesId, bill), tools, providerOptions: { openrouter: { reasoning: { enabled: false } } } },
   );
 
-  const asSent = [...(await toModel(trimOld(sent).slice(0, -1))), ...turn];
+  // as the latest step was sent it (keepingSent), for the next-step card
+  const asSent = { instructions: withNotes(notes), messages: [...(await toModel(trimOld(sent).slice(0, -1))), ...turn] };
   const result = streamText({
     model: replyModel,
     // Anthropic automatic caching: the whole prompt so far (system + history + this reply's tool steps) is
     // cached and the breakpoint moves forward each step, so long chats and tool loops aren't re-billed in full
     providerOptions,
-    instructions: withNotes(notes),
-    messages: asSent,
-    prepareStep: unlessStuck(async (step: Parameters<typeof folding.prepareStep>[0]) => {
+    ...asSent,
+    prepareStep: keepingSent(asSent, unlessStuck(async (step: Parameters<typeof folding.prepareStep>[0]) => {
       if ((step.steps.at(-1) as { text?: string } | undefined)?.text?.trim()) heard = Date.now();
       // older outputs cut down first (compact.ts trimSteps); the fold waits a step, until the smaller size is measured
       const trimmed = trimSteps(step.messages);
       return trimmed ? { messages: trimmed } : folding.prepareStep(step);
-    }, guard),
+    }, guard)),
     tools,
     // browser work (emplio browser) takes many small steps. A message they sent meanwhile ends the reply after the
     // command running now, so it goes in as their own message and the next reply carries on from there
@@ -1410,7 +1410,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           // and not after a reply that said nothing ([SILENT], after a job's report) or failed
           if (!automation && !job && (chat.kind === "main" || chat.kind === "chat") && chat.channel === "web" && !stopper.signal.aborted && !answer.includes(SILENT) && outcome.status !== "failed" && outcome.status !== "aborted")
             void Promise.resolve(result.response)
-              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, withNotes(notes), [...asSent, ...r.messages], ownCard))
+              .then((r) => makeNextStep({ ...bill, userId: ctx.userId }, responseMessage, { model: replyModel, tools, providerOptions }, asSent.instructions, [...asSent.messages, ...r.messages], ownCard))
               .catch((error) => log.error(error, "next-step card failed"));
         });
     },
