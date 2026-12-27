@@ -64,6 +64,20 @@ export function parseNextStep(text: string): NextStep | null {
 
 export type Turn = { role: "user" | "assistant"; text: string };
 
+// Keeps what a reply's latest step was really sent: older outputs cut down, earlier messages folded into notes, its own
+// steps so far. The card asks on exactly that; asked on the chat as the reply began, it missed the cache and paid
+// for the whole of a long chat again.
+type Sent = { instructions: string | SystemModelMessage[]; messages: ModelMessage[] };
+export function keepingSent<A extends { messages: ModelMessage[] }, R extends object>(sent: Sent, prepareStep: (a: A) => Promise<R>) {
+  return async (a: A) => {
+    const step = await prepareStep(a);
+    const { instructions, messages } = step as Partial<Sent>;
+    if (instructions) sent.instructions = instructions;
+    sent.messages = messages ?? a.messages;
+    return step;
+  };
+}
+
 // The card for the reply that ends `messages`: the reply's request as it was sent, the reply included. Tools go
 // along as definitions only (the cache needs them; nothing runs). Null for a tool call, a cut-off or a failure.
 // `said` is the model's own words, for the evals to look at.

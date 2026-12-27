@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { askLine, parseNextStep, promises , sameAsk } from "./next-step";
+import { stepCountIs, streamText, tool } from "ai";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { z } from "zod";
+import { askLine, keepingSent, parseNextStep, promises, sameAsk, writeNextStep } from "./next-step";
 
 const card = { summary: "Invoice sent to Acme, payment pending.", question: "Should I remind them on Friday?", buttons: ["Yes, remind them", "Not yet"] };
 
@@ -87,4 +90,38 @@ test("sameAsk: a question reworded is the same; a new one isn't", () => {
   expect(sameAsk("Keep the Fabrikam reminder on hold", "Keep the Fabrikam reminder on hold")).toBe(true);
   expect(sameAsk("Want me to check on the Fabrikam invoice next?", "Want me to remind you about the AWS bill tomorrow morning?")).toBe(false);
   expect(sameAsk("Want me to check your bank for the Fabrikam ₹18,400 credit?", "Want me to chase Fabrikam once you've checked your bank statement?")).toBe(false);
+});
+
+test("the card is asked on exactly what the reply last sent, cut down or folded, its own steps included", async () => {
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+  const asked: { prompt: unknown[] }[] = [];
+  let n = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async (o) => {
+      asked.push(o as never);
+      const last = ++n === 3;
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            ...(last ? [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "Done." }, { type: "text-end", id: "t" }] : [{ type: "tool-call", toolCallId: `c${n}`, toolName: "code", input: "{}" }]),
+            { type: "finish", finishReason: { unified: last ? "stop" : "tool-calls", raw: undefined }, usage },
+          ] as never[],
+        }),
+      };
+    },
+    doGenerate: async (o) => (asked.push(o as never), { content: [{ type: "text", text: "[SILENT]" }], finishReason: { unified: "stop", raw: undefined }, usage, warnings: [] }) as never,
+  });
+  const tools = { code: tool({ inputSchema: z.object({}), execute: async () => "ok" }) };
+  const sent = { instructions: "old notes", messages: [{ role: "user" as const, content: "a long story" }, { role: "assistant" as const, content: "read" }, { role: "user" as const, content: "go" }] };
+  // the second step cuts the chat and changes the notes, as trimSteps and a fold do
+  const result = streamText({ model, tools, ...sent, stopWhen: stepCountIs(5), prepareStep: keepingSent(sent, async ({ messages }) => (n === 1 ? { instructions: "new notes", messages: messages.slice(2) } : {})) });
+  await result.consumeStream();
+  await writeNextStep({ model, tools, providerOptions: {} }, sent.instructions, [...sent.messages, ...(await result.response).messages]);
+  const plain = (p: unknown[]) => JSON.parse(JSON.stringify(p));
+  const [last, card] = [plain(asked[2]!.prompt), plain(asked[3]!.prompt)];
+  expect(card.slice(0, last.length)).toEqual(last);
+  // the reply, then the ask
+  expect(card.length).toBe(last.length + 2);
+  expect(last[0]).toMatchObject({ role: "system", content: "new notes" });
 });
