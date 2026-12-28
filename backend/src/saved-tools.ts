@@ -2,11 +2,11 @@
 // admins' or the person's own folder. Written and read here, on the server: a program that names one gets its file put in
 // the room it runs in (code.ts). A tool belongs to no job: jobs keep a list of the names they use (job-tools.ts).
 // Each looks like this, helpers above it without the two lines:
-//   // risk: safe
+//   // tool
 //   // send(to, { cc }): Sends the reminder. Returns the message's id.
 //   const send = async (to, { cc } = {}) => { ... };
 import { type Node, parse } from "acorn";
-import { TOOL_NAME, type ToolInfo, toolsetFiles, toolsIn, type Viewer } from "./toolset";
+import { LABEL, TOOL_NAME, type ToolInfo, toolsetFiles, toolsIn, type Viewer } from "./toolset";
 import type { Area } from "./code";
 import { type Author, editFile } from "./gitea";
 import { type Kept, namesUsed } from "./kept";
@@ -26,7 +26,7 @@ export async function areasFor(who: Who, js: string, kept: Kept): Promise<Area[]
     if (done.has(area)) continue;
     const source = (await files.read(area)) ?? "";
     if (!source) continue;
-    done.set(area, { area, source, tools: toolsIn(area, source).map((t) => ({ name: t.name.split(".")[1]!, risky: t.risk !== "safe" })) });
+    done.set(area, { area, source, tools: toolsIn(area, source).map((t) => ({ name: t.name.split(".")[1]! })) });
     next.push(...areasIn(source));
   }
   return [...done.values()];
@@ -37,7 +37,7 @@ const all = async (who: Who) => {
   const found = await Promise.all(files.areas().map(async (area) => toolsIn(area, (await files.read(area)) ?? "")));
   return found.flat();
 };
-const lineOf = (t: ToolInfo) => `emplio.tools.${t.name.split(".")[0]}.${t.signature}: ${t.description} [${t.risk}]`;
+const lineOf = (t: ToolInfo) => `emplio.tools.${t.name.split(".")[0]}.${t.signature}: ${t.description}`;
 
 // emplio.tools.list(), search("words"), show("mail.send")
 export async function toolsAsked(who: Who, sub: string, args: string[], code = false): Promise<string> {
@@ -48,7 +48,7 @@ export async function toolsAsked(who: Who, sub: string, args: string[], code = f
     const files = await toolsetFiles(who);
     return `${lineOf(tool)}${code ? `\n\n${(await files.read(name.split(".")[0]!)) ?? ""}` : ""}`;
   }
-  if (sub !== "list" && sub !== "search") return `usage: emplio.tools.search("<words>"), list(), show("<area>.<name>", { code: true }), save(fn, { area, about, risk }), remove("<area>.<name>"); call one: emplio.tools.<area>.<name>(...)`;
+  if (sub !== "list" && sub !== "search") return `usage: emplio.tools.search("<words>"), list(), show("<area>.<name>", { code: true }), save(fn, { area, about }), remove("<area>.<name>"); call one: emplio.tools.<area>.<name>(...)`;
   // any of the words, best match first; short ones (in, to, a) don't count
   const words = args.join(" ").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
   const tools = (await all(who))
@@ -66,7 +66,7 @@ function placeOf(file: string, name: string): { from: number; to: number; labell
     const named = (s.type === "FunctionDeclaration" && s.id.name === name) || (s.type === "VariableDeclaration" && s.declarations.some((d) => d.id.type === "Identifier" && d.id.name === name));
     if (!named) continue;
     const above = /(?:^\/\/[^\n]*\n)+(?![\s\S])/m.exec(file.slice(0, s.start))?.[0] ?? "";
-    return { from: s.start - above.length, to: s.end, labelled: /^\/\/ risk:/m.test(above) };
+    return { from: s.start - above.length, to: s.end, labelled: new RegExp(`^${LABEL}$`, "m").test(above) };
   }
   return null;
 }
@@ -79,7 +79,7 @@ const GIVEN = /^(emplio|sdk|apps|browser|sh|bash|python|readFile|writeFile|waitU
 function takes(source: string): string {
   const [s] = read(`(${source}\n)`).body;
   const f = s?.type === "ExpressionStatement" ? s.expression : null;
-  if (f?.type !== "ArrowFunctionExpression" && f?.type !== "FunctionExpression") throw new Error("save takes a function: emplio.tools.save(fn, { area, about, risk })");
+  if (f?.type !== "ArrowFunctionExpression" && f?.type !== "FunctionExpression") throw new Error("save takes a function: emplio.tools.save(fn, { area, about })");
   const inputs = new Set<string>();
   const walk = (n: unknown, each: (n: Node & Record<string, unknown>) => void): void => {
     if (Array.isArray(n)) return n.forEach((x) => walk(x, each));
@@ -106,16 +106,14 @@ function takes(source: string): string {
   return f.params.map((p: Node) => `(${source}\n)`.slice(p.start, p.end).replace(/\s+/g, " ")).join(", ");
 }
 
-// emplio.tools.save(fn, { area, about, risk, bucket }): the function with the helpers of this session it uses
+// emplio.tools.save(fn, { area, about, bucket }): the function with the helpers of this session it uses
 export async function saveTool(who: Who & { admin: boolean; userId: string }, author: Author, name: string, source: string, o: Record<string, unknown>, session: Record<string, string | null>, edit = editFile, clients: string[] = []): Promise<string> {
   const area = String(o.area ?? "");
   const about = String(o.about ?? o.description ?? "").replace(/\s+/g, " ").trim();
-  const risk = String(o.risk ?? "");
-  if (!AREA.test(area)) throw new Error('say its area, what it\'s about in one lowercase word: emplio.tools.save(fn, { area: "billing", about, risk })');
+  if (!AREA.test(area)) throw new Error('say its area, what it\'s about in one lowercase word: emplio.tools.save(fn, { area: "billing", about })');
   if (!TOOL_NAME.test(`${area}.${name}`)) throw new Error("give the function a name: const sendReminder = async (...) => {...}");
   if (/^(tool|fn|func|function|helper|step|test|temp|tmp|main|run|do|it|[a-z])[_\d]*$/i.test(name)) throw new Error(`name it for what it does, so another job finds it: not ${name}, but addToCart or listUnpaid`);
   if (["save", "search", "show", "list", "remove", "help", "allow"].includes(area)) throw new Error("that area's name is taken: pick another");
-  if (risk !== "safe" && risk !== "risky") throw new Error('risk is "safe" or "risky" (it submits, pays, sends or deletes where no app action asks: then it asks every run)');
   if (about.length < 15 || !/\b(returns?|gives? back|answers?)\b/i.test(about)) throw new Error('about says what it does and what it returns: { about: "Sends one invoice reminder. Returns the message id." }');
   const signature = takes(source);
   // what it uses from this session: functions come along, values are for whoever calls it
@@ -147,12 +145,12 @@ export async function saveTool(who: Who & { admin: boolean; userId: string }, au
       else if (!at.labelled && file.slice(at.from, at.to).trim() !== declared(n, s)) refused = `${path} has another helper called ${n}: give yours a name of its own`;
     }
     if (refused) return [];
-    file += `\n\n// risk: ${risk}\n// ${name}(${signature}): ${about}\n${declared(name, source)}\n`;
+    file += `\n\n// tool\n// ${name}(${signature}): ${about}\n${declared(name, source)}\n`;
     read(file);
     return [{ path, content: file }];
   }, `Tool ${area}.${name}`, author);
   if (refused) throw new Error(refused);
-  return `Saved tool ${area}.${name} (${risk}${before ? ", in place of the one before" : ""}${bring.size ? `, with ${[...bring.keys()].join(", ")}` : ""}). Call it: emplio.tools.${area}.${name}(${signature})`;
+  return `Saved tool ${area}.${name} (${before ? "in place of the one before" : "new"}${bring.size ? `, with ${[...bring.keys()].join(", ")}` : ""}). Call it: emplio.tools.${area}.${name}(${signature})`;
 }
 // a name the function itself declares (a parameter, a const of its own) isn't the session's
 const localTo = (source: string, name: string) => {

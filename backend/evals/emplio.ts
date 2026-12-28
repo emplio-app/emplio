@@ -346,8 +346,7 @@ function pretending(key: string, answer: Answer, show: (skill: string) => void):
     },
     readFile: (path) => sh(`cat ${path}`),
     writeFile: async (path, text) => (answer(`cat > ${path}${heredoc(text)}`), path),
-    mayRun: async () => null,
-    save: async (name, _source, o) => (answer(`emplio tools save ${name} --area ${o.area}`), `Saved tool ${o.area}.${name} (${o.risk})`),
+    save: async (name, _source, o) => (answer(`emplio tools save ${name} --area ${o.area}`), `Saved tool ${o.area}.${name} (new)`),
   };
 }
 // python(...) in them really runs, its session on a stand-in computer (code/fake.py)

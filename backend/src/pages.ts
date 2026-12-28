@@ -46,9 +46,14 @@ type Window = {
   size: Size | null;
   // Emplio's mouse is drawn in the page itself, where the app can't draw it over the live view
   inPage: boolean;
-  downloads: number;
+  files: Download[];
+  // the page that had nothing to read when it was last waited for
+  bare: string;
   yes: boolean;
 };
+// A file the browser is getting. id: Chrome's own; none when only the site's answer was seen (it opened in a tab of its own)
+// both: Chrome told of it and its answer was seen
+export type Download = { url: string; id?: string; name: string; at: number; state: "coming" | "here" | "gone" | "unseen"; both?: boolean };
 
 const SIZE = { width: 1280, height: 900 };
 // how much of a page's outline the AI gets at once: by itself after a program, and when it reads
@@ -64,16 +69,57 @@ export const holdingNone = (m: Sent): Sent => {
   const { method, params, sessionId } = m as { method?: string; params?: object; sessionId?: string };
   return method === "Target.setAutoAttach" && !sessionId ? ({ ...(m as object), params: { ...params, waitForDebuggerOnStart: false } } as Sent) : m;
 };
+// Chrome tells of a new tab before the app knows it's this chat's, so the app keeps that back (cdp-filter.js) and Playwright,
+// told the tab is open, doesn't know it: opening one failed every time. So it's asked for again by its id, and the answer
+// waits until it's there. took: not for Playwright, or not yet
+type Told = { id?: number; method?: string; params?: { targetInfo?: { targetId: string } }; sessionId?: string; result?: { targetId?: string } };
+type Got = Parameters<NonNullable<ConnectOverCDPTransport["onmessage"]>>[0];
+export function ownTabs(send: (m: object) => void, give: (m: Told) => void) {
+  const OURS = 1_000_000_000;
+  const asked = new Set<number>();
+  const there = new Set<string>();
+  const held = new Map<string, Told>();
+  const answer = (targetId: string) => {
+    const m = held.get(targetId);
+    if (held.delete(targetId)) give(m!);
+  };
+  return {
+    asked: (m: Told) => void (m.method === "Target.createTarget" && asked.add(m.id!)),
+    took(m: Told) {
+      if (m.id !== undefined && m.id >= OURS) return true;
+      const opened = m.id !== undefined && asked.delete(m.id) ? m.result?.targetId : undefined;
+      if (opened && !there.has(opened)) {
+        held.set(opened, m);
+        send({ id: OURS + m.id!, method: "Target.attachToTarget", params: { targetId: opened, flatten: true } });
+        // Playwright says what's wrong then
+        setTimeout(() => answer(opened), 10_000).unref();
+        return true;
+      }
+      const targetId = m.method === "Target.attachedToTarget" && !m.sessionId ? m.params?.targetInfo?.targetId : undefined;
+      if (!targetId) return false;
+      // told twice after all: Playwright takes a tab once
+      if (there.has(targetId)) return true;
+      there.add(targetId);
+      give(m);
+      answer(targetId);
+      return true;
+    },
+  };
+}
 // The line to a browser, on Bun's own socket: Playwright's hangs in Bun on a plain ws:// address
 async function lineTo(url: string, shared: boolean) {
   const ws = new WebSocket(/^wss?:/.test(url) ? url : await socketUrl(url.replace(/\/$/, "")));
-  const line: ConnectOverCDPTransport = { send: (m) => ws.send(JSON.stringify(shared ? holdingNone(m) : m)), close: () => ws.close() };
+  const tabs = shared ? ownTabs((m) => ws.send(JSON.stringify(m)), (m) => line.onmessage?.(m as Got)) : null;
+  const line: ConnectOverCDPTransport = { send: (m) => (tabs?.asked(m as Told), ws.send(JSON.stringify(shared ? holdingNone(m) : m))), close: () => ws.close() };
   await new Promise<void>((done, no) => {
     ws.onopen = () => done();
     ws.onerror = () => no(new Error("the browser can't be reached"));
     setTimeout(() => no(new Error("the browser can't be reached")), 30_000).unref();
   });
-  ws.onmessage = (e) => line.onmessage?.(JSON.parse(String(e.data)));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (!tabs?.took(m)) line.onmessage?.(m);
+  };
   ws.onclose = (e) => line.onclose?.(e.reason);
   return line;
 }
@@ -99,13 +145,15 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   if (downloads) await browser.newBrowserCDPSession().then((cdp) => cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads })).catch((error) => console.error("downloads not allowed:", error));
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, downloads: 0, yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, files: [], bare: "", yes: false };
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
   });
   context.on("requestfinished", (r) => void w.loading.delete(r));
-  context.on("response", (r) => void (/^\s*attachment/i.test(r.headers()["content-disposition"] ?? "") && w.downloads++));
+  // only a page or a frame turns into a file. Google, LinkedIn and Stripe mark the data, pictures and scripts their pages
+  // fetch as files too: nothing lands, and every step waited 30 seconds for it
+  context.on("response", (r) => void (r.request().resourceType() === "document" && /^\s*attachment/i.test(r.headers()["content-disposition"] ?? "") && begun(w, r.url())));
   context.on("requestfailed", (r) => void w.loading.delete(r));
   context.on("console", (m) => latest(w.said, `${m.type()}: ${m.text().slice(0, 500)}`));
   context.on("weberror", (e) => latest(w.said, `uncaught: ${e.error().message.slice(0, 500)}`));
@@ -122,7 +170,14 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
       await (ok ? d.accept() : d.dismiss()).catch(() => {});
     });
     // one the page makes itself; one a site sends is seen in its answer (below), whichever tab it opened in
-    void context.newCDPSession(page).then(async (cdp) => (cdp.on("Page.downloadWillBegin", () => void w.downloads++), await cdp.send("Page.enable"))).catch(() => {});
+    void context.newCDPSession(page).then(async (cdp) => {
+      cdp.on("Page.downloadWillBegin", (d) => begun(w, d.url, d.guid, d.suggestedFilename));
+      cdp.on("Page.downloadProgress", (d) => {
+        const file = w.files.find((f) => f.id === d.guid);
+        if (file && d.state !== "inProgress") file.state = d.state === "completed" ? "here" : "gone";
+      });
+      await cdp.send("Page.enable");
+    }).catch(() => {});
   };
   context.on("page", use);
   const there = context.pages().filter((p) => !/^(chrome|devtools|edge)/.test(p.url()) && !isRestoring(p.url()));
@@ -131,6 +186,13 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   if (!w.tabs.length) await context.newPage();
   browser.on("disconnected", () => void (windows.get(chat) === w && windows.delete(chat)));
   windows.set(chat, w);
+}
+// Counted once: Chrome tells of a file by its id, and the site's answer that turned into it is seen as well
+function begun(w: Window, url: string, id?: string, name = "") {
+  if (id && w.files.some((f) => f.id === id)) return;
+  const same = w.files.find((f) => !f.both && f.url === url && !f.id !== !id && Date.now() - f.at < 5000);
+  if (!same) w.files.push({ url, id, name, at: Date.now(), state: id ? "coming" : "unseen" });
+  else Object.assign(same, { both: true, ...(id && { id, name, state: "coming" }) });
 }
 export async function detach(chat: string) {
   const w = windows.get(chat);
@@ -152,6 +214,14 @@ const opened = (chat: string) => {
 
 // --- tabs ---------------------------------------------------------------------------------------------------
 
+// The tab in use, in front. On a person's computer the app draws one tab at a time, and one it doesn't draw gives no picture
+// (each look then took 8 seconds): it's asked for by the tab's id, which the app listens to
+async function front(w: Window, page: Page) {
+  await page.bringToFront();
+  if (!isDeviceBrowser(w.id)) return;
+  const [tab, all] = await Promise.all([w.context.newCDPSession(page), w.browser.newBrowserCDPSession()]);
+  await all.send("Target.activateTarget", { targetId: (await tab.send("Target.getTargetInfo")).targetInfo.targetId }).finally(() => (void tab.detach().catch(() => {}), void all.detach().catch(() => {})));
+}
 function drop(w: Window, page: Page) {
   w.tabs = w.tabs.filter((t) => t.page !== page);
   if (w.page === page) w.page = w.tabs.at(-1)?.page ?? page;
@@ -282,15 +352,52 @@ const unquoted = (s: string) => {
   }
 };
 // What's in the password boxes now: a person may have typed it. All at once: each is a trip to the browser and back
+// Told back: whether a frame stayed silent, and how long the others need to be read (each frame in a frame takes trips of its own)
 const noteSecrets = async (w: Window) => {
-  const all = await Promise.all(w.page.frames().map((f) => Promise.race([f.evaluate(() => [...document.querySelectorAll<HTMLInputElement>("input[type=password]")].map((e) => e.value)).catch(() => []), Bun.sleep(5000).then(() => [] as string[])])));
-  for (const v of all.flat()) if (v) w.secrets.add(v);
+  const start = Date.now();
+  let [silent, trip, deep] = [false, 0, 1];
+  await Promise.all(
+    w.page.frames().map(async (f) => {
+      // nothing has loaded in it yet, so it can't answer
+      if (!f.url()) return void (silent = true);
+      const answer = f.evaluate(() => [...document.querySelectorAll<HTMLInputElement>("input[type=password]")].map((e) => e.value)).then(
+        // also when it answers late: before anything else is read there
+        (typed) => (typed.forEach((v) => v && w.secrets.add(v)), true),
+        () => true,
+      );
+      if (!(await Promise.race([answer, Bun.sleep(3000).then(() => false)]))) return void (silent = true);
+      trip = Math.max(trip, Date.now() - start);
+      let depth = 1;
+      for (let up = f.parentFrame(); up; up = up.parentFrame()) depth++;
+      deep = Math.max(deep, depth);
+    }),
+  );
+  return { silent, needs: 300 + trip * 6 * deep };
 };
 
+// Playwright waits for a frame that can't answer (one below the screen that loads when it's scrolled to, a chat box whose
+// server is down) for all the time it's given, so every look at such a page took 15 seconds. When there is one, the
+// rest is read again with only the time it needs, and whichever comes first is it
 const outline = async (w: Window, screen = false) => {
-  const [raw] = await Promise.all([w.page.ariaSnapshot({ mode: "ai", timeout: 15_000, boxes: screen }), noteSecrets(w)]);
+  const read = (timeout: number) => w.page.ariaSnapshot({ mode: "ai", timeout, boxes: screen });
+  const whole = read(15_000);
+  whole.catch(() => {});
+  const { silent, needs } = await noteSecrets(w);
+  const raw = await (silent ? Promise.any([whole, read(needs)]).catch(() => whole) : whole);
   return tidyOutline(screen ? onScreen(raw, await sizeOf(w)) : raw, w.secrets);
 };
+
+// A page whose own script never ends answers nothing, and Playwright waits for it for good: a chat sat there for 15 minutes
+const STUCK = "the page has stopped answering. Open it again, or another page, and go on from there";
+const answers = (w: Window, ms: number) => Promise.race([w.page.evaluate("1").then(() => true, () => true), Bun.sleep(ms).then(() => false)]);
+async function orStuck<T>(w: Window, work: Promise<T>): Promise<T> {
+  let done = false;
+  const stuck = async () => {
+    for (await Bun.sleep(5000); !done; await Bun.sleep(5000)) if (!(await answers(w, 10_000)) && !done) throw new Error(STUCK);
+    return new Promise<never>(() => {});
+  };
+  return Promise.race([work, stuck()]).finally(() => (done = true));
+}
 const SMALL = 0.5;
 const placeOf = (url: string) => (URL.canParse(url) ? new URL(url).host + new URL(url).pathname : url);
 export type Seen = { text: string; jpeg: Buffer | null };
@@ -299,11 +406,15 @@ export type Seen = { text: string; jpeg: Buffer | null };
 export async function seen(chat: string, since = 0): Promise<Seen | null> {
   const w = windows.get(chat);
   if (!w || w.used < since || w.page.url() === "about:blank") return null;
+  return orStuck(w, look(w)).catch(() => ({ text: `[The page now (${placeOf(w.page.url())}): ${STUCK}.]`, jpeg: null }));
+}
+async function look(w: Window): Promise<Seen> {
   const still = await settle(w);
   const read = () => Promise.all([outline(w, true).catch(() => ""), w.page.title().catch(() => ""), glance(w, SMALL)]);
   let [text, title, jpeg] = await read();
-  // nothing drawn yet, or a stop on the way to the real page
-  for (const end = Date.now() + 8000; text.length < 40 && Date.now() < end; [text, title, jpeg] = await read()) await Bun.sleep(500);
+  // nothing drawn yet, or a stop on the way to the real page. Waited for once: a picture or a PDF never has more
+  for (const end = Date.now() + 8000; text.length < 40 && w.bare !== w.page.url() && Date.now() < end; [text, title, jpeg] = await read()) await Bun.sleep(500);
+  w.bare = text.length < 40 ? w.page.url() : "";
   const tabs = w.tabs.length > 1 ? ` Tabs: ${(await tabsOf(w)).map((t) => `${t.id} "${t.title}"${t.on ? " (this one)" : ""}`).join(", ")}.` : "";
   return {
     text: `${w.notes.splice(0).map((n) => `${n}\n`).join("")}[The page now: "${hide(w, title)}" (${placeOf(w.page.url())}).${tabs}${still ? " Still loading." : ""} On the screen${jpeg ? ", as in the picture" : ""}:\n${text.slice(0, SCREEN_CHARS) || "(nothing that can be read: go by the picture)"}${text.length > SCREEN_CHARS ? "\n(more on the screen than this: emplio.browser.read({ find: ... }))" : ""}]`,
@@ -354,11 +465,12 @@ export async function codeBox(chat: string, ref: string, picture?: string) {
 
 // told with the next page
 export const tell = (chat: string, note: string) => void windows.get(chat)?.notes.push(note);
-export const downloadsOf = (chat: string) => windows.get(chat)?.downloads ?? 0;
+export const filesOf = (chat: string): Download[] => windows.get(chat)?.files ?? [];
+export const downloadsOf = (chat: string) => filesOf(chat).length;
 export const urlOf = (chat: string) => windows.get(chat)?.page.url() ?? "";
 // something else worked the page (a sign-in typed by the server, logins.ts)
 export const touched = (chat: string) => void (windows.has(chat) && Object.assign(windows.get(chat)!, { stale: "acted", used: Date.now() }));
-export const evaluate = async (chat: string, js: string): Promise<unknown> => (windows.has(chat) ? windows.get(chat)!.page.evaluate(js) : null);
+export const evaluate = async (chat: string, js: string): Promise<unknown> => (windows.has(chat) ? Promise.race([windows.get(chat)!.page.evaluate(js), Bun.sleep(5000).then(() => null)]) : null);
 
 // Nothing typed as a secret, and no key to someone's account, goes to the model
 function hide(w: Window, text: string) {
@@ -620,6 +732,8 @@ async function shoot(w: Window, page: Page, scale?: number) {
   return Promise.race([shot, Bun.sleep(8000).then(() => Promise.reject(new Error("too slow")))]).catch(() => {
     void eyes.get(page)?.then((c) => c.detach()).catch(() => {});
     eyes.delete(page);
+    // someone picked another tab there: the next picture comes
+    if (page === w.page && isDeviceBrowser(w.id)) void front(w, page).catch(() => {});
     return null;
   });
 }
@@ -648,6 +762,10 @@ const FINAL: [RegExp, unless: RegExp][] = [
 export const isFinal = (name: string) => FINAL.some(([is, unless]) => is.test(name) && !unless.test(name));
 // money going out and things gone for good: asked every time
 export const isGrave = (name: string) => MONEY.test(name);
+// a return or form filed with the government: a person allows each one, never "Always allow". What an automation was set up
+// to do still runs (sandbox.ts may)
+const FILING = /\bfile\b.*\b(gstr|itr|return|statement|form|evc|dsc)\b|\bwith (evc|dsc)\b|\be-?(verify|sign)\b/i;
+export const isFiling = (name: string) => FILING.test(name.replace(/[-‑_]/g, "-"));
 // Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows;
 // picture: the same, as it looks
 export class AskFirst extends Error {
@@ -869,8 +987,13 @@ export type Pictures = { may?: (button: string, site: string, page: string) => P
 
 // One step: emplio.browser.<what>(...args, { ...flags }). What goes wrong is thrown, and ends the program unless it's caught
 export async function act(chat: string, asked: string, args: unknown[], o: Flags, out: Pictures): Promise<unknown> {
-  const what = nameOf(asked);
   const w = opened(chat);
+  const step = one(w, chat, asked, args, o, out);
+  // these load a page anew, and have a limit of their own
+  return ["open", "reload"].includes(nameOf(asked)) ? step : orStuck(w, step);
+}
+async function one(w: Window, chat: string, asked: string, args: unknown[], o: Flags, out: Pictures): Promise<unknown> {
+  const what = nameOf(asked);
   if (asked === "check" || asked === "uncheck") args = [args[0], asked === "check" ? "yes" : "no"];
   if (asked === "dblclick") o = { ...o, double: true };
   try {
@@ -882,6 +1005,13 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
         // what was just pressed finishes first: leaving would cut it off
         if (w.stale === "acted") await settle(w);
         if (o.newTab && w.page.url() !== "about:blank") await w.context.newPage();
+        // a page that has stopped answering can't be left either: a tab of its own for the next one
+        else if (w.page.url() !== "about:blank" && !(await answers(w, 8000))) {
+          const old = w.page;
+          await w.context.newPage();
+          drop(w, old);
+          void old.close().catch(() => {});
+        }
         const got = await w.page.goto(address, { timeout: 45_000, waitUntil: "domcontentloaded" }).catch((e: Error) => {
           // an address that gives a file leaves the page where it was
           if (/Timeout/.test(e.message)) throw new Error("the site didn't answer within 45 seconds: it's slow or down. Try it once more; then another page of it, or another way");
@@ -1012,7 +1142,7 @@ export async function act(chat: string, asked: string, args: unknown[], o: Flags
           await page.close();
         } else w.page = page;
         w.at = null;
-        await w.page.bringToFront();
+        await front(w, w.page);
         break;
       }
       case "upload":
