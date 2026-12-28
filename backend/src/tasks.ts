@@ -737,16 +737,19 @@ export async function repliedIn(chatId: string, person: { userId: string; userNa
 }
 
 // Tasks a restart (a deploy) or a crash cut off mid-work: nothing works on them, so they'd say "doing" for good. Each
-// carries on by itself, once; cut off again, or hours later, it waits on the person, with Try again.
+// carries on by itself, once; cut off again, or half a day later, it waits on the person, with Try again.
 // ponytail: one server, so anything doing at startup is dead
 export async function resumeTasks() {
   for (const t of await db.select().from(tasks).where(and(isNull(tasks.assigneeId), eq(tasks.status, "doing"), isNotNull(tasks.workConversationId)))) await pickUp(t).catch((error) => console.error("picking up a cut-off task failed", t.id, error));
 }
+// The time is from when it was told to start, and a long job is hours in by then, so it's generous
+const PICK_UP_WITHIN = 12 * 60 * 60_000;
+export const picksUp = (last: { parts: unknown; createdAt: Date } | undefined) =>
+  !!last && !(last.parts as { text?: string }[]).some((p) => p.text?.startsWith(RESUMED_PREFIX)) && Date.now() - last.createdAt.getTime() < PICK_UP_WITHIN;
 export async function pickUp(t: Row) {
   const chatId = t.workConversationId!;
   const last = await db.query.messages.findFirst({ where: and(eq(messages.conversationId, chatId), eq(messages.role, "user")), orderBy: desc(messages.createdAt) });
-  const tried = (last?.parts as { text?: string }[] | undefined)?.some((p) => p.text?.startsWith(RESUMED_PREFIX));
-  if (last && !tried && Date.now() - last.createdAt.getTime() < 30 * 60_000) return void work(t, !!t.job && !t.repeatKey, RESUMED).catch((error) => console.error("task run failed", t.id, error));
+  if (picksUp(last)) return void work(t, !!t.job && !t.repeatKey, RESUMED).catch((error) => console.error("task run failed", t.id, error));
   await ended(t.id, chatId, "a fix: it was cut off");
 }
 

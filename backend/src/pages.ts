@@ -1149,7 +1149,7 @@ async function calls(w: Window, args: unknown[]) {
 // Runs in the signed-in page. Posting to a form that's on the open page sends the whole form as it stands, with what was
 // given in place of its visible fields: hidden one-time codes are always the page's own, fresh. Only that form's exact
 // address counts, so a form for another record is never mixed in. A page in reply comes back as its text.
-const SEND = async ({ url, opts }: { url: string; opts: { method: string; headers: Record<string, string>; credentials: "include"; body?: string } }) => {
+const SEND = async ({ url, opts, most }: { url: string; most: number; opts: { method: string; headers: Record<string, string>; credentials: "include"; body?: string } }) => {
   let form: HTMLFormElement | null = null;
   if (opts.method === "POST" && typeof opts.body === "string" && !/^\s*[[{]/.test(opts.body)) {
     const at = (u: string) => { const x = new URL(u, location.href); return x.origin + x.pathname + x.search; };
@@ -1164,7 +1164,7 @@ const SEND = async ({ url, opts }: { url: string; opts: { method: string; header
     opts.body = body.toString();
     opts.headers["Content-Type"] = "application/x-www-form-urlencoded";
   }
-  const r = await fetch(url, opts);
+  const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(most) });
   let text = await r.text();
   const page = (r.headers.get("content-type") || "").includes("html");
   if (page) {
@@ -1183,6 +1183,8 @@ async function checkSend(w: Window, args: unknown[], may: Pictures["may"]) {
   const [site, page] = [siteOf(new URL(w.page.url()).host), placeOf(w.page.url())];
   if (!(await may?.(`${method} ${target}`, site, page))) throw new AskFirst(hide(w, `${method} ${target}`), site, page, hide(w, typeof args[2] === "string" ? args[2] : JSON.stringify(args[2] ?? "")).slice(0, 600));
 }
+// how long one request may take: a site that never answered one held the whole program for 5 minutes, on a page that was fine
+export const limits = { send: 45_000 };
 async function send(w: Window, args: unknown[]) {
   const method = str(args[0], "send(method, path, body)").toUpperCase();
   const target = str(args[1], "send(method, path, body)");
@@ -1197,7 +1199,13 @@ async function send(w: Window, args: unknown[]) {
   const body = given === undefined || given === null ? undefined : typeof given === "string" ? given : asForm ? new URLSearchParams(Object.entries(given as object).map(([k, v]) => [k, String(v)])).toString() : JSON.stringify(given);
   if (body !== undefined && /^\s*[[{]/.test(body) && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) headers["Content-Type"] = "application/json";
   const before = new Set(w.net);
-  const got = await w.page.evaluate(SEND, { url, opts: { method, headers, credentials: "include" as const, ...(body !== undefined && { body }) } }).catch((e: Error) => {
+  const most = limits.send;
+  const late = `it didn't answer within ${most / 1000} seconds`;
+  // the page gives up by itself; a little later so do we, for an answer lost on its way here
+  const asked = w.page.evaluate(SEND, { url, most, opts: { method, headers, credentials: "include" as const, ...(body !== undefined && { body }) } });
+  const got = await Promise.race([asked, Bun.sleep(most + 3000).then(() => Promise.reject(new Error(late)))]).catch((e: Error) => {
+    if (/TimeoutError|timed out/i.test(e.message)) e = new Error(late);
+    if (method === "GET" && e.message === late) throw new Error(`GET ${target}: ${late}. Reading changes nothing: try it once more`);
     throw new Error(`${method} ${target}: no reply, so it may or may not have gone through (check the site before trying again; this tab must be on that site): ${e.message.split("\n")[0]!.slice(0, 200)}`);
   });
   // its own request isn't one the page made: never saved as what the site does

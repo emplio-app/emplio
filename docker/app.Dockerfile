@@ -1,6 +1,6 @@
 # Emplio itself: the API and the web app, built from this source.
 FROM node:22-bookworm-slim
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g bun@1.3.11
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* && npm install -g bun@1.4.4
 WORKDIR /app
 COPY . .
 RUN bun install --frozen-lockfile

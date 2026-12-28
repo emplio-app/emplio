@@ -2,6 +2,14 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.83 (2026-12-28)
+
+### What's new
+
+- **Long jobs carry on by themselves** after Emplio is updated, even hours into the work.
+- Emplio **keeps hold of big lists and long email threads** from one step to the next, so it fetches them again less often.
+- A website that doesn't answer no longer holds up Emplio's browser for minutes.
+
 ## 1.4.82 (2026-12-27)
 
 ### What's new

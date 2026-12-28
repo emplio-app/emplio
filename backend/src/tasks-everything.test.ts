@@ -3,7 +3,8 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { conversations, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
-import { cardAnswered, cardAsked, chase, listTasks, pickUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
+import { RESUMED } from "./resume";
+import { cardAnswered, cardAsked, chase, listTasks, pickUp, picksUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -102,9 +103,18 @@ test("one put off till tomorrow that asks them something needs them now; one a r
   await cardAsked(chat, "sign in to the site", "answer");
   expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "your answer: sign in to the site" });
   await cardAnswered(chat);
-  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: chat, role: "user", parts: [{ type: "text", text: "Try again" }], createdAt: new Date(Date.now() - 3_600_000) });
+  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: chat, role: "user", parts: [{ type: "text", text: "Try again" }], createdAt: new Date(Date.now() - 13 * 3_600_000) });
   await pickUp(await get(t.id));
   expect(await get(t.id)).toMatchObject({ status: "waiting", waitingOn: "a fix: it was cut off" });
+});
+
+test("a restart picks up a job hours in, but not one it already picked up, or an old one", () => {
+  const told = (text: string, hours: number) => ({ parts: [{ type: "text", text }], createdAt: new Date(Date.now() - hours * 3_600_000) });
+  expect(picksUp(told("[Task] Do it", 0.75))).toBe(true);
+  expect(picksUp(told("[Task] Do it", 6))).toBe(true);
+  expect(picksUp(told("[Task] Do it", 13))).toBe(false);
+  expect(picksUp(told(RESUMED, 0.1))).toBe(false);
+  expect(picksUp(undefined)).toBe(false);
 });
 
 test("doing isn't set from another chat on a job with its own: what they said goes there", async () => {

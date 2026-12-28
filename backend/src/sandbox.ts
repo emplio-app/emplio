@@ -3057,6 +3057,21 @@ export async function withRoom<T>(key: string, limit: number, fn: () => Promise<
 // ponytail: neither copy is ever deleted; clear old ones if storage or a box's disk fills
 const OUTPUT_DIR = `${WORK}/tmp/output`;
 const outputUrl = (workspaceId: string, id: string) => `/files/${workspaceId}/${id}/output.txt`;
+// a program's value too big to carry to its chat's next one (kept.ts), given back as the value it was
+const valueUrl = (workspaceId: string, id: string) => `/files/${workspaceId}/${id}/value.json`;
+// one taken out again and still held at the end of a program isn't stored a second time
+// ponytail: in memory, the newest 500; after a restart it's stored once more
+const valueIds = new Map<string, string>();
+async function storeValue(workspaceId: string, json: string) {
+  const key = `${workspaceId}:${Bun.hash(json)}:${json.length}`;
+  const known = valueIds.get(key);
+  if (known) return known;
+  const { url } = await storeFile(workspaceId, "value.json", "application/json", new TextEncoder().encode(json));
+  const id = url.split("/")[3]!;
+  if (valueIds.size >= 500) valueIds.delete(valueIds.keys().next().value!);
+  valueIds.set(key, id);
+  return id;
+}
 
 async function clip(box: Box, s: Session, output: string) {
   if (output.length <= (s.whole ? 4_000_000 : MAX_OUTPUT)) return output;
@@ -3420,9 +3435,13 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       const { args, flags, input } = inputs(path, given);
       if (area === "browser") return browser(sub || "help", given.filter((x, i) => !(i === given.length - 1 && x && typeof x === "object" && !Array.isArray(x) && !(sub === "fill" && i === 0) && !(sub === "send" && i === 2))), (given.at(-1) && typeof given.at(-1) === "object" ? given.at(-1) : {}) as Record<string, unknown>);
       if (path === "output") {
-        const bytes = /^[0-9a-f-]{36}$/.test(String(args[0])) && (await readStored(outputUrl(s.workspaceId, String(args[0]))).catch(() => null));
-        if (!bytes) throw new Error("no kept output with that id");
-        return new TextDecoder().decode(bytes);
+        const id = String(args[0]);
+        const stored = async (url: string) => /^[0-9a-f-]{36}$/.test(id) ? readStored(url).then((b) => new TextDecoder().decode(b)).catch(() => null) : null;
+        const text = await stored(outputUrl(s.workspaceId, id));
+        if (text !== null) return text;
+        const value = await stored(valueUrl(s.workspaceId, id));
+        if (value === null) throw new Error("no kept output with that id");
+        return JSON.parse(value);
       }
       if (area === "tools") return sub === "remove" ? got(path, await removeTool(who, author, String(args[0] ?? ""))) : got(path, inCode(await toolsAsked(who, sub, args.map(String), !!flags.code)));
       // a sign-in is typed into the page by the server: what the page shows changes under us
@@ -3483,7 +3502,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
     const [row] = alone ? [] : await db.select({ kept: codeSessions.kept }).from(codeSessions).where(eq(codeSessions.conversationId, chat));
     const before = (row ? JSON.parse(row.kept) : {}) as Kept;
     const [areas, timezone] = await Promise.all([areasFor(who, js, before), lookups(s).tz]);
-    const ran = await runCode(js, { kept: before, host, seconds: Math.max(1, (until - Date.now()) / 1000), signal, timezone, areas, printer: (p) => (print = p) });
+    const ran = await runCode(js, { kept: before, host, seconds: Math.max(1, (until - Date.now()) / 1000), signal, timezone, areas, store: (json) => storeValue(s.workspaceId, json), printer: (p) => (print = p) });
     const kept = JSON.stringify(ran.kept);
     if (!alone && kept !== (row?.kept ?? "{}")) await db.insert(codeSessions).values({ conversationId: chat, kept }).onConflictDoUpdate({ target: codeSessions.conversationId, set: { kept, updatedAt: new Date() } });
     return ran;
