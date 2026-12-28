@@ -11,6 +11,7 @@ function change(line: string): Change {
 
 export function parseChangelog(md: string): Release[] {
   return md
+    .replace(/\r\n/g, "\n") // a Windows checkout has CRLF
     .split(/^(?=## )/m)
     .filter((section) => section.startsWith("## "))
     .map((section) => {

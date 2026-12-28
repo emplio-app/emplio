@@ -1,0 +1,55 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Emplio on local",
+      "dependsOn": ["setup", "servers"],
+      "dependsOrder": "sequence",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "setup",
+      "hide": true,
+      "type": "process",
+      "command": "cmd",
+      "args": ["/c", "start-local.bat"],
+      "problemMatcher": []
+    },
+    {
+      "label": "servers",
+      "hide": true,
+      "dependsOn": ["gitea", "backend", "frontend"],
+      "problemMatcher": []
+    },
+    {
+      "label": "gitea",
+      "hide": true,
+      "type": "process",
+      "command": "${env:USERPROFILE}/.emplio-local/gitea/gitea.exe",
+      "args": ["web", "--config", "${env:USERPROFILE}/.emplio-local/gitea/app.ini", "--work-path", "${env:USERPROFILE}/.emplio-local/gitea"],
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "backend",
+      "hide": true,
+      "type": "process",
+      "command": "bun",
+      "args": ["run", "dev"],
+      "options": { "cwd": "${workspaceFolder}/backend" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "frontend",
+      "hide": true,
+      "type": "process",
+      "command": "bunx",
+      "args": ["next", "dev"],
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

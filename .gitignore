@@ -22,3 +22,4 @@ frontend/public/cloud/
 /cloud/
 .bt/
 __pycache__/
+/emplio-cloud
