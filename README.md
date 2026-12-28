@@ -73,7 +73,7 @@ People talk to Emplio in a chat. Anything long becomes a job: a chat of its own 
 
 A job worth doing again is saved with its brief ([`saved-jobs.ts`](backend/src/saved-jobs.ts)). While doing one, Emplio writes the steps it will need next time as tools: functions kept with `emplio.tools.save(fn, { area: "billing" })`, one file per area in `toolset/` folders, each kept once and shared by the jobs that list it. Work that repeats becomes a repeating job.
 
-That is also what keeps it affordable. A saved job's first go runs on Claude Sonnet, which works out the tools; later goes run on Claude Haiku and call them, and Sonnet takes over a go Haiku can't finish ([`MODEL_SETS`](shared/src/index.ts)).
+That is also what keeps it affordable. A saved job runs on Claude Haiku: its first go works out the tools and later goes call them. Claude Sonnet only takes over a go Haiku can't finish ([`MODEL_SETS`](shared/src/index.ts)).
 
 ### A computer and a browser per person, not per company
 
@@ -151,7 +151,7 @@ The model never gets:
 
 Every call Emplio makes to its own models asks OpenRouter for hosts that neither keep nor train on what's sent (`data_collection: deny` in [`models.ts`](backend/src/models.ts)), which can leave some models with fewer hosts. For zero data retention on top of that, turn it on in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy).
 
-Other services get data only if you add their key: Exa (web search), Composio (the apps listed above), Sarvam (voice notes), Resend (sign-in emails), Telegram (messages sent there), and each app you connect.
+Other services get data only if you add their key: Exa (web search), Composio (the apps listed above), ElevenLabs (voice notes, dictation and calls), Resend (sign-in emails), Telegram (messages sent there), and each app you connect.
 
 ## What's rough
 
@@ -203,7 +203,7 @@ Each turns on when you add its key to `~/emplio/.env` and run `docker compose up
 
 - **Telegram:** `TELEGRAM_BOT_TOKEN`, from @BotFather.
 - **Web search:** `EXA_API_KEY`.
-- **Voice notes:** `SARVAM_API_KEY`.
+- **Voice notes, dictation and calls:** `ELEVENLABS_API_KEY`.
 - **Browser notifications:** a VAPID key pair, made with `bun backend/scripts/vapid-keys.ts`.
 - **Apps that sign in:** a client id and secret for GitHub, Slack, Zoom, Google or Zoho, each with its callback at `<API address>/oauth/<app>/callback`. Without one, GitHub takes a pasted token and the others stay hidden.
 - **Gmail, Drive and the other Composio apps:** `COMPOSIO_API_KEY`.
