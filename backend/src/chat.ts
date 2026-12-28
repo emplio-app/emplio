@@ -1089,11 +1089,12 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // quicker and a quarter cheaper), all through: a change partway would drop the cached conversation; the tool-saving
   // run asks for careful thought in its words instead (SAVE_TOOL)
   // on a voice call a quick think: every second of thinking is a second of silence on the line
-  const effort = go?.learning ? "high" : doer ? "low" : onCall(id) ? CALL_REASONING : settings.reasoning;
+  // "off" is low too: Sonnet refuses a request with thinking off, so every reply failed (Dec 28)
+  const effort = go?.learning ? "high" : doer ? "low" : onCall(id) || settings.reasoning === "off" ? CALL_REASONING : settings.reasoning;
   const providerOptions = {
     openrouter: {
       cacheControl: cache,
-      reasoning: effort === "off" ? { enabled: false } : { effort: effort as "low" | "medium" | "high" },
+      reasoning: { effort: effort as "low" | "medium" | "high" },
     },
   };
   // When the person last heard from this reply: its start, then each step that wrote to them. A command that
