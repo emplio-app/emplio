@@ -59,7 +59,7 @@ jobs:
           sha256sum -c install.sh.sha256 || { echo "install.sh changed: run 'shasum -a 256 install.sh > install.sh.sha256' and commit it"; exit 1; }
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - name: Start Gitea for the tests
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - run: bash docker/smoke.sh
   # Only what passed the checks above is published. Installs download these instead of building.
   images:
