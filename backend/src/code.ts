@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRunner, RunError, setMaxWorkers } from "run";
-import { keepable, type Kept, Unreadable, withKept } from "./kept";
+import { keepable, type Kept, storedAs, Unreadable, untouched, withKept } from "./kept";
 
 // Code mode: how everything is done. The AI writes a short JavaScript program, and it always runs right here, sealed in
 // (QuickJS: no files, no network, nothing but what it's handed). What it's handed: emplio (the business's records, tasks,
@@ -50,7 +50,8 @@ const withTools = (areas: Area[]) =>
   areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
 
 const MB = 1024 * 1024;
-// store: puts away a value too big for the next step's front, and gives the id emplio.output finds it by
+// store: puts away a value too big for the next step's front, and gives the id emplio.output finds it by. Its name works
+// in the next steps like any other: told only where it was, the AI used the name anyway
 export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: number; signal?: AbortSignal; timezone?: string; areas?: Area[]; store?: (json: string) => Promise<string>; printer?: (print: (text: string) => void) => void }): Promise<Ran> {
   let out = "";
   const print = (text: string) => void (out.length < 5 * MB && (out += `${text}\n`));
@@ -119,13 +120,14 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
     if (got.status !== "completed") throw new Error("stopped partway");
     const { out: value, wrong, kept: all, big } = got.value;
     const { kept, lost } = keepable(all);
+    Object.assign(kept, untouched(o.kept, all));
     if (value) print(value);
     const stored = new Set<string>();
     for (const [name, json] of Object.entries(big)) {
       const id = await o.store?.(json).catch((e) => void console.error("a big value wasn't stored:", e));
       if (!id) continue;
       stored.add(name);
-      print(`(${name} is too big to carry over. It's kept: \`await emplio.output("${id}")\` gives it to your next program)`);
+      kept[name] = storedAs(id);
     }
     const gone = lost.filter((n) => !stored.has(n));
     if (gone.length && !wrong) print(`(not kept for your next step, only plain values and functions are: ${gone.join(", ")})`);

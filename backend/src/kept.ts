@@ -7,6 +7,9 @@ import { parse, type Node, type Pattern, type Program } from "acorn";
 // And the slips every model makes are put right rather than told off: a call to Emplio left without its await, and
 // backslashes in Python or shell text in backticks.
 export type Kept = Record<string, string>;
+// what's too big for that is kept as where it's stored instead (sandbox.ts storeValue): fetched by a step that uses its name
+export const storedAs = (id: string) => `await emplio.output(${JSON.stringify(id)})`;
+const STORED = /^await emplio\.output\("[^"]*"\)$/;
 const MOST = 400_000;
 // and of what's too big for that, kept in our storage instead (sandbox.ts): a run's whole answer may be 16 MB, up to 3 bytes a character
 const MOST_STORED = 4_500_000;
@@ -116,7 +119,16 @@ export function withKept(js: string, kept: Kept): string {
     it = read(source);
   }
   const text = (n: Node) => it.source.slice(n.start, n.end);
-  const names = new Set(Object.keys(kept));
+  // of the stored ones, only what this step uses, itself or through a function kept from before
+  const used = new Set<string>();
+  if (Object.values(kept).some((v) => STORED.test(v)))
+    for (const next = [...namesUsed(it.source)]; next.length; ) {
+      const n = next.pop()!;
+      if (used.has(n)) continue;
+      used.add(n);
+      if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
+    }
+  const names = new Set(Object.keys(kept).filter((n) => !STORED.test(kept[n]!) || used.has(n)));
   const first: string[] = [];
   const rest: string[] = [];
   for (const s of it.body) {
@@ -140,7 +152,7 @@ export function withKept(js: string, kept: Kept): string {
   return `${SHOW}
 let __line = 0;
 ${list.length ? `let ${list.join(", ")};` : ""}
-${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {}`).join("\n")}
+${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
 const __sources = () => { const all = {}; ${list.map((n) => `try { all.${n} = __show(${n}); } catch { all.${n} = null; }`).join(" ")} return all; };
 __host.sources = __sources;
 const __kept = () => {
@@ -169,6 +181,9 @@ ${rest.join("\n")}
 if (__wrong) await __host.settled(true);
 return { out: __host.text(__out), wrong: __wrong, ...__kept() };`;
 }
+
+// The stored ones a step didn't use: still there for the next
+export const untouched = (kept: Kept, all: Record<string, unknown>): Kept => Object.fromEntries(Object.entries(kept).filter(([n, v]) => STORED.test(v) && !Object.hasOwn(all, n)));
 
 // What to keep of what came back, and the names of what couldn't be
 export function keepable(all: Record<string, string | null>): { kept: Kept; lost: string[] } {
