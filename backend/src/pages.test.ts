@@ -19,6 +19,7 @@ const site = Bun.serve({
     }
     if (u.pathname === "/2b") return new Response("sheet", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="2b.xlsx"' } });
     if (u.pathname === "/files") return new Response(`<title>Files</title><a href="/2b">Excel</a> <a id=m download="made.txt">Made here</a><script>m.href=URL.createObjectURL(new Blob(["made"]))</script>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/never") return new Promise<Response>(() => {});
     if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
     if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
     if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
@@ -87,6 +88,14 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(got[1]).toBe("70 k1");
   expect((await pages.newCalls("t"))!.text).toBe("");
   expect(await act("send", ["POST", "/save", "city=Pune"])).toContain("code=z9&city=Pune");
+  // a site that never answers one doesn't hold the program
+  pages.limits.send = 1000;
+  const from = Date.now();
+  await expect(act("send", ["GET", "/never"])).rejects.toThrow("didn't answer within 1 seconds. Reading changes nothing");
+  await expect(act("send", ["POST", "/api/collect", { a: 1 }])).rejects.toThrow("may or may not have gone through");
+  expect(Date.now() - from).toBeLessThan(6000);
+  pages.limits.send = 45_000;
+  expect(await act("send", ["GET", "/api/slow"])).toContain("late news");
   // what can't be undone isn't pressed, however it's tried, until it's allowed
   const pages1 = String(await act("read"));
   const del = pages1.match(/"Delete"[^\n]*?\[ref=(\w+)\]/)![1]!;

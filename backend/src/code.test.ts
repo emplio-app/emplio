@@ -94,3 +94,29 @@ test("a saved tool runs in the room; a risky one asks first; one that fails says
   expect((await run("const six = () => 6; await emplio.tools.save(six, { area: 'sums', risk: 'risky' }); print(await emplio.tools.sums.six())")).output).toContain("6");
   expect(calls.map((c) => c[0])).toEqual(["save", "mayRun"]);
 });
+
+test("a value too big for the next step is stored, and comes back as it was", async () => {
+  const stored: string[] = [];
+  const store = async (json: string) => `id${stored.push(json)}`;
+  const big = "const t = { messages: [{ from: 'a', text: 'é'.repeat(500000), none: undefined }] }; const n = 1;";
+  kept = {};
+  const r = await run(big, { store });
+  expect(r.output).toBe('(t is too big to carry over. It\'s kept: `await emplio.output("id1")` gives it to your next program)\n');
+  expect(Object.keys(r.kept)).toEqual(["n"]);
+  expect(JSON.parse(stored[0]!)).toEqual({ messages: [{ from: "a", text: "é".repeat(500000) }] });
+  // several that only together are too much: what fits stays
+  const two = await run("const a = 'x'.repeat(300000); const b = 'y'.repeat(300000);", { store });
+  expect(Object.keys(two.kept)).toEqual(["n", "a"]);
+  expect(two.output).toStartWith("(b is too big");
+  // told after an error too: that's when it's looked for again
+  kept = {};
+  const failed = await run(big + " await emplio.clients.show('Zed')", { store });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.output).toContain("(t is too big");
+  // nowhere to put it, or not plain data: the old words
+  kept = {};
+  expect((await run(big, { store: async () => { throw new Error("down"); } })).output).toBe("(not kept for your next step, only plain values and functions are: t)\n");
+  expect((await run("const m = new Map([[1, 'x'.repeat(500000)]]);", { store })).output).toContain("functions are: m)");
+  // far too big to store: the step itself still ends well
+  expect(await run("const h = 'x'.repeat(6000000);", { store })).toMatchObject({ exitCode: 0, output: "(not kept for your next step, only plain values and functions are: h)\n" });
+}, 30_000);
