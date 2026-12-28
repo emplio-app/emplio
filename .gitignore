@@ -22,3 +22,5 @@ frontend/public/cloud/
 /cloud/
 .bt/
 __pycache__/
+# what a local run keeps: files and businesses' own tables
+backend/data/
