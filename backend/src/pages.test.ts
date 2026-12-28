@@ -19,7 +19,11 @@ const site = Bun.serve({
     }
     if (u.pathname === "/2b") return new Response("sheet", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="2b.xlsx"' } });
     if (u.pathname === "/files") return new Response(`<title>Files</title><a href="/2b">Excel</a> <a id=m download="made.txt">Made here</a><script>m.href=URL.createObjectURL(new Blob(["made"]))</script>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/api/guarded") return Response.json({ ok: true }, { headers: { "content-disposition": "attachment" } });
+    if (u.pathname === "/lazy") return new Response(`<title>Lazy</title><h1>Words to read</h1><iframe src="/inner"></iframe><div style="height:9000px"></div><iframe loading=lazy src="/inner"></iframe><iframe src="/never"></iframe>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/inner") return new Response("<p>Words in a frame</p>", { headers: { "content-type": "text/html" } });
     if (u.pathname === "/never") return new Promise<Response>(() => {});
+    if (u.pathname === "/stuck") return new Response("<title>Stuck</title><button onclick='setTimeout(()=>{for(;;);},100)'>Go</button>", { headers: { "content-type": "text/html" } });
     if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
     if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
     if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
@@ -41,6 +45,8 @@ const chrome = CHROME ? Bun.spawn([CHROME, "--headless=new", ...(process.env.CI 
 test("buttons that can't be undone, and ones that only look it", () => {
   for (const b of ["Pay ₹4,720", "Submit", "File GSTR-3B", "Place Order", "Delete", "Send", "Confirm booking", "Post", "Cancel subscription", "POST invoices send"]) expect([b, pages.isFinal(b)]).toEqual([b, true]);
   for (const b of ["Login", "Add to cart", "Remove", "Checkout", "Continue", "Save", "File Returns", "Files", "Send OTP", "Payment history", "Proceed to payment", "Search", "Filter", "Post a job", "Choose file"]) expect([b, pages.isFinal(b)]).toEqual([b, false]);
+  for (const b of ["FILE STATEMENT", "FILE GSTR-1 WITH EVC", "File GSTR-3B with DSC", "File form", "e-Verify"]) expect([b, pages.isFiling(b)]).toEqual([b, true]);
+  for (const b of ["Submit", "Send", "Choose file", "Save profile"]) expect([b, pages.isFiling(b)]).toEqual([b, false]);
 });
 afterAll(async () => {
   await pages.detach("t");
@@ -137,6 +143,17 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(Date.now() - t0).toBeLessThan(1500);
   await expect(act("press", ["e999"])).rejects.toThrow("isn't on this page");
   await expect(act("dance")).rejects.toThrow("there's no emplio.browser.dance");
+  // a frame that hasn't loaded can't be read: the rest is, without waiting for it
+  await act("open", [`http://127.0.0.1:${site.port}/lazy`]);
+  t0 = Date.now();
+  expect(await act("read")).toContain("Words in a frame");
+  expect(Date.now() - t0).toBeLessThan(5000);
+  // a site's own data can be marked as a file (Google, LinkedIn): nothing is downloaded, so nothing is waited for
+  await act("open", [`http://127.0.0.1:${site.port}/`]);
+  const before = pages.downloadsOf("t");
+  expect(await act("eval", ["fetch('/api/guarded').then((r) => r.text())"])).toContain("ok");
+  await Bun.sleep(200);
+  expect(pages.downloadsOf("t")).toBe(before);
   // what it downloads stays in the browser's own folder, and is noticed
   // (on a site without https: Chrome holds those until someone taps Keep, unless it's told where they go)
   await act("open", [`http://plain-site.test:${site.port}/files`]);
@@ -145,7 +162,9 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
     const had = pages.downloadsOf("t");
     await act("press", [`text=${name}`]);
     for (let i = 0; i < 40 && !(pages.downloadsOf("t") > had && existsSync(join(dir, "got", saved))); i++) await Bun.sleep(100);
-    expect([name, pages.downloadsOf("t") > had, existsSync(join(dir, "got", saved))]).toEqual([name, true, true]);
+    for (let i = 0; i < 20 && pages.filesOf("t").at(-1)?.state !== "here"; i++) await Bun.sleep(100);
+    // once, though Chrome tells of it and the site's answer is seen too
+    expect([name, pages.downloadsOf("t") - had, pages.filesOf("t").at(-1)?.state, existsSync(join(dir, "got", saved))]).toEqual([name, 1, "here", true]);
   }
   // someone watching sees the mouse get there before it presses; nobody watching, nobody waits
   await act("open", [`http://127.0.0.1:${site.port}/`]);
@@ -182,7 +201,14 @@ test.skipIf(!CHROME)("a wrong choice in a list is said at once, one that fills u
   await act("eval", ["(() => { const s = document.createElement('select'); s.id = 'late'; document.body.append(s); setTimeout(() => (s.innerHTML = '<option>Pune<option>Delhi'), 1500) })()"]);
   await act("fill", ["#late", "Delhi"]);
   expect(await act("eval", ["late.value"])).toBe("Delhi");
-});
+  // a page that stops answering is said to, and can be left
+  await act("open", [`http://127.0.0.1:${site.port}/stuck`]);
+  await act("press", ["text=Go"]);
+  await Bun.sleep(400);
+  await expect(act("read")).rejects.toThrow("stopped answering");
+  await act("open", [`http://127.0.0.1:${site.port}/busy`]);
+  expect(await act("read")).toContain("Busy");
+}, 90_000);
 
 test("on a person's computer one chat's browser doesn't hold another chat's new page", () => {
   const params = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
@@ -190,4 +216,22 @@ test("on a person's computer one chat's browser doesn't hold another chat's new 
   // a page's own workers and frames are ours, and let go by us
   const own = { id: 2, method: "Target.setAutoAttach", params, sessionId: "S" };
   expect(pages.holdingNone(own)).toBe(own);
+});
+
+test("a tab the app told of too late is asked for again, and only then said to be open", () => {
+  const [sent, given]: [object[], object[]] = [[], []];
+  const tabs = pages.ownTabs((m) => sent.push(m), (m) => given.push(m));
+  const there = { method: "Target.attachedToTarget", params: { targetInfo: { targetId: "T" } } };
+  const open = { id: 7, result: { targetId: "T" } };
+  tabs.asked({ id: 7, method: "Target.createTarget" });
+  expect(tabs.took(open)).toBe(true);
+  expect(given).toEqual([]);
+  expect(sent).toEqual([{ id: 1_000_000_007, method: "Target.attachToTarget", params: { targetId: "T", flatten: true } }]);
+  expect(tabs.took(there)).toBe(true);
+  expect(given).toEqual([there, open]);
+  expect([tabs.took({ id: 1_000_000_007, result: {} }), tabs.took(there), given.length]).toEqual([true, true, 2]);
+  // told in time: nothing to do
+  tabs.took({ method: "Target.attachedToTarget", params: { targetInfo: { targetId: "U" } } });
+  tabs.asked({ id: 8, method: "Target.createTarget" });
+  expect([tabs.took({ id: 8, result: { targetId: "U" } }), sent.length]).toEqual([false, 1]);
 });

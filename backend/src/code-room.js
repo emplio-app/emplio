@@ -141,15 +141,14 @@ const __mine = { map, sh, bash, python, print, sleep, waitUntil, wait_until: wai
 const __do = (path, args) => {
   if (path.length === 1 && __mine[path[0]]) return __mine[path[0]](...args);
   if (path.join(".") === "tools.save" && typeof args[0] === "function") {
-    const { area, risk } = args[1] ?? {}, run = args[0];
+    const { area } = args[1] ?? {}, run = args[0];
     // this program can call it too, not only the next one
-    return __later(__h.call("save", [run.name, String(run), args[1] ?? {}, __host.sources()]).then((v) => ((__tools[area] ??= {})[run.name] = { run, risky: risk !== "safe" }, v)));
+    return __later(__h.call("save", [run.name, String(run), args[1] ?? {}, __host.sources()]).then((v) => ((__tools[area] ??= {})[run.name] = { run }, v)));
   }
   if (path[0] === "tools" && path.length === 3) {
     const name = path[1] + "." + path[2], f = __tools[path[1]]?.[path[2]];
     if (!f) throw new Error("no saved tool " + name + ': emplio.tools.search("<words>") finds them');
     return __later((async () => {
-      if (f.risky) await __h.call("mayRun", [name, args]);
       try {
         return await f.run(...args);
       } catch (e) {

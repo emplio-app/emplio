@@ -1,6 +1,9 @@
 // The person's own Chrome, through the desktop app (devices.ts), standing in for the cloud's browser while their
 // computer is connected. Same shape as browser-host.ts, so browser.ts treats them alike. The Chrome has its own folder
 // of sign-ins on that computer (not their everyday Chrome), so a site signed in once stays signed in on later runs.
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { conversations, workspaceMembers } from "./db/schema";
 import { liveUrlOf } from "./browser-host";
 import type { HostedBrowser } from "./browser-host";
 import type { Owner } from "./browser";
@@ -31,10 +34,14 @@ export const deviceBrowser = {
     return hosted(conn.id, chat, await rpc<Started>(conn, "browser.start", { box: owner.workspaceId, name: "", chat }, { timeoutMs: 60_000 }));
   },
 
-  // asked of every connected computer: the chat could be on any of them, and each only knows its own
+  // asked of the connected computers of everyone in the chat's business: it could be on any of them, and each only knows its
+  // own. Not of every customer's: one laptop that had just gone to sleep held up everyone's browser for 10 seconds
   async listHosted(chat: string): Promise<HostedBrowser[]> {
+    if (!connected().length) return [];
+    const team = await db.select({ id: workspaceMembers.userId }).from(workspaceMembers).innerJoin(conversations, eq(conversations.workspaceId, workspaceMembers.workspaceId)).where(eq(conversations.id, chat));
+    const ids = new Set(team.map((m) => m.id));
     const lists = await Promise.all(
-      connected().map((c) =>
+      connected().filter((c) => ids.has(c.userId)).map((c) =>
         rpc<Started[]>(c, "browser.list", { chat }, { timeoutMs: 10_000 })
           .then((l) => l.map((b) => hosted(c.id, chat, b)))
           .catch(() => []),

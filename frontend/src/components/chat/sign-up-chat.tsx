@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Message, MessageContent } from "@/components/ai-elements/message";
-import { SAY_TEXT } from "@/components/chat/attachments";
+import { SAY_FILES, SAY_TEXT, upload } from "@/components/chat/attachments";
 import { JUST_JOINED } from "@/components/chat/first-run";
 import { toast } from "sonner";
 import { Logo } from "@/components/logo";
@@ -30,9 +30,9 @@ import { embeddedBrowser } from "@/lib/embedded-browser";
 import { hideSplash } from "@/lib/splash";
 import { cn } from "@/lib/utils";
 
-// what the page they came from left (cloud landing.tsx): who it's for ("CA firms") and its starting jobs, [label, job]
+// what the page they came from left (cloud landing.tsx): who it's for ("CA firms") and its starting jobs, [label, job, sample files it starts with]
 export const SIGN_UP_START = "emplio-start";
-type Start = { who?: string; starts: [string, string][]; does?: string[]; page?: string; film?: string };
+type Start = { who?: string; starts: [label: string, job: string, files?: string[]][]; does?: string[]; page?: string; film?: string };
 // the third option, the same on every page
 const ANYONE: [string, string] = ["Find my pending work", "Show me all my pending work and tell me what you can do for me"];
 const ANY: Start = {
@@ -182,6 +182,21 @@ export function SignUpChat() {
     const t = sessionStorage.getItem(SAY_TEXT);
     return t ? { label: t, text: t } : null;
   }, null));
+  // the job goes with them into the real chat, with its sample files if it has any (without them if that fails)
+  const keepJob = async () => {
+    if (!job) return;
+    const samples = start.starts.find(([, text]) => text === job.text)?.[2] ?? [];
+    const files = await Promise.all(
+      samples.map(async (url) => {
+        const got = await fetch(url);
+        if (!got.ok) throw new Error(`${url}: ${got.status}`);
+        const file = new File([await got.blob()], url.split("/").pop()!);
+        return upload(file, got.headers.get("content-type") ?? "application/octet-stream", () => {}).done;
+      }),
+    ).catch(() => []);
+    read(() => sessionStorage.setItem(SAY_FILES, JSON.stringify(files)), undefined);
+    keep(job.text);
+  };
   const [typed, setTyped] = useState("");
   // "Sign in" with no job: straight to the number
   const [signingIn, setSigningIn] = useState(() => params.has("signin") || params.has("error") || !!inviteToken);
@@ -261,8 +276,8 @@ export function SignUpChat() {
   const welcome = async () => {
     track("signed_up", { via: "chat", phone: byPhone });
     toast.success(`Welcome to Emplio, ${name.trim().split(" ")[0]}!`, { description: job ? "Starting on your first job now." : "Let's set things up." });
-    // the welcome dialog (and its confetti): straight away, or once the job's first reply is done
-    read(() => sessionStorage.setItem(JUST_JOINED, job ? "after" : "1"), undefined);
+    // the welcome dialog (and its confetti); not with a job, whose reply is the welcome: nothing goes over it
+    if (!job) read(() => sessionStorage.setItem(JUST_JOINED, "1"), undefined);
     await refreshMe();
   };
   const saveName = useMutation({
@@ -273,7 +288,8 @@ export function SignUpChat() {
       const w = (await api<MeResponse>("/auth/me").catch(() => null))?.workspaces[0];
       return w?.role === "owner" ? w.id : null;
     },
-    onSuccess: (id) => (id ? setOwnerWs(id) : void welcome()),
+    // named on the same screen: straight in. Left empty, it's asked once more
+    onSuccess: (id) => (!id ? void welcome() : business.trim() ? finish.mutate({ ws: id }) : setOwnerWs(id)),
     onError: (e) => {
       if (!EMAIL_HAS_ACCOUNT.test(e.message)) return;
       // sign in to that account with an emailed code, and the number joins it (backend /auth/verify)
@@ -290,16 +306,16 @@ export function SignUpChat() {
   });
   // then what the welcome page does; none of it stops them getting in
   const finish = useMutation({
-    mutationFn: async (skip?: boolean) => {
+    mutationFn: async ({ ws, skip }: { ws: string; skip?: boolean }) => {
       await (async () => {
         const kind = kindOf(read(() => localStorage.getItem(KIND_HINT), null));
         const rename = skip ? "" : business.trim();
-        if (rename || kind) await api(`/workspaces/${ownerWs}`, { ...(rename && { name: rename }), ...(kind && { kind: kind.id }) }, "PATCH");
+        if (rename || kind) await api(`/workspaces/${ws}`, { ...(rename && { name: rename }), ...(kind && { kind: kind.id }) }, "PATCH");
         await api("/setup/redo", {});
         const country = where();
         if (country && country !== "India") await api("/notes", { text: `The business is in ${country}.`, company: true });
         // the job they typed is done first, in a chat of its own; with none, they land on Home
-        if (job) keep(job.text);
+        await keepJob();
         read(() => localStorage.removeItem(KIND_HINT), undefined);
         return afterWelcome(country ?? "Other", "/chat");
       })()
@@ -352,14 +368,14 @@ export function SignUpChat() {
     if (needsEmail && code) say("user", code);
   }
   if (step === "details" || step === "business")
-    say("assistant", askEmail ? "You're in. What's your name and email?" : askPhone ? "You're in. What's your name and mobile number?" : "You're in. What should I call you?");
+    say("assistant", job ? "You're in. Tell me who you are, and I'll start." : "You're in. Tell me who you are.");
   if (takeover) {
     say("user", contact);
     say("assistant", "That number already has an account. I texted it a 6-digit code: type it to sign in there.");
   }
   if (step === "business") {
     say("user", name.trim());
-    say("assistant", `Nice to meet you, ${name.trim().split(" ")[0]}.\n\nLast step: what's your business called?`);
+    say("assistant", `Nice to meet you, ${name.trim().split(" ")[0]}. What's your business called?`);
   }
 
   const last = turns.at(-1);
@@ -500,7 +516,7 @@ export function SignUpChat() {
                 setChecked(problem);
                 if (problem) return;
                 if (step === "details") return saveName.mutate();
-                if (step === "business") return finish.mutate(false);
+                if (step === "business") return finish.mutate({ ws: ownerWs! });
                 // the code boxes open during the tap, so the keyboard stays up; a failed send goes back, with the error
                 flushSync(() => setCodeSent(true));
                 send.mutate(undefined);
@@ -615,8 +631,9 @@ export function SignUpChat() {
                     <Input className="h-12 text-base md:text-base" aria-label="Email" type="email" autoComplete="email" autoCapitalize="none" required maxLength={254} value={other} onChange={(e) => setOther(e.target.value)} placeholder="Email" />
                   )}
                   {askPhone && <PhoneInput id="other" country={country} setCountry={setCountry} value={other} setValue={(v) => (setOther(v), setChecked(null))} />}
-                  <Button type="submit" size="lg" className="h-12 text-base" disabled={saveName.isPending || !name.trim()}>
-                    {saveName.isPending && <Spinner />}
+                  {!inviteToken && <Input className="h-12 text-base md:text-base" aria-label="Business name" autoComplete="organization" maxLength={100} value={business} onChange={(e) => setBusiness(e.target.value)} placeholder="Business name" />}
+                  <Button type="submit" size="lg" className="h-12 text-base" disabled={saveName.isPending || finish.isPending || !name.trim()}>
+                    {(saveName.isPending || finish.isPending) && <Spinner />}
                     Start
                   </Button>
                   {askPhone && NUMBER_HAS_ACCOUNT.test(saveName.error?.message ?? "") && (
@@ -634,7 +651,7 @@ export function SignUpChat() {
                     {finish.isPending && <Spinner />}
                     {FREE_CREDITS ? "Start free" : job ? "Start" : "Meet Emplio"}
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" className="self-center text-muted-foreground" disabled={finish.isPending} onClick={() => finish.mutate(true)}>
+                  <Button type="button" variant="ghost" size="sm" className="self-center text-muted-foreground" disabled={finish.isPending} onClick={() => finish.mutate({ ws: ownerWs!, skip: true })}>
                     Skip for now
                   </Button>
                 </>

@@ -16,7 +16,7 @@ import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
 import { type Host, runCode } from "./code";
-import { AskFirst, codeBox, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, newCalls, seen, touched, urlOf } from "./pages";
+import { AskFirst, codeBox, isFiling, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, filesOf, newCalls, seen, touched, urlOf } from "./pages";
 import type { Kept } from "./kept";
 import { answer, inputs, request, typed } from "./requests";
 import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
@@ -27,7 +27,7 @@ import { BrowserGone, browserForget, browserLocal, browserOpen, browserSize, con
 import { gitAfter, gitAuthor, gitForCommand, githubAddress } from "./git-proxy";
 import { isShowing, isTheirs, stoppedFor, takeShown } from "./browser-show";
 import { timezoneOf } from "./time";
-import { http, loginsCommand, NOT_IN_YET } from "./logins";
+import { http, loginsCommand, NOT_IN_YET, riskyHttp } from "./logins";
 import { setupCommand } from "./setup";
 import { settingsCommand } from "./settings";
 import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type PlanStep, type SaveLoginCard, type Settings } from "@emplio/shared";
@@ -50,7 +50,6 @@ import { contactsCommand } from "./contacts";
 import { searchRecords } from "./records-search";
 import { JobError, jobsCommand as savedJobsCommand, startAsk } from "./saved-jobs";
 import { previewSkill, skillsCommand } from "./skill-store";
-import { TOOL_NAME } from "./toolset";
 import { siteCallsFrom, siteOf, sitesCommand } from "./site-calls";
 import { filesCommand, getMade, recordMade, uploadRead, uploadUnread, type Saved } from "./made";
 import { linkedFrom } from "./knowledge";
@@ -95,8 +94,6 @@ export type Session = {
   watched?: boolean;
   // in a run an automation started: the app actions it's allowed to do unasked (automations.ts)
   allowedActions?: string[];
-  // and everything that automation lists, allowed or not: a saved tool not on it was made later, and runs anyway
-  listedActions?: string[];
   // in an automation's test run: risky steps are said, not done (approvals.ts)
   testRun?: boolean;
   // where the person is talking: "web", or a phone channel like "telegram" or "whatsapp" (no live browser beside the chat there)
@@ -119,9 +116,7 @@ export type Session = {
   data?: boolean;
   // for a program (codeStep): all a command printed, not cut for reading
   whole?: boolean;
-  // the risky saved tool its person has just allowed (toolsCommand)
-  toolOk?: string;
-  // this reply's model may keep tools (models.ts makesTools): Sonnet or better
+  // this reply may keep tools: a job's first go, or any on Sonnet or better (models.ts makesTools)
   savesTools?: boolean;
   // why the browser isn't for this chat (one with a person: a job has one, chat.ts)
   noBrowser?: string;
@@ -1358,9 +1353,6 @@ PY
   settings)
     shift
     req SETTINGS "$@" ;;
-  tools)
-    shift
-    req TOOLS "$@" ;;
   http)
     shift
     req HTTP "$@" ;;
@@ -1673,7 +1665,7 @@ const codeModeNote = (name: string, admin: boolean, doer: boolean, seconds: numb
       ? [
           `- Python, for spreadsheets, documents, PDFs and data (pandas, openpyxl): \`await python(\`...\`, { data: { rows } })\` runs it on the computer in a session kept for this chat and gives what it prints; data arrives as its variables. Plain sums, dates and text: here, in JavaScript.`,
           `- Many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`await map(fn, items, { limit: 5 })\`; one that failed comes back in its place as { failed, item, error }.`,
-          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`.${saves ? ` Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`: risky only for a dangerous step no app action covers (submitting, paying, sending or deleting on a site or with a command), since it asks every run; app actions ask by themselves, so a tool that only calls them is safe${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. Its inputs are plain details only (a link, a quantity, a date), never emplio or a function: those are there inside it.` : " One that fails: do that step another way."} An older skill may name a Python tool (\`from tools.mail import send\`): those are gone, so search for one, or write that step here.`,
+          `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`.${saves ? ` Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>" })\`; a tool never asks for an OK, the step inside it that needs one does${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. Its inputs are plain details only (a link, a quantity, a date), never emplio or a function: those are there inside it.` : " One that fails: do that step another way."} An older skill may name a Python tool (\`from tools.mail import send\`): those are gone, so search for one, or write that step here.`,
           `- A program stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous), up to ${FOREGROUND_MAX_S / 60} minutes. Longer work on the computer (OCR, a big download, a server): \`bash(cmd, { background: true, timeout: 1800 })\` or python(...) the same way, up to ${BACKGROUND_MAX_S / 60} minutes; it returns at once.`,
           `- Waiting for something (a status, a file, a reply): \`await waitUntil(async () => ..., { every: 10, timeout: 300 })\` until it returns something truthy; give the program a timeout a little longer. Never bare sleeps. Hours or days: a task or an automation, not a waiting program.`,
         ]
@@ -1726,7 +1718,7 @@ ${only(!doer, `  - work you finished here yourself that will plainly come again,
 - How to do each (facts, meeting notes, moving work on, writing a job, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
 - Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
 - Notes files are words only, never a record's facts; add to a notes file, never rewrite it whole. ${admin ? "A private one's in restricted/<kind>/<slug>/ instead; its name and facts never go into company/ or to anyone else on the team." : `Notes on clients that aren't ${name}'s: a proposal in inbox/. A private one shared with you: in shared/ instead; its name and facts never in company/ or inbox/.`}
-- Files with a command: automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, toolset/ (saved tools: ${py && s.savesTools ? `\`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>", risk: "safe" | "risky" })\`, then call \`emplio.tools.<area>.<name>(...)\`; never a file you write there: it wouldn't be found, or ask first` : "a file per area"}).
+- Files with a command: automations/ (repeating jobs: \`emplio tasks add "<what>" --every "<cron>"\`), skillset/, toolset/ (saved tools: ${py && s.savesTools ? `\`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>" })\`, then call \`emplio.tools.<area>.<name>(...)\`; never a file you write there: it wouldn't be found` : "a file per area"}).
 - ${admin ? `Money, pay, HR, legal, the owner's private notes: restricted/; never copied into company/ or me/ or told to a team member. To let one of them see a page there, ${name} picks them on that page in Knowledge.` : `Money, pay, HR or legal: never in company/; tell ${name} to take it to the owner.`}
 ${only(!background, `- ${name}'s me/profile.md (who they are) and preferences.md (how they like things), shown below: something lasting they tell you, or a correction, is one short line there in the same reply (change a line rather than repeat; delete what's wrong or to forget). Not one-off details; never shared. Their notes, drafts and anything unsure: me/notes/.\n`)}- Before answering about a client, supplier, price or past decision, once you've read any skill that fits: \`emplio search <words>\` or \`emplio clients show <name>\`, and say where it came from (news about work going: its task).
 - Records to count or filter go in the database; things for later are tasks.
@@ -1799,7 +1791,7 @@ export function browserGuide(s: Session, commands = false) {
   if (py)
     return inCode(`[${commands ? `Browser commands (\`emplio browser help\` shows them again):\n\`\`\`js\n${BROWSER_COMMANDS}\n\`\`\`\n` : ""}How to work a site, fastest first:
 1. A browser result lists new calls the page made (\`POST /api/expenses 201 sends {date, amount} returns {id}\`). Repeat them from the signed-in page: \`emplio.browser.calls("POST", "/api/expenses")\` shows one in full; \`await emplio.browser.send("GET", "/api/expenses?page=2")\`, \`send("POST", "/api/expenses", { date, amount })\`. Reading: use send rather than clicking through pages. Saving: do the first on the page, read its call, then send the rest one at a time, stopping at the first failure. Old form sites (\`returns page\`): open the record's form, then \`send("POST", "/invoices/13", "amount=150")\` with only the fields you change. Calls seen before are listed when you open a site.
-- Doing the same thing on a site a second time: make it a function using send, or words for what it presses ('role=button[name="Save"]'), never refs${s.savesTools ? `, and keep it as a tool for that site (\`emplio.tools.save(changeDate, { area: "<site>", about, risk: "safe" })\`, "risky" if it submits, pays, sends or deletes)` : ""}; then call it, in a loop for many.
+- Doing the same thing on a site a second time: make it a function using send, or words for what it presses ('role=button[name="Save"]'), never refs${s.savesTools ? `, and keep it as a tool for that site (\`emplio.tools.save(changeDate, { area: "<site>", about })\`)` : ""}; then call it, in a loop for many.
 2. Steps are what a site costs (each program re-reads the chat): all you already know in one program, a failing step stops it: sign in and go on, a whole form and its save. What comes next you can often name already (\`press("text=Add to Cart")\`, then \`open("/cart")\`), so go on in the same program, with no waits between. Several presses on one page (add three things, tick a list): all of them, then one look: the page you're shown after the program. A press that fails stops it by itself, so don't read after each, unless what it shows decides the next.
 3. The same change on several records: one program looping over them, by words (refs change per page), printing each outcome; the first by hand.
 4. A record's own page: open its address (\`links()\` gives them) instead of searching or paging.
@@ -2584,31 +2576,6 @@ export function withRequests(output: string, key: string) {
   return lines.join("\n");
 }
 
-// `emplio tools allow <area.name> '<json>'`: a risky kept tool asks this before it runs
-// (code-room.js), with the person's OK the usual way (approve): no card needed, and a running step gets "allowed" and
-// calls it; with a card, the step goes on without it, and once allowed the tool runs here by itself. The same in runs
-// nobody watches: only what's "Always allow"ed.
-export async function toolsCommand(s: Session, args: string[], runner = (js: string) => codeStep({ ...s, toolOk: args[1] }, js, s.signal, true)) {
-  const [sub, name, raw] = args;
-  if (sub !== "allow" || !name || !TOOL_NAME.test(name)) return "usage: emplio tools allow <area.name> '<json>' (a tool asks this itself before it changes anything: just call the tool)";
-  let input: { args?: unknown[] };
-  try {
-    input = JSON.parse(raw ?? "{}");
-  } catch {
-    return "error: the tool's inputs weren't JSON";
-  }
-  const [area, fn] = name.split(".") as [string, string];
-  const run = async () => {
-    const done = await runner(`emplio.tools.${name}(...${JSON.stringify(input.args ?? [])})`);
-    return `${done.exitCode ? "error: " : ""}${String(done.output ?? "").trim() || "(it returned nothing)"}`;
-  };
-  const shown = input.args?.length ? { inputs: input.args } : {};
-  const title = `${fn.replaceAll("_", " ")} (${area.replaceAll("_", " ")})`;
-  const refused = await approve(s, `tools.${name}`, shown, { own: { title, readOnly: false, appName: "Tools", run } });
-  if (refused) return refused;
-  return s.live ? "allowed" : `Allowed, and tools.${name} ran:\n${await run()}`;
-}
-
 // `emplio channels ...`. A run nobody watches (an automation, a task) sees all its person sees, so a message it writes to someone
 // else can carry what they shouldn't get: it needs their person's OK, as sending an email does
 // (approvals.ts). An automation for: that someone runs as them instead, and needs none.
@@ -2846,10 +2813,6 @@ export async function runEz(box: Box, s: Session, output: string, key: string) {
       const read = (f: string) => box.readText(`${WORK}/company/${f}`).catch(() => null);
       lines.push(await setupCommand({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, args, read));
     }
-    else if (line.startsWith(`TOOLS:${key}\t`)) {
-      const args = Buffer.from(line.slice(`TOOLS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      lines.push(await toolsCommand(s, args));
-    }
     else if (line.startsWith(`SETTINGS:${key}\t`)) {
       const args = Buffer.from(line.slice(`SETTINGS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       lines.push(
@@ -2870,7 +2833,12 @@ export async function runEz(box: Box, s: Session, output: string, key: string) {
     }
     else if (line.startsWith(`HTTP:${key}\t`)) {
       const args = Buffer.from(line.slice(`HTTP:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
-      lines.push(await http({ workspaceId: s.workspaceId, userId: s.user.id }, s.conversationId, args));
+      const run = () => http({ workspaceId: s.workspaceId, userId: s.user.id }, s.conversationId, args);
+      // one with a saved key that sends, pays, files or deletes asks first, as a site's button does; an automation was set up to do it
+      const risky = riskyHttp(args);
+      const refused = risky && (!s.automation || s.testRun) ? await approve(s, `http.${risky.host}`, risky.shown, { own: { title: risky.title, readOnly: false, appName: risky.host, alwaysAsk: risky.grave, run } }) : null;
+      // an error, so a program doesn't read it as the service's answer
+      lines.push(refused ? (refused.startsWith("error:") ? refused : `error: ${refused}`) : await run());
     }
     else if (line.startsWith(`DB:${key}\t`)) {
       const args = Buffer.from(line.slice(`DB:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
@@ -2909,7 +2877,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string) {
       lines.push(reply.text);
       if (reply.plan) plan = reply.plan;
     }
-    else if (!/^(VIEW|TEAM|APPS|MCP|AUTO|ACT|ASK|HIST|EXPORT|MEDIA|DB|MEM|CHAN|TASK|CLIENT|JOBS|PROC|LOGIN|SETUP|SETTINGS|TOOLS|NOTE|PERSON|HTTP|REPORT|SITECALLS|SITECHECK|BROWSERLOCAL|BROWSERSIZE|BROWSERCLOSE|BROWSERFORGET|SITES|PLAN|WEB|IMAGE|OUT|FILES):\S*\t/.test(line)) lines.push(line);
+    else if (!/^(VIEW|TEAM|APPS|MCP|AUTO|ACT|ASK|HIST|EXPORT|MEDIA|DB|MEM|CHAN|TASK|CLIENT|JOBS|PROC|LOGIN|SETUP|SETTINGS|NOTE|PERSON|HTTP|REPORT|SITECALLS|SITECHECK|BROWSERLOCAL|BROWSERSIZE|BROWSERCLOSE|BROWSERFORGET|SITES|PLAN|WEB|IMAGE|OUT|FILES):\S*\t/.test(line)) lines.push(line);
   };
   // one at a time, so `emplio team add x && emplio team role x admin` happen in order. One that fails doesn't take the
   // others' answers or the command's output with it.
@@ -3312,13 +3280,24 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // A download is on the computer before the program reads it there. One can begin a moment after the press that asked for it
   let taken = 0;
   let pressed = 0;
-  const land = async () => {
+  const land = async (most = 30_000) => {
     const files: string[] = [];
     if (!browserId) return files;
     while (downloadsOf(chat) === taken && Date.now() - pressed < 1_000) await Bun.sleep(50);
     if (downloadsOf(chat) === taken) return files;
-    taken = downloadsOf(chat);
-    for (const end = Math.min(until - 3_000, Date.now() + 30_000); !files.length && Date.now() < end && !signal?.aborted; ) if (!files.push(...(await takeDownloads(browserId, box, extra)))) await Bun.sleep(500);
+    const before = taken;
+    const own = isDeviceBrowser(browserId);
+    for (const end = Math.min(until - 3_000, Date.now() + most); ; await Bun.sleep(own ? 100 : 500)) {
+      const asked = filesOf(chat).slice(before).filter((f) => f.state !== "gone");
+      taken = downloadsOf(chat);
+      // their own computer's browser puts it in the folder itself, so it's here once Chrome has all of it
+      if (own) files.splice(0, files.length, ...new Set(asked.filter((f) => f.state === "here").map((f) => `${DOWNLOADS}/${f.name}`)));
+      else files.push(...(await takeDownloads(browserId, box, extra)));
+      // one that opened a tab of its own: Chrome doesn't say when it's done
+      const waiting = own ? asked.some((f) => f.state === "coming" || (f.state === "unseen" && Date.now() - f.at < 2_000)) : files.length < asked.filter((f) => f.state !== "unseen" || Date.now() - f.at < 10_000).length;
+      if (!waiting || Date.now() > end || signal?.aborted) break;
+    }
+    if (own && files.length) join(extra, { downloaded: files });
     if (files.length) onBox = true;
     return files;
   };
@@ -3327,7 +3306,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // automation was set up to do; money going out and things gone for good are asked about every time
   let held: { what: string; ask: () => Promise<string | null>; go: () => Promise<string> } | null = null;
   const pressing = (site: string) => `browser.press_on_${site}`;
-  const may = async (button: string, site: string) => !isGrave(button) && !s.testRun && (!!s.automation || !(await mustAsk(s, pressing(site))));
+  const may = async (button: string, site: string) => !isGrave(button) && !s.testRun && (!!s.automation || (!isFiling(button) && !(await mustAsk(s, pressing(site)))));
   const pages = { picture: view, pdf: async () => null, file };
   const holdPress = (first: AskFirst, sub: string, args: unknown[], flags: Record<string, unknown>) => {
     const go = async () => {
@@ -3336,7 +3315,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site });
       return `Pressed "${first.button}" on ${first.site}.`;
     };
-    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button), run: go } }) };
+    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button) || isFiling(first.button), run: go } }) };
   };
   // a code only they can read goes from their card straight into the page
   const holdCode = async (ref: string, o: Record<string, unknown>) => {
@@ -3419,13 +3398,17 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       await upload(box, to, new Uint8Array(bytes));
       return to;
     };
-    const said = await act(chat, sub, args, flags, { picture: view, pdf, file, may }).catch((error) => {
-      if (error instanceof AskFirst) holdPress(error, sub, args, flags);
-      throw error;
-    });
+    const said = await act(chat, sub, args, flags, { picture: view, pdf, file, may })
+      .catch((error) => {
+        if (error instanceof AskFirst) holdPress(error, sub, args, flags);
+        throw error;
+      })
+      .finally(() => slow(chat, what, browsed));
     if (what === "press") pressed = Date.now();
     if (downloadsOf(chat) === taken) return said;
+    const from = Date.now();
     const files = await land();
+    slow(chat, "waiting for a download", from);
     return typeof said === "string" ? `${said} ${files.length ? `Downloaded: ${files.join(", ")}` : `A download began and isn't here yet: it lands in ${DOWNLOADS}/ after this program`}` : said;
   };
 
@@ -3483,13 +3466,6 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       if (code) throw new Error(`${path} wasn't written: ${said}`);
       return to;
     },
-    mayRun: async (name, args) => {
-      if (s.toolOk === name) return;
-      const words = ["allow", name, JSON.stringify({ args })];
-      const text = await ask("TOOLS", words);
-      if (text === null) throw new Error(`${later(`tools.${name}`, "TOOLS", words)} It runs by itself once ${s.user.name} allows it`);
-      if (text.trim() !== "allowed") throw new Error(text);
-    },
     save: async (name, source, o, session) => {
       if (!s.savesTools) throw new Error("no tools are kept in this chat: a job's first go keeps them. Carry on without saving it");
       const said = await saveTool(who, author, name, source, o, session, undefined, (await listClients({ ...who, role: s.role })).map((c) => c.name));
@@ -3514,7 +3490,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   join(extra, { connect: last.connect, logins: last.logins, asks: last.asks, saved: last.shown, viewed: last.viewed, plan: last.plan });
   const parts = [await clip(box, s, last.output.trimEnd()), last.skill, ...skills];
   if (held) parts.push(await askHeld());
-  if (browsed && browserId) parts.push(...(await afterBrowser(s, browserId, browsed, box, downloadsOf(chat) > known, extra).catch((error) => (console.error("looking at the page after a step failed", error), []))));
+  if (browsed && browserId) parts.push(...(await afterBrowser(s, browserId, browsed, box, downloadsOf(chat) > known, extra, land).catch((error) => (console.error("looking at the page after a step failed", error), []))));
   for (const k of LISTS) if (Array.isArray(extra[k]) && !(extra[k] as unknown[]).length) delete extra[k];
   const output = parts.filter(Boolean).join("\n\n") || (ran.exitCode ? "" : "(done; nothing printed)");
   if (Date.now() - began >= 1_000) console.log(`program in chat ${chat}: ${((Date.now() - began) / 1000).toFixed(1)}s${onBox || box.used() ? ", with the computer" : ""}${browsed ? ", with the browser" : ""}`);
@@ -3523,6 +3499,12 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // stopped only for their OK, and they gave it
   return { exitCode: went ? 0 : ran.exitCode, output, ...extra, where };
 }
+
+// For finding out what holds a chat's browser up: only what was done, never where or with what
+const slow = (chat: string, what: string, since: number) => {
+  const s = (Date.now() - since) / 1000;
+  if (s > 5) console.log(`browser in chat ${chat}: ${what} took ${s.toFixed(1)}s`);
+};
 
 // What the browser downloaded since the last look, put on the computer: where each is
 async function takeDownloads(browserId: string, box: Box, extra: Record<string, unknown>) {
@@ -3543,11 +3525,13 @@ async function takeDownloads(browserId: string, box: Box, extra: Record<string, 
 const guided = new WeakSet<object>();
 // chats with a code typed in from their card and nothing pressed since: the page it's on
 const unsent = new Map<string, string>();
-async function afterBrowser(s: Session, browserId: string, since: number, box: Box, downloaded: boolean, extra: Record<string, unknown>): Promise<string[]> {
+async function afterBrowser(s: Session, browserId: string, since: number, box: Box, downloaded: boolean, extra: Record<string, unknown>, land: (most: number) => Promise<string[]>): Promise<string[]> {
   const chat = s.conversationId;
   const parts: string[] = [];
+  const from = Date.now();
   const page = await seen(chat, since - 1);
   const calls = await newCalls(chat);
+  slow(chat, "looking at the page", from);
   if (calls?.text) parts.push(calls.text);
   const first = !s.sitesShown?.size;
   for (const r of calls?.reports ?? []) {
@@ -3564,7 +3548,9 @@ async function afterBrowser(s: Session, browserId: string, since: number, box: B
     const note = await pageChecked(chat, s.workspaceId, Buffer.from(check).toString("base64")).catch(() => null);
     if (note) parts.push(note);
   }
-  if (downloaded || downloadsOf(chat)) await takeDownloads(browserId, box, extra);
+  // one the last press set off, then what came in later than it was waited for
+  if (downloaded) await land(5_000);
+  if (downloadsOf(chat) && !isDeviceBrowser(browserId)) await takeDownloads(browserId, box, extra);
   if (page) {
     parts.push(page.text);
     if (page.jpeg) extra.picture = keepPicture(page.jpeg);

@@ -858,7 +858,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // and all. A helper in between was read twice, by itself and by Emplio, and nobody saw its card. "job": an agent's chat,
   // from before Dec 2026, written in again
   const doer = chat.kind === "job" || (chat.kind === "background" && automation !== HEARTBEAT && (!!automation || (await isOwnWork(id))));
-  // its first go works out its tools, on Sonnet; the ones after call them, on the cheap model (job-tools.ts)
+  // its first go works out its tools and the ones after call them, on the cheap model; one that got stuck is Sonnet's (job-tools.ts)
   const starting = doer && [TASK_PREFIX, AUTOMATION_PREFIX].some((p) => textOf(message).startsWith(p));
   const go = doer ? await goOf(ctx, id, starting, settings.modelSet !== "free").catch((error) => (log.error(error, "reading the job's tools failed"), null)) : null;
   const cut = cutOff.delete(id) && !automation;
@@ -882,12 +882,12 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     automation === HEARTBEAT
       ? // background rounds file and check, whatever the business's quality setting: always the cheap model
         MODEL_SETS[settings.modelSet === "free" ? "free" : "save"].backgroundModel
-      : go?.learning
+      : go?.strong
         ? TOOL_MODEL
         : modelFor(settings, doer ? "jobModel" : automation ? "backgroundModel" : "chatModel");
   const session: Session = {
     reply: {},
-    savesTools: makesTools(brain),
+    savesTools: makesTools(brain) || !!go?.learning,
     conversationId: id,
     workspaceId: ctx.workspaceId,
     workspaceName: ctx.workspaceName,
@@ -896,7 +896,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     settings,
     automation: !!automation && automation !== TASK,
     // an automation's run: what that automation was allowed to do, and all it lists
-    ...(await allowedIn(id).then((a) => ({ allowedActions: a.allowed, listedActions: a.listed, testRun: a.test }))),
+    ...(await allowedIn(id).then((a) => ({ allowedActions: a.allowed, testRun: a.test }))),
     task: automation === TASK,
     watched: !automation && !doer && chat.kind !== "background",
     sitesShown: new Set(),

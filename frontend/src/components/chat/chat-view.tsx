@@ -53,6 +53,7 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
 import { useDraft } from "@/components/chat/draft";
 import { Offers, WelcomeDialog } from "@/components/chat/first-run";
+import { TrialOver } from "@/components/chat/trial-over";
 import { DoAgain } from "@/components/home/job-page";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { AssistantParts, doing, isStep, ThinkingLine } from "@/components/chat/tool-calls";
@@ -220,6 +221,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   });
   // the credit status may be from before the credit ran out: the server's refusal says so itself (credit.ts pausedReason)
   const paused = creditPaused || !!error?.message.includes("sort it out in Billing:");
+  // (the store apps' note says nothing of plans, so it keeps the plain one)
+  const trialOver = paused && !!error && pausedNote(error.message).includes("free trial");
   // and the sidebar's "% used" (checked once a minute) catches up now, not showing 99% beside the paused note
   useEffect(() => {
     if (paused && !creditPaused) queryClient.invalidateQueries({ queryKey: ["billing", "status"] });
@@ -427,6 +430,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
     queryFn: () => api<WorkingJob[]>(`/conversations/${id}/working`),
     refetchInterval: 5_000,
   });
+  // the chats of jobs waiting on them; a string, so the messages are drawn again only when it changes
+  const askingChats = busyJobs.filter((w) => w.status === "asking").map((w) => w.chatId).join(" ");
   const browser = useLiveBrowser(id, messages);
   const narrow = useNarrow();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
@@ -1146,7 +1151,12 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                 {/* a note Emplio posted on its own: where it worked it out, and (automations) a way to quieten it */}
                 {(fromOf(message) || automationOf(message)) && (
                   <div className="flex items-center gap-3 text-xs">
-                    {fromOf(message) && (
+                    {/* it waits on them (a sign-in, a question), and that card is in the job's own chat */}
+                    {isLast && fromOf(message) && askingChats.includes(fromOf(message)!) ? (
+                      <Button nativeButton={false} render={<Link href={`/chat/${fromOf(message)}`} />}>
+                        Continue
+                      </Button>
+                    ) : fromOf(message) && (
                       <Link href={`/chat/${fromOf(message)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
                         See how I got there
                       </Link>
@@ -1208,7 +1218,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const row = (m: UIMessage, i: number) => {
     const isLast = i === messages.length - 1;
     // busy only matters to the last message and the prompts' edit buttons: a send doesn't redraw every old reply
-    const sig = [i, messages[i - 1]?.id, isLast && status, (isLast || m.role === "user") && busy, editing === m.id && editText, i === lastUserIdx, onTelegram, isLast && summarizing, messages[i + 1]?.id].join("|");
+    const sig = [i, messages[i - 1]?.id, isLast && status, (isLast || m.role === "user") && busy, editing === m.id && editText, i === lastUserIdx, onTelegram, isLast && summarizing, isLast && askingChats, messages[i + 1]?.id].join("|");
     const kept = rows.current.get(m);
     if (kept?.sig === sig) return kept.node;
     const node = renderMessage(m, i);
@@ -1242,7 +1252,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
 
                 {messages.length > 0 && <SavedNotes chatId={id} busy={busy} />}
 
-                {error && !reconnecting && (
+                {error && !reconnecting && trialOver && <TrialOver chatId={id} asked={messages.findLast((m) => m.role === "user")} owner={!!me && me.workspaces[0]?.role !== "member"} />}
+                {error && !reconnecting && !trialOver && (
                   <div className="flex items-center gap-3 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm">
                     <TriangleAlertIcon className="size-4 shrink-0 text-destructive" />
                     <span className="flex-1">{paused ? pausedNote(error.message) : replyFailed(error.message)}</span>
@@ -1266,7 +1277,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         );
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- everything else it reads follows from these
-    [id, messages, status, error, reconnecting, paused, editing, editText, summarizing, onTelegram, pinLatest, shown],
+    [id, messages, status, error, reconnecting, paused, trialOver, askingChats, editing, editText, summarizing, onTelegram, pinLatest, shown],
   );
 
   const messageBox = (
@@ -1546,7 +1557,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
             </>
           )}
         </div>
-        <WelcomeDialog settled={status === "ready" && messages.some((m) => m.role === "assistant")} />
+        <WelcomeDialog />
         <BrowserPanel />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>

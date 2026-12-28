@@ -12,7 +12,7 @@ const host = {
   }) as never),
   bash: say("bash", ((c: string) => c) as never),
   python: say("python", ((c: string) => c) as never),
-  readFile: say("readFile"), writeFile: say("writeFile"), mayRun: say("mayRun"), save: say("save"),
+  readFile: say("readFile"), writeFile: say("writeFile"), save: say("save"),
 } as unknown as Host;
 let kept: Kept = {};
 const run = async (js: string, o: Partial<Parameters<typeof runCode>[1]> = {}) => {
@@ -81,18 +81,18 @@ test("a value that isn't there stops the call, and data reads as data in text", 
   expect((await run("await emplio.tasks.done(({}).id, 'x')")).output).toContain("emplio.tasks.done: input 1 is undefined");
 });
 
-test("a saved tool runs in the room; a risky one asks first; one that fails says which", async () => {
-  const areas = [{ area: "mail", source: "const pad = (s) => '>' + s;\nconst send = async (to, { cc = null } = {}) => pad(to) + cc;\nasync function wipe() { return 1 }", tools: [{ name: "send", risky: false }, { name: "wipe", risky: true }] }];
+test("a saved tool runs in the room, asking nothing itself; one that fails says which", async () => {
+  const areas = [{ area: "mail", source: "const pad = (s) => '>' + s;\nconst send = async (to, { cc = null } = {}) => pad(to) + cc;\nasync function wipe() { return 1 }", tools: [{ name: "send" }, { name: "wipe" }] }];
   expect((await run('print(await emplio.tools.mail.send("a", { cc: "b" }), await emplio.tools.mail.wipe(1))', { areas })).output).toBe(">ab 1\n");
-  expect(calls).toEqual([["mayRun", "mail.wipe", [1]]]);
+  expect(calls).toEqual([]);
   expect((await run("await emplio.tools.old.thing(2)", { areas })).output).toContain("no saved tool old.thing");
-  expect((await run('await emplio.tools.mail.open("a")', { areas: [{ area: "mail", source: "const open = async (id) => { throw new Error(\"page changed\") };", tools: [{ name: "open", risky: false }] }] })).output).toContain("emplio.tools.mail.open stopped: page changed");
+  expect((await run('await emplio.tools.mail.open("a")', { areas: [{ area: "mail", source: "const open = async (id) => { throw new Error(\"page changed\") };", tools: [{ name: "open" }] }] })).output).toContain("emplio.tools.mail.open stopped: page changed");
   await run("const helper = (x) => x * 2; const twice = (x) => helper(x); await emplio.tools.save(twice, { area: 'sums' })");
   expect(calls[0]!.slice(0, 3)).toEqual(["save", "twice", "(x) => helper(x)"]);
   expect((calls[0]![4] as Kept).helper).toBe("(x) => x * 2");
-  // the same program can call it at once, a risky one only after asking
-  expect((await run("const six = () => 6; await emplio.tools.save(six, { area: 'sums', risk: 'risky' }); print(await emplio.tools.sums.six())")).output).toContain("6");
-  expect(calls.map((c) => c[0])).toEqual(["save", "mayRun"]);
+  // the same program can call it at once
+  expect((await run("const six = () => 6; await emplio.tools.save(six, { area: 'sums' }); print(await emplio.tools.sums.six())")).output).toContain("6");
+  expect(calls.map((c) => c[0])).toEqual(["save"]);
 });
 
 test("a value too big for the next step is stored, and comes back as it was", async () => {

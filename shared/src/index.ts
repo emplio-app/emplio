@@ -287,6 +287,9 @@ export const keptNothing = (text: string) => /^\s*nothing to keep\.?\s*$/i.test(
 export const TASK_PREFIX = "[Task] ";
 // How a card went, told to a task that had stopped for it (approvals.ts): not shown, the card itself says it
 export const CARD_DONE_PREFIX = "[Card answered] ";
+// ...said there when they tapped Allow and it went through
+export const CARD_OK = "they allowed it and it was done";
+export const CARD_NO = "they said no, so it wasn't done";
 
 export type SettingField = {
   key: string;

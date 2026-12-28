@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
+import { cloud } from "./cloud";
 import { db } from "./db";
-import { conversations, jobTools, tasks, users, workspaceMembers, workspaces } from "./db/schema";
-import { brokenIn, goEnded, goOf, sameWork, takeOver } from "./job-tools";
+import { approvals, conversations, jobTools, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
+import { brokenIn, goEnded, goOf, lacking, sameWork, takeOver } from "./job-tools";
 import { makesTools, TOOL_MODEL } from "./models";
 import { addJob, updateJob } from "./saved-jobs";
+import { repliedIn } from "./tasks";
 
 // against the local database, with no model; the business has no files, so no tool of its list is ever found
 const tag = crypto.randomUUID().slice(0, 8);
@@ -30,9 +32,11 @@ test("one first go works the tools out, the rest run cheap until the brief chang
   const [a, b] = [await start(), await start()];
   const both = await Promise.all([goOf(w, a, true), goOf(w, b, true)]);
   expect(both.filter((g) => g.learning)).toHaveLength(1);
+  // the cheap model works them out
+  expect(both.some((g) => g.strong)).toBe(false);
   const [learner, other] = both[0]!.learning ? [a, b] : [b, a];
-  // it stays on the strong model for the whole chat, and nothing is settled while it waits on the person
-  expect((await goOf(w, learner, false)).learning).toBe(true);
+  // it may keep tools for the whole chat, and nothing is settled while it waits on the person
+  expect(await goOf(w, learner, false)).toMatchObject({ learning: true, strong: false });
   await goEnded(w, learner, [], async () => []);
   expect((await row())!.learned).toBeNull();
   // stopped: the next go takes it over
@@ -44,7 +48,7 @@ test("one first go works the tools out, the rest run cheap until the brief chang
   expect((await row())!.learned).toContain("unpaid");
   expect(await goOf(w, await start(), true)).toMatchObject({ learning: false, note: expect.stringContaining("leave the task as it is") });
   // the free models make no tools
-  expect(await goOf(w, await start(), true, false)).toEqual({ learning: false, note: null });
+  expect(await goOf(w, await start(), true, false)).toEqual({ learning: false, strong: false, note: null });
   // a word put right changes nothing, a new step does
   await updateJob(w, key, { brief: "Find what's unpaid, then write a reminder for each" });
   expect((await goOf(w, await start(), true)).learning).toBe(false);
@@ -58,7 +62,7 @@ test("one first go works the tools out, the rest run cheap until the brief chang
   await goEnded(w, other, [{ input: { code: "emplio.tools.billing.unpaid()" }, output: { exitCode: 1, output: "Error: emplio.tools.billing.unpaid stopped: page changed" } }], async () => []);
   expect(await row()).toMatchObject({ learned: null, broken: ["billing.unpaid"] });
   const again = await goOf(w, await start(), true);
-  expect(again.note).toContain("billing.unpaid stopped working");
+  expect(again).toMatchObject({ learning: true, strong: false, note: expect.stringContaining("billing.unpaid stopped working") });
 });
 
 test("a tool is broken when it stopped and never came right, not when it waits on the person", () => {
@@ -76,8 +80,13 @@ test("a tool is broken when it stopped and never came right, not when it waits o
 test("a go the cheap model couldn't finish is carried on by Sonnet in the same chat, once", async () => {
   await db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.workspaceId, ws!.id));
   const first = await start();
-  await goOf(w, first, true);
-  // Sonnet's own first go has nobody to take it over
+  await db.update(jobTools).set({ broken: [], learned: null, learningIn: null }).where(eq(jobTools.workspaceId, ws!.id));
+  expect(await goOf(w, first, true)).toMatchObject({ learning: true, strong: false });
+  // a first go that got stuck is taken over too, once
+  const told = await takeOver(w, first, async () => []);
+  expect(told).toContain("got stuck");
+  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: first, role: "user", parts: [{ type: "text", text: told! }] });
+  expect(await goOf(w, first, false)).toMatchObject({ learning: true, strong: true });
   expect(await takeOver(w, first, async () => [])).toBeNull();
   await status(first, "review");
   await goEnded(w, first, [], async () => []);
@@ -87,15 +96,61 @@ test("a go the cheap model couldn't finish is carried on by Sonnet in the same c
   const over = await takeOver(w, chat, async () => [stopped]);
   expect(over).toContain("never do it twice");
   expect(over).toContain("billing.unpaid stopped working");
+  await db.insert(messages).values({ id: crypto.randomUUID(), conversationId: chat, role: "user", parts: [{ type: "text", text: over! }] });
   // so its next reply is on Sonnet
-  expect((await goOf(w, chat, false)).learning).toBe(true);
+  expect(await goOf(w, chat, false)).toMatchObject({ learning: true, strong: true });
   expect(await takeOver(w, chat, async () => [])).toBeNull();
   await status(chat, "review");
   await goEnded(w, chat, [], async () => [stopped]);
   expect(await row()).toMatchObject({ learned: expect.any(String), learningIn: null, broken: [], tools: [] });
 });
 
-test("only Sonnet or better keeps tools", () => {
+test("a go waiting on an OK isn't stuck: nobody takes it over", async () => {
+  await db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.workspaceId, ws!.id));
+  const chat = await start();
+  await db.update(conversations).set({ kind: "background" }).where(eq(conversations.id, chat));
+  await goOf(w, chat, true);
+  await db.insert(approvals).values({ id: crypto.randomUUID(), workspaceId: ws!.id, userId: owner!.id, conversationId: chat, showIn: chat, card: { action: "x", app: "x", appName: "x", title: "Press FILE", input: {} } as never });
+  await repliedIn(chat, { userId: owner!.id, userName: "owner" }, false);
+  expect((await db.query.tasks.findFirst({ where: eq(tasks.workConversationId, chat) }))!.status).toBe("waiting");
+  expect(await db.query.messages.findFirst({ where: eq(messages.conversationId, chat) })).toBeUndefined();
+});
+
+test("a job whose result is there already isn't taken over for what they ask next", async () => {
+  await db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.workspaceId, ws!.id));
+  const chat = await start();
+  await db.update(tasks).set({ job: "ready:gstr1" }).where(eq(tasks.workConversationId, chat));
+  const filed = [{ output: { output: "ARN AA2748988291822P", saved: [{ filename: "GSTR1.pdf" }] } }];
+  const packs = cloud.jobPacks;
+  cloud.jobPacks = { other: [{ key: "gstr1", name: "File GSTR-1", brief: "File it", hint: "", group: "GST", proof: { files: [".pdf"], seen: "ARN AA", what: "ARN" } }] };
+  try {
+    expect(await takeOver(w, chat, async () => filed)).toBeNull();
+    expect(await takeOver(w, chat, async () => [])).toContain("got stuck");
+  } finally {
+    cloud.jobPacks = packs;
+  }
+});
+
+test("a tool that stops to ask for their OK or a code hasn't failed", () => {
+  const out = (why: string) => [{ input: { code: "await emplio.tools.gst.fileIt()" }, output: { exitCode: 1, output: `Error: emplio.tools.gst.fileIt stopped: ${why}` } }];
+  expect(brokenIn(out('"FILE GSTR-1" wasn\'t pressed: it can\'t be undone, so the person is asked first'))).toEqual([]);
+  expect(brokenIn(out("Asha is asked for it once this program ends"))).toEqual([]);
+  expect(brokenIn(out("error: Asked Asha on a card to allow POST /send on api.example.com. If they tap Allow")))
+    .toEqual([]);
+  expect(brokenIn(out("browser press: that isn't there"))).toEqual(["gst.fileIt"]);
+});
+
+test("a job called done shows its result, or it isn't", () => {
+  const filed = { files: [".pdf"], seen: "\\bAA\\d{12,13}[A-Z0-9]\\b", what: "ARN" };
+  const pdf = { output: { output: "", saved: [{ filename: "GSTR1.PDF" }] } };
+  const arn = { output: { output: "Filed. ARN AA2748988291822P" } };
+  expect(lacking(filed, [pdf, arn])).toBeNull();
+  expect(lacking(filed, [arn])).toBe("ARN");
+  // only said by the AI, never printed by a step
+  expect(lacking(filed, [pdf, { output: { output: "press FILE" } }])).toBe("ARN");
+});
+
+test("outside a job, only Sonnet or better keeps tools", () => {
   expect(["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", TOOL_MODEL].map(makesTools)).toEqual([true, true, true]);
   expect(["anthropic/claude-haiku-5.5", "openrouter/free"].map(makesTools)).toEqual([false, false]);
 });

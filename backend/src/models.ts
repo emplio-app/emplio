@@ -224,6 +224,88 @@ export const retryBusy = (waits = BUSY_WAITS): LanguageModelMiddleware => {
   };
 };
 
+// The host went quiet partway through an answer, its line still open (Dec 28: a job sat on half a step for 8 minutes, and
+// nothing ended it). The call is dropped and made again, inside the same reply. Longer while it thinks or hasn't begun:
+// some models say nothing then. Healthy answers from Haiku and Sonnet paused 2 s at most (Dec 28).
+// ponytail: words already shown before the silence are said again; the dropped call's cost is ours, never charged on
+const QUIET = { writing: 60_000, thinking: 180_000 };
+const SILENT = Symbol("silent");
+const within = async <T>(work: PromiseLike<T>, ms: number): Promise<T | typeof SILENT> => {
+  let t: ReturnType<typeof setTimeout>;
+  const late = new Promise<typeof SILENT>((done) => (t = setTimeout(() => done(SILENT), ms)));
+  return Promise.race([work, late]).finally(() => clearTimeout(t));
+};
+const NO_COUNT = { inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } };
+export const retryQuiet = (quiet = QUIET, tries = 2): LanguageModelMiddleware => ({
+  specificationVersion: "v4",
+  wrapStream: async ({ model, params }) => {
+    const gone = (why: string) => console.warn(`${model.modelId} went quiet ${why}`);
+    let left = tries;
+    let drop = () => {};
+    const open = async () => {
+      for (;;) {
+        const stop = new AbortController();
+        drop = () => stop.abort();
+        const call = model.doStream({ ...params, abortSignal: params.abortSignal ? AbortSignal.any([params.abortSignal, stop.signal]) : stop.signal });
+        const got = await within(call, quiet.thinking);
+        if (got !== SILENT) return got;
+        void Promise.resolve(call).catch(() => {});
+        drop();
+        if (!left--) throw new Error("the AI service didn't answer");
+        gone("before it began: asked again");
+      }
+    };
+    const first = await open();
+    let from = first.stream.getReader();
+    // what's begun and not ended, by id; the half-written step takes the new one's place under the same id
+    const begun = new Map<string, "text" | "reasoning" | "tool">();
+    const as = new Map<string, string>();
+    let half: string | undefined;
+    let [called, finished, again, writing] = [false, false, false, false];
+    const stream = new ReadableStream({
+      async pull(out) {
+        for (;;) {
+          const got = await within(from.read(), writing ? quiet.writing : quiet.thinking);
+          if (got === SILENT) {
+            drop();
+            void from.cancel().catch(() => {});
+            if (finished) return out.close();
+            for (const [id, kind] of begun) kind === "tool" ? (half = id) : out.enqueue({ type: `${kind}-end` as const, id });
+            begun.clear();
+            // a step it asked for is already being done: never asked for twice. The reply goes on from what that gave
+            if (called) {
+              gone("after asking for a step: carried on from it");
+              out.enqueue({ type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage: NO_COUNT });
+              return out.close();
+            }
+            if (!left--) throw new Error("the AI service stopped answering partway");
+            gone("partway: asked again");
+            from = (await open()).stream.getReader();
+            [again, writing] = [true, false];
+            continue;
+          }
+          if (got.done) return out.close();
+          let part = got.value;
+          // by what came last: thinking stays open till the end on some hosts
+          if (part.type !== "response-metadata") writing = /^(text|tool-input)-(start|delta)$/.test(part.type);
+          if (part.type === "stream-start" && again) continue;
+          if (part.type === "tool-input-start" && half) as.set(part.id, half), (half = undefined);
+          if ("id" in part && typeof part.id === "string" && as.has(part.id)) part = { ...part, id: as.get(part.id)! } as typeof part;
+          if (part.type === "tool-call") (called = true), as.has(part.toolCallId) && (part = { ...part, toolCallId: as.get(part.toolCallId)! });
+          if (part.type === "text-start") begun.set(part.id, "text");
+          else if (part.type === "reasoning-start") begun.set(part.id, "reasoning");
+          else if (part.type === "tool-input-start") begun.set(part.id, "tool");
+          else if (part.type === "text-end" || part.type === "reasoning-end" || part.type === "tool-input-end") begun.delete(part.id);
+          else if (part.type === "finish") finished = true;
+          return out.enqueue(part);
+        }
+      },
+      cancel: (why) => (drop(), from.cancel(why)),
+    });
+    return { ...first, stream };
+  },
+});
+
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.
 // for one-line answers of our own (a chat's title, where a note goes): fast and cheap, whatever a chat runs on
@@ -231,14 +313,14 @@ export const NAMING_MODEL = "openai/gpt-5.6-luna";
 export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bill: Bill) =>
   wrapLanguageModel({
     model: (settings.openrouterKey ? createOpenRouter({ apiKey: settings.openrouterKey, ...attribution }) : ours)(id, routing(id)),
-    middleware: [metering(bill, id, !!settings.openrouterKey), retryBusy()],
+    middleware: [metering(bill, id, !!settings.openrouterKey), retryQuiet(), retryBusy()],
   });
 
 // The model a job runs on (modelFor), ready to call.
 export const modelForJob = <J extends ModelJob>(settings: Pick<Settings, "modelSet" | "openrouterKey" | J>, job: J, bill: Bill) =>
   model(settings, modelFor(settings, job), bill);
 
-// Saved tools are made by Sonnet (a job's first go) or better, never by a smaller model: every later go runs on them
+// Outside a job's first go (job-tools.ts), only Sonnet or better keeps tools. TOOL_MODEL: takes over a job that got stuck
 export const TOOL_MODEL = MODEL_SETS.default.chatModel;
 export const makesTools = (id: string) => /claude-(sonnet|opus|fable)/.test(id);
 

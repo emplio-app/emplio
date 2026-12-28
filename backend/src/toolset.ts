@@ -16,22 +16,24 @@ export const slugOf = (name: string) =>
     .slice(0, 60);
 
 export const TOOL_NAME = /^[a-z][a-z0-9_]*\.[A-Za-z]\w*$/;
-const RISKS: Record<string, string> = { safe: "safe", risky: "risky: asks first" };
-export type ToolInfo = { name: string; signature: string; description: string; risk: string };
+export type ToolInfo = { name: string; signature: string; description: string };
 
-// The labelled functions in one toolset file (`// risk: <kind>`, then what it takes and does, above each)
+// The labelled functions in one toolset file (`// tool`, then what it takes and does, above each). A tool never asks: what it
+// does asks by itself (an app's risky action, a site's File or Pay button, a risky call with a saved key). Until Dec 28, 2026
+// the first line was `// risk: safe` or `// risk: risky`, and a risky one asked too
+export const LABEL = "// (?:tool|risk: \\w+)";
 export const toolsIn = (area: string, js: string): ToolInfo[] =>
-  [...js.matchAll(/^\/\/ risk: (\w+)\n\/\/ (\w+)(\(.*?\)): (.+)$/gm)].map((m) => ({ name: `${area}.${m[2]}`, signature: m[2]! + m[3]!, description: m[4]!, risk: RISKS[m[1]!] ?? m[1]! }));
+  [...js.matchAll(new RegExp(`^${LABEL}\\n// (\\w+)(\\(.*?\\)): (.+)$`, "gm"))].map((m) => ({ name: `${area}.${m[1]}`, signature: m[1]! + m[2]!, description: m[3]! }));
 
 export async function toolDefined(read: (area: string) => Promise<string | null>, name: string): Promise<ToolInfo | null> {
   const area = name.split(".")[0]!;
   return toolsIn(area, (await read(area)) ?? "").find((t) => t.name === name) ?? null;
 }
 
-// Tools as a run sees them: what each takes, what it's for, what calling it does. A name whose tool
+// Tools as a run sees them: what each takes and what it's for. A name whose tool
 // is gone (renamed, removed) is left out. Their own toolset first, then admins', then the company's.
 export async function toolLines(who: { workspaceId: string } & Viewer, names: string[]) {
-  return (await findTools(who, names)).map((tool) => `- emplio.tools.${tool.name.split(".")[0]}.${tool.signature}: ${tool.description} [${tool.risk}]`);
+  return (await findTools(who, names)).map((tool) => `- emplio.tools.${tool.name.split(".")[0]}.${tool.signature}: ${tool.description}`);
 }
 
 // toolset files by blob sha: the same content whatever the commit, so never stale
@@ -75,8 +77,6 @@ export async function toolsetFiles(who: { workspaceId: string } & Viewer) {
     reposWith: (area: string) => trees.filter(({ shas }) => shas.has(`toolset/${area}.js`)).map((t) => t.repo),
   };
 }
-
-export const safeTool = (t: ToolInfo) => t.risk === RISKS.safe;
 
 // The tools a piece of work saved or used: "Saved tool gmail.send (" lines in its output, and
 // `emplio.tools.gmail.send(` called in its code: not named in a text it wrote, like a report on one that failed.

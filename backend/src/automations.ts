@@ -27,7 +27,7 @@ import { lastAuthor, listFolder, readFile, writeFile } from "./gitea";
 import { connectCard, getAction, getTrigger, listTriggers, runAction, startTrigger, stopTrigger, triggerPlan } from "./integrations";
 import { APPS as OWN_APPS, freshSecret, type Delivery, type WebhookEvent } from "./integrations/own";
 import { approve } from "./approvals";
-import { findTools, safeTool, slugOf, toolsUsed } from "./toolset";
+import { slugOf } from "./toolset";
 import type { Session } from "./sandbox";
 import { pollConfig, pollOnce } from "./integrations/polls";
 import * as githubHooks from "./integrations/own/github/triggers";
@@ -263,7 +263,7 @@ async function build(workspaceId: string, name: string, sha: string, old: Row | 
   // what it does: the file's actions:, and any app action its prompt names that sends or changes something, so a
   // file that forgets to list one still gets it asked about rather than refused on every run
   const { for: reader, ...file } = parsed;
-  parsed.actions = [...new Set([...parsed.actions, ...(messagesTeam(parsed.prompt) ? [MESSAGE_TEAM] : []), ...(await changesNamed(parsed.prompt, workspaceId)), ...(await toolsThatChange(workspaceId, parsed, member))])];
+  parsed.actions = [...new Set([...parsed.actions, ...(messagesTeam(parsed.prompt) ? [MESSAGE_TEAM] : []), ...(await changesNamed(parsed.prompt, workspaceId))])].filter(notTool);
   // what was allowed stays allowed while it's still listed and runs as the same person
   const allowed = old && old.userId === member?.id ? old.allowed.filter((a) => parsed.actions.includes(a)) : [];
   const values: typeof automations.$inferInsert = { ...base, ...file, actions: parsed.actions, allowed, error: null };
@@ -517,7 +517,7 @@ export async function listAutomations(workspaceId: string): Promise<Automation[]
     enabled: a.enabled,
     prompt: a.prompt,
     agent: a.agent,
-    actions: await Promise.all(a.actions.map(async (action) => ({ ...(await describe(action)), action, allowed: a.allowed.includes(action) }))),
+    actions: await Promise.all(a.actions.filter(notTool).map(async (action) => ({ ...(await describe(action)), action, allowed: a.allowed.includes(action) }))),
     error: a.error,
     owner: a.userId ? { id: a.userId, name: ownerName ?? ownerEmail ?? "" } : null,
     nextRunAt: a.enabled && !a.error ? (a.nextRunAt?.toISOString() ?? null) : null,
@@ -541,22 +541,13 @@ async function changesNamed(prompt: string, workspaceId: string) {
   return found.flat();
 }
 
-// The risky saved tools it uses, already kept when it's set up: the ones its prompt names
-// and its skill's. Listed like app actions, so they're allowed once for every run the same way. A tool made later
-// isn't on the list, and its runs use it anyway (approvals.ts).
-async function toolsThatChange(workspaceId: string, a: { prompt: string; agent: string | null }, member?: { id: string; role: string }) {
-  const who = { workspaceId, userId: member?.id, admin: member?.role === "owner" || member?.role === "admin" };
-  const text = [a.prompt, (a.agent && (await guideText(workspaceId, a.agent))) ?? ""].join("\n");
-  const names = [...toolsUsed([{ input: { code: text } }]), ...[...text.matchAll(/\btools\.([a-z][a-z0-9_]*\.[A-Za-z]\w*)/g)].map((m) => m[1]!)];
-  const tools = await findTools(who, [...new Set(names)]).catch(() => []);
-  return tools.filter((t) => !safeTool(t)).map((t) => `tools.${t.name}`);
-}
+// Saved tools were listed too until Dec 28, 2026; they need no OK of their own (toolset.ts)
+const notTool = (action: string) => !action.startsWith("tools.");
 
 // An action as the person reads it: its title and app
 // ponytail: looked up on every list; cache like approvals.ts does if the Automations screen gets slow
 async function describe(action: string) {
   if (action === MESSAGE_TEAM) return { title: "Message someone on the team", app: "Emplio", logo: undefined };
-  if (action.startsWith("tools.")) return { title: `Saved tool ${action.slice("tools.".length)}`, app: "Tools", logo: undefined };
   const app = action.split(".")[0]!;
   const [detail, card] = await Promise.all([getAction(action).catch(() => null), connectCard(app).catch(() => null)]);
   return { title: detail?.title ?? action, app: card?.name ?? app, logo: card?.logo };
@@ -573,13 +564,12 @@ export async function allowActions(who: Pick<Ctx, "workspaceId" | "role">, name:
 // The actions a run in this chat may do unasked: the automation's allowed ones, if an automation started the chat
 export async function allowedIn(conversationId: string) {
   const [row] = await db
-    .select({ allowed: automations.allowed, actions: automations.actions, test: automationRuns.test })
+    .select({ allowed: automations.allowed, test: automationRuns.test })
     .from(automationRuns)
     .innerJoin(automations, eq(automations.id, automationRuns.automationId))
     .where(eq(automationRuns.conversationId, conversationId))
     .limit(1);
-  // listed: everything it lists (undefined when no automation started the chat)
-  return { allowed: row?.allowed ?? [], listed: row?.actions, test: !!row?.test };
+  return { allowed: row?.allowed ?? [], test: !!row?.test };
 }
 
 // Saved from a chat: one card there asking to allow what it will do on every run, while the person is here to say so.

@@ -2,6 +2,17 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.84 (2026-12-28)
+
+### What's new
+
+- **Signing up is one screen**: your name and your business together. The job you typed starts straight away.
+- When your free trial is used up, you see **what's been done so far**, and what you just asked starts as soon as you pick a plan.
+- **Fewer cards to approve.** A step Emplio has learned no longer asks by itself. Sending, paying, deleting and filing still ask you first.
+- When a job needs you, its note in the chat has a **Continue** button that takes you straight there.
+- Emplio's browser gets past pages that stop answering, and waits less for downloads.
+- If Emplio goes quiet halfway through a reply, it picks up again by itself.
+
 ## 1.4.83 (2026-12-28)
 
 ### What's new
