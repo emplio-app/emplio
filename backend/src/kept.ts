@@ -8,6 +8,8 @@ import { parse, type Node, type Pattern, type Program } from "acorn";
 // backslashes in Python or shell text in backticks.
 export type Kept = Record<string, string>;
 const MOST = 400_000;
+// and of what's too big for that, kept in our storage instead (sandbox.ts): a run's whole answer may be 16 MB, up to 3 bytes a character
+const MOST_STORED = 4_500_000;
 
 // what a step calls that answers later; bash and the like take their text as it's written
 const CALLS = new Set(["emplio", "bash", "sh", "python", "readFile", "writeFile", "sleep", "waitUntil", "map", "now"]);
@@ -85,7 +87,7 @@ const SHOW = `const __show = (v, deep = 0) => {
 
 export class Unreadable extends Error {}
 
-// The step with what was kept in front, answering { out, kept, wrong }
+// The step with what was kept in front, answering { out, kept, big, wrong }. big: what's too big to put in front, as JSON
 export function withKept(js: string, kept: Kept): string {
   const HEAD = "export default async () => {\n";
   const read = (source: string) => {
@@ -141,6 +143,20 @@ ${list.length ? `let ${list.join(", ")};` : ""}
 ${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {}`).join("\n")}
 const __sources = () => { const all = {}; ${list.map((n) => `try { all.${n} = __show(${n}); } catch { all.${n} = null; }`).join(" ")} return all; };
 __host.sources = __sources;
+const __kept = () => {
+  const kept = __sources(), big = {}, now = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
+  let left = ${MOST}, room = ${MOST_STORED};
+  for (const [n, s] of Object.entries(kept)) {
+    if (s === null) continue;
+    if (s.length <= left) { left -= s.length; continue; }
+    kept[n] = null;
+    try {
+      const text = JSON.stringify(now[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
+      if (text.length <= room) (big[n] = text), (room -= text.length);
+    } catch {}
+  }
+  return { kept, big };
+};
 let __out, __wrong = null;
 try {
   __out = await (async () => {
@@ -151,7 +167,7 @@ ${rest.join("\n")}
   await __host.settled();
 } catch (e) { __wrong = { line: __line, name: e?.name ?? "Error", message: String(e?.message ?? e) }; }
 if (__wrong) await __host.settled(true);
-return { out: __host.text(__out), wrong: __wrong, kept: __sources() };`;
+return { out: __host.text(__out), wrong: __wrong, ...__kept() };`;
 }
 
 // What to keep of what came back, and the names of what couldn't be

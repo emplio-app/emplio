@@ -52,7 +52,8 @@ const withTools = (areas: Area[]) =>
   areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name}, risky: ${t.risky} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
 
 const MB = 1024 * 1024;
-export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: number; signal?: AbortSignal; timezone?: string; areas?: Area[]; printer?: (print: (text: string) => void) => void }): Promise<Ran> {
+// store: puts away a value too big for the next step's front, and gives the id emplio.output finds it by
+export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: number; signal?: AbortSignal; timezone?: string; areas?: Area[]; store?: (json: string) => Promise<string>; printer?: (print: (text: string) => void) => void }): Promise<Ran> {
   let out = "";
   const print = (text: string) => void (out.length < 5 * MB && (out += `${text}\n`));
   o.printer?.(print);
@@ -99,7 +100,7 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
   }
   try {
     const got = await inLine(o.signal, () =>
-      runner.run<{ out: string; wrong: { line: number; name: string; message: string } | null; kept: Record<string, string | null> }>({
+      runner.run<{ out: string; wrong: { line: number; name: string; message: string } | null; kept: Record<string, string | null>; big: Record<string, string> }>({
         source,
         abortSignal: o.signal,
         limits: { timeoutMs: Math.max(1000, until - Date.now()), cpuTimeoutMs: 30_000, memoryLimitBytes: 256 * MB, maxResultBytes: 16 * MB, maxSourceBytes: 8 * MB, maxHostFunctionArgumentsBytes: 16 * MB, maxHostFunctionOutputBytes: 32 * MB, maxBridgeRequests: 20_000, maxInFlightBridgeRequests: 200 },
@@ -118,10 +119,18 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
       }),
     );
     if (got.status !== "completed") throw new Error("stopped partway");
-    const { out: value, wrong, kept: all } = got.value;
+    const { out: value, wrong, kept: all, big } = got.value;
     const { kept, lost } = keepable(all);
     if (value) print(value);
-    if (lost.length && !wrong) print(`(not kept for your next step, only plain values and functions are: ${lost.join(", ")})`);
+    const stored = new Set<string>();
+    for (const [name, json] of Object.entries(big)) {
+      const id = await o.store?.(json).catch((e) => void console.error("a big value wasn't stored:", e));
+      if (!id) continue;
+      stored.add(name);
+      print(`(${name} is too big to carry over. It's kept: \`await emplio.output("${id}")\` gives it to your next program)`);
+    }
+    const gone = lost.filter((n) => !stored.has(n));
+    if (gone.length && !wrong) print(`(not kept for your next step, only plain values and functions are: ${gone.join(", ")})`);
     if (wrong) {
       const at = js.split("\n")[wrong.line - 1]?.trim().slice(0, 200);
       return over(1, `${at ? `  line ${wrong.line}: ${at}\n` : ""}${wrong.name === "RunError" || /^Run\w*Error$/.test(wrong.name) ? "Error" : wrong.name}: ${wrong.message}`, kept);
