@@ -2072,7 +2072,11 @@ async function findOrCreate(s: Session, fromLocal = false): Promise<Box> {
     // A box can freeze (seen after a restart cut a command off): "running", but not even `true` answers, and
     // sleeping and waking it doesn't help. It's swapped for a fresh one; what wasn't saved in it is lost, but a
     // frozen box can't give that back anyway.
-    if ((await exec(woken, "true", undefined, ANSWER_S)).exitCode === 124) console.warn(`box ${found.id} froze; starting a fresh one`);
+    // One whose setup was cut off has no /work, where every command starts, so none would ever run (Dec 28: a business's
+    // jobs failed for two days). Nothing can be saved in it, so it's swapped too. Asked from /, which is always there
+    const { exitCode } = await exec(woken, `test -d ${WORK}`, undefined, ANSWER_S, "/");
+    if (exitCode === 124) console.warn(`box ${found.id} froze; starting a fresh one`);
+    else if (exitCode === 1) console.warn(`box ${found.id} was never set up; starting a fresh one`);
     // a box from an older template is swapped for a new one, but only once nothing in it is waiting to be saved
     else if (found.labels.employee0Box === BOX_VERSION || !(await nothingUnsaved(woken, s))) {
       // other chats may have pushed while this one slept

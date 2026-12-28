@@ -2,6 +2,13 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.85 (2026-12-28)
+
+### What's new
+
+- **Chats answer again** for businesses that had Emplio's thinking turned off.
+- If Emplio's cloud computer wasn't set up properly, it's now **replaced by itself**, so jobs that make files don't keep failing.
+
 ## 1.4.84 (2026-12-28)
 
 ### What's new
