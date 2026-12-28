@@ -157,27 +157,15 @@ test("Emplio reads a command's result without its Allow cards", () => {
   expect(withoutCards("text")).toBe("text");
 });
 
-test("in an automation's run, a saved tool it doesn't list (made later) runs; one it lists runs once allowed", async () => {
-  const s = {
-    workspaceId: crypto.randomUUID(),
-    user: { id: crypto.randomUUID(), name: "Asha" },
-    settings: { approvals: "ask" },
-    automation: true,
-    allowedActions: [],
-    listedActions: ["tools.leads.send_invite"],
-  } as unknown as Session;
-  const own = { title: "Saved tool", readOnly: false, appName: "Tools", run: async () => {} };
-  expect(await approve(s, "tools.leads.log_result", {}, { own })).toBeNull();
-  expect(await approve(s, "tools.leads.send_invite", {}, { own })).toContain("nobody is watching");
-  expect(await approve({ ...s, allowedActions: ["tools.leads.send_invite"] } as Session, "tools.leads.send_invite", {}, { own })).toBeNull();
-  // an app action it doesn't list is still refused
-  expect(await approve(s, "gmail.send_email", {}, { own: { ...own, appName: "Gmail" } })).toContain("nobody is watching");
-  // a run no automation started (a check-in) asks as before
-  expect(await approve({ ...s, listedActions: undefined } as Session, "tools.leads.log_result", {}, { own })).toContain("nobody is watching");
+test("in an automation's run, an app action runs only once allowed", async () => {
+  const s = { workspaceId: crypto.randomUUID(), user: { id: crypto.randomUUID(), name: "Asha" }, settings: { approvals: "ask" }, automation: true, allowedActions: [] } as unknown as Session;
+  const own = { title: "Send the email", readOnly: false, appName: "Gmail", run: async () => {} };
+  expect(await approve(s, "gmail.send_email", {}, { own })).toContain("nobody is watching");
+  expect(await approve({ ...s, allowedActions: ["gmail.send_email"] } as Session, "gmail.send_email", {}, { own })).toBeNull();
 });
 
 test("an automation's test run does no risky step, even an allowed one, and says what it would have done (#391)", async () => {
-  const s = { workspaceId: crypto.randomUUID(), user: { id: crypto.randomUUID(), name: "Asha" }, settings: { approvals: "ask" }, automation: true, testRun: true, allowedActions: ["tools.leads.send_invite"], listedActions: ["tools.leads.send_invite"] } as unknown as Session;
+  const s = { workspaceId: crypto.randomUUID(), user: { id: crypto.randomUUID(), name: "Asha" }, settings: { approvals: "ask" }, automation: true, testRun: true, allowedActions: ["tools.leads.send_invite"] } as unknown as Session;
   const own = { title: "Saved tool", readOnly: false, appName: "Tools", run: async () => {} };
   expect(await approve(s, "tools.leads.send_invite", { to: "a@b.co" }, { own })).toBe(TEST_NOT_DONE("tools.leads.send_invite", { to: "a@b.co" }));
   // reading still runs

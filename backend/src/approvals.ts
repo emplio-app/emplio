@@ -7,7 +7,7 @@
 // allowed (automations.ts); anything else is refused.
 // Each ask is a row (the approvals table): the card, their answer and how the action went. The screens read that;
 // Emplio reads only what its command returned (chat.ts toModelOutput), so to it an allowed action just ran.
-import { CARD_DONE_PREFIX, actionTitle, isRisky, type AllowedAction, type Approval } from "@emplio/shared";
+import { CARD_DONE_PREFIX, CARD_NO, CARD_OK, actionTitle, isRisky, type AllowedAction, type Approval } from "@emplio/shared";
 import { generateId } from "ai";
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -58,7 +58,6 @@ export async function alwaysAllowed(workspaceId: string, userId: string) {
 // Whether an action that changes something would need asking, without asking (a git push held up by a command's time limit)
 export async function mustAsk(s: Session, action: string) {
   if (s.settings.approvals === "auto" && !s.automation) return false;
-  if (s.listedActions && action.startsWith("tools.") && !s.listedActions.includes(action)) return false;
   return !(s.allowedActions?.includes(action) || (await alwaysAllowed(s.workspaceId, s.user.id)).includes(action));
 }
 
@@ -129,8 +128,6 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (!asks && (await alwaysAllowed(s.workspaceId, s.user.id)).includes(action)) return null;
   // what the automation behind this run lists and was allowed
   if (!asks && s.allowedActions?.includes(action)) return null;
-  // a saved tool made after the automation was set up, so never on its list to allow: part of the automation, so it runs
-  if (!asks && s.listedActions && action.startsWith("tools.") && !s.listedActions.includes(action)) return null;
   // no such action, or the provider couldn't say: unknown is never taken for safe
   if (!detail) return `error: couldn't check what ${action} does, so it wasn't run and nothing changed. If the name is right (emplio apps actions <app>), try again in a moment.`;
   if (s.automation)
@@ -303,7 +300,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
         );
   const name = await nameOf(userId);
   const told = `${name} has now answered the Allow card for ${l.card.title} (${l.card.action}) that you stopped waiting on: ${
-    decision === "deny" ? (said ? `they didn't allow it as it is, so it wasn't done. What they said: "${said}". Do as they say: if it's to go out changed, run it again with the change.` : "they said no, so it wasn't done. Don't retry it unchanged or do it another way.") : text.startsWith("Done") ? `they allowed it and it was done.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
+    decision === "deny" ? (said ? `they didn't allow it as it is, so it wasn't done. What they said: "${said}". Do as they say: if it's to go out changed, run it again with the change.` : `${CARD_NO}. Don't retry it unchanged or do it another way.`) : text.startsWith("Done") ? `${CARD_OK}.${got ? `\nIts result:\n${got}` : ""}${note ? `\n\n${note}` : ""}` : text.replace(/^You allowed/, "they allowed")
   }\nCarry on from where you stopped, without redoing what's done, and report as usual.`;
   // in the chat, so the AI employee knows how it went
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
@@ -367,7 +364,8 @@ export async function approvalRoutes(app: FastifyInstance) {
 // The "Always allow" list as Settings shows it: each action named as its card was (the last "always" answer's), or,
 // when that card is gone (its chat deleted), from the code name and the app's catalog name
 export async function alwaysAllowedNamed(workspaceId: string, userId: string): Promise<AllowedAction[]> {
-  const list = await alwaysAllowed(workspaceId, userId);
+  // a saved tool allowed before Dec 28, 2026: tools ask nothing now
+  const list = (await alwaysAllowed(workspaceId, userId)).filter((a) => !a.startsWith("tools."));
   if (!list.length) return [];
   const actionOf = sql<string>`${approvals.card}->>'action'`;
   const rows = await db

@@ -40,6 +40,8 @@ export const SAY_TEXT = "emplio-say-text";
 export const SAY_FILES = "emplio-say-files";
 // with them: its @mentions, / command and where it was sent from (composer.tsx PageAsk)
 export const SAY_META = "emplio-say-meta";
+// asked when the free trial had run out: {text, files}, to start once they've paid (trial-over.tsx)
+export const SAY_LATER = "emplio-say-later";
 
 export const fileHref = (url: string) => (url.startsWith("/") ? `${API_URL}${url}` : url);
 // A picture to show at about this many CSS pixels wide: the server sends one shrunk to fit a sharp screen (backend
@@ -64,7 +66,7 @@ type Attachment = {
 };
 
 // fetch() can't report upload progress, XHR can
-function upload(file: File, mediaType: string, onProgress: (fraction: number) => void) {
+export function upload(file: File, mediaType: string, onProgress: (fraction: number) => void) {
   const xhr = new XMLHttpRequest();
   const done = new Promise<FileUIPart>((resolve, reject) => {
     xhr.open("POST", `${API_URL}/uploads`);

@@ -12,7 +12,7 @@ import { sameAsk } from "./next-step";
 import { generateId, type UIMessage } from "ai";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { RESUMED_PREFIX, TAKEN_OVER_PREFIX, TASK_PREFIX, TASK_STATUSES, connectedBy, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus, type WorkingJob } from "@emplio/shared";
+import { CARD_DONE_PREFIX, CARD_NO, CARD_OK, RESUMED_PREFIX, TAKEN_OVER_PREFIX, TASK_PREFIX, TASK_STATUSES, connectedBy, loginSaved, type AskCard, type ConnectCard, type NextStep, type SaveLoginCard, type Role, type Task, type TaskInput, type TaskStatus, type WorkingJob } from "@emplio/shared";
 import { record } from "./activity";
 import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
@@ -25,7 +25,8 @@ import { clients, conversations, messages, projects, tasks, users, workspaceMemb
 import { findClient, labelChat, listClients, oneClientChat } from "./clients";
 import { handles, stale, visibleProject } from "./records";
 import { listTeam } from "./team";
-import { takeOver } from "./job-tools";
+import { slugOf } from "./toolset";
+import { takeOver, unproven } from "./job-tools";
 import { jobIn } from "./saved-jobs";
 import { creditLeft } from "./models";
 import { RESUMED } from "./resume";
@@ -519,7 +520,7 @@ export const isOwnWork = async (chatId: string) => !!(await db.query.tasks.findF
 // the skills the work in this chat follows: its saved job's, and the one its task or automation names
 export async function guideOf(w: Who, chatId: string) {
   const t = await db.query.tasks.findFirst({ where: ownTask(chatId), columns: { agent: true } });
-  return [...new Set([...((await jobIn(w, chatId))?.skills ?? []), ...(t?.agent ? [t.agent] : [])])];
+  return [...new Set([...((await jobIn(w, chatId))?.skills ?? []), ...(t?.agent ? [slugOf(t.agent)] : [])])];
 }
 const ownTask = (chatId: string) => and(eq(tasks.workConversationId, chatId), isNull(tasks.assigneeId));
 const onThem = or(sql`${tasks.waitingOn} like ${`${OK}%`}`, sql`${tasks.waitingOn} like ${`${ANSWER}%`}`);
@@ -548,12 +549,12 @@ export async function reopen(chatId: string) {
   const rows = await db.update(tasks).set({ status: "doing", waitingOn: null, updatedAt: new Date() }).where(and(ownTask(chatId), eq(tasks.status, "cancelled"))).returning({ id: tasks.id });
   return rows.length > 0;
 }
-// answered after Emplio's run there ended: it carries on in that chat, told how the card went
+// answered after Emplio's run there moved on, or while it's ending (still "doing"): it carries on in that chat, told how the card went
 export async function carryOn(chatId: string, workspaceId: string, text: string) {
   const [claimed] = await db
     .update(tasks)
     .set({ status: "doing", waitingOn: null, updatedAt: new Date() })
-    .where(and(ownTask(chatId), eq(tasks.workspaceId, workspaceId), eq(tasks.status, "waiting"), onThem))
+    .where(and(ownTask(chatId), eq(tasks.workspaceId, workspaceId), or(eq(tasks.status, "doing"), and(eq(tasks.status, "waiting"), onThem))))
     .returning();
   if (claimed) void work(claimed, true, text).catch((error) => console.error("task run failed", claimed.id, error));
   return !!claimed;
@@ -574,15 +575,17 @@ export async function goOn(chatId: string, workspaceId: string, text: string) {
 // Tasks whose run is under way, from its start (before its reply begins) to its end:
 // shown as working, with no Start button
 // ponytail: in memory, one server; a restart drops them, and their tasks show as idle with Start
-const working = new Set<string>();
+// the value: its latest run, as a card answered while one is still ending starts the next
+const working = new Map<string, symbol>();
 
 // text: what it's told instead of the task (carryOn, above)
 async function work(t: Row, asked = false, told?: string) {
-  working.add(t.id);
+  const me = Symbol();
+  working.set(t.id, me);
   try {
-    await run(t, asked, told);
+    await run(t, asked, told, () => working.get(t.id) === me);
   } finally {
-    working.delete(t.id);
+    if (working.get(t.id) === me) working.delete(t.id);
     // ponytail: told to whoever asked; a task nobody asked for runs as the owner, whose list catches up on its next load
     if (t.requesterId) notify(t.requesterId, ["tasks"]);
   }
@@ -602,7 +605,8 @@ async function creditBack(chatId: string, taskId: string) {
   }
   return false;
 }
-async function run(t: Row, asked: boolean, told?: string) {
+// latest: no newer run of this task has started
+async function run(t: Row, asked: boolean, told: string | undefined, latest: () => boolean) {
   // as whoever asked (their apps, what they may see); the owner when nobody did
   let userId = t.requesterId;
   if (!userId || !(await personFor(t.workspaceId, userId))) {
@@ -665,7 +669,11 @@ async function run(t: Row, asked: boolean, told?: string) {
       error = String(e);
     }
   };
-  await say(message);
+  // their OK reached it while its last reply was ending, which went on from it and finished: nothing to add ("it was already filed")
+  const allowed = !!told?.startsWith(CARD_DONE_PREFIX) && told.includes(CARD_OK);
+  if (allowed) await quiet(chatId);
+  const finished = allowed && (await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), inArray(tasks.status, ["review", "done"])), columns: { id: true } }));
+  if (!finished) await say(message);
   // they wrote while it worked: their message goes first, and its reply carries on with the work (chat.ts cutOff)
   let wrote = false;
   while (await theirsNext(chatId)) {
@@ -676,13 +684,21 @@ async function run(t: Row, asked: boolean, told?: string) {
   }
   // our AI account ran dry (chat.ts creditAlert mails us): it carries on by itself once that's topped up
   if (error && !stopped && (await creditBack(chatId, t.id))) await say({ id: generateId(), role: "user", parts: [{ type: "text", text: CREDIT_BACK }] });
+  // their answer to a card came as it ended, and a newer run carries on from it: that one sees to the rest
+  if (!latest()) return;
   // it ended with nothing said about the task: it couldn't finish, or only said what's next. A job done before: Sonnet carries on
   // there (job-tools.ts); any other is sent back to it. Once
-  const open = !stopped && !error && (await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), eq(tasks.status, "doing")), columns: { id: true } }));
-  if (open && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
+  // they said no to a card: it's theirs to say what next, nothing is stuck
+  const no = !!told?.startsWith(CARD_DONE_PREFIX) && told.includes(CARD_NO);
+  const open = !stopped && !error && !no && !(await (await import("./approvals")).waitingIn(chatId)) && (await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), eq(tasks.status, "doing")), columns: { id: true } }));
+  const parts = async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never);
+  // or it's called done, and what it should have made isn't there
+  const missing = stopped || error || open ? null : await unproven(person, chatId, parts);
+  if ((open || missing) && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
     // stopped by a message, not stuck: no need for the better model
-    const over = wrote ? null : await takeOver(person, chatId, async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never));
-    await say({ id: generateId(), role: "user", parts: [{ type: "text", text: over ?? NOT_FINISHED(person.userName) }] });
+    const over = wrote && !missing ? null : await takeOver(person, chatId, parts, missing);
+    if (over && missing) await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
+    if (open || over) await say({ id: generateId(), role: "user", parts: [{ type: "text", text: over ?? NOT_FINISHED(person.userName) }] });
   }
 
   // left as doing (it didn't say how it went, or it failed): waiting on the person, never retried in a loop
@@ -732,6 +748,19 @@ export async function repliedIn(chatId: string, person: { userId: string; userNa
   t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
   if (!t || working.has(t.id)) return;
   if (cut && !again && t.status === "doing") return work(t, true, NOT_FINISHED(person.userName));
+  // it carried on after their answer (a sign-in, a file) and got stuck, or shows no result: Sonnet's turn, as in run()
+  const who = !again && (await personFor(t.workspaceId, person.userId));
+  if (who && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
+    const parts = async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never);
+    const missing = await unproven(who, chatId, parts);
+    // an Allow card still up: it waits on them, it isn't stuck
+    const stuck = t.status === "doing" && !(await (await import("./approvals")).waitingIn(chatId));
+    const over = stuck || missing ? await takeOver(who, chatId, parts, missing) : null;
+    if (over) {
+      await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
+      return work({ ...t, status: "doing" }, true, over);
+    }
+  }
   await ended(t.id, chatId, `a look from ${person.userName}`, again);
   notify(person.userId, ["tasks"]);
 }

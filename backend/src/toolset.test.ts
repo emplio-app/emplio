@@ -7,10 +7,10 @@ test("slugs", () => {
 });
 
 test("a toolset file's tools: labelled functions, with what they take and do; Python ones are gone", async () => {
-  const js = "// Saved tools: gmail\n\nconst pad = (s) => s;\n\n// risk: safe\n// search(q, { limit = 10 } = {}): Finds mails. Returns a list.\nconst search = async (q, { limit = 10 } = {}) => [];\n\n// risk: risky\n// send(to): Sends a mail. Returns its id.\nconst send = async (to) => 1;\n";
+  const js = "// Saved tools: gmail\n\nconst pad = (s) => s;\n\n// risk: safe\n// search(q, { limit = 10 } = {}): Finds mails. Returns a list.\nconst search = async (q, { limit = 10 } = {}) => [];\n\n// tool\n// send(to): Sends a mail. Returns its id.\nconst send = async (to) => 1;\n";
   expect(toolsIn("gmail", js)).toEqual([
-    { name: "gmail.search", signature: "search(q, { limit = 10 } = {})", description: "Finds mails. Returns a list.", risk: "safe" },
-    { name: "gmail.send", signature: "send(to)", description: "Sends a mail. Returns its id.", risk: "risky: asks first" },
+    { name: "gmail.search", signature: "search(q, { limit = 10 } = {})", description: "Finds mails. Returns a list." },
+    { name: "gmail.send", signature: "send(to)", description: "Sends a mail. Returns its id." },
   ]);
   expect(toolsIn("gmail", '# risk: safe\ndef search(q):\n    """Find mails."""\n')).toEqual([]);
   const read = async (area: string) => (area === "gmail" ? js : null);

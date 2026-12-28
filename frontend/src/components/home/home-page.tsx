@@ -55,7 +55,7 @@ export function HomePage() {
     </div>
     <FilePanel file={file} onClose={() => setFile(null)} />
     {stops.dialog}
-    <WelcomeDialog settled={false} />
+    <WelcomeDialog />
     </div>
     </OpenFileProvider>
   );

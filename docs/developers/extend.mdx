@@ -25,14 +25,14 @@ to check the result. Under 200 lines.
 
 ## A tool
 
-A function Emplio kept so the next job of the same kind is one call. Tools live one file per area in a `toolset/` folder: `company/toolset/` for everyone, `restricted/toolset/` for admins, `me/toolset/` for one person. A function with a `// risk:` line above it is a tool; anything else in the file is a helper.
+A function Emplio kept so the next job of the same kind is one call. Tools live one file per area in a `toolset/` folder: `company/toolset/` for everyone, `restricted/toolset/` for admins, `me/toolset/` for one person. A function with a `// tool` line above it is a tool; anything else in the file is a helper.
 
 ```js company/toolset/invoices.js
 // Saved tools: invoices
 
 const rupees = (n) => `Rs ${n}`;
 
-// risk: safe
+// tool
 // sendReminder({ to, total, daysLate }): Emails a reminder for an overdue invoice. Returns the message's id.
 const sendReminder = async ({ to, total, daysLate }) =>
   emplio.apps.run("gmail.send_email", { to, subject: `${rupees(total)} due ${daysLate} days ago` });
@@ -40,11 +40,11 @@ const sendReminder = async ({ to, total, daysLate }) =>
 
 A tool is stored and run on the server, in the same sealed space as every program Emplio writes. Only a `bash` or `python` call inside it goes to the computer. Its inputs are plain details (a link, a quantity, a date): `emplio`, `bash` and other tools are there inside it already, so a tool that takes one of them, or a function, is refused, and so is one with a client's name written in it.
 
-`risk` is `safe` or `risky`. Most tools are `safe`: the app actions inside them ask by themselves when they're risky (`gmail.send_email` here shows its own card), so the tool doesn't ask again. `risky` is for a dangerous step no app action covers, like submitting, paying or deleting on a website or with a command. It asks for the person's OK every time it runs, with the same Allow card as an app action: "Just do it" and "Always allow" skip the card, and runs nobody watches only do what was "Always allow"ed.
+A tool never asks for an OK itself. The step inside it that needs one does: an app action that sends, deletes, pays or shares (`gmail.send_email` here shows its own card), a website's File, Pay, Send or Delete button, or a call with a saved key that does one of those.
 
-Emplio keeps one with `emplio.tools.save(sendReminder, { area: "invoices", about: "What it does. What it returns.", risk: "safe" })`, which brings the helpers it uses, and calls it as `emplio.tools.invoices.sendReminder(...)`. `emplio.tools.search("<words>")` finds tools, `emplio.tools.list()` lists them.
+Emplio keeps one with `emplio.tools.save(sendReminder, { area: "invoices", about: "What it does. What it returns." })`, which brings the helpers it uses, and calls it as `emplio.tools.invoices.sendReminder(...)`. `emplio.tools.search("<words>")` finds tools, `emplio.tools.list()` lists them.
 
-A tool belongs to no job. Each saved job has a list of the names it uses (`backend/src/job-tools.ts`), and one tool can be on many lists. A job's first go works its tools out on Sonnet; later goes run on the cheaper model and call them. Only Sonnet or better can keep a tool. They're worked out again when the job's brief changes, or when one of them stops working, and Sonnet takes over a go the cheaper model couldn't finish.
+A tool belongs to no job. Each saved job has a list of the names it uses (`backend/src/job-tools.ts`), and one tool can be on many lists. A job's first go works its tools out, on the cheaper model, and later goes call them. They're worked out again when the job's brief changes, or when one of them stops working. Sonnet takes over only a go the cheaper model couldn't finish.
 
 ## An automation
 

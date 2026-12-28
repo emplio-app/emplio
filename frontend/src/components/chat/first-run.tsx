@@ -83,11 +83,11 @@ const POINTS: [LucideIcon, string, string][] = [
   [UsersIcon, "For your whole team", "Anyone can give it work."],
 ];
 
-// settled: the chat's first reply has finished (a job picked at sign-up runs first, uncovered)
-export function WelcomeDialog({ settled }: { settled: boolean }) {
+// (someone who signed up with a job goes straight to its chat, without this)
+export function WelcomeDialog() {
   const { data: me } = useMe();
   const credit = useCreditStatus().data;
-  // "1": just signed up, no job; "after": just signed up with a job, once its reply is done; "tour": from the account menu
+  // "1": just signed up, no job; "tour": from the account menu
   const [from, setFrom] = useState(() => {
     try {
       return sessionStorage.getItem(JUST_JOINED);
@@ -96,13 +96,12 @@ export function WelcomeDialog({ settled }: { settled: boolean }) {
     }
   });
   const [open, setOpen] = useState(false);
-  const due = from === "1" || from === "tour" || (from === "after" && settled);
+  const due = from === "1" || from === "tour";
   useEffect(() => {
     if (!due) return;
     try {
       sessionStorage.removeItem(JUST_JOINED);
     } catch {}
-    // once: "after" would otherwise open it again after every later reply
     setFrom(null);
     track("welcome_seen");
     setOpen(true);

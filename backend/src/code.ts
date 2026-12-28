@@ -13,8 +13,6 @@ export type Host = {
   python: (code: string, o: Record<string, unknown>) => Promise<unknown>;
   readFile: (path: string) => Promise<unknown>;
   writeFile: (path: string, text: string) => Promise<unknown>;
-  // whether a risky saved tool may run now: it asks first
-  mayRun: (name: string, args: unknown[]) => Promise<unknown>;
   save: (name: string, source: string, o: Record<string, unknown>, session: Record<string, string | null>) => Promise<unknown>;
 };
 export type Ran = { exitCode: number; output: string; kept: Kept };
@@ -47,9 +45,9 @@ async function inLine<T>(signal: AbortSignal | undefined, go: () => Promise<T>):
 const ROOM = readFileSync(new URL("./code-room.js", import.meta.url), "utf8");
 
 // each saved tool a program calls, put in the room under its area (toolset/<area>.js, saved-tools.ts)
-export type Area = { area: string; source: string; tools: { name: string; risky: boolean }[] };
+export type Area = { area: string; source: string; tools: { name: string }[] };
 const withTools = (areas: Area[]) =>
-  areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name}, risky: ${t.risky} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
+  areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
 
 const MB = 1024 * 1024;
 // store: puts away a value too big for the next step's front, and gives the id emplio.output finds it by

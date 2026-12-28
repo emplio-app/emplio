@@ -352,7 +352,7 @@ export async function fill(w: Who, conversationId: string, name: string, field?:
 // `emplio http [-X METHOD] <url> [-H "Name: value"]... [-d body]`, with {{NAME}} anywhere: the server makes the request,
 // swapping each name for its value, only when the address is on that key's site. The answer comes back with the
 // values blanked out again.
-export async function http(w: Who, conversationId: string, args: string[]) {
+function httpOf(args: string[]) {
   let method = "GET";
   let url = "";
   let body: string | undefined;
@@ -369,6 +369,27 @@ export async function http(w: Who, conversationId: string, args: string[]) {
       if (method === "GET") method = "POST";
     } else if (!url) url = a;
   }
+  return { method, url, body, headers };
+}
+
+// One of these with a saved key in it that can't be taken back: what the card shows (the keys by name only), or null.
+// Known by its address, as a site's own requests are (pages.ts checkSend). grave: money, filing or gone for good, asked every time
+// ponytail: English words in the address; a service that hides it in the body, other than GraphQL, isn't seen
+const GRAVE = /(^|_)(delete|destroy|purge|pay|payment|payout|refund|charge|transfer|withdraw|purchase|filing|submit)(s|es|d|ed)?(_|$)/i;
+const SENDS = /(^|_)(send|forward|reply|post|publish|tweet|broadcast|sms|invite|message|email|call|confirm|cancel|share|grant|revoke)(s|es|d|ed)?(_|$)/i;
+export function riskyHttp(args: string[]) {
+  const { method, url, body, headers } = httpOf(args);
+  if (method === "GET" || method === "HEAD" || !URL.canParse(url) || !/\{\{[A-Z0-9_]+\}\}/.test([url, body ?? "", ...[...headers].map(([, v]) => v)].join(" "))) return null;
+  const { host } = new URL(url);
+  const address = url.replace(/^https?:\/\/[^/]*/, "").split("?")[0]!;
+  const words = address.replace(/\{\{\w+\}\}/g, "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^a-z0-9]+/gi, "_");
+  const grave = method === "DELETE" || GRAVE.test(words);
+  if (!grave && !SENDS.test(words) && !(/graphql/i.test(words) && /\bmutation\b/.test(body ?? ""))) return null;
+  return { host, grave, title: `${method} ${address.slice(0, 80)} on ${host}`, shown: { address: url.slice(0, 500), ...(body && { sends: body.slice(0, 2000) }) } };
+}
+
+export async function http(w: Who, conversationId: string, args: string[]) {
+  const { method, url, body, headers } = httpOf(args);
   if (!/^https:\/\//.test(url)) return `error: give an https address. ${HTTP_USAGE}`;
   const host = siteOf(url);
   const keys = await withKeys(w, host, [url, body ?? "", ...[...headers].map(([k, v]) => `${k}${v}`)]);

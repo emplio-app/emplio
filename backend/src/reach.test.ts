@@ -15,7 +15,7 @@ const session = (more: object) =>
 test("an unwatched run can't message a teammate until its person allowed it", async () => {
   const sent: string[][] = [];
   const send = async (a: string[]) => (sent.push(a), "Sent");
-  const run = { automation: true, allowedActions: [], listedActions: [MESSAGE_TEAM] };
+  const run = { automation: true, allowedActions: [] };
   const msg = ["send", "sam@northwind.example", "Today: 3 tasks"];
   expect(await messageTeam(session(run), msg, send)).toContain("nobody is watching");
   // the channel first changes nothing

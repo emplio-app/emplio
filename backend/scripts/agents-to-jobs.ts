@@ -13,6 +13,7 @@ import { db } from "../src/db";
 import { automations, jobs, tasks, users, workspaceMembers, workspaces } from "../src/db/schema";
 import { ensureRepo, listPaths, readFile, UPKEEP, writeFiles } from "../src/gitea";
 import { addJob, JobError, listJobs } from "../src/saved-jobs";
+import { slugOf } from "../src/toolset";
 
 const USED = 5; // handed work this often: worth keeping
 const MODEL = "anthropic/claude-sonnet-5.5";
@@ -56,7 +57,7 @@ async function move(w: typeof workspaces.$inferSelect, apply: boolean) {
     [
       ...(await db.select({ a: automations.agent }).from(automations).where(and(eq(automations.workspaceId, w.id), isNotNull(automations.agent)))),
       ...(await db.select({ a: tasks.agent }).from(tasks).where(and(eq(tasks.workspaceId, w.id), isNotNull(tasks.agent), inArray(tasks.status, ["todo", "doing", "waiting", "review", "suggested"])))),
-    ].map((r) => r.a!),
+    ].map((r) => slugOf(r.a!)), // named in words ("Chief of Staff"), kept by folder
   );
   for (const repo of ["company", "restricted", ...people.map((p) => `me-${p.id}`)]) {
     const paths = (await listPaths(w.id, repo)).map((p) => p.path);
