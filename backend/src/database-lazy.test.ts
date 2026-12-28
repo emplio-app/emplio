@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { rm } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { users, workspaces } from "./db/schema";
@@ -10,6 +11,8 @@ const [user] = await db.insert(users).values({ email: `db-lazy-${ws!.id.slice(0,
 const who = { workspaceId: ws!.id, userId: user!.id, role: "owner" as const };
 const url = async () => (await db.query.workspaces.findFirst({ where: eq(workspaces.id, ws!.id) }))!.dataDb;
 afterAll(async () => {
+  const made = await url();
+  if (made?.startsWith("file:")) await rm(made.slice(5), { force: true });
   await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
   await db.delete(users).where(eq(users.id, user!.id));
 });
