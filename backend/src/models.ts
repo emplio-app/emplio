@@ -313,7 +313,7 @@ export const NAMING_MODEL = "openai/gpt-5.6-luna";
 export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bill: Bill) =>
   wrapLanguageModel({
     model: (settings.openrouterKey ? createOpenRouter({ apiKey: settings.openrouterKey, ...attribution }) : ours)(id, routing(id)),
-    middleware: [metering(bill, id, !!settings.openrouterKey), retryQuiet(), retryBusy()],
+    middleware: [metering(bill, id, !!settings.openrouterKey), retryQuiet(), retryBusy(), ...cloud.wrapModel(id, !!settings.openrouterKey)],
   });
 
 // The model a job runs on (modelFor), ready to call.

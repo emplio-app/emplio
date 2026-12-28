@@ -3,6 +3,7 @@
 // work. A checkout without it runs the open parts below: Docker computers, Chromium, files on disk, SQLite files,
 // nothing metered.
 import type { JobInput } from "@emplio/shared";
+import type { LanguageModelMiddleware } from "ai";
 import type { FastifyInstance } from "fastify";
 import * as browserHost from "./browser-host";
 import * as computer from "./computer";
@@ -63,6 +64,8 @@ export const cloud = {
   models: {
     lock: async (_workspaceId: string): Promise<{ modelSet: string } | null> => null,
   },
+  // extra layers around a model, innermost last (models.ts); ownKey: the call is on the business's own key
+  wrapModel: (_id: string, _ownKey: boolean): LanguageModelMiddleware[] => [],
   // ready-made jobs for each kind of business (shared kinds.ts); "other" for the rest
   jobPacks: {} as Record<string, ReadyMade[]>,
   routes: [] as ((app: FastifyInstance) => Promise<void>)[],
