@@ -2,7 +2,7 @@
 // MODEL_PROVIDERS and to models that read text and images, write only text and can use tools (the agent
 // works through tools). PDFs and other files reach every one of them: OpenRouter passes them to a model
 // that reads files and turns them into text for one that doesn't.
-import { MODEL_IDS, MODEL_SETS, MODEL_PROVIDERS,modelFor, type ModelJob, type ModelOption, type Settings } from "@emplio/shared";
+import { MODEL_IDS, MODEL_SETS, MODEL_PROVIDERS, modelFor, type ModelJob, type ModelOption, type Settings } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { APICallError, wrapLanguageModel, type LanguageModelMiddleware } from "ai";
 import type { FastifyInstance } from "fastify";
@@ -306,6 +306,40 @@ export const retryQuiet = (quiet = QUIET, tries = 2): LanguageModelMiddleware =>
   },
 });
 
+// Claude's earlier thinking is tied to everything before it (instructions, tools, messages), and we change that: a fold into
+// notes, a saved preference. Claude 5.6 may refuse such a chat outright (a 400), and it would then fail every time: asked
+// again without the earlier thinking. Dec 30: none of OpenRouter's hosts refused yet, but each may start to.
+// ponytail: a refused chat is refused first on every step; costs a moment, not money
+const strayThinking = (e: unknown) =>
+  APICallError.isInstance(e) && e.statusCode === 400 && /signature.{0,8}in.{0,4}thinking|bound to a different conversation/i.test(`${e.message} ${e.responseBody ?? ""}`);
+type Prompt = Parameters<NonNullable<LanguageModelMiddleware["wrapStream"]>>[0]["params"]["prompt"];
+const unthought = <T extends { providerOptions?: Record<string, any> }>(it: T): T => {
+  if (!it.providerOptions?.openrouter?.reasoning_details) return it;
+  const { reasoning_details: _, ...openrouter } = it.providerOptions.openrouter;
+  return { ...it, providerOptions: { ...it.providerOptions, openrouter } };
+};
+export const withoutThinking = (prompt: Prompt): Prompt =>
+  prompt.map((m) => (m.role === "assistant" ? { ...unthought(m), content: m.content.filter((p) => p.type !== "reasoning").map(unthought) } : m));
+export const retryUnthought = (): LanguageModelMiddleware => ({
+  specificationVersion: "v4",
+  wrapGenerate: async ({ doGenerate, model, params }) => {
+    try {
+      return await doGenerate();
+    } catch (e) {
+      if (!strayThinking(e)) throw e;
+      return model.doGenerate({ ...params, prompt: withoutThinking(params.prompt) });
+    }
+  },
+  wrapStream: async ({ doStream, model, params }) => {
+    try {
+      return await doStream();
+    } catch (e) {
+      if (!strayThinking(e)) throw e;
+      return model.doStream({ ...params, prompt: withoutThinking(params.prompt) });
+    }
+  },
+});
+
 // A model to run, on the business's own OpenRouter key when it gave one, else on ours; each call's cost is
 // charged to `bill`'s business.
 // for one-line answers of our own (a chat's title, where a note goes): fast and cheap, whatever a chat runs on
@@ -313,7 +347,7 @@ export const NAMING_MODEL = MODEL_IDS.naming;
 export const model = (settings: Pick<Settings, "openrouterKey">, id: string, bill: Bill) =>
   wrapLanguageModel({
     model: (settings.openrouterKey ? createOpenRouter({ apiKey: settings.openrouterKey, ...attribution }) : ours)(id, routing(id)),
-    middleware: [metering(bill, id, !!settings.openrouterKey), retryQuiet(), retryBusy()],
+    middleware: [metering(bill, id, !!settings.openrouterKey), retryQuiet(), retryBusy(), retryUnthought()],
   });
 
 // The model a job runs on (modelFor), ready to call.

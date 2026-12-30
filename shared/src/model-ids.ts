@@ -3,7 +3,8 @@
 export const MODEL_IDS = {
   // OpenRouter. haiku, sonnet, opus: MODEL_SETS (index.ts) says which Quality runs which
   haiku: "anthropic/claude-haiku-5.5",
-  sonnet: "anthropic/claude-sonnet-5.5",
+  sonnet: "anthropic/claude-sonnet-5.6",
+  // not 5.6: it needs what we send kept for 30 days, and our privacy page says AI providers don't keep it
   opus: "anthropic/claude-opus-5.5",
   free: "openrouter/free",
   image: "google/gemini-nano-banana-2.1",
