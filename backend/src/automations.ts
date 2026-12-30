@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { AUTOMATION_PREFIX, SILENT, TEST_DONE_PREFIX, type Automation, type AutomationRun, isRisky } from "@emplio/shared";
 import { context, type Ctx } from "./auth";
 import { generateReply, lastWords, loadMessages, quiet, wake } from "./chat";
+import { cardText } from "./card-text";
 import { chatLink, heldBack, post } from "./channels";
 import { db } from "./db";
 import { record } from "./activity";
@@ -453,7 +454,7 @@ async function fire(row: Row, reason: (typeof WHEN)[number], event?: unknown, te
     if (task) {
       if (status === "failed") await db.update(tasks).set({ status: "waiting", waitingOn: error!.slice(0, 300), updatedAt: new Date() }).where(eq(tasks.id, task.id));
       else if (!said) await db.delete(tasks).where(and(eq(tasks.id, task.id), eq(tasks.status, "doing")));
-      else await db.update(tasks).set({ status: "review", summary: said.replace(/\s+/g, " ").slice(0, 300), updatedAt: new Date() }).where(and(eq(tasks.id, task.id), eq(tasks.status, "doing")));
+      else await db.update(tasks).set({ status: "review", summary: cardText(said), toCheck: (await (await import("./tasks")).shownFiles(conversationId)).length > 0, updatedAt: new Date() }).where(and(eq(tasks.id, task.id), eq(tasks.status, "doing")));
     }
     if (testFrom) {
       await db.update(automationRuns).set({ status, error, finishedAt: new Date() }).where(eq(automationRuns.id, run!.id));

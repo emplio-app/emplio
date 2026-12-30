@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard, ConnectCard as App, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenFile } from "@/components/files/file-viewer";
@@ -20,20 +20,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, approvalsQueryKey, conversationsQueryKey, recordsQueryKey, tasksQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import type { useNeeds } from "@/lib/needs";
-import { batchHref, batchOf, doneOf } from "@/lib/recent";
+import { batchHref, batchOf, doneOf, headline } from "@/lib/recent";
 import { cn } from "@/lib/utils";
 import { dayText, daysAway } from "@/lib/when";
 
 const OK = "your OK: ";
 // it stopped without finishing or asking (backend tasks.ts): what it said last, and carry on or call it done
 const STOPPED = /^a (look from|fix:)/;
-type Kind = "ok" | "answer" | "check" | "mine";
-const ICONS: Record<Kind, LucideIcon> = { ok: SendIcon, answer: MessageCircleQuestionMarkIcon, check: SearchCheckIcon, mine: ListTodoIcon };
+type Kind = "ok" | "answer" | "check" | "read" | "mine";
+const ICONS: Record<Kind, LucideIcon> = { ok: SendIcon, answer: MessageCircleQuestionMarkIcon, check: SearchCheckIcon, read: CheckIcon, mine: ListTodoIcon };
 // lead: what it is, as it's called everywhere. below: whose it is, else what it needs
 type Item = { id: string; group: string; kind: Kind; lead: string; client: string | null; below: string; at: string; chat: string | null; task?: Task };
 
-const kindOf = (t: Task): Kind => (t.assigneeId ? "mine" : t.status === "review" ? "check" : t.waitingOn?.startsWith(OK) ? "ok" : "answer");
-const SAID: Record<Kind, string> = { ok: "Needs your OK", answer: "Has a question", check: "Ready to check", mine: "Yours to do" };
+const kindOf = (t: Task): Kind => (t.assigneeId ? "mine" : t.status === "review" ? (t.toCheck ? "check" : "read") : t.waitingOn?.startsWith(OK) ? "ok" : "answer");
+const SAID: Record<Kind, string> = { ok: "Needs your OK", answer: "Has a question", check: "Ready to check", read: "Done", mine: "Yours to do" };
 type Needs = Pick<ReturnType<typeof useNeeds>, "tasks" | "chats">;
 const itemsOf = ({ tasks, chats }: Needs): Item[] => [
   ...tasks.map((t) => {
@@ -93,7 +93,7 @@ export function Need({ needs, max = Infinity, all = [] }: { needs: Needs; max?: 
       />
     ) : (
       <Button key={k} variant="ghost" className="h-auto min-h-15 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-2 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
-        <Icon item={g[0]!} className="bg-warning/15 text-warning" />
+        <Icon item={g[0]!} className={g[0]!.kind === "read" ? undefined : "bg-warning/15 text-warning"} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-base leading-snug font-medium">{g[0]!.lead}</span>
           <span className="block truncate text-sm font-normal text-muted-foreground">{g.length > 1 ? many(g.length, "client") : g[0]!.below}</span>
@@ -132,7 +132,7 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
   const set = (body: { status?: Task["status"]; dueAt?: string }) => api<Task>(`/tasks/${task!.id}`, body, "PATCH");
   const done = () => {
     send.mutate(() => set({ status: "done" }));
-    toast(kind === "check" ? "Done" : "Marked done", { description: task!.title, action: { label: "Undo", onClick: () => send.mutate(() => set({ status: task!.status })) } });
+    toast(kind === "check" || kind === "read" ? "Done" : "Marked done", { description: task!.title, action: { label: "Undo", onClick: () => send.mutate(() => set({ status: task!.status })) } });
   };
   // its own chat; an older one gets one now
   const open = async () => {
@@ -211,7 +211,8 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
           </>
         ) : kind === "answer" && !asks?.length && !card && STOPPED.test(task?.waitingOn ?? "") ? (
           <>
-            {title(failed ? "Something went wrong" : task?.summary || "What next?")}
+            {title(failed ? "Something went wrong" : headline(task?.summary) || "What next?")}
+            {!failed && <Lines of={task?.summary} open={() => void open()} />}
             <Files of={files.data} />
             <Row>
               <Button className={wide} onClick={() => tell(failed ? "Try again" : "Carry on")}>
@@ -229,15 +230,15 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
             {asks?.length ? <Questions cards={asks} tell={tell} more={more} typed /> : !!card?.buttons.length && <Row><Options of={card.buttons} tell={tell} green /></Row>}
             {!asks?.length && <Reply hint={card?.buttons.length ? "Or type a reply" : "Your answer"} main={!card?.buttons.length} tell={tell} />}
           </>
-        ) : kind === "check" ? (
+        ) : kind === "check" || kind === "read" ? (
           <>
-            {title("Please check")}
-            {task!.summary && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{task!.summary}</p>}
+            {title(headline(task!.summary) || (kind === "check" ? "Please check" : "Done"))}
+            <Lines of={task!.summary} open={() => void open()} />
             <Files of={files.data} />
             <Button className={cn(wide, "self-start")} onClick={done}>
-              Looks good
+              {kind === "check" ? "Looks good" : "Got it"}
             </Button>
-            <Reply hint="Or say what to change" tell={tell} />
+            {kind === "check" && <Reply hint="Or say what to change" tell={tell} />}
           </>
         ) : (
           <>
@@ -256,6 +257,41 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
     </div>
   );
 }
+
+// What came of it, below its heading: a line for each thing, what it's about standing out ("7:00 · Team call")
+const FEW = 6;
+function Lines({ of, open }: { of?: string | null; open: () => void }) {
+  const lines = of?.split("\n").slice(1) ?? [];
+  if (!lines.length) return of?.endsWith("…") ? <SeeAll open={open} /> : null;
+  return (
+    <>
+      <ul className="flex flex-col divide-y divide-border">
+        {lines.slice(0, FEW).map((line, i) => {
+          const at = line.indexOf(" · ");
+          return (
+            <li key={i} className="py-2 leading-snug break-words text-muted-foreground first:pt-0 last:pb-0">
+              {at > 0 ? (
+                <>
+                  <span className="font-medium text-foreground">{line.slice(0, at)}</span>
+                  {line.slice(at)}
+                </>
+              ) : (
+                line
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {(lines.length > FEW || of!.endsWith("…")) && <SeeAll open={open} />}
+    </>
+  );
+}
+const SeeAll = ({ open }: { open: () => void }) => (
+  <Button variant="ghost" type="button" className="-my-1.5 -ml-3 h-11 gap-1 self-start px-3 text-sm font-medium text-muted-foreground" onClick={open}>
+    See all
+    <ChevronRightIcon className="size-4" />
+  </Button>
+);
 
 // What they're asked about: a small line each, and a tap opens it beside the page
 function Files({ of = [] }: { of?: MadeFile[] }) {

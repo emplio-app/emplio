@@ -2,6 +2,13 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.89 (2026-12-30)
+
+### What's new
+
+- **Results are easy to read at a glance.** A finished job on Home shows a short headline, then one line for each thing: your day's meetings, who hasn't paid, what was sent. A long list has See all.
+- **Got it, or Looks good.** Something just to read needs one tap on Got it. Only drafts and files ask you to check them.
+
 ## 1.4.88 (2026-12-30)
 
 ### What's new

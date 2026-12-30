@@ -4,7 +4,7 @@ import { db } from "./db";
 import { conversations, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
 import { RESUMED } from "./resume";
-import { cardAnswered, cardAsked, chase, listTasks, pickUp, picksUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, ended, listTasks, pickUp, picksUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -128,4 +128,25 @@ test("doing isn't set from another chat on a job with its own: what they said go
   expect(await tasksCommand(who, chat, ["answer", chat.slice(0, 8), "no sales"])).toContain("you're in its chat");
   await tasksCommand(who, chat, ["update", t.id, "--status", "todo", "--due", "2099-01-01"]);
   expect(await get(t.id)).toMatchObject({ status: "todo", waitingOn: null });
+});
+
+test("finished work is only to read, unless it says they must check it or made a file", async () => {
+  const chat = async (parts: unknown[] = []) => {
+    const id = crypto.randomUUID();
+    await db.insert(conversations).values({ id, workspaceId: ws!.id, userId: user!.id, title: "job", kind: "background" });
+    const [ask, reply] = [crypto.randomUUID(), crypto.randomUUID()];
+    await db.insert(messages).values([{ id: ask, conversationId: id, role: "user", parts: [{ type: "text", text: "go" }] }, { id: reply, conversationId: id, role: "assistant", parentId: ask, parts, createdAt: new Date(Date.now() + 1000) }] as never);
+    await db.update(conversations).set({ headId: reply }).where(eq(conversations.id, id));
+    return id;
+  };
+  const read = await task({ status: "doing", workConversationId: await chat() });
+  await tasksCommand(who, read.workConversationId!, ["done", read.id]);
+  expect(await get(read.id)).toMatchObject({ status: "review", toCheck: false });
+  const draft = await task({ status: "doing", workConversationId: await chat() });
+  await tasksCommand(who, draft.workConversationId!, ["done", "--check", draft.id]);
+  expect(await get(draft.id)).toMatchObject({ status: "review", toCheck: true });
+  const made = await task({ status: "doing", workConversationId: await chat([{ type: "dynamic-tool", output: { saved: [{ filename: "a.pdf" }] } }, { type: "text", text: "**The report is ready**\n- 3 pages" }]) });
+  await tasksCommand(who, made.workConversationId!, ["update", made.id, "--status", "done"]);
+  await ended(made.id, made.workConversationId!, "a look");
+  expect(await get(made.id)).toMatchObject({ status: "review", toCheck: true, summary: "The report is ready\n3 pages" });
 });

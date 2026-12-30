@@ -618,8 +618,10 @@ export type Task = {
   byItself: boolean;
   createdAt: string;
   doneAt: string | null;
-  // the latest line on how it's going, shown under its title
+  // how it's going or what came of it: its heading, then a line for each thing (backend card-text.ts)
   summary: string | null;
+  // finished: they should look it over before it's used, not only read it
+  toCheck: boolean;
   // Emplio's own, while it's on it: the action it's doing (else its checklist's step), and how much of its checklist is done (0 to 100)
   step: string | null;
   progress: number | null;
