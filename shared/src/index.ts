@@ -4,7 +4,8 @@ export type HealthResponse = { ok: boolean; version: string };
 export type Change = { text: string; image?: string };
 export type Release = { version: string; date: string; changes: Change[] };
 
-export type User = { id: string; email: string; name: string | null };
+// email: what they sign in with, so the number (+919876543210) of someone who has no email
+export type User = { id: string; email: string; name: string | null; phone?: string | null; phoneConfirmed?: boolean };
 // currency: what its prices and fees are in (ISO code: INR, USD, GBP)
 export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string; kind: string | null };
 
@@ -19,7 +20,8 @@ export type AuthVerifyRequest = { email: string; code: string };
 // email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
 export type SetNameRequest = { name: string; email?: string; phone?: string };
 // a team invite's link, for the sign-up chat's greeting
-export type InviteInfo = { email: string; business: string; inviter: string | null };
+// phone: added by number (no email), and only that number joins
+export type InviteInfo = { email: string | null; phone: string | null; business: string; inviter: string | null };
 // needsEmail: a new number, checked; the account is made once they give their name and email
 export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 
@@ -35,8 +37,12 @@ export type UpdateConversationRequest = { title?: string; archived?: boolean };
 export type Role = Workspace["role"];
 // reportsTo: the user id of who they report to, if anyone
 // slug: their notes' folder, company/team/<slug>/; title: what they do here ("Design lead"); joined: signed in at least once
-export type TeamMember = { id: string; name: string | null; email: string; role: Role; reportsTo: string | null; slug: string | null; title: string | null };
-export type AddMemberRequest = { email: string; name?: string; role?: "admin" | "member"; title?: string };
+// email: what they sign in with, so the number (+919876543210) of someone added by phone
+export type TeamMember = { id: string; name: string | null; email: string; role: Role; reportsTo: string | null; slug: string | null; title: string | null; joined: boolean };
+// email or phone, one of them; by phone their name is needed too
+export type AddMemberRequest = { email?: string; phone?: string; name?: string; role?: "admin" | "member"; title?: string };
+// GET /team/:id/invite: a message to send someone who hasn't joined yet, by WhatsApp or anything else
+export type InviteMessage = { text: string; phone: string | null };
 export type UpdateMemberRequest = { role?: "admin" | "member"; reportsTo?: string | null; title?: string | null };
 
 // label: which account (the Gmail address, or a name the person gave it); tells several of one app apart
@@ -603,6 +609,8 @@ export type Task = {
   // (an OK step), and what was filled in when it started
   // the saved job it's a go of (its key), if any
   job: string | null;
+  // nobody pressed Start: a repeating job, or an automation's run
+  byItself: boolean;
   createdAt: string;
   doneAt: string | null;
   // the latest line on how it's going, shown under its title

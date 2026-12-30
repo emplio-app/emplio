@@ -84,9 +84,9 @@ const senders: Senders = {
 };
 
 // Never throws: a notification that can't go out mustn't get in the way of the work that wanted it sent.
-export async function pushTo(userId: string, text: string, chatId: string) {
+export async function pushTo(userId: string, text: string, chatId: string | null) {
   try {
-    await route(userId, { title: "Emplio", body: plain(text), path: `/chat/${chatId}` }, senders);
+    await route(userId, { title: "Emplio", body: plain(text), path: chatId ? `/chat/${chatId}` : "/home" }, senders);
   } catch (error) {
     console.error("push failed", error);
   }

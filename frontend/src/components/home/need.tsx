@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard, ConnectCard as App, MadeFile, NextStep, SaveLoginCard, Task } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
+import { ChevronRightIcon, ListTodoIcon, type LucideIcon, MessageCircleQuestionMarkIcon, MessagesSquareIcon, SearchCheckIcon, SendIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenFile } from "@/components/files/file-viewer";
@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, approvalsQueryKey, conversationsQueryKey, recordsQueryKey, tasksQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import type { useNeeds } from "@/lib/needs";
+import { batchHref, batchOf, doneOf } from "@/lib/recent";
 import { cn } from "@/lib/utils";
 import { dayText, daysAway } from "@/lib/when";
 
@@ -33,7 +34,8 @@ type Item = { id: string; group: string; kind: Kind; lead: string; client: strin
 
 const kindOf = (t: Task): Kind => (t.assigneeId ? "mine" : t.status === "review" ? "check" : t.waitingOn?.startsWith(OK) ? "ok" : "answer");
 const SAID: Record<Kind, string> = { ok: "Needs your OK", answer: "Has a question", check: "Ready to check", mine: "Yours to do" };
-const itemsOf = ({ tasks, chats }: ReturnType<typeof useNeeds>): Item[] => [
+type Needs = Pick<ReturnType<typeof useNeeds>, "tasks" | "chats">;
+const itemsOf = ({ tasks, chats }: Needs): Item[] => [
   ...tasks.map((t) => {
     const kind = kindOf(t);
     return { id: t.id, group: `${t.job ?? t.id} ${kind}`, kind, lead: t.title, client: t.clientName, below: t.clientName ?? SAID[kind], at: t.assigneeId ? (t.dueAt ?? t.updatedAt) : t.updatedAt, chat: t.workConversationId, task: t };
@@ -42,30 +44,13 @@ const itemsOf = ({ tasks, chats }: ReturnType<typeof useNeeds>): Item[] => [
 ];
 const stamp = (iso: string) => (daysAway(iso) === 0 && iso.length > 10 ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : dayText(iso));
 
-// a line on Home's card
-export const cardLine = "flex min-h-16 items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50";
-
-// On Home, all that waits on them is one line; a tap goes to the cards
-export function NeedLine({ needs }: { needs: ReturnType<typeof useNeeds> }) {
-  const items = itemsOf(needs);
-  const first = items[0];
-  if (!first) return null;
-  const one = items.length === 1;
-  return (
-    <Link href="/home?tab=need" className={cardLine}>
-      <Icon item={first} className="bg-warning/15 text-warning" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{one ? first.lead : `${items.length} things need you`}</span>
-        <span className="block truncate text-sm text-muted-foreground">{one ? SAID[first.kind] : [...new Set(items.map((i) => i.lead))].join(", ")}</span>
-      </span>
-      <ChevronRightIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-    </Link>
-  );
-}
+// how many lines it takes on Home
+export const needLines = (needs: Needs) => new Set(itemsOf(needs).map((i) => i.group)).size;
 
 // Needs you: one card open, the rest a short line each. Done with one, the next opens by itself; another one is a tap
-// away. The same need for many clients is one line, gone through one by one
-export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doing: number }) {
+// away. The same need for many clients is one line, gone through one by one. max: this many lines, all: every task, for how
+// far the others of a job for many clients are
+export function Need({ needs, max = Infinity, all = [] }: { needs: Needs; max?: number; all?: Task[] }) {
   // answered: gone at once, before the lists catch up. One that needs them again later comes back as newer
   const [gone, setGone] = useState<Record<string, string>>({});
   const items = itemsOf(needs).filter((i) => gone[i.id] !== i.at);
@@ -76,16 +61,25 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
   // they've tapped or answered one: until then the page stays where it opened
   const [moved, setMoved] = useState(false);
   const [key, group] = groups.find(([k]) => k === open) ?? groups[0] ?? [];
-  if (!key || !group) return <AllDone doing={doing} />;
+  if (!key || !group) return null;
   const at = Math.max(0, group.findIndex((i) => i.id === id));
   const item = group[at]!;
   if (key !== open) setOpen(key);
   if (item.id !== id) setId(item.id);
-  return groups.map(([k, g]) =>
+  const batch = item.task ? all.filter((t) => batchOf(t) === batchOf(item.task!)) : [];
+  return groups.slice(0, Math.max(max, 1)).map(([k, g]) =>
     k === key ? (
       <One
         key={`${item.id} ${item.at}`}
         item={item}
+        foot={
+          batch.length > 1 && (
+            <Link href={batchHref(batchOf(item.task!))} className="-my-1.5 flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground">
+              {many(batch.length, "client")}, {doneOf(batch)}
+              <ChevronRightIcon className="size-4" />
+            </Link>
+          )
+        }
         bring={moved}
         leave={(back) => (setMoved(true), setGone(({ [item.id]: _, ...rest }) => (back ? rest : { ...rest, [item.id]: item.at })))}
         more={
@@ -99,7 +93,7 @@ export function Need({ needs, doing }: { needs: ReturnType<typeof useNeeds>; doi
       />
     ) : (
       <Button key={k} variant="ghost" className="h-auto min-h-15 w-full justify-start gap-3 rounded-none border-0 border-b border-border px-4 py-2 text-left whitespace-normal hover:bg-transparent dark:hover:bg-transparent" onClick={() => (setMoved(true), setOpen(k), setId(g[0]!.id))}>
-        <Icon item={g[0]!} className="bg-secondary text-muted-foreground" />
+        <Icon item={g[0]!} className="bg-warning/15 text-warning" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-base leading-snug font-medium">{g[0]!.lead}</span>
           <span className="block truncate text-sm font-normal text-muted-foreground">{g.length > 1 ? many(g.length, "client") : g[0]!.below}</span>
@@ -119,7 +113,7 @@ const Icon = ({ item, className }: { item: Item; className?: string }) => {
   );
 };
 
-function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: (back?: boolean) => void; more: React.ReactNode }) {
+function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; leave: (back?: boolean) => void; more: React.ReactNode; foot?: React.ReactNode }) {
   const router = useRouter();
   const qc = useQueryClient();
   // one opened low in the list comes up from behind the bottom bar
@@ -253,6 +247,7 @@ function One({ item, bring, leave, more }: { item: Item; bring: boolean; leave: 
             </Row>
           </>
         )}
+        {foot}
       </section>
     </div>
   );
@@ -278,13 +273,3 @@ function Files({ of = [] }: { of?: MadeFile[] }) {
     </div>
   );
 }
-
-const AllDone = ({ doing }: { doing: number }) => (
-  <div className="flex flex-col items-center gap-1 py-16 text-center">
-    <span className="mb-3 grid size-20 place-items-center rounded-full bg-primary/12 text-primary">
-      <CheckIcon className="size-9" />
-    </span>
-    <p className="font-heading text-3xl font-bold">All done</p>
-    <p className="text-lg text-muted-foreground">{doing ? `Emplio is working on ${many(doing, "job")}.` : "Nothing needs you."}</p>
-  </div>
-);

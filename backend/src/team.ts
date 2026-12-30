@@ -1,39 +1,52 @@
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import type { AddMemberRequest, TeamMember, UpdateMemberRequest } from "@emplio/shared";
-import { context, inviteToken, normalizeEmail, type Ctx } from "./auth";
+import type { AddMemberRequest, InviteMessage, TeamMember, UpdateMemberRequest } from "@emplio/shared";
+import { BAD_PHONE, context, inviteToken, loginPhone, normalizeEmail, phoneLogin, type Ctx } from "./auth";
+import { userByPhone } from "./channels";
 import { db } from "./db";
 import { record } from "./activity";
-import { users, workspaceMembers } from "./db/schema";
+import { signInWith, users, workspaceMembers } from "./db/schema";
 import { esc } from "./integrations";
 import { sendEmail } from "./mail";
 import { freeSlug } from "./records";
 
 const canManage = (ctx: Pick<Ctx, "role">) => ctx.role === "owner" || ctx.role === "admin";
 
+// signed in at least once, with a confirmed email or number
+const joined = sql<boolean>`(${users.emailVerifiedAt} is not null or ${users.phoneVerifiedAt} is not null)`;
+
 export const listTeam = (workspaceId: string): Promise<TeamMember[]> =>
   db
-    .select({ id: users.id, name: users.name, email: users.email, role: workspaceMembers.role, reportsTo: workspaceMembers.reportsTo, slug: workspaceMembers.slug, title: workspaceMembers.title })
+    .select({ id: users.id, name: users.name, email: signInWith, role: workspaceMembers.role, reportsTo: workspaceMembers.reportsTo, slug: workspaceMembers.slug, title: workspaceMembers.title, joined })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(eq(workspaceMembers.workspaceId, workspaceId))
     .orderBy(asc(workspaceMembers.createdAt));
 
-// Add someone to the inviter's business and email them. Shared by the Team screen and the agent's `emplio team add`.
+// Add someone to the inviter's business by email, which they're sent, or by phone number, which the inviter tells
+// them about (inviteMessage). Shared by the Team screen and the agent's `emplio team add`.
 export async function addMember(
   ctx: Pick<Ctx, "workspaceId" | "workspaceName" | "userId" | "userName" | "role">,
-  input: { email: string; name?: string; role?: "admin" | "member"; title?: string },
+  input: AddMemberRequest,
 ): Promise<{ ok: true; member: TeamMember; emailed: boolean } | { ok: false; error: string }> {
   if (!canManage(ctx)) return { ok: false, error: "Only the owner or an admin can add people." };
-  const email = normalizeEmail(input.email);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: `"${input.email}" isn't an email address.` };
   const name = input.name?.trim() || null;
   const role = input.role ?? "member";
+  const phone = input.phone ? loginPhone(input.phone) : null;
+  if (input.phone && !phoneLogin()) return { ok: false, error: "Signing in by phone isn't set up on this server. Add them by email." };
+  if (input.phone && !phone) return { ok: false, error: BAD_PHONE };
+  if (phone && !name) return { ok: false, error: "Their name is needed too." };
+  const given = normalizeEmail(input.email ?? "");
+  if (!phone && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(given)) return { ok: false, error: `"${given}" isn't an email address.` };
+  // how they're named below, and what they sign in with
+  const email = phone ? `+${phone}` : given;
 
-  await db.insert(users).values({ email, name }).onConflictDoNothing();
-  const user = (await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  await db.insert(users).values(phone ? { phone, name } : { email, name }).onConflictDoNothing();
+  const user = (phone ? await userByPhone(phone) : await db.query.users.findFirst({ where: eq(users.email, email) }))!;
+  // a number someone only typed in isn't proven theirs, and isn't ours to take off them
+  if (phone && user.email && !user.phoneVerifiedAt) return { ok: false, error: `${email} is on another account that hasn't confirmed it. Add them by email.` };
   // an email only typed in at a phone sign-up isn't proven theirs: never handed someone else's invite
-  if (!user.emailVerifiedAt && user.phoneVerifiedAt)
+  if (!phone && !user.emailVerifiedAt && user.phoneVerifiedAt)
     return { ok: false, error: `${email} is on an account that hasn't confirmed it. Ask them which email to use, or to sign in with it first.` };
   const memberships = await db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, user.id));
   if (memberships.some((m) => m.workspaceId === ctx.workspaceId)) return { ok: false, error: `${email} is already on the team.` };
@@ -46,13 +59,13 @@ export async function addMember(
   const title = input.title?.trim().slice(0, 80) || null;
   await db.insert(workspaceMembers).values({ workspaceId: ctx.workspaceId, userId: user.id, role, slug, title });
   // an invited person without a name yet gets the one the inviter gave
-  if (name && !user.name) await db.update(users).set({ name }).where(eq(users.id, user.id));
+  if (name && (!user.name || (!user.emailVerifiedAt && !user.phoneVerifiedAt))) await db.update(users).set({ name }).where(eq(users.id, user.id));
 
   // opens the sign-up chat, which greets them with the business and lets them in with their email or number
   const login = `${process.env.FRONTEND_URL ?? "http://localhost:3000"}/chat?${new URLSearchParams({ invite: inviteToken(user.id, ctx.workspaceId, ctx.userId) })}`;
   const hi = `Hi${name ? ` ${name.split(" ")[0]}` : ""},`;
   const said = `${ctx.userName} added you to ${ctx.workspaceName} on Emplio. Emplio works for the whole team: give it a job and it gets it done.`;
-  const emailed = await sendEmail(email, `${ctx.userName} added you to ${ctx.workspaceName} on Emplio`, [hi, "", said, `Join them on Emplio: ${login}`, "", "The link works for 7 days."].join("\n"), {
+  const emailed = !phone && await sendEmail(email, `${ctx.userName} added you to ${ctx.workspaceName} on Emplio`, [hi, "", said, `Join them on Emplio: ${login}`, "", "The link works for 7 days."].join("\n"), {
     html: `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#262521;max-width:480px">
 <p>${esc(hi)}</p><p>${esc(said)}</p>
 <p style="margin:24px 0"><a href="${esc(login)}" style="background:#1f6b4e;color:#fff;text-decoration:none;padding:11px 20px;border-radius:10px;font-weight:600;display:inline-block">Join ${esc(ctx.workspaceName)}</a></p>
@@ -60,7 +73,22 @@ export async function addMember(
   });
 
   record({ workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "team", summary: `Added ${name ?? user.name ?? email} <${email}> as ${role}` });
-  return { ok: true, member: { id: user.id, name: name ?? user.name, email, role, reportsTo: null, slug, title }, emailed };
+  return { ok: true, member: { id: user.id, name: name ?? user.name, email, role, reportsTo: null, slug, title, joined: !!(user.emailVerifiedAt || user.phoneVerifiedAt) }, emailed };
+}
+
+// What to send someone who hasn't joined yet, on WhatsApp or anywhere: for the Team screen's Copy and the agent.
+export async function inviteMessage(ctx: Pick<Ctx, "workspaceId" | "workspaceName" | "userId" | "role">, userId: string): Promise<({ ok: true } & InviteMessage) | { ok: false; error: string }> {
+  if (!canManage(ctx)) return { ok: false, error: "Only the owner or an admin can invite people." };
+  const them = (await listTeam(ctx.workspaceId)).find((m) => m.id === userId);
+  if (!them) return { ok: false, error: "Not on the team." };
+  if (them.joined) return { ok: false, error: `${them.name ?? them.email} has already joined.` };
+  const link = `${process.env.FRONTEND_URL ?? "http://localhost:3000"}/chat?${new URLSearchParams({ invite: inviteToken(userId, ctx.workspaceId, ctx.userId, true) })}`;
+  const phone = them.email.startsWith("+") ? them.email : null;
+  return {
+    ok: true,
+    phone,
+    text: `Hi${them.name ? ` ${them.name.split(" ")[0]}` : ""}, I've added you to ${ctx.workspaceName} on Emplio, our AI employee.\n\nJoin here: ${link}\n\n${phone ? `Sign in with this number: ${phone}` : "The link works for 7 days."}`,
+  };
 }
 
 // Change someone's role (or remove them, role null). The owner can't be changed, and nobody changes themselves.
@@ -135,9 +163,9 @@ export async function teamRoutes(app: FastifyInstance) {
       schema: {
         body: {
           type: "object",
-          required: ["email"],
           properties: {
             email: { type: "string", maxLength: 254 },
+            phone: { type: "string", maxLength: 30 },
             name: { type: "string", maxLength: 100 },
             role: { type: "string", enum: ["admin", "member"] },
             title: { type: "string", maxLength: 80 },
@@ -153,6 +181,13 @@ export async function teamRoutes(app: FastifyInstance) {
       return added.member;
     },
   );
+
+  app.get<{ Params: { userId: string } }>("/team/:userId/invite", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    const message = await inviteMessage(ctx, req.params.userId);
+    return message.ok ? ({ text: message.text, phone: message.phone } satisfies InviteMessage) : reply.code(400).send({ error: message.error });
+  });
 
   app.patch<{ Params: { userId: string }; Body: UpdateMemberRequest }>(
     "/team/:userId",

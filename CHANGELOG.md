@@ -2,6 +2,19 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.87 (2026-12-30)
+
+### What's new
+
+- **A simpler Home.** All your jobs are in one place, grouped by kind. Type what you need and the matching jobs show up as you type.
+- **Search finds everything**: jobs, clients, tasks, chats, settings and pages, even with a spelling mistake. Start a job right from the results. On a computer, press Cmd or Ctrl and K.
+- **Recent keeps chats and jobs together**, finished ones too. A job started for many clients is one line.
+- **A job started from a chat stays in that chat**: the step it's on, its browser live, and anything it needs from you.
+- **Add people to your team by phone number or email**, with a ready message to send them on WhatsApp.
+- Signed up by email? **Add your phone number** in Settings and sign in with either.
+- **Your own business's details**, like its GST number, now have a place in Settings, so Emplio needn't keep your business as a client.
+- Morning and evening notes now come only on WhatsApp or Telegram. Without either, what needs you is on Home.
+
 ## 1.4.86 (2026-12-28)
 
 ### What's new

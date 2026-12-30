@@ -4,9 +4,10 @@ import cookie from "@fastify/cookie";
 import { eq, inArray } from "drizzle-orm";
 import Fastify from "fastify";
 import { authRoutes } from "./auth";
-import { addMember } from "./team";
+import { claimPhone } from "./channels";
+import { addMember, inviteMessage, listTeam } from "./team";
 import { db } from "./db";
-import { users, workspaceMembers, workspaces } from "./db/schema";
+import { tasks, users, workspaceMembers, workspaces } from "./db/schema";
 
 process.env.DEV_LOGIN = "1";
 const app = Fastify();
@@ -16,10 +17,10 @@ await app.register(authRoutes);
 const made: string[] = [];
 const uid = () => crypto.randomUUID().slice(0, 8);
 const number = () => `9199${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
-async function person(values: Partial<typeof users.$inferInsert>) {
+async function person(values: Partial<typeof users.$inferInsert> = {}) {
   const [u] = await db.insert(users).values({ email: `phone-test-${uid()}@example.com`, name: "Someone", ...values }).returning();
   made.push(u!.id);
-  return u!;
+  return { ...u!, email: u!.email! };
 }
 
 // one browser: keeps the cookies the server sets
@@ -200,4 +201,80 @@ test("an invite never goes to an account whose email was only typed in at a phon
   const r = await addMember({ workspaceId: w!.id, workspaceName: "invite-test", userId: boss.id, userName: "Boss", role: "owner" }, { email: typedEmail });
   expect(r.ok).toBe(false);
   expect((await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, w!.id))).length).toBe(1);
+});
+
+// a business and its owner, and a hand to add people with
+async function business(name = "invite-test") {
+  const boss = await person({ emailVerifiedAt: new Date() });
+  const [w] = await db.insert(workspaces).values({ name }).returning();
+  await db.insert(workspaceMembers).values({ workspaceId: w!.id, userId: boss.id, role: "owner" });
+  const ctx = { workspaceId: w!.id, workspaceName: name, userId: boss.id, userName: "Boss", role: "owner" as const };
+  return { ctx, team: () => listTeam(w!.id), add: async (input: Parameters<typeof addMember>[1]) => {
+    const r = await addMember(ctx, input);
+    if (!r.ok) throw new Error(r.error);
+    made.push(r.member.id);
+    return r.member;
+  } };
+}
+const linkIn = (text: string) => new URL(text.match(/https?:\S+/)![0]).searchParams.get("invite")!;
+const messageFor = async (ctx: Parameters<typeof inviteMessage>[0], id: string) => {
+  const m = await inviteMessage(ctx, id);
+  if (!m.ok) throw new Error(m.error);
+  return m;
+};
+
+test("someone added by number joins by proving that number, with or without the link, and only that number", async () => {
+  const { ctx, add, team } = await business();
+  const phone = number();
+  expect((await addMember(ctx, { phone: `+${phone}` })).ok).toBe(false); // no name
+  const ravi = await add({ phone: `+${phone}`, name: "Ravi Kumar", role: "admin" });
+  expect(ravi).toMatchObject({ email: `+${phone}`, joined: false, role: "admin" });
+  expect((await addMember(ctx, { phone: `+${phone}`, name: "Ravi" })).ok).toBe(false); // already on it
+
+  const message = await messageFor(ctx, ravi.id);
+  expect(message.phone).toBe(`+${phone}`);
+  // someone else opening the link gets nowhere
+  const other = number();
+  const wrong = await browser()("/auth/phone/verify", { phone: `+${other}`, code: "123456", invite: linkIn(message.text) });
+  expect(wrong.status).toBe(400);
+  expect(wrong.signedIn).toBe(false);
+
+  const right = await browser()("/auth/phone/verify", { phone: `+${phone}`, code: "123456" });
+  expect(right.body).toEqual({ ok: true });
+  expect(right.signedIn).toBe(true);
+  expect((await team()).find((m) => m.id === ravi.id)!.joined).toBe(true);
+  expect((await inviteMessage(ctx, ravi.id)).ok).toBe(false); // nothing left to invite to
+});
+
+test("a link the admin copies joins someone added by email, without confirming that email", async () => {
+  const { ctx, add } = await business();
+  const email = `phone-test-${uid()}@example.com`;
+  const them = await add({ email, name: "Meera" });
+  const { text, phone } = await messageFor(ctx, them.id);
+  expect(phone).toBeNull();
+  const mine = number();
+  expect((await browser()("/auth/phone/verify", { phone: `+${mine}`, code: "123456", invite: linkIn(text) })).signedIn).toBe(true);
+  const after = (await db.query.users.findFirst({ where: eq(users.id, them.id) }))!;
+  expect(after.phoneVerifiedAt).not.toBeNull();
+  expect(after.emailVerifiedAt).toBeNull();
+});
+
+test("an existing account that proves a number a team added gets that place, and its work", async () => {
+  const { ctx, add, team } = await business();
+  const phone = number();
+  const invited = await add({ phone: `+${phone}`, name: "Ravi" });
+  const [task] = await db.insert(tasks).values({ workspaceId: ctx.workspaceId, title: "t", assigneeId: invited.id }).returning();
+  const real = await person({ emailVerifiedAt: new Date() });
+  await claimPhone(real.id, phone);
+  expect((await team()).map((m) => m.id).sort()).toEqual([ctx.userId, real.id].sort());
+  expect((await db.query.tasks.findFirst({ where: eq(tasks.id, task!.id) }))!.assigneeId).toBe(real.id);
+  expect(await db.query.users.findFirst({ where: eq(users.id, invited.id) })).toBeUndefined();
+});
+
+test("a number someone else typed in isn't taken off them by adding it to a team", async () => {
+  const { ctx } = await business();
+  const phone = number();
+  const holder = await person({ phone });
+  expect((await addMember(ctx, { phone: `+${phone}`, name: "Ravi" })).ok).toBe(false);
+  expect((await db.query.users.findFirst({ where: eq(users.id, holder.id) }))!.phone).toBe(phone);
 });

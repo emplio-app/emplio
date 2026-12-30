@@ -11,13 +11,13 @@ import { cloud } from "../cloud";
 import type { Approval, AskCard, ConnectCard, PlanStep } from "@emplio/shared";
 import { generateId, type UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { context } from "../auth";
 import { personFor } from "../automations";
 import { generateReply, noteCard, postMessage } from "../chat";
 import { db } from "../db";
-import { channelLinks, conversations, users, workspaceMembers, workspaces } from "../db/schema";
+import { channelLinks, clientHandlers, conversations, projects, signInWith, tasks, users, workspaceMembers, workspaces } from "../db/schema";
 import { readStored } from "../files";
 import { phoneAppUrl } from "../logins";
 import { isLooking, notify } from "../live";
@@ -100,9 +100,31 @@ export const userByPhone = (phone: string) => db.query.users.findFirst({ where: 
 // Who a number belongs to for signing in and for WhatsApp and Telegram: only a number confirmed with a texted code.
 // One only typed in is a contact number and reaches no account (they connect with the web app's link instead).
 // a confirmed number is its owner's: off any account that only typed it
+// (a team that added the number gets them: that place, with its work, moves to the account that proved it)
 export async function claimPhone(userId: string, phone: string) {
-  await db.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
-  await db.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+  await db.transaction(async (tx) => {
+    const [invited] = await tx.select({ id: users.id }).from(users).where(and(eq(users.phone, phone), isNull(users.email), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+    if (invited) {
+      await tx.update(workspaceMembers).set({ userId }).where(and(eq(workspaceMembers.userId, invited.id), sql`${workspaceMembers.workspaceId} not in (select workspace_id from workspace_members where user_id = ${userId})`));
+      await tx.update(workspaceMembers).set({ reportsTo: userId }).where(eq(workspaceMembers.reportsTo, invited.id));
+      await tx.update(tasks).set({ assigneeId: userId }).where(eq(tasks.assigneeId, invited.id));
+      await tx.update(projects).set({ leadId: userId }).where(eq(projects.leadId, invited.id));
+      await tx.update(clientHandlers).set({ userId }).where(and(eq(clientHandlers.userId, invited.id), sql`${clientHandlers.clientId} not in (select client_id from client_handlers where user_id = ${userId})`));
+      await tx.delete(users).where(eq(users.id, invited.id));
+    }
+    await tx.update(users).set({ phone: null }).where(and(eq(users.phone, phone), isNull(users.phoneVerifiedAt), ne(users.id, userId)));
+    await tx.update(users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(users.id, userId));
+  });
+}
+// Someone a team added by this number, who hasn't signed in yet: proving the number is all it takes to be them
+export async function invitedByPhone(phone: string) {
+  const [row] = await db
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+    .where(and(eq(users.phone, phone), isNull(users.email), isNull(users.phoneVerifiedAt)))
+    .limit(1);
+  return row;
 }
 export const userByConfirmedPhone = (phone: string) => db.query.users.findFirst({ where: and(eq(users.phone, phone), isNotNull(users.phoneVerifiedAt)) });
 
@@ -166,12 +188,21 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise. `buttons: false`: what it asks waits on a card in its own chat, and
 // a second one here would outlive the answer given there. `chat`: the chat it was asked in, told there and not in the main
-// one; `files`: what was made, shown under it.
-export async function post(workspaceId: string, userId: string, markdown: string, o: { chat?: string; files?: { url: string; filename: string; id?: string }[]; inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; buttons?: boolean } = {}) {
+// one; `files`: what was made, shown under it. `onHome`: Home has a row for it already (so does anything with a `from`):
+// for someone with no phone chat that row is the message, and nothing is written in a chat.
+export async function post(workspaceId: string, userId: string, markdown: string, o: { chat?: string; files?: { url: string; filename: string; id?: string }[]; inChat?: boolean; from?: string | string[]; email?: string; notice?: Notice; automation?: string; channel?: ChannelName; buttons?: boolean; onHome?: boolean } = {}) {
   const main = await mainChat(workspaceId, userId);
   const id = o.chat ?? main;
   // asked in a chat of its own in the app: their phone's chat has nothing to do with it
   const links = id === main ? await reachHere(workspaceId, userId, o.channel) : [];
+  const worked = [o.from ?? []].flat();
+  if (!o.chat && !o.inChat && !links.length && (o.onHome || worked.length)) {
+    if (worked.length) await db.update(conversations).set({ unread: true }).where(inArray(conversations.id, worked));
+    notify(userId, ["chats", "tasks"]);
+    const at = worked.length === 1 ? worked[0]! : null;
+    if (!isLooking(userId, at ? `/chat/${at}` : "/home")) void pushTo(userId, shortNote(markdown, at ? chatLink(at) : `${phoneAppUrl()}/home`), at);
+    return null;
+  }
   // a phone or an inbox gets the first lines only; the rest waits in the chat
   const brief = shortNote(markdown, chatLink(id));
   for (const l of links) await CHANNELS()[l.channel].send(l.address, brief, o.notice).catch((error) => console.error(`posting to ${l.channel} failed`, error));
@@ -198,7 +229,7 @@ export async function post(workspaceId: string, userId: string, markdown: string
   if (!links.length && o.email) {
     const user = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { email: true } });
     // sendEmail never throws: a lost email mustn't stop the check-in
-    if (user) await sendEmail(user.email, o.email, ...noteEmail(brief, chatLink(id)));
+    if (user?.email) await sendEmail(user.email, o.email, ...noteEmail(brief, chatLink(id)));
   }
   return links[0]?.channel ?? null;
 }
@@ -334,11 +365,11 @@ export async function converse(l: Link, parts: UIMessage["parts"], out: Out, log
 
 // The agent writing to a teammate first (emplio channels send, task reminders): `post`, after switching their
 // channel to this business if they were talking to another, so their answer comes back here.
-export async function sendTo(workspaceId: string, userId: string, markdown: string, channel?: ChannelName, notice?: Notice) {
+export async function sendTo(workspaceId: string, userId: string, markdown: string, channel?: ChannelName, notice?: Notice, onHome = false) {
   const links = await db.query.channelLinks.findMany({ where: eq(channelLinks.userId, userId) });
   const l = links.find((x) => !channel || x.channel === channel);
   if (l && l.workspaceId !== workspaceId) await setLink(l, { workspaceId });
-  return post(workspaceId, userId, markdown, { notice, channel });
+  return post(workspaceId, userId, markdown, { notice, channel, onHome });
 }
 
 const CHANNELS_USAGE = `usage: emplio channels list                      teammates and where you can message them (Telegram, WhatsApp)
@@ -352,7 +383,7 @@ export async function channelsCommand(workspaceId: string, args: string[]) {
   if (via >= 0) args = args.filter((_, i) => i !== via && i !== via + 1);
   const [sub, email, ...rest] = args;
   const team = await db
-    .select({ id: users.id, name: users.name, email: users.email })
+    .select({ id: users.id, name: users.name, email: signInWith })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(eq(workspaceMembers.workspaceId, workspaceId));
@@ -404,6 +435,9 @@ export async function channelRoutes(app: FastifyInstance) {
       if (!ctx) return;
       const phone = req.body.phone?.trim() ? normalPhone(req.body.phone) : null;
       if (req.body.phone?.trim() && !phone) return reply.code(400).send({ error: "Write it with the country code, like +91 98765 43210." });
+      const me = await db.query.users.findFirst({ where: eq(users.id, ctx.userId), columns: { email: true, phone: true } });
+      // the only thing they sign in with: a new one counts once it's confirmed (/me/phone/verify), and it can't be emptied
+      if (!me?.email && phone !== me?.phone) return reply.code(400).send({ error: phone ? "You sign in with your number. Press Confirm to move to this one." : "You sign in with this number, so it can't be removed." });
       const taken = phone && (await userByPhone(phone));
       if (taken && taken.id !== ctx.userId)
         return reply.code(409).send({

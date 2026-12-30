@@ -78,7 +78,7 @@ export function BrowserStrip({ chat, name, resting, onOpen }: { chat: string; na
   const left = Math.min(Math.max(at.x / size.width - 0.5 / zoom, 0), 1 - 1 / zoom);
   const top = resting ? 0 : Math.min(Math.max(at.y / size.height - (0.5 * share) / zoom, 0), Math.max(0, 1 - share / zoom));
   return (
-    <Button variant="outline" onClick={onOpen} aria-label="See the website" className="flex h-auto w-full max-w-md flex-col items-stretch gap-0 overflow-hidden rounded-2xl p-0 lg:hidden">
+    <Button variant="outline" onClick={onOpen} aria-label="See the website" className="flex h-auto w-full max-w-md flex-col items-stretch gap-0 overflow-hidden rounded-2xl p-0">
       <span className="relative block aspect-video overflow-hidden bg-muted">
         {shot ? (
           <span className="absolute top-0 left-0 block origin-top-left transition-[width,transform] duration-700 ease-out motion-reduce:transition-none" style={{ width: `${zoom * 100}%`, aspectRatio: size.width / size.height, transform: `translate(${-left * 100}%, ${-top * 100}%)` }}>

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
-import { addClient, findClient, listClients } from "./clients";
+import { addClient, clientsCommand, findClient, listClients } from "./clients";
 import { addContact, listContacts, updateContact } from "./contacts";
 import { db } from "./db";
 import { clientHandlers, clientFields, clients, contacts, meetings, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
@@ -41,6 +41,19 @@ test("a client that still has work can't be deleted underneath it", async () => 
 test("clients added at once with the same new fact all get in", async () => {
   const all = await Promise.all(["Alpha", "Beta", "Gamma"].map((n) => addClient(who, { name: `${n} ${tag}`, stage: "prospect", details: { "Return due": "29 Nov" } })));
   expect(all.map((r) => r.ok)).toEqual([true, true, true]);
+});
+
+test("the business itself keeps its own facts, and adding it as a client only warns", async () => {
+  const run = (...args: string[]) => clientsCommand(who, null as never, args);
+  const name = `records-test-${tag}`;
+  expect(await run("add", name)).toContain("is this business itself");
+  expect(await run("update", "own", "GST number=27AAKCK7965P1ZF")).toContain("GST number: 27AAKCK7965P1ZF");
+  // found by its name too, and not in the list of clients
+  expect(await run("show", name)).toContain("27AAKCK7965P1ZF");
+  expect((await listClients(ws!.id)).some((c) => c.name === name)).toBe(false);
+  expect(await run("update", "own", "GST number=")).toContain("no facts yet");
+  // a prospect: no new-client automations run
+  expect(await run("add", name, "--stage", "prospect", "--force")).toStartWith("added");
 });
 
 test("a whole business with clients, contacts, projects and tasks deletes in one go", async () => {
@@ -123,7 +136,7 @@ test("a new client is seen by the people on it and the owner; whoever on the tea
   const [tom] = await db.insert(users).values({ email: `tom-${tag}@example.com`, name: `Tom ${tag}` }).returning();
   await db.insert(workspaceMembers).values([ana!, tom!].map((u) => ({ workspaceId: ws!.id, userId: u.id, role: "member" as const })));
   const as = (u: { id: string }) => ({ workspaceId: ws!.id, userId: u.id, role: "member" as const });
-  const given = await addClient(who, { name: `Umbrella ${tag}`, stage: "prospect", handlers: [ana!.email] });
+  const given = await addClient(who, { name: `Umbrella ${tag}`, stage: "prospect", handlers: [ana!.email!] });
   const own = await addClient(as(tom!), { name: `Wonka ${tag}`, stage: "prospect" });
   const nobody = await addClient(who, { name: `Tyrell ${tag}`, stage: "prospect" });
   if (!given.ok || !own.ok || !nobody.ok) throw new Error("clients");

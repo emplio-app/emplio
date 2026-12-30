@@ -24,7 +24,6 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   CopyIcon,
   CornerDownRightIcon,
   PaperclipIcon,
@@ -49,8 +48,6 @@ import {
   MessageContent,
   MessageResponse,
 } from "@/components/ai-elements/message";
-import { Shimmer } from "@/components/ai-elements/shimmer";
-import { Spinner } from "@/components/ui/spinner";
 import { useDraft } from "@/components/chat/draft";
 import { Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { TrialOver } from "@/components/chat/trial-over";
@@ -81,7 +78,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { haptic } from "@/lib/haptics";
 import { lastPage } from "@/lib/last-page";
 import { canStop, stateOf, useStop } from "@/lib/recent";
-import { RecentOnPhone } from "@/components/chat/recent";
+import { WorkingJobRow } from "@/components/chat/working-jobs";
 
 // The server words the common failures for people (chat.ts replyError); anything else (a browser's "Failed to
 // fetch", a JSON body) gets the general line.
@@ -434,6 +431,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const askingChats = busyJobs.filter((w) => w.status === "asking").map((w) => w.chatId).join(" ");
   const browser = useLiveBrowser(id, messages);
   const narrow = useNarrow();
+  const [jobPanel, setJobPanel] = useState<HTMLElement | null>(null);
+  const [watching, setWatching] = useState<string>();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
   const showFile = useCallback((f: Shown) => {
@@ -1296,47 +1295,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         <>
           {stopDialog}
           {stopJobDialog}
-          {/* what's still going: each opens its chat */}
-          {busyJobs.length > 0 && (
-            <div className="mb-2 flex flex-col gap-1">
-              {busyJobs.map((w) => (
-                <Fragment key={w.id}>
-                  <div className="flex min-w-0 items-center rounded-lg border bg-card text-xs text-muted-foreground">
-                    <Link href={`/chat/${w.chatId}`} title={w.name} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 hover:text-foreground">
-                      {w.status === "working" ? <Spinner className="size-3.5" /> : <CircleHelpIcon className="size-3.5 shrink-0" />}
-                      {w.status === "working" ? (
-                        <Shimmer as="span" className="min-w-0 flex-1 truncate">{w.name}</Shimmer>
-                      ) : (
-                        <span className="min-w-0 flex-1 truncate">{`${w.name} · waiting for your answer`}</span>
-                      )}
-                    </Link>
-                    {/* a question they won't answer: stop it waiting, and the line goes. Still working: stop it, Dec 14: there was no way to stop one from here */}
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={w.status === "asking" ? `Stop ${w.name} waiting` : `Stop ${w.name}`}
-                      title={w.status === "asking" ? "Stop waiting" : "Stop"}
-                      onClick={() =>
-                        confirmStop({
-                          title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
-                          description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now. Work it already finished stays.",
-                          action: "Stop",
-                          onConfirm: () =>
-                            void api(`/tasks/${w.id}`, { status: "cancelled" }, "PATCH").then(() => {
-                              void queryClient.invalidateQueries({ queryKey: ["working", id] });
-                              void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-                            }),
-                        })
-                      }
-                      className="mr-1"
-                    >
-                      {w.status === "asking" ? <XIcon className="size-3.5" /> : <SquareIcon className="size-3 fill-current" />}
-                    </Button>
-                  </div>
-                </Fragment>
-              ))}
-            </div>
-          )}
         </>
       }
     />
@@ -1436,7 +1394,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                         </Button>
                       ))}
                     </div>
-                    <RecentOnPhone />
                   </div>
                 </div>}
               </div>
@@ -1490,6 +1447,28 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                     <DraftQuoteContext value={draftActions}>
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
+                    {/* what's still going of what was asked here */}
+                    {busyJobs.map((w) => (
+                      <WorkingJobRow
+                        key={w.id}
+                        w={w}
+                        panel={jobPanel}
+                        watching={watching === w.id}
+                        onWatch={() => (setWatching(w.id), setOpenFile(null), browser.hide())}
+                        onStop={() =>
+                          confirmStop({
+                            title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
+                            description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now. Work it already finished stays.",
+                            action: "Stop",
+                            onConfirm: () =>
+                              void api(`/tasks/${w.id}`, { status: "cancelled" }, "PATCH").then(() => {
+                                void queryClient.invalidateQueries({ queryKey: ["working", id] });
+                                void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+                              }),
+                          })
+                        }
+                      />
+                    ))}
                     {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
                       <BrowserStrip key={browser.chat} chat={browser.chat} resting={!busy} onOpen={browser.show} />
                     )}
@@ -1559,6 +1538,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         </div>
         <WelcomeDialog />
         <BrowserPanel />
+        {/* a job's browser, made big from its row in the chat */}
+        <div ref={setJobPanel} className="contents" />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>
     </ApprovalsContext>

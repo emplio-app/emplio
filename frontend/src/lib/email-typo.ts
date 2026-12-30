@@ -2,7 +2,7 @@
 const COMMON = ["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "rediffmail.com", "yahoo.co.in"];
 
 // edits (add, drop, change a letter) from one to the other
-function distance(a: string, b: string) {
+export function distance(a: string, b: string) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     const next = [i];

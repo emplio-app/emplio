@@ -66,6 +66,15 @@ type Attachment = {
 };
 
 // fetch() can't report upload progress, XHR can
+// sample files a job starts with (cloud/frontend/public/samples), as if they had picked them
+export const uploadSamples = (urls: string[]) =>
+  Promise.all(
+    urls.map(async (url) => {
+      const got = await fetch(url);
+      if (!got.ok) throw new Error(`${url}: ${got.status}`);
+      return upload(new File([await got.blob()], url.split("/").pop()!), got.headers.get("content-type") ?? "application/octet-stream", () => {}).done;
+    }),
+  );
 export function upload(file: File, mediaType: string, onProgress: (fraction: number) => void) {
   const xhr = new XMLHttpRequest();
   const done = new Promise<FileUIPart>((resolve, reject) => {

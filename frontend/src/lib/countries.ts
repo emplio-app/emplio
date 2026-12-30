@@ -15,4 +15,10 @@ export const COUNTRIES: Country[] = CODES.split(" ")
     const [i, j] = [FIRST.indexOf(a.iso), FIRST.indexOf(b.iso)];
     return i >= 0 || j >= 0 ? (i < 0 ? 99 : i) - (j < 0 ? 99 : j) : a.name.localeCompare(b.name);
   });
+// "+919876543210" as the number box wants it: the country, and the number without its code (the longest code that fits)
+export const splitPhone = (full: string) => {
+  const digits = full.replace(/\D/g, "");
+  const c = COUNTRIES.filter((c) => digits.startsWith(c.dial)).sort((a, b) => b.dial.length - a.dial.length)[0] ?? COUNTRIES[0]!;
+  return { country: c.iso, number: digits.slice(c.dial.length) };
+};
 export const countryOf = (iso: string) => COUNTRIES.find((c) => c.iso === iso) ?? COUNTRIES[0]!;

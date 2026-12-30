@@ -19,31 +19,48 @@ export function stateOf(t: Task): { state: State; label: string } {
 // it has a run behind it or under way, so its chat has something to see
 const begun = (t: Task) => !!t.workConversationId && !t.assigneeId && (t.status !== "todo" || !!t.job || !!t.summary);
 
-// Chats and jobs together, newest first: a job is a chat Emplio works in. Someone else's jobs aren't among yours
-export type Recent = { id: string; title: string; client: string | null; at: string; state: State | "new" | null; label: string; chat?: ConversationSummary; task?: Task };
-export function useRecent() {
+// The chat they share with their phone goes by that app's name; without one, it's a chat like any other
+export const chatName = (c: ConversationSummary) => (c.kind !== "main" || c.channel === "web" ? c.title : c.channel === "whatsapp" ? "WhatsApp" : "Telegram");
+
+// One job started for many clients is one piece of work: the same job, the same day
+// ponytail: told by the day; a mark on the tasks themselves if two rounds in one day must stay apart
+export const batchOf = (t: Task) => (t.job && t.client && !t.assigneeId ? `${t.job} ${t.createdAt.slice(0, 10)}${t.byItself ? " itself" : ""}` : t.id);
+export const batchHref = (key: string) => `/chats?of=${encodeURIComponent(key)}`;
+export const doneOf = (g: Task[]) => `${g.filter((t) => t.status === "done").length} of ${g.length} done`;
+
+// Chats and jobs together, newest first: a job is a chat Emplio works in. Someone else's jobs aren't among yours.
+// own: they started it (a job begun from a chat is in that chat, one that ran by itself only under See all)
+export type Recent = { id: string; href: string; title: string; client: string | null; at: string; state: State | "new" | null; label: string; own: boolean; chat?: ConversationSummary; task?: Task; batch?: Recent[] };
+export function useRecent(old?: Task[]) {
   const me = useMe().data?.user.id;
   const chats = useConversations().data;
-  const tasks = useTasks().data;
-  const main = chats?.find((c) => c.kind === "main");
+  const latest = useTasks().data;
+  const tasks = old ?? latest;
   const ofChat = (c: ConversationSummary): Recent => ({
     id: c.id,
-    title: c.kind === "main" ? "Main chat" : c.title,
+    href: `/chat/${c.id}`,
+    own: true,
+    title: chatName(c),
     client: null,
     at: c.updatedAt,
     chat: c,
     ...(c.waiting ? { state: "needs", label: "Needs you" } : c.running ? { state: "doing", label: "Working" } : c.unread ? { state: "new", label: "New reply" } : { state: null, label: "" }),
   });
+  const ofTask = (t: Task): Recent => ({ id: t.workConversationId!, href: `/chat/${t.workConversationId}`, own: !t.byItself && !t.conversationId, title: t.title, client: t.clientName, at: t.doneAt ?? t.updatedAt, task: t, ...stateOf(t) });
+  const newest = (a: Recent, b: Recent) => b.at.localeCompare(a.at);
+  const batches = Map.groupBy((tasks ?? []).filter((t) => begun(t) && (!t.requesterId || t.requesterId === me)), batchOf);
   const items: Recent[] = [
-    ...(chats ?? []).filter((c) => c.kind !== "main" && !c.archived).map(ofChat),
-    ...(tasks ?? []).filter((t) => begun(t) && (!t.requesterId || t.requesterId === me)).map((t) => ({ id: t.workConversationId!, title: t.title, client: t.clientName, at: t.doneAt ?? t.updatedAt, task: t, ...stateOf(t) })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
-  return { ready: !!chats && !!tasks, main: main && ofChat(main), items, hidden: (chats ?? []).filter((c) => c.kind !== "main" && c.archived).map(ofChat) };
+    ...(chats ?? []).filter((c) => !c.archived).map(ofChat),
+    ...[...batches].map(([key, g]): Recent => {
+      const batch = g.map(ofTask).sort(newest);
+      const first = batch[0]!;
+      if (g.length === 1) return first;
+      const state = (["needs", "doing", "later", "done", "stopped"] as const).find((s) => batch.some((r) => r.state === s))!;
+      return { ...first, id: key, href: batchHref(key), client: `${g.length} clients`, state, label: state === "needs" ? `${doneOf(g)}, needs you` : doneOf(g), batch };
+    }),
+  ].sort(newest);
+  return { ready: !!chats && !!tasks, items, hidden: (chats ?? []).filter((c) => c.archived).map(ofChat) };
 }
-
-// The short list under the menu: a finished job leaves it once they've seen how it ended, a stopped one at once (both stay
-// under Done and See all). The one that's open stays till they leave it
-export const still = (open: string) => (r: Recent) => (r.state !== "done" && r.state !== "stopped") || (r.state === "done" && !!r.task?.unread) || open === `/chat/${r.id}`;
 
 // Stop, for good, and Start again. Asked first: one tap shouldn't end work that's half done
 export const canStop = (t: Task) => !t.assigneeId && (["doing", "waiting"].includes(t.status) || (t.status === "todo" && begun(t)) || t.replying);
