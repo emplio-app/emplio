@@ -3,8 +3,8 @@
 export const MODEL_IDS = {
   // OpenRouter. haiku, sonnet, opus: MODEL_SETS (index.ts) says which Quality runs which
   haiku: "anthropic/claude-haiku-5.5",
-  sonnet: "anthropic/claude-sonnet-5.5",
-  opus: "anthropic/claude-opus-5.5",
+  sonnet: "anthropic/claude-sonnet-5.6",
+  opus: "anthropic/claude-opus-5.6",
   free: "openrouter/free",
   image: "google/gemini-nano-banana-2.1",
   // chat titles, placing notes, finding clients in text
