@@ -28,7 +28,7 @@ import { closeness } from "@/lib/closest";
 import { useNeeds } from "@/lib/needs";
 import { cn } from "@/lib/utils";
 import { FilePanel, OpenFileProvider } from "@/components/files/file-viewer";
-import { batchHref, batchOf, doneOf, stateOf } from "@/lib/recent";
+import { batchHref, batchOf, doneOf, headline, stateOf } from "@/lib/recent";
 import { dayText, daysAway } from "@/lib/when";
 
 // On a computer the page sits in the middle, by its height as it opens. Then it stays put: opening a group, searching or
@@ -165,7 +165,7 @@ function useWork(tasks: Task[], needs: ReturnType<typeof useNeeds>): Work[] {
       {
         id: key,
         title: several ? `${t.title} · ${many(g.length, "client")}` : [t.title, t.clientName].filter(Boolean).join(" · "),
-        about: several ? doneOf(g) : done ? (t.summary ?? "Done") : (t.step ?? "Working on it"),
+        about: several ? doneOf(g) : done ? (headline(t.summary) || "Done") : (t.step ?? "Working on it"),
         at: done ? (t.doneAt ?? t.updatedAt) : t.updatedAt,
         done,
         open: () => {

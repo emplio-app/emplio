@@ -12,12 +12,15 @@ export type State = "doing" | "needs" | "later" | "stopped" | "done";
 export function stateOf(t: Task): { state: State; label: string } {
   // they wrote to one that was finished or stopped: it's on it again. One that's waiting asked them mid-reply, and still does
   if (t.replying && t.status !== "waiting") return { state: "doing", label: "Doing now" };
-  if (t.status === "done") return { state: "done", label: "Done" };
+  // (one only to read is on Home till they've seen it, and needs nothing of them)
+  if (t.status === "done" || (t.status === "review" && !t.toCheck)) return { state: "done", label: "Done" };
   if (t.status === "waiting" || t.status === "review") return { state: "needs", label: "Needs you" };
   if (t.status === "cancelled") return { state: "stopped", label: "Stopped" };
   if (t.status === "todo" && t.dueAt && !t.running) return { state: "later", label: `${t.summary ? "Tries again" : "Starts"} ${dayText(t.dueAt).replace(/^To/, "to")}` };
   return { state: "doing", label: "Doing now" };
 }
+// what came of a job, in one line: the rest of its lines are on its card and in its chat
+export const headline = (summary?: string | null) => summary?.split("\n")[0]!.replace(/:$/, "");
 // it has a run behind it or under way, so its chat has something to see
 const begun = (t: Task) => !!t.workConversationId && !t.assigneeId && (t.status !== "todo" || !!t.job || !!t.summary);
 

@@ -750,6 +750,8 @@ export const tasks = pgTable(
     waitingOn: text(),
     // the latest line on how it's going (a report's first lines, a run's last words), shown under its title
     summary: text(),
+    // finished, and they should look it over before it's used (a draft, a file); false: only to read. null: from before
+    toCheck: boolean(),
     dueAt: timestamp({ withTimezone: true }),
     // the chat it came from
     conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
