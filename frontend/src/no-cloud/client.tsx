@@ -10,4 +10,5 @@ export const useCreditStatus = () => ({ data: undefined as { paused: boolean; us
 export const afterWelcome = async (_country: string, _chat: string): Promise<string | null> => null;
 export const DangerZone = () => null;
 export const FREE_CREDITS = 0;
+export const SAMPLE_JOB = null as { about: string; text: string; files: string[] } | null;
 export const pausedNote = (message: string) => message;

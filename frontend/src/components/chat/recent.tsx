@@ -7,7 +7,7 @@ import { useDraft } from "@/components/chat/draft";
 import { Button } from "@/components/ui/button";
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { still, useRecent, type Recent } from "@/lib/recent";
+import { useRecent, type Recent } from "@/lib/recent";
 import { cn } from "@/lib/utils";
 
 // What a row says at its end without reading: working, waiting on them, something new
@@ -26,12 +26,12 @@ export const Lines = ({ item }: { item: Recent }) => (
   </span>
 );
 
-// On a computer, under the menu
+// On a computer, under the menu: what they started or wrote in, finished or not. A phone has the clock on Home (home-page.tsx)
 export function RecentInMenu() {
   const pathname = usePathname();
   const router = useRouter();
   const { newDraft } = useDraft();
-  const { main, items } = useRecent();
+  const { items } = useRecent();
   return (
     <SidebarGroup className="pt-4">
       <SidebarGroupLabel className="justify-between pr-0">
@@ -41,9 +41,9 @@ export function RecentInMenu() {
         </Button>
       </SidebarGroupLabel>
       <SidebarMenu>
-        {[...(main ? [main] : []), ...items.filter(still(pathname)).slice(0, 12)].map((r) => (
+        {items.filter((r) => r.own).slice(0, 12).map((r) => (
           <SidebarMenuItem key={r.id}>
-            <SidebarMenuButton isActive={pathname === `/chat/${r.id}`} render={<Link href={`/chat/${r.id}`} />} className="h-auto min-h-9 py-1.5">
+            <SidebarMenuButton isActive={pathname === r.href || !!r.batch?.some((b) => pathname === b.href)} render={<Link href={r.href} />} className="h-auto min-h-9 py-1.5">
               <Lines item={r} />
               <Mark item={r} />
             </SidebarMenuButton>
@@ -56,24 +56,5 @@ export function RecentInMenu() {
         </SidebarMenuItem>
       </SidebarMenu>
     </SidebarGroup>
-  );
-}
-
-// On a phone, under a new chat's box
-export function RecentOnPhone() {
-  const { main, items } = useRecent();
-  return (
-    <section className="mt-8 md:hidden" aria-label="Recent">
-      <h3 className="font-sans text-sm font-medium tracking-normal text-muted-foreground">Recent</h3>
-      {[...(main ? [main] : []), ...items.filter(still("")).slice(0, 5)].map((r) => (
-        <Link key={r.id} href={`/chat/${r.id}`} className="flex min-h-14 items-center gap-3 border-b py-2 font-medium">
-          <Lines item={r} />
-          <Mark item={r} />
-        </Link>
-      ))}
-      <Link href="/chats" className="flex min-h-12 items-center text-muted-foreground">
-        See all
-      </Link>
-    </section>
   );
 }

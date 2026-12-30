@@ -180,7 +180,7 @@ export function ImportPanel({ done: after }: { done?: { label: string; go: () =>
           {done.made > 0 && `, and ${done.made} thing${done.made === 1 ? "" : "s"} it made (now in Files)`}.
         </div>
         <div className="text-muted-foreground">
-          {done.sorting ? "Emplio is sorting them now and will tell you in your main chat when it's done." : "Those chats were already here."}
+          {done.sorting ? "Emplio is sorting them now and it shows on Home when it's done." : "Those chats were already here."}
         </div>
         <div className="mt-3 flex gap-2">
           {after && (

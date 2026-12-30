@@ -16,12 +16,12 @@ export function useDebounced<T>(value: T, ms = 250) {
   return settled;
 }
 
-const day = (iso: string) =>
+export const day = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 // "the **invoice** for Acme" → text with the matches marked, starting a few words before the first one
 // so it shows in the two lines there's room for
-function Snippet({ text }: { text: string }) {
+export function Snippet({ text }: { text: string }) {
   const at = text.indexOf("**");
   const from = at > 30 ? text.lastIndexOf(" ", at - 25) + 1 : 0;
   return (

@@ -17,7 +17,7 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
-import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type PlanStep, AUTOMATION_PREFIX, MODEL_SETS, modelFor, isReport, SHOWN_PREFIX, SILENT, type Approval, type ConversationSummary, type NextStep, TASK_PREFIX, type UpdateConversationRequest } from "@emplio/shared";
 import { moveOn, openCardsIn, outcome, waitingIn } from "./approvals";
@@ -1675,7 +1675,6 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get("/conversations", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    // everyone has one, from their first look
     const main = await mainChat(ctx.workspaceId, ctx.userId);
     const [rows, onPhone] = await Promise.all([
       db
@@ -1691,7 +1690,7 @@ export async function chatRoutes(app: FastifyInstance) {
         .from(conversations)
         // background runs (check-ins, automations, tasks done on their own) live under what started them; their
         // results are posted to the main chat. Jobs' chats open from their line, and from the sidebar once opened
-        .where(and(eq(conversations.userId, ctx.userId), eq(conversations.workspaceId, ctx.workspaceId), notInArray(conversations.kind, ["background", "job"])))
+        .where(and(eq(conversations.userId, ctx.userId), eq(conversations.workspaceId, ctx.workspaceId), notInArray(conversations.kind, ["background", "job"]), or(ne(conversations.kind, "main"), exists(db.select({ one: sql`1` }).from(messages).where(eq(messages.conversationId, conversations.id))))))
         .orderBy(desc(conversations.updatedAt))
         .limit(200),
       db.query.channelLinks.findFirst({ where: and(eq(channelLinks.userId, ctx.userId), eq(channelLinks.workspaceId, ctx.workspaceId)), columns: { channel: true } }),

@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gt, isNull, like, max, notInArray, notLike, or } fr
 import { BRIEF_PREFIX, REPORT_PREFIX, JOB_NOTE_PREFIX, JOBS_DONE_PREFIX, SILENT, WORKERS_DONE_PREFIX, type Settings, type Task } from "@emplio/shared";
 import { personFor } from "./automations";
 import { foldIdleChats, generateReply, quiet } from "./chat";
-import { heldBack, mainChat, post } from "./channels";
+import { heldBack, mainChat, post, reachHere } from "./channels";
 import { db } from "./db";
 import { activity, conversations, messages, workspaceMembers, workspaces } from "./db/schema";
 import { isReplying, notify } from "./live";
@@ -136,6 +136,8 @@ export async function briefFor(m: typeof workspaceMembers.$inferSelect, kind: "b
   const chatId = await mainChat(m.workspaceId, m.userId);
   // they're talking in it: next minute
   if (isReplying(chatId)) return;
+  // only for a phone chat (WhatsApp, Telegram): in the app, Home says all of it
+  if (!(await reachHere(m.workspaceId, m.userId)).length) return;
   if (await heldBack(m.workspaceId)) return;
   const who = and(eq(workspaceMembers.workspaceId, m.workspaceId), eq(workspaceMembers.userId, m.userId));
   // claim it: another tick (or server) that read the same briefAt gets nothing

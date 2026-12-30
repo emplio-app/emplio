@@ -2,7 +2,7 @@ import { and, desc, eq, gte, ilike, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { sendEmail } from "./mail";
 import { at, timezoneOf } from "./time";
-import { activity, conversations, users } from "./db/schema";
+import { activity, conversations, signInWith, users } from "./db/schema";
 
 // The activity log: one line for everything that happens in a business, written by the server where it
 // happens (a message, a command, an app action, a file save, a team or settings change...), never by the agent.
@@ -133,7 +133,7 @@ export function query(who: Who, where: SQL[], limit: number) {
       createdAt: activity.createdAt,
       conversationId: activity.conversationId,
       name: users.name,
-      email: users.email,
+      email: signInWith,
       chat: conversations.title,
       // every match, not just the ones shown
       total: sql<number>`(count(*) over ())::int`,

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Message, MessageContent } from "@/components/ai-elements/message";
-import { SAY_FILES, SAY_TEXT, upload } from "@/components/chat/attachments";
+import { SAY_FILES, SAY_TEXT, uploadSamples } from "@/components/chat/attachments";
 import { JUST_JOINED } from "@/components/chat/first-run";
 import { toast } from "sonner";
 import { Logo } from "@/components/logo";
@@ -24,7 +24,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { Spinner } from "@/components/ui/spinner";
 import { KIND_HINT } from "@/components/welcome/welcome-page";
 import { api, API_URL, meQueryKey, useMe } from "@/lib/api";
-import { countryOf } from "@/lib/countries";
+import { countryOf, splitPhone } from "@/lib/countries";
 import { emailTypo } from "@/lib/email-typo";
 import { embeddedBrowser } from "@/lib/embedded-browser";
 import { hideSplash } from "@/lib/splash";
@@ -186,14 +186,7 @@ export function SignUpChat() {
   const keepJob = async () => {
     if (!job) return;
     const samples = start.starts.find(([, text]) => text === job.text)?.[2] ?? [];
-    const files = await Promise.all(
-      samples.map(async (url) => {
-        const got = await fetch(url);
-        if (!got.ok) throw new Error(`${url}: ${got.status}`);
-        const file = new File([await got.blob()], url.split("/").pop()!);
-        return upload(file, got.headers.get("content-type") ?? "application/octet-stream", () => {}).done;
-      }),
-    ).catch(() => []);
+    const files = await uploadSamples(samples).catch(() => []);
     read(() => sessionStorage.setItem(SAY_FILES, JSON.stringify(files)), undefined);
     keep(job.text);
   };
@@ -230,8 +223,14 @@ export function SignUpChat() {
   const contact = byPhone ? `${dial} ${phone}` : email.trim();
 
   useEffect(() => void hideSplash(), []);
-  // the invited email, ready if they pick email
-  useEffect(() => void (invite.data && setEmail((e) => e || invite.data.email)), [invite.data]);
+  // the invited number, or the invited email should they pick email, ready
+  useEffect(() => {
+    if (invite.data?.email) setEmail((e) => e || invite.data.email!);
+    if (!invite.data?.phone) return;
+    const { country, number } = splitPhone(invite.data.phone);
+    setCountry(country);
+    setPhone((p) => p || number);
+  }, [invite.data]);
   useEffect(() => {
     if (step !== "code" || !sentAt) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
