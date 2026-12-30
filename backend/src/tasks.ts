@@ -103,6 +103,8 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     private: t.private,
     updatedAt: t.updatedAt.toISOString(),
     job: t.job,
+    // (an automation's run is made with its own chat as where it came from)
+    byItself: !!t.repeatKey || (!!t.conversationId && t.conversationId === t.workConversationId),
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
     summary: t.summary,
@@ -862,7 +864,7 @@ export async function chase() {
         ? `"${clip(due[0]!.title)}" was due ${when(due[0]!.dueAt!, tz)}. Done?`
         : [`${due.length} tasks due:`, ...due.map((t) => `- ${clip(t.title)}`)].join("\n");
     const about = due.length === 1 ? `${due[0]!.title}, due ${when(due[0]!.dueAt!, tz)}` : `${due.length} tasks due`;
-    const sent = await sendTo(workspaceId, assigneeId!, text, undefined, { kind: "attention", about }).catch((error) => (console.error("task reminder failed", assigneeId, error), null));
+    const sent = await sendTo(workspaceId, assigneeId!, text, undefined, { kind: "attention", about }, true).catch((error) => (console.error("task reminder failed", assigneeId, error), null));
     for (const t of due) record({ workspaceId, userId: assigneeId, kind: "task", summary: `Reminded about "${t.title}"${sent ? ` on ${sent}` : " (no channel connected)"}` });
   }
 
@@ -1154,10 +1156,11 @@ const BODY = {
 };
 
 export async function taskRoutes(app: FastifyInstance) {
-  app.get("/tasks", async (req, reply) => {
+  // old=1: with those finished over 30 days ago (All chats and jobs)
+  app.get<{ Querystring: { old?: string } }>("/tasks", async (req, reply) => {
     const ctx = await context(req, reply);
     if (!ctx) return;
-    return listTasks(ctx, {});
+    return listTasks(ctx, { old: req.query.old === "1" });
   });
 
   // the jobs at work for this chat, or waiting on an answer: a strip over its message box. Polled while the chat is open.

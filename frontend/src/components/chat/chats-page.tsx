@@ -1,10 +1,11 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Task } from "@emplio/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EyeOffIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Fragment, useState } from "react";
 import { RenameInput } from "@/components/chat/app-sidebar";
 import { SearchResults } from "@/components/chat/chat-search";
 import { useDraft } from "@/components/chat/draft";
@@ -14,17 +15,25 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { api, conversationsQueryKey, useArchiveConversation, useRenameConversation } from "@/lib/api";
+import { api, conversationsQueryKey, tasksQueryKey, useArchiveConversation, useRenameConversation } from "@/lib/api";
 import { useRecent, type Recent } from "@/lib/recent";
 import { cn } from "@/lib/utils";
-import { dayText } from "@/lib/when";
+import { dayText, daysAway } from "@/lib/when";
+import { Heading } from "@/components/home/rows";
 
-// Every chat and job, the chat they share with their phone on top
+const dayOf = (r: Recent) => (daysAway(r.at) >= 0 ? "Today" : daysAway(r.at) === -1 ? "Yesterday" : "Earlier");
+
+// Every chat and job there is, what ran by itself too. ?of=: one job done for many clients, a line each
 export function ChatsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { newDraft } = useDraft();
-  const { main, items, hidden } = useRecent();
+  const old = useQuery({ queryKey: [...tasksQueryKey, "old"], queryFn: () => api<Task[]>("/tasks?old=1") });
+  const { items: every, hidden } = useRecent(old.data);
+  const of = useSearchParams().get("of");
+  const batch = of ? every.find((r) => r.id === of) : undefined;
+  // each line's name is who it's for: the job's own name is the page's
+  const items = batch?.batch?.map((r) => ({ ...r, title: r.client ?? r.title, client: null })) ?? every;
   const [q, setQ] = useState("");
   const [shown, setShown] = useState(30);
   const [showHidden, setShowHidden] = useState(false);
@@ -51,10 +60,10 @@ export function ChatsPage() {
         />
       ) : (
         <>
-          <Link href={`/chat/${r.id}`} className={cn("flex min-w-0 flex-1 items-center gap-3 py-2.5", c?.archived ? "text-muted-foreground" : "font-medium")}>
+          <Link href={r.href} className={cn("flex min-w-0 flex-1 items-center gap-3 py-2.5", c?.archived ? "text-muted-foreground" : "font-medium")}>
             <Lines item={r} />
             <Mark item={r} />
-            <span className="shrink-0 text-sm font-normal text-muted-foreground">{c?.kind === "main" && c.channel !== "web" ? `Also on ${c.channel === "whatsapp" ? "WhatsApp" : "Telegram"}` : dayText(r.at)}</span>
+            <span className="shrink-0 text-sm font-normal text-muted-foreground">{r.task?.byItself && <span className="max-md:hidden">Ran by itself · </span>}{dayText(r.at)}</span>
           </Link>
           {c && c.kind !== "main" && (
             <DropdownMenu>
@@ -90,20 +99,28 @@ export function ChatsPage() {
       </header>
       <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 px-4 pb-4 md:pt-14">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold">Chats and jobs</h1>
+          <h1 className="min-w-0 text-2xl font-semibold">{batch?.title ?? "All chats and jobs"}</h1>
           <Button variant="outline" className="h-10" onClick={() => (newDraft(), router.push("/chat"))}>
             <PlusIcon />
             New chat
           </Button>
         </div>
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a chat or job" aria-label="Find a chat or job" className="h-11" />
+        {!batch && <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a chat or job" aria-label="Find a chat or job" className="h-11" />}
         {q.trim() ? (
           <SearchResults query={q} onOpen={() => {}} />
         ) : (
           <div>
             <ul>
-              {main && row(main)}
-              {items.slice(0, shown).map(row)}
+              {items.slice(0, shown).map((r, i, list) => (
+                <Fragment key={r.id}>
+                  {!batch && (!i || dayOf(list[i - 1]!) !== dayOf(r)) && (
+                    <li>
+                      <Heading>{dayOf(r)}</Heading>
+                    </li>
+                  )}
+                  {row(r)}
+                </Fragment>
+              ))}
               {showHidden && hidden.map(row)}
             </ul>
             {items.length > shown && (
@@ -111,7 +128,7 @@ export function ChatsPage() {
                 Show older
               </Button>
             )}
-            {hidden.length > 0 && (
+            {!batch && hidden.length > 0 && (
               <Button variant="ghost" className="text-muted-foreground" onClick={() => setShowHidden(!showHidden)}>
                 {showHidden ? "Put away" : `Hidden (${hidden.length})`}
               </Button>

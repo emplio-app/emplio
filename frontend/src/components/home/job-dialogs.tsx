@@ -174,7 +174,7 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       done();
       // straight to it, to watch it work; several are a list
-      router.push(tasks.length === 1 && tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home?tab=doing");
+      router.push(tasks.length === 1 && tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home");
     },
   });
   const problem = start.error && <p className="pb-2 text-destructive">{start.error.message}</p>;

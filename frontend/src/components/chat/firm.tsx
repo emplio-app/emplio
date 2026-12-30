@@ -5,7 +5,7 @@ import { CheckIcon, ChevronDownIcon, MessagesSquareIcon, PlusIcon, SearchIcon } 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { SearchResults } from "@/components/chat/chat-search";
+import { openSearch } from "@/components/chat/search-everything";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -92,24 +92,10 @@ export function FirmSwitch({ className }: { className?: string }) {
 }
 
 export function SearchButton() {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const change = (o: boolean) => (setOpen(o), o || setQ(""));
   return (
-    <>
-      <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground" aria-label="Search everything" onClick={() => change(true)}>
-        <SearchIcon className="size-5" />
-      </Button>
-      <Dialog open={open} onOpenChange={change}>
-        <DialogContent showCloseButton={false} className="top-[12dvh] flex max-h-[70dvh] translate-y-0 flex-col gap-0 p-0 sm:max-w-lg">
-          <DialogTitle className="sr-only">Search</DialogTitle>
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search clients and chats" aria-label="Search clients and chats" className="h-12 rounded-b-none border-0 border-b px-4 text-base shadow-none focus-visible:ring-0" />
-          <div className="min-h-0 overflow-y-auto">
-            <SearchResults query={q} onOpen={() => change(false)} />
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground" aria-label="Search everything" title="Search (⌘K or Ctrl K)" onClick={openSearch}>
+      <SearchIcon className="size-5" />
+    </Button>
   );
 }
 

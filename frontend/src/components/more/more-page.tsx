@@ -1,25 +1,18 @@
 "use client";
 
 import type { Connection, TeamMember } from "@emplio/shared";
-import { billingRow, CreditMeter } from "@cloud/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BlocksIcon, ChevronRightIcon, CircleHelpIcon, CompassIcon, CreditCardIcon, FolderIcon, ImportIcon, KeyRoundIcon, LightbulbIcon, LogOutIcon, type LucideIcon, MessageCircleIcon, SettingsIcon, SparklesIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { CreditMeter } from "@cloud/client";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ChannelsDialog } from "@/components/chat/channels-dialog";
-import { takeTour } from "@/components/chat/first-run";
-import { IntegrationsDialog } from "@/components/chat/integrations-dialog";
 import { MacNudge } from "@/components/chat/mac-nudge";
-import { WhatsNewDialog } from "@/components/chat/new-version";
-import { SettingsDialog } from "@/components/chat/settings-dialog";
 import { Search } from "@/components/home/rows";
+import { type Item, useMoreItems } from "@/components/more/more-items";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { api, useMe } from "@/lib/api";
 
-// words: what else people call it, for the search. tip: the product tour points at it (first-run.tsx)
-type Item = { name: string; icon: LucideIcon; go: string | (() => void); words: string; end?: string; tip?: string };
 const ROW = "flex min-h-14 w-full cursor-pointer items-center gap-3.5 px-4 py-2 text-left text-lg font-medium transition-colors hover:bg-accent";
 
 function Group({ items }: { items: Item[] }) {
@@ -51,52 +44,15 @@ function Group({ items }: { items: Item[] }) {
 // Everything that isn't work itself, in a few short groups
 export function MorePage() {
   const { data: me } = useMe();
-  const router = useRouter();
-  const pathname = usePathname();
-  const queryClient = useQueryClient();
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState<"apps" | "channels" | "settings" | "news" | null>(null);
-  const shut = (o: boolean) => o || setOpen(null);
   const { data: team } = useQuery({ queryKey: ["team"], queryFn: () => api<TeamMember[]>("/team") });
   const { data: apps } = useQuery({ queryKey: ["connections"], queryFn: () => api<Connection[]>("/connections") });
-  const logout = useMutation({
-    mutationFn: () => api("/auth/logout", {}),
-    // to the chat's sign-in step, in the apps too
-    onSuccess: () => {
-      router.replace("/chat?signin");
-      queryClient.clear();
-    },
-  });
   const connected = Array.isArray(apps) ? apps.filter((a) => a.status === "active").length : 0;
   const firm = me?.workspaces[0];
-  const plan = billingRow(firm?.role);
   const name = me?.user.name || firm?.name || "";
-  const groups: Item[][] = [
-    [
-      { name: "Team", icon: UsersIcon, go: "/team", end: team && team.length > 1 ? String(team.length) : undefined, tip: "team", words: "invite add remove member staff employee people colleague access user" },
-      { name: "WhatsApp and Telegram", icon: MessageCircleIcon, go: () => setOpen("channels"), tip: "m-channels", words: "phone number link message bot talk chat channel" },
-      { name: "Apps", icon: BlocksIcon, go: () => setOpen("apps"), end: connected ? `${connected} connected` : undefined, tip: "m-apps", words: "connect disconnect gmail email mail calendar drive mcp integrations" },
-      { name: "Website sign-ins", icon: KeyRoundIcon, go: "/logins", tip: "m-logins", words: "password login user id portal site gst income tax" },
-    ],
-    [
-      { name: "What Emplio knows", icon: LightbulbIcon, go: "/knowledge", tip: "memory", words: "knows knowledge memory notes rules brain" },
-      { name: "Files", icon: FolderIcon, go: "/files", words: "documents pdf excel made download letterhead" },
-      { name: "Add clients", icon: UserPlusIcon, go: "/clients/add", words: "new client customer import sheet excel photo" },
-      { name: "Bring in from another AI", icon: ImportIcon, go: "/import", words: "chatgpt claude gemini import move" },
-    ],
-    [
-      ...(plan ? [{ name: plan.label, icon: CreditCardIcon, go: plan.href, words: "billing pay payment invoice upgrade credits price subscription" }] : []),
-      { name: "Settings", icon: SettingsIcon, go: () => setOpen("settings"), words: "account name language theme dark notifications delete profile approvals allowed switch business" },
-    ],
-    [
-      { name: "What's new", icon: SparklesIcon, go: () => setOpen("news"), words: "changes updates version" },
-      { name: "Show me around", icon: CompassIcon, go: () => takeTour(pathname, router.push), words: "product tour guide how" },
-      { name: "Help", icon: CircleHelpIcon, go: () => window.open("https://docs.emplio.app", "_blank", "noopener"), words: "docs support how" },
-      { name: "Sign out", icon: LogOutIcon, go: () => logout.mutate(), words: "log out logout leave" },
-    ],
-  ];
+  const { groups, settings, dialogs } = useMoreItems({ team: team && team.length > 1 ? String(team.length) : undefined, apps: connected ? `${connected} connected` : undefined });
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = groups.flat().filter((i) => words.every((w) => `${i.name} ${i.words}`.toLowerCase().includes(w)));
+  const found = [...groups.flat(), ...settings].filter((i) => words.every((w) => `${i.name} ${i.words}`.toLowerCase().includes(w)));
   const list = groups.map((items) => (
     <div key={items[0]!.name} className="mt-5">
       <Group items={items} />
@@ -141,10 +97,7 @@ export function MorePage() {
           </>
         )}
       </div>
-      <IntegrationsDialog open={open === "apps"} onOpenChange={shut} />
-      <ChannelsDialog open={open === "channels"} onOpenChange={shut} />
-      <SettingsDialog open={open === "settings"} onOpenChange={shut} />
-      <WhatsNewDialog open={open === "news"} onOpenChange={shut} />
+      {dialogs}
     </div>
   );
 }

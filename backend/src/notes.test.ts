@@ -35,7 +35,7 @@ test("only their own words, with only numbers they typed, may leave Me", () => {
 test("said here goes to the client's people or the team; read elsewhere, or with nobody watching, stays theirs", async () => {
   await say("Northwind prefers email, never calls");
   await say("We bill on the 1st");
-  const c = await addClient(who, { name: `Northwind ${tag}`, stage: "prospect", handlers: [ana!.email] });
+  const c = await addClient(who, { name: `Northwind ${tag}`, stage: "prospect", handlers: [ana!.email!] });
   if (!c.ok) throw new Error(c.error);
   const told = await saveNote(who, { text: "Prefers email, never calls", client: c.client.slug, from: "prefers email, never calls", watched: true });
   expect(told.ok && told.note.place).toBe(c.client.name);

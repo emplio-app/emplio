@@ -3,10 +3,12 @@
 // Settings: one short page, each row saved as it's changed. Everything else has a default that suits most; the brief's
 // times and the currency can be changed by asking Emplio (backend settings.ts).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BUSINESS_KINDS, type AllowedAction, type SettingsResponse } from "@emplio/shared";
+import { BUSINESS_KINDS, type AllowedAction, type ClientDetail, type SettingsResponse } from "@emplio/shared";
 import { DangerZone } from "@cloud/client";
 import { useEffect, useState, type ReactNode } from "react";
 import { ClientPicker as SearchPicker } from "@/components/clients/client-picker";
+import { Facts } from "@/components/clients/parts";
+import { PhoneDialog, usePhoneSignIn } from "@/components/phone-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -18,11 +20,12 @@ import { setThemeChoice, themeChoice, type ThemeChoice } from "@/lib/theme";
 
 const settingsQueryKey = ["settings"];
 
-export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+// at: the row they searched for, which it opens at (its id)
+export function SettingsDialog({ open, onOpenChange, at }: { open: boolean; onOpenChange: (open: boolean) => void; at?: string }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* no box focused at first: on a phone that would open the keyboard */}
-      <DialogContent initialFocus={false} className="flex max-h-[90dvh] flex-col gap-0 p-0 sm:max-w-lg">
+      {/* no box focused at first, unless it's the one they came for: on a phone that would open the keyboard */}
+      <DialogContent initialFocus={() => (at && document.getElementById(at)) || false} className="flex max-h-[90dvh] flex-col gap-0 p-0 sm:max-w-lg">
         <DialogHeader className="border-b p-4 sm:px-6">
           <DialogTitle>Settings</DialogTitle>
         </DialogHeader>
@@ -78,13 +81,32 @@ function People() {
   return (
     <>
       <NameRow id="your-name" label="Your name" help={`You sign in with ${me.user.email}`} saved={me.user.name ?? ""} save={(name) => api("/me/name", { name })} />
+      <PhoneRow />
       {business && business.role !== "member" && (
         <>
           <NameRow key={business.id} id="business-name" label="Business name" saved={business.name} save={(name) => api(`/workspaces/${business.id}`, { name }, "PATCH")} />
           <KindRow id={business.id} saved={business.kind} />
+          <OwnFacts />
         </>
       )}
     </>
+  );
+}
+
+// their mobile number, which signs them in too once confirmed
+function PhoneRow() {
+  const { data: me } = useMe();
+  const on = usePhoneSignIn();
+  const [open, setOpen] = useState(false);
+  if (!on || !me) return null;
+  const { phone, phoneConfirmed } = me.user;
+  return (
+    <Row label="Your phone number" help={!phone ? "Add it to sign in with it too." : phoneConfirmed ? phone : `${phone}, not confirmed yet`}>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {!phone ? "Add" : phoneConfirmed ? "Change" : "Confirm"}
+      </Button>
+      <PhoneDialog open={open} onOpenChange={setOpen} />
+    </Row>
   );
 }
 
@@ -94,9 +116,26 @@ function KindRow({ id, saved }: { id: string; saved: string | null }) {
   const m = useMutation({ mutationFn: (kind: string) => api(`/workspaces/${id}`, { kind }, "PATCH"), onSuccess: () => queryClient.invalidateQueries({ queryKey: meQueryKey }) });
   const items = BUSINESS_KINDS.map((k) => ({ value: k.id, label: k.label }));
   return (
-    <Row label="Kind of work" help="Its ready-made jobs show on Home." error={m.error?.message} wide>
-      <SearchPicker items={items} value={saved ?? ""} label="Kind of work" search="Search" empty="Nothing matches." onChange={(k) => k !== saved && m.mutate(k)} className="w-full" />
+    <Row id="business-kind" label="Kind of work" help="Its ready-made jobs show on Home." error={m.error?.message} wide>
+      <SearchPicker id="business-kind" items={items} value={saved ?? ""} label="Kind of work" search="Search" empty="Nothing matches." onChange={(k) => k !== saved && m.mutate(k)} className="w-full" />
     </Row>
+  );
+}
+
+// the business's own GST number, PAN and the like, as a client has them: for the jobs it does for itself
+function OwnFacts() {
+  const queryClient = useQueryClient();
+  const queryKey = ["business-details"];
+  const { data } = useQuery({ queryKey, queryFn: () => api<ClientDetail[]>("/business/details") });
+  const save = useMutation({ mutationFn: (details: Record<string, string | null>) => api<ClientDetail[]>("/business/details", { details }, "PATCH"), onSuccess: (d) => queryClient.setQueryData(queryKey, d) });
+  if (!data) return null;
+  return (
+    <div className="grid gap-2 py-4">
+      <h3 className="text-sm font-medium">Business details</h3>
+      <p className="text-xs text-muted-foreground">GST number, PAN and so on, for work Emplio does for your own firm.</p>
+      {save.error && <p className="text-xs text-destructive">{save.error.message}</p>}
+      <Facts facts={data} onSave={(d) => save.mutate(d)} />
+    </div>
   );
 }
 

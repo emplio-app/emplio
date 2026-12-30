@@ -5,7 +5,8 @@ export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
 import { basename } from "node:path";
 import { MAGIC, MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
-import { addMember, changeMember, listTeam, setManager, setTitle } from "./team";
+import { loginPhone } from "./auth";
+import { addMember, changeMember, inviteMessage, listTeam, setManager, setTitle } from "./team";
 import { BOX_EMAIL, bundleFor, createFile, ensureRepo, listPaths, pushBundle, readFile, writeFiles } from "./gitea";
 import { sharedWith, writableRegex } from "./private";
 import { handles, meetingOf, meetingPrivate, parseArgs, privateOf, projectPrivate } from "./records";
@@ -2476,7 +2477,10 @@ const boxKey = (s: Session) => `${s.workspaceId}/${s.user.id}`;
 // Team changes `emplio team` asked for, run as this chat's person (same checks as the Team screen).
 async function teamOp(s: Session, line: string) {
   const ctx = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, role: s.role };
-  const [op, email = "", arg, name] = line.split("\t");
+  const [op, given = "", arg, name] = line.split("\t");
+  // someone added by phone goes by their number
+  const address = (who: string) => (loginPhone(who) ? `+${loginPhone(who)}` : who.trim().toLowerCase());
+  const email = address(given);
   if (op === "list") {
     const team = await listTeam(s.workspaceId);
     return team
@@ -2489,8 +2493,12 @@ async function teamOp(s: Session, line: string) {
   if (op === "add") {
     const role = arg === "admin" ? "admin" : "member";
     const add = async () => {
-      const added = await addMember(ctx, { email, name, role });
+      const added = await addMember(ctx, { ...(email.startsWith("+") ? { phone: email } : { email }), name, role });
       if (!added.ok) return `error: ${added.error}`;
+      if (email.startsWith("+")) {
+        const message = await inviteMessage(ctx, added.member.id);
+        return `added ${name} (${email}) as ${added.member.role}. Nothing was sent: ${message.ok ? `give the person you're talking to this message to send them on WhatsApp:\n\n${message.text}` : "they can sign in with that number"}`;
+      }
       const invite = added.emailed ? "invite email sent" : "invite email NOT sent (email isn't set up); they can still log in with this address";
       return `added ${email} as ${added.member.role}; ${invite}`;
     };
@@ -2499,7 +2507,7 @@ async function teamOp(s: Session, line: string) {
     return refused ?? add();
   }
   const team = await listTeam(s.workspaceId);
-  const member = team.find((m) => m.email === email.trim().toLowerCase());
+  const member = team.find((m) => m.email === email);
   if (!member) return `error: ${email} isn't on the team.`;
   if (op === "remove" || op === "role") {
     const title = op === "remove" ? `Remove ${member.name ?? email} from the team` : `Make ${member.name ?? email} ${arg}`;
@@ -2511,7 +2519,7 @@ async function teamOp(s: Session, line: string) {
     return set.ok ? `${email}'s title is ${arg === "none" ? "cleared" : arg}` : `error: ${set.error}`;
   }
   if (op === "manager") {
-    const lead = arg === "none" ? null : team.find((m) => m.email === arg?.trim().toLowerCase());
+    const lead = arg === "none" ? null : team.find((m) => m.email === address(arg ?? ""));
     if (lead === undefined) return `error: ${arg} isn't on the team (or say none).`;
     const set = await setManager(ctx, member.id, lead?.id ?? null);
     return set.ok ? (lead ? `${email} now reports to ${lead.email}` : `${email} no longer reports to anyone`) : `error: ${set.error}`;

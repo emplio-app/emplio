@@ -21,7 +21,7 @@ import { generateReply, lastWords, loadMessages, quiet, wake } from "./chat";
 import { chatLink, heldBack, post } from "./channels";
 import { db } from "./db";
 import { record } from "./activity";
-import { automationRuns, automations, connections, conversations, tasks, users, workspaceMembers, workspaces, jobTools } from "./db/schema";
+import { automationRuns, automations, connections, conversations, tasks, signInWith, users, workspaceMembers, workspaces, jobTools } from "./db/schema";
 import { listClients, pickClients } from "./clients";
 import { lastAuthor, listFolder, readFile, writeFile } from "./gitea";
 import { connectCard, getAction, getTrigger, listTriggers, runAction, startTrigger, stopTrigger, triggerPlan } from "./integrations";
@@ -218,7 +218,7 @@ async function makeWork(row: Row, reason: (typeof WHEN)[number], o: { event?: un
   // the person behind it hears of a round for many clients, or of one that failed; a single task speaks for itself
   const name = `**${title!.trim()}**`;
   if (error && !made) await post(row.workspaceId, row.userId, `**Automation "${row.name}"** failed: ${error}`).catch(() => {});
-  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.job ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.job ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on Home.`).catch(() => {});
+  else if (made && row.clients) await post(row.workspaceId, row.userId, `${name}${period ? ` for ${period}` : ""}: ${row.job ? "started" : "a task added"} for ${made} client${made === 1 ? "" : "s"}${row.job ? "" : `, due ${due.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}. It's on Home.`, { onHome: true }).catch(() => {});
 }
 
 // A client added at, or moved into, an active stage from a prospect one (clients.ts): the automations for each new client, for them.
@@ -255,7 +255,7 @@ async function build(workspaceId: string, name: string, sha: string, old: Row | 
         .select({ id: users.id, role: workspaceMembers.role })
         .from(workspaceMembers)
         .innerJoin(users, eq(users.id, workspaceMembers.userId))
-        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.email, author.email.toLowerCase())))
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(signInWith, author.email.toLowerCase())))
     : [];
   const parsed = parseAutomation(text ?? "", await timezoneOf(member?.id));
   const base = { workspaceId, name, sha, userId: member?.id ?? null, provider: null, externalId: null, nextRunAt: null, pollState: null, updatedAt: new Date() };
@@ -276,7 +276,7 @@ async function build(workspaceId: string, name: string, sha: string, old: Row | 
       .select({ id: users.id })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
-      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.email, reader)));
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(signInWith, reader)));
     if (!them) values.error = `${reader} isn't on the team (for: takes a teammate's email)`;
     else if (values.actions!.length) values.error = "a run for: someone else only reads and tells them; take out what it sends or changes";
     values.userId = them?.id ?? null;
@@ -343,7 +343,7 @@ export function syncAutomations(workspaceId: string): Promise<void> {
 // Who a run acts as: the person behind the automation, with their current role.
 export async function personFor(workspaceId: string, userId: string): Promise<Ctx | null> {
   const [m] = await db
-    .select({ name: users.name, email: users.email, role: workspaceMembers.role, workspaceName: workspaces.name })
+    .select({ name: users.name, email: signInWith, role: workspaceMembers.role, workspaceName: workspaces.name })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
@@ -502,7 +502,7 @@ const toRun = (r: typeof automationRuns.$inferSelect): AutomationRun => ({
 export async function listAutomations(workspaceId: string): Promise<Automation[]> {
   await syncAutomations(workspaceId);
   const rows = await db
-    .select({ a: automations, ownerName: users.name, ownerEmail: users.email })
+    .select({ a: automations, ownerName: users.name, ownerEmail: signInWith })
     .from(automations)
     .leftJoin(users, eq(users.id, automations.userId))
     .where(eq(automations.workspaceId, workspaceId))

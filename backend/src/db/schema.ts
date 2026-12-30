@@ -15,7 +15,8 @@ export const saidText = (parts: SQL | ReturnType<typeof jsonb>): SQL =>
 
 export const users = pgTable("users", {
   id: uuid().primaryKey().defaultRandom(),
-  email: text().notNull().unique(),
+  // null: added to a team by phone number and never gave one; then the number is how they sign in (signInWith)
+  email: text().unique(),
   // null until the user finishes onboarding after verifying their email
   name: text(),
   // mobile number, digits only with the country code (919876543210): how channels recognise them
@@ -60,6 +61,8 @@ export const workspaces = pgTable("workspaces", {
   currency: text().notNull().default("INR"),
   // what kind of business it is (shared kinds.ts), picked on the welcome page; null until picked
   kind: text(),
+  // its own facts (GST number, PAN), as a client's are kept: by key, named by the client fields (clients.ts ownFirm)
+  details: jsonb().$type<Record<string, string>>().notNull().default({}),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   // when someone last sent a message, within 5 minutes. Kept by a database trigger on activity, for the console's list.
   lastActiveAt: timestamp({ withTimezone: true }),
@@ -71,6 +74,9 @@ export const workspaces = pgTable("workspaces", {
 ]);
 
 export const memberRole = pgEnum("member_role", ["owner", "admin", "member"]);
+
+// What someone signs in with, and what lists and commands call them by: their email, else their number (+919876543210)
+export const signInWith = sql<string>`coalesce(${users.email}, '+' || ${users.phone}, '')`;
 
 export const workspaceMembers = pgTable(
   "workspace_members",
