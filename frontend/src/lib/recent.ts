@@ -10,9 +10,11 @@ import { dayText } from "@/lib/when";
 // How one of Emplio's jobs is going, in the same few words wherever it shows
 export type State = "doing" | "needs" | "later" | "stopped" | "done";
 export function stateOf(t: Task): { state: State; label: string } {
+  // they wrote to one that was finished or stopped: it's on it again. One that's waiting asked them mid-reply, and still does
+  if (t.replying && t.status !== "waiting") return { state: "doing", label: "Doing now" };
   if (t.status === "done") return { state: "done", label: "Done" };
   if (t.status === "waiting" || t.status === "review") return { state: "needs", label: "Needs you" };
-  if (t.status === "cancelled") return t.replying ? { state: "doing", label: "Doing now" } : { state: "stopped", label: "Stopped" };
+  if (t.status === "cancelled") return { state: "stopped", label: "Stopped" };
   if (t.status === "todo" && t.dueAt && !t.running) return { state: "later", label: `${t.summary ? "Tries again" : "Starts"} ${dayText(t.dueAt).replace(/^To/, "to")}` };
   return { state: "doing", label: "Doing now" };
 }

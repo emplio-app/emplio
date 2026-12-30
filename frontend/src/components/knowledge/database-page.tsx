@@ -3,8 +3,8 @@
 import type { DbRows, DbTable } from "@emplio/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, FilterIcon, LockIcon, SearchIcon, XIcon } from "lucide-react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useBack } from "@/lib/last-page";
 import { useDeferredValue, useState } from "react";
 import { toast } from "sonner";
 import { useAskOpen } from "@/components/chat/composer";
@@ -59,6 +59,7 @@ export function DatabasePage() {
   const qc = useQueryClient();
   // which one: from the Files page
   const open = useSearchParams().get("table");
+  const goBack = useBack("/files");
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>(null);
@@ -105,7 +106,7 @@ export function DatabasePage() {
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
-        <Button size="icon" variant="ghost" aria-label="Files" nativeButton={false} render={<Link href="/files" />}>
+        <Button size="icon" variant="ghost" aria-label="Back" onClick={goBack}>
           <ChevronLeftIcon />
         </Button>
         <h1 className="flex min-w-0 items-center gap-2 font-semibold">

@@ -12,5 +12,7 @@ test("a file whose bytes aren't its type goes to the computer, not the model", a
   expect(a!.type).toBe("text");
   expect(a!.text).toContain("/work/in/ITR.pdf");
   expect(b!.url).toStartWith("data:application/pdf;base64,");
+  // shown to the AI, with where it is, so a job can be handed it
+  expect(m!.parts[2]).toEqual({ type: "text", text: '("FS.pdf" is at /work/in/FS.pdf)' });
   await Promise.all([removeStored(fake.url), removeStored(real.url)]);
 });

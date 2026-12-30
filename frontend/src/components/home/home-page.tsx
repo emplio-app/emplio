@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, HistoryIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SAY_FILES, SAY_TEXT, uploadSamples } from "@/components/chat/attachments";
 import { AutomationsDialog } from "@/components/chat/automations-dialog";
@@ -31,6 +31,34 @@ import { FilePanel, OpenFileProvider } from "@/components/files/file-viewer";
 import { batchHref, batchOf, doneOf, stateOf } from "@/lib/recent";
 import { dayText, daysAway } from "@/lib/when";
 
+// On a computer the page sits in the middle, by its height as it opens. Then it stays put: opening a group, searching or
+// new work coming in never moves the box they're typing in. Only a window of another height places it again.
+let lastTop = "9vh";
+function useMiddle(ready: boolean) {
+  const page = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(lastTop);
+  useLayoutEffect(() => {
+    const el = page.current;
+    const around = el?.parentElement;
+    if (!ready || !el || !around) return;
+    let height = 0;
+    const place = () => {
+      if (around.clientHeight === height) return;
+      height = around.clientHeight;
+      const { paddingTop, paddingBottom } = getComputedStyle(el);
+      const inside = el.offsetHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+      // never under the button that hides the menu
+      lastTop = `${Math.max(56, Math.round((height - inside) / 2))}px`;
+      setTop(lastTop);
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(around);
+    return () => watch.disconnect();
+  }, [ready]);
+  return { ref: page, style: { "--top": top } as React.CSSProperties };
+}
+
 // Home, all on one page: say what you need, in one box; then one list of what's going on (what waits on them, what's
 // running, what just finished), a line for each piece of work; then every job there is to start
 export function HomePage() {
@@ -38,6 +66,10 @@ export function HomePage() {
   const jobs = useSavedJobs().data;
   const tasks = useTasks().data;
   const credit = useCreditStatus().data;
+  const ready = !!jobs && !!tasks && needs.ready;
+  // these add lines too: wait for them before finding the middle
+  const [autos, chats] = [useAutomations().isPending, useConversations().isPending];
+  const middle = useMiddle(ready && !autos && !chats);
   const [typed, setTyped] = useState("");
   const [file, setFile] = useState<Parameters<typeof FilePanel>[0]["file"]>(null);
   const q = typed.trim();
@@ -47,7 +79,7 @@ export function HomePage() {
     <div className="flex min-h-0 flex-1">
     <div className="under-tabs relative min-h-0 min-w-0 flex-1 overflow-y-auto">
       <SidebarTrigger className="absolute top-3 left-3 max-md:hidden" />
-      <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-6 md:pt-[9vh]">
+      <div {...middle} className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-6 md:pt-[var(--top)]">
         {/* beside the menu on a computer, and under More: here only once it's about to stop them */}
         {credit && (credit.paused || credit.usedPct >= 95) && (
           <div className="empty:hidden md:hidden">
@@ -73,7 +105,7 @@ export function HomePage() {
           )}
         </div>
         {/* together, so nothing moves under their finger as the lists come in */}
-        {!jobs || !tasks || !needs.ready ? (
+        {!ready ? (
           <Loading />
         ) : (
           <>
@@ -201,7 +233,7 @@ const repeats = (a: Automation) =>
   a.when === "schedule" ? everyWords(a.schedule ?? "") : a.when === "new client" ? "For each new client" : a.when === "trigger" ? "By itself, when something comes in" : "";
 
 const line = "flex min-h-12 w-full cursor-pointer items-center gap-3 py-1.5 text-left text-base";
-// a job on Home: its name, and when it's due if that's near
+// a job on Home: its name, a few words on what it does (or when it repeats), and when it's due if that's near
 function JobLine({ job, repeats }: { job: SavedJob; repeats?: string }) {
   const [open, setOpen] = useState(false);
   const days = job.dueOn ? daysAway(job.dueOn) : -1;
@@ -210,7 +242,7 @@ function JobLine({ job, repeats }: { job: SavedJob; repeats?: string }) {
       <button type="button" onClick={() => setOpen(true)} className={line}>
         <span className="min-w-0 flex-1">
           <span className="block leading-snug break-words">{job.name}</span>
-          {repeats && <span className="block truncate text-sm text-muted-foreground">↻ {repeats}</span>}
+          {(repeats || job.hint) && <span className="block truncate text-sm text-muted-foreground">{repeats ? `↻ ${repeats}` : job.hint}</span>}
         </span>
         {days >= 0 && days <= 14 && <span className={cn("shrink-0 text-sm", days <= 3 ? "text-warning" : "text-muted-foreground")}>Due {dayText(job.dueOn!)}</span>}
         <Arrow />
@@ -220,9 +252,22 @@ function JobLine({ job, repeats }: { job: SavedJob; repeats?: string }) {
   );
 }
 
+// what the list is, for someone who has never seen it. children: the search, once there's enough to search
+const JobsTitle = ({ children }: { children?: React.ReactNode }) => (
+  <div className="mb-3">
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="font-sans text-lg font-semibold tracking-normal">Jobs</h2>
+      {children}
+    </div>
+    <p className={cn("text-muted-foreground", children && "mt-1")}>Work Emplio does for you. Tap one to start.</p>
+  </div>
+);
+
 // a kind of work shows this many (one more if that's all of them); with more jobs than LOTS, each kind is folded to a line
 const FEW = 4;
 const LOTS = 30;
+// left and right on a computer, one under the other on a phone
+const sides = "grid items-start gap-x-12 md:grid-cols-2";
 type Group = { name: string; rows: React.ReactNode[] };
 
 function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
@@ -270,7 +315,8 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
     return (
       <section data-tip="home-jobs" data-tip-side="top" aria-label="Jobs">
         <Sample tasks={tasks} />
-        <div className="grid items-start gap-x-12 md:grid-cols-2">
+        <JobsTitle />
+        <div className={sides}>
           {columns(groups).map((c, i) => (
             <div key={i} className="min-w-0">
               {c.map((g) => (
@@ -287,27 +333,30 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
   const found = closest(jobs, find);
   return (
     <section data-tip="home-jobs" data-tip-side="top" aria-label="Jobs">
-      <Search label="Find a job" value={find} onChange={setFind} />
+      <JobsTitle>
+        <Search quiet label="Find a job" value={find} onChange={setFind} />
+      </JobsTitle>
       {find.trim() ? (
-        found.length ? <div className="mt-2">{found.map(job)}</div> : <p className="py-6 text-muted-foreground">No job by that name. Say what you need in the box above.</p>
+        found.length ? <div className={sides}>{found.map(job)}</div> : <p className="py-6 text-muted-foreground">No job by that name. Say what you need in the box above.</p>
       ) : (
         <>
-          {most.length > 0 && (
-            <>
-              <Heading>Used most</Heading>
-              {most.map(job)}
-            </>
-          )}
-          <div className="mt-4 border-t">
-            {groups.map((g) => (
-              <Collapsible key={g.name} className="border-b">
-                <CollapsibleTrigger className="group flex min-h-14 w-full cursor-pointer items-center gap-3 text-left text-base font-medium">
-                  <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                  <span className="font-normal text-muted-foreground">{g.rows.length}</span>
-                  <ChevronDownIcon className="size-5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pb-2">{g.rows}</CollapsibleContent>
-              </Collapsible>
+          {most.length > 0 && <Heading>Used most</Heading>}
+          <div className={sides}>{most.map(job)}</div>
+          <div className={cn(sides, most.length > 0 && "mt-4")}>
+            {columns(groups, () => 1).map((c, i) => (
+              // on a phone the second carries on from the first: one line between them, not two
+              <div key={i} className="min-w-0 border-t empty:hidden max-md:not-first:border-t-0">
+                {c.map((g) => (
+                  <Collapsible key={g.name} className="border-b">
+                    <CollapsibleTrigger className="group flex min-h-14 w-full cursor-pointer items-center gap-3 text-left text-base font-medium">
+                      <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                      <span className="font-normal text-muted-foreground">{g.rows.length}</span>
+                      <ChevronDownIcon className="size-5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pb-2">{g.rows}</CollapsibleContent>
+                  </Collapsible>
+                ))}
+              </div>
             ))}
           </div>
         </>
@@ -318,8 +367,7 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
 }
 
 // two columns about as long as each other, in the order they come; opening one never moves another across
-function columns(groups: Group[]) {
-  const size = (g: Group) => 2 + Math.min(g.rows.length, FEW + 1);
+function columns(groups: Group[], size = (g: Group) => 2 + Math.min(g.rows.length, FEW + 1)) {
   const half = groups.reduce((n, g) => n + size(g), 0) / 2;
   let n = 0;
   const left = groups.filter((g, i) => ((n += size(g)), i === 0 || n - size(g) / 2 <= half));
@@ -368,7 +416,7 @@ function Sample({ tasks }: { tasks: Task[] }) {
   );
 }
 
-// A job to start, right where it's listed: what it asks for is a dialog over the page, and once it runs they're taken to it (a client's page)
+// A job to start, right where it's listed: what it asks for is a dialog over the page, and it runs in the background while they stay here (a client's page)
 export function JobRow({ job, client }: { job: SavedJob; client?: string }) {
   const [open, setOpen] = useState(false);
   const mine = new Set(useNeeds().tasks.map((t) => t.id));

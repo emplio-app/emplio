@@ -1,6 +1,6 @@
 "use client";
 
-import type { Automation, Client, JobStart, SavedJob } from "@emplio/shared";
+import type { Automation, Client, JobStart, SavedJob, Task } from "@emplio/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon, PaperclipIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { api, automationsQueryKey, clientsQueryKey, tasksQueryKey, useAutomations, useClients, useMe, useTasks } from "@/lib/api";
+import { batchHref, batchOf } from "@/lib/recent";
 import { cn } from "@/lib/utils";
 
 // Starting a job, and having it repeat: both in a dialog over the page they're on, which stays (backend saved-jobs.ts)
@@ -105,16 +106,19 @@ function ClientTicks({ on, onChange, every, onEvery }: { on: string[]; onChange:
 }
 
 export function StartJobDialog({ job, client, open, onOpenChange }: { job: SavedJob; client?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  // kept here, not in the form: a tap beside the dialog closes it, and what was typed is there when it's opened again
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const started = () => (setAnswers({}), setNote(""), onOpenChange(false));
   return (
-    // a tap beside it doesn't throw away what was typed
-    <Dialog open={open} onOpenChange={onOpenChange} disablePointerDismissal>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88dvh] flex-col gap-3 overflow-y-auto bg-background px-5 pt-5 pb-0 text-base sm:max-w-lg">
         <DialogTitle className="pr-10 text-2xl leading-7 font-bold break-words">{job.name}</DialogTitle>
         <DialogDescription className="sr-only">{job.hint || "Start this job"}</DialogDescription>
         <Link href={`/jobs/${encodeURIComponent(job.key)}`} className="-my-1.5 flex h-11 items-center self-start font-semibold text-primary">
           How Emplio does this
         </Link>
-        {open && <StartJob job={job} client={client} done={() => onOpenChange(false)} />}
+        {open && <StartJob job={job} client={client} answers={answers} setAnswers={setAnswers} note={note} setNote={setNote} done={started} />}
       </DialogContent>
     </Dialog>
   );
@@ -139,18 +143,19 @@ const forWhom = (on: string[]) => {
   return [n < on.length && "your firm", n > 0 && many(n, "client")].filter(Boolean).join(" and ");
 };
 // Pick the clients, then fill in what's known. client: the one they came from
-function StartJob({ job, client, done }: { job: SavedJob; client?: string; done: () => void }) {
+type Typed = { answers: Record<string, string>; setAnswers: React.Dispatch<React.SetStateAction<Record<string, string>>>; note: string; setNote: (note: string) => void };
+function StartJob({ job, client, answers, setAnswers, note, setNote, done }: { job: SavedJob; client?: string; done: () => void } & Typed) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const clients = useCurrentClients();
   const taken = useTaken(job);
   const firm = useMe().data?.workspaces[0]?.name ?? "Your firm";
   const [on, setOn] = useState<string[]>(client ? [client] : []);
+  // a note left from before is shown, never sent unseen
+  const [noted] = useState(!!note.trim());
   // straight to filling in when there's nobody to pick
-  const [filling, setFilling] = useState(!job.forClient || !!client);
+  const [filling, setFilling] = useState(!job.forClient || !!client || noted);
   const [q, setQ] = useState("");
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [note, setNote] = useState("");
   const files = useAttachments();
   const picker = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -173,8 +178,13 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
     onSuccess: ({ tasks }) => {
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       done();
-      // straight to it, to watch it work; several are a list
-      router.push(tasks.length === 1 && tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home");
+      // it works in the background and they stay where they are; Home lists it. Opened only when they ask to see it
+      const open = () => {
+        if (tasks.length === 1) return router.push(tasks[0]!.chatId ? `/chat/${tasks[0]!.chatId}` : "/home");
+        const of = queryClient.getQueryData<Task[]>(tasksQueryKey)?.find((t) => t.client && tasks.some((x) => x.id === t.id));
+        router.push(of ? batchHref(batchOf(of)) : "/home");
+      };
+      toast(on.length > 1 ? `Started for ${forWhom(on)}` : "Started", { description: job.name, duration: 8000, action: { label: "Open", onClick: open } });
     },
   });
   const problem = start.error && <p className="pb-2 text-destructive">{start.error.message}</p>;
@@ -224,7 +234,7 @@ function StartJob({ job, client, done }: { job: SavedJob; client?: string; done:
             {filesField}
           </>
         ) : (
-          <Collapsible className="-mt-2" onOpenChange={(o) => o && toEnd(form.current)}>
+          <Collapsible className="-mt-2" defaultOpen={noted} onOpenChange={(o) => o && toEnd(form.current)}>
             <CollapsibleTrigger className="group flex h-12 w-full cursor-pointer items-center justify-between text-left font-medium text-muted-foreground">
               Add more
               <ChevronDownIcon className="size-5 transition-transform group-data-panel-open:rotate-180" />

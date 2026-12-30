@@ -78,6 +78,17 @@ export function settle(id: string, reply: Reply) {
 
 export const isReplying = (id: string) => replies.has(id);
 
+// What the reply in this chat is doing now, in the words its own chat shows for it ("Opening the store's cart"): its latest action's
+export function doingNow(id: string) {
+  const said = (c: UIMessageChunk) => (c.type === "tool-input-available" ? (c.input as { description?: unknown } | undefined)?.description : undefined);
+  const chunks = replies.get(id)?.chunks ?? [];
+  for (let i = chunks.length - 1; i >= 0; i--) {
+    const words = said(chunks[i]!);
+    if (typeof words === "string" && words) return words;
+  }
+  return null;
+}
+
 // Chats with a voice call open (voice.ts), counted: the replies there are spoken, so they're written to be heard
 const calls = new Map<string, number>();
 export const onCall = (id: string) => (calls.get(id) ?? 0) > 0;

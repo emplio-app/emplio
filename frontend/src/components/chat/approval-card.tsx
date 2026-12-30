@@ -104,7 +104,7 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
   const repliedAfter = useContext(ReplyContext) !== undefined;
   const [open, setOpen] = useState(false);
   const now = kept ?? card;
-  const gone = now.expiresAt ? Date.parse(now.expiresAt) < Date.now() : !waiting;
+  const gone = now.expiresAt ? Date.parse(now.expiresAt) < Date.now() : !kept && !waiting;
   const approval = now.decision ? now : !kept && repliedAfter ? { ...now, decision: "skipped" as const } : gone ? { ...now, decision: "timeout" as const } : now;
   const allowed = approval.decision === "once" || approval.decision === "always";
   const failed = allowed && approval.result?.ok === false;

@@ -85,6 +85,7 @@ export const listNotes = (w: Pick<Who, "workspaceId" | "userId">, of: { clientId
       and(
         eq(notes.workspaceId, w.workspaceId),
         isNull(notes.removedAt),
+        isNull(notes.site),
         of === "me" ? eq(notes.userId, w.userId) : isNull(notes.userId),
         typeof of === "object" ? eq(notes.clientId, of.clientId) : isNull(notes.clientId),
       ),
@@ -193,9 +194,10 @@ export async function noteRoutes(app: FastifyInstance) {
       .select({ n: notes, client: clients.name })
       .from(notes)
       .leftJoin(clients, eq(clients.id, notes.clientId))
-      .where(and(eq(notes.workspaceId, ctx.workspaceId), eq(notes.conversationId, req.params.id), eq(notes.byId, ctx.userId), isNull(notes.removedAt), gte(notes.createdAt, sql`(select max(${messages.createdAt}) from ${messages} where ${messages.conversationId} = ${req.params.id} and ${messages.role} = 'user')`)))
+      .where(and(eq(notes.workspaceId, ctx.workspaceId), eq(notes.conversationId, req.params.id), eq(notes.byId, ctx.userId), isNull(notes.removedAt), isNull(notes.site), gte(notes.createdAt, sql`(select max(${messages.createdAt}) from ${messages} where ${messages.conversationId} = ${req.params.id} and ${messages.role} = 'user')`)))
       .orderBy(asc(notes.createdAt));
-    return rows.map(({ n, client }): Note => ({ id: n.id, text: n.text, place: n.userId ? "Me" : (client ?? "Company"), at: n.createdAt.toISOString() }));
+    const { keptFrom } = await import("./saved-jobs");
+    return [...rows.map(({ n, client }): Note => ({ id: n.id, text: n.text, place: n.userId ? "Me" : (client ?? "Company"), at: n.createdAt.toISOString() })), ...(await keptFrom(ctx, req.params.id))];
   });
   app.post<{ Params: { id: string } }>("/notes/:id/undo", { schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } }, async (req, reply) => {
     const ctx = await context(req, reply);

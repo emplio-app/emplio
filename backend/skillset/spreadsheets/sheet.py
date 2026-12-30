@@ -2,8 +2,8 @@
 
     python3 sheet.py inspect file.xlsx            every sheet: size, header row, column types, formulas, merged cells, errors
     python3 sheet.py check file.xlsx              recalculate (when LibreOffice is here) and list every #REF!, #DIV/0!, #NAME? ...
-    python3 sheet.py build spec.json --out /work/out/name.xlsx
 
+Book and build, below, are kept only for tools businesses saved before Dec 30, 2026; new sheets are written with openpyxl.
 From Python:
     import sys; sys.path.insert(0, "/work/emplio/skillset/spreadsheets")
     from sheet import Book

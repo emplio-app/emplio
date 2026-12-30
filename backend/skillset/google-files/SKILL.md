@@ -5,7 +5,7 @@ description: Make a Google Doc, Google Sheet or Google Slides file in the person
 
 # Google Docs, Sheets and Slides
 
-Design it with Emplio's own skills, then turn the file into a Google one in their Drive. Never lay a Google Doc out by hand through the API: it comes out plain.
+Make the file first, then turn it into a Google one in their Drive. Never lay a Google Doc out by hand through the API: it comes out plain.
 
 ## 1. Google connected?
 
@@ -16,11 +16,11 @@ Neither: `emplio.apps.add("googledocs")` puts a Connect button in the chat. Mean
 
 | They want | Make | Skill |
 |---|---|---|
-| Google Doc | `.docx` | documents (`--formats docx,pdf`) |
+| Google Doc | `.docx` | documents ("Word or Google Docs") |
 | Google Sheet | `.xlsx` (or `.csv` for a plain list) | spreadsheets |
-| Google Slides | `.pptx` | slides |
+| Google Slides | `.pptx` | slides (`--pptx`) |
 
-Charts go in as pictures (charts skill) in Docs and Slides; in a Sheet use the spreadsheet's own chart (`b.chart`), which Google keeps as a live chart.
+Charts go in as pictures (charts skill) in Docs and Slides; in a Sheet use openpyxl's own chart, which Google keeps as a live chart.
 
 ## 3. Turn it into a Google file
 

@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { MENU, menuAt } from "@/lib/menu";
-import { keepPage } from "@/lib/last-page";
+import { visit } from "@/lib/last-page";
 
 // The new page drifts in from the side its menu item lies on.
 const tabOf = (path: string) => MENU.indexOf(menuAt(path));
@@ -23,11 +23,10 @@ export default function AppTemplate({ children }: { children: React.ReactNode })
     page.current?.style.setProperty("--page-direction", String(from < 0 || to < 0 ? 0 : Math.sign(to - from)));
     previous = pathname;
   }, [pathname]);
-  // where a chat's back arrow goes; on leaving, so with the filters and tabs as they last were
+  // where the Back arrows go; again on leaving, so with the filters and tabs as they last were
   useEffect(() => {
-    if (/^\/chat(\/|$)/.test(pathname)) return;
-    keepPage(pathname);
-    const leaving = () => location.pathname === pathname && keepPage(pathname + location.search);
+    visit(pathname + (location.pathname === pathname ? location.search : ""));
+    const leaving = () => location.pathname === pathname && visit(pathname + location.search);
     document.addEventListener("click", leaving, true);
     return () => document.removeEventListener("click", leaving, true);
   }, [pathname]);

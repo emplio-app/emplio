@@ -8,7 +8,7 @@ import { cloud, type Proof } from "./cloud";
 import { findTools, toolLines, toolsUsed } from "./toolset";
 import { db } from "./db";
 import { automationRuns, automations, jobTools, messages, tasks } from "./db/schema";
-import { jobIn } from "./saved-jobs";
+import { jobIn, splitLearned } from "./saved-jobs";
 import { openTaskIn } from "./tasks";
 
 type Who = { workspaceId: string; userId: string; role: Role };
@@ -38,9 +38,9 @@ async function workIn(w: Who, chatId: string): Promise<{ key: string; brief: str
   return a ? { key: `automation:${a.id}`, brief: a.brief } : null;
 }
 
-// A word put right isn't a change to how the job is done; whoever runs it reads the new words anyway
+// A word put right, or a line learned on the way, isn't a change to how the job is done; whoever runs it reads the new words anyway
 export function sameWork(a: string, b: string) {
-  const words = (t: string) => [...t.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m[0]);
+  const words = (t: string) => [...splitLearned(t)[0].toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m[0]);
   const left: string[] = words(b);
   let gone = 0;
   for (const w of words(a)) {

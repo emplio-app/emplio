@@ -5,9 +5,8 @@ import type { ConnectCard } from "@emplio/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { computersApiBase } from "./devices";
 import { record } from "./activity";
-import { approve, mustAsk } from "./approvals";
+import { Again, approve, mustAsk } from "./approvals";
 import { appsCommand, gitLogins } from "./integrations";
-import { AppsError } from "./integrations/types";
 import type { Session } from "./sandbox";
 
 // another host is a line here plus an app with a login we hold
@@ -140,7 +139,7 @@ export async function gitAfter(token: string, s: Session) {
         // allowed after the command gave up waiting: nothing is held to send, so it's pushed again
         run: async () => {
           allow();
-          throw new AppsError("nothing has been pushed yet. Ask Emplio to push again");
+          throw new Again("run the same git push again now.");
         },
       },
     });
