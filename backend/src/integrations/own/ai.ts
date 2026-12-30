@@ -5,6 +5,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
+import { MODEL_IDS } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { APICallError, generateText, type LanguageModel } from "ai";
 import { z } from "zod";
@@ -109,7 +110,8 @@ export const anthropic = app({
   logo: "/logos/anthropic.svg",
   help: "From console.anthropic.com → API keys. Calls are billed to your Anthropic account.",
   placeholder: "sk-ant-…",
-  example: "claude-sonnet-5-5",
+  // Anthropic's own spelling of our Sonnet: no maker prefix, dashes for dots
+  example: MODEL_IDS.sonnet.replace("anthropic/", "").replace(".", "-"),
   model: (apiKey, id) => createAnthropic({ apiKey })(id),
   models: {
     url: "https://api.anthropic.com/v1/models?limit=1000",
@@ -154,7 +156,7 @@ export const openrouter = app({
   logo: "/logos/openrouter.svg",
   help: "From openrouter.ai → Keys. One key for models from every maker, billed to your OpenRouter credits.",
   placeholder: "sk-or-…",
-  example: "anthropic/claude-sonnet-5.5",
+  example: MODEL_IDS.sonnet,
   // names Emplio on the business's OpenRouter activity, as models.ts does for replies
   model: (apiKey, id) => createOpenRouter({ apiKey, appName: "Emplio", appUrl: "https://emplio.app" })(id),
   models: {

@@ -3,6 +3,8 @@
 // same clips: names come out right more often ("Northwind", not "Mountwind"), Hindi in Devanagari with English words
 // left in English; a live stretch's words come back ~0.6 s after it ends (Sarvam ~0.3 s).
 
+import { MODEL_IDS } from "@emplio/shared";
+
 // ponytail: list price as we read it (Scribe, ~$0.40 an hour), by the second; check against the first month's bill
 export const LISTEN_USD_PER_SECOND = 0.4 / 3600;
 
@@ -19,7 +21,7 @@ export type Heard = { partial: string; turn?: number } | { final: string } | { e
 // turn: Scribe commits when it predicts their turn is over, or after 2 s of quiet (calls); vad: on a pause (typing by
 // voice). keyterms: names it should spell right
 export function liveScribe(strategy: "turn" | "vad", onHeard: (h: Heard) => void, keyterms: string[] = []) {
-  const q = new URLSearchParams({ model_id: "scribe_v3_live", audio_format: "pcm_16000" });
+  const q = new URLSearchParams({ model_id: MODEL_IDS.liveSpeech, audio_format: "pcm_16000" });
   q.set("commit_strategy", strategy === "turn" ? "turn_prediction" : "vad");
   q.set("vad_silence_threshold_secs", strategy === "turn" ? "2" : "0.8");
   for (const t of new Set(keyterms.map((t) => t?.trim().slice(0, 50)).filter(Boolean))) q.append("keyterms", t);
@@ -43,7 +45,7 @@ export function liveScribe(strategy: "turn" | "vad", onHeard: (h: Heard) => void
 // A whole recording (any common format, any length) to text
 export async function transcribeFile(bytes: Uint8Array, type: string) {
   const form = new FormData();
-  form.append("model_id", "scribe_v2");
+  form.append("model_id", MODEL_IDS.recordedSpeech);
   form.append("tag_audio_events", "false");
   form.append("file", new Blob([new Uint8Array(bytes)], { type }), `voice.${type.split("/")[1]}`);
   const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" }, body: form });

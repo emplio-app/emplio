@@ -2,7 +2,7 @@
 // code can't see (whether a tap really answers the question). Each rule in next-step.ts NEXT_STEP_RULES has its
 // check here: change one, change the other.
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import type { NextStep } from "@emplio/shared";
+import { MODEL_IDS, type NextStep } from "@emplio/shared";
 import { generateText } from "ai";
 import { promises } from "../../src/next-step";
 import type { Case } from "./cases";
@@ -42,7 +42,7 @@ export function offersNamed({ output, expected }: Args): Score {
   return { name: "offers_named", score: missing.length || wrongScript ? 0 : 1, metadata: { missing, wrongScript } };
 }
 
-const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || "anthropic/claude-sonnet-5.5";
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || MODEL_IDS.sonnet;
 const JUDGE = [
   "You check a small card shown under a chat between a business owner and their AI employee. The card has a question and 2-3 buttons the owner can tap instead of typing.",
   "Answer PASS only if all of these hold:",
