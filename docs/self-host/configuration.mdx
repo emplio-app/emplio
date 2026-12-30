@@ -40,7 +40,7 @@ Leave these out to use the defaults. They apply to every business on your server
 | Name | What it does |
 |---|---|
 | `EMPLIO_MODEL_SET` | `save` (the default): Claude Haiku for everything. `default`: Claude Sonnet for chats. `best`: Claude Opus for chats. |
-| `EMPLIO_CHAT_MODEL`, `EMPLIO_JOB_MODEL`, `EMPLIO_BACKGROUND_MODEL` | One OpenRouter model, like `anthropic/claude-sonnet-5.5`, for chats, for hard jobs, or for tasks and automations. |
+| `EMPLIO_CHAT_MODEL`, `EMPLIO_JOB_MODEL`, `EMPLIO_BACKGROUND_MODEL` | One OpenRouter model, like `anthropic/claude-sonnet-5.5`, for chats, for jobs, tasks and automations, or for small background work like reading a client list from a photo. Check-ins don't use any of these. |
 | `EMPLIO_IMAGE_MODEL` | The OpenRouter model that makes pictures. |
 
 ## Optional
@@ -63,7 +63,7 @@ Leave these out to use the defaults. They apply to every business on your server
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Calendar, Docs, Sheets, Meet, Search Console, Analytics and Business Profile, all from one Google OAuth client with a redirect for each: `<API address>/oauth/googlecalendar/callback`, and the same for `googledocs`, `googlesheets`, `googlemeet`, `googlesearchconsole`, `googleanalytics` and `googlebusiness`. Each app's own API (Search Console API, Analytics Admin API, Analytics Data API, and the Business Profile APIs) also has to be turned on in the same Google Cloud project, and Business Profile needs Google's approval of an API access request. Without the client id and secret, those seven aren't offered. |
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_ACCOUNTS_URL` | Zoho Mail, Books, Invoice, CRM, Inventory, Billing, Campaigns and Desk, all from one Zoho client with a redirect for each: `<API address>/oauth/zoho_mail/callback`, and the same for `zoho_books`, `zoho_campaigns`, `zoho_billing`, `zoho_desk`, `zoho_invoice`, `zoho_inventory` and `zoho`. `ZOHO_ACCOUNTS_URL` is the data centre your client was made in (default `https://accounts.zoho.com`). To serve people in other data centres, enable them in Zoho's API console and choose "Use the same OAuth credentials for all data centers". Without the first two, none of them is offered. |
 | `KARBON_APP_KEY` | Karbon, from Karbon's developer program (the application key issued to your API application). Each firm then connects with an Access Key made in Karbon → Settings → Connected Apps. Without it, Karbon can't be connected. |
-| `SARVAM_API_KEY` | Voice notes. |
+| `ELEVENLABS_API_KEY` | Voice notes, dictation and calls. |
 | `WEBHOOK_URL` | This server's public address, for webhooks from other services. |
 
 See [Optional features](/self-host/optional-features) for each one.

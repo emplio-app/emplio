@@ -2,7 +2,7 @@
 // server, so the app doesn't need a separate file service.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { FastifyInstance } from "fastify";
 
 const ROOT = resolve(process.env.FILE_DIR ?? "./data/files");
@@ -11,7 +11,7 @@ const LINK_MS = 600_000;
 // keys come from our own paths, but a stray ".." must never read outside the folder
 function pathOf(key: string) {
   const path = resolve(join(ROOT, key));
-  if (!path.startsWith(`${ROOT}/`)) throw new Error("bad file key");
+  if (!path.startsWith(ROOT + sep)) throw new Error("bad file key"); // "\" on Windows
   return path;
 }
 
