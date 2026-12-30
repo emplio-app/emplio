@@ -10,6 +10,8 @@ export type User = { id: string; email: string; name: string | null; phone?: str
 export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string; kind: string | null };
 
 export * from "./kinds";
+export * from "./model-ids";
+import { MODEL_IDS } from "./model-ids";
 
 export type AuthStartRequest = { email: string };
 // notEmailed: no email service on this server, so the code is only in its log
@@ -370,7 +372,7 @@ export const SETTING_FIELDS = [
     label: "Image model",
     help: "Makes and edits pictures when asked.",
     type: "imageModel",
-    default: "google/gemini-nano-banana-2.1",
+    default: MODEL_IDS.image,
   },
   {
     key: "openrouterKey",
@@ -518,10 +520,10 @@ export type Settings = {
 // ponytail: Anthropic for the agent's own work because chat.ts's prompt caching is written for it; test others before adding them
 export const MODEL_SETS = {
   // OpenRouter's own pick among its free models (with tools), a different one per request
-  free: { chatModel: "openrouter/free", backgroundModel: "openrouter/free", jobModel: "openrouter/free", summaryModel: "openrouter/free" },
-  save: { chatModel: "anthropic/claude-haiku-5.5", backgroundModel: "anthropic/claude-haiku-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
-  default: { chatModel: "anthropic/claude-sonnet-5.5", backgroundModel: "anthropic/claude-haiku-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
-  best: { chatModel: "anthropic/claude-opus-5.5", backgroundModel: "anthropic/claude-sonnet-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
+  free: { chatModel: MODEL_IDS.free, backgroundModel: MODEL_IDS.free, jobModel: MODEL_IDS.free, summaryModel: MODEL_IDS.free },
+  save: { chatModel: MODEL_IDS.haiku, backgroundModel: MODEL_IDS.haiku, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
+  default: { chatModel: MODEL_IDS.sonnet, backgroundModel: MODEL_IDS.haiku, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
+  best: { chatModel: MODEL_IDS.opus, backgroundModel: MODEL_IDS.sonnet, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
 } as const;
 export type ModelJob = keyof (typeof MODEL_SETS)["default"];
 

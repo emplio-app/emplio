@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { MODEL_IDS } from "@emplio/shared";
 import { and, eq } from "drizzle-orm";
 import { cloud } from "./cloud";
 import { db } from "./db";
@@ -151,6 +152,6 @@ test("a job called done shows its result, or it isn't", () => {
 });
 
 test("outside a job, only Sonnet or better keeps tools", () => {
-  expect(["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", TOOL_MODEL].map(makesTools)).toEqual([true, true, true]);
-  expect(["anthropic/claude-haiku-5.5", "openrouter/free"].map(makesTools)).toEqual([false, false]);
+  expect([MODEL_IDS.sonnet, MODEL_IDS.opus, TOOL_MODEL].map(makesTools)).toEqual([true, true, true]);
+  expect([MODEL_IDS.haiku, MODEL_IDS.free].map(makesTools)).toEqual([false, false]);
 });

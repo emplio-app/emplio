@@ -1,6 +1,7 @@
 // How keeping records right is marked: by code, off the commands Emplio ran (which place, with what), and one judge for
 // the reply the owner reads. Each check has its rule in src/sandbox.ts ("What you keep", "Where things go") and the
 // commands' own help (src/clients.ts, contacts.ts, tasks.ts): change one, change the other.
+import { MODEL_IDS } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, type ModelMessage } from "ai";
 import type { Business, Said } from "../emplio";
@@ -97,7 +98,7 @@ export function rightDetails({ output, expected }: Args): Score {
   return { name: "right_details", score: wrong.length ? 0 : 1, metadata: { wrong } };
 }
 
-const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || "anthropic/claude-sonnet-5.5";
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL || MODEL_IDS.sonnet;
 const JUDGE = [
   "You check the last message an AI employee sent the owner of a client-servicing firm (an agency, a law or accounting firm), after the owner told it something or asked it something.",
   "The owner is Meera, who is chatting (\"I\", \"me\" and \"you\" are her). Her team: Raj (member) and Priya (admin); owners and admins see private records. Connected apps: Gmail, Google Sheets, Zoho Books, WhatsApp Business. Today is Tuesday 10 November 2026.",

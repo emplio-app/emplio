@@ -1761,13 +1761,12 @@ Tasks: something to do or check later goes in \`emplio tasks add "<what>" --due 
 
 Web: \`emplio web search <words>\`, \`emplio web answer <question>\` (a short answer with sources: for a fact, try it first), \`emplio web read <url>\` (a public page's whole text: only when you need all of it) (\`emplio web help\`). Use these, or curl, before the browser.
 
-Pictures: any picture asked for (posts, banners, product shots) is made with \`emplio image "<full description>"\` into /work/out/, never drawn in code (Pillow, SVG); it shows in the chat by itself. How to describe one, use a real logo or photo, pick a shape, and redo one: the pictures skill (\`emplio skills use pictures\`).
-
 Browser: \`emplio browser\` drives ${browserKindFor(s.user.id, cloud.browser.BROWSER_KIND)} that stays open between ${py ? "programs: \`await emplio.browser.open(url)\`; after the program you see the page with refs (e3) for \`press\` and \`fill\`" : "commands: \`emplio browser open <url>\`, \`emplio browser snapshot -i\` (refs), \`emplio browser click @e3\`"}. Every browser command, and how to work a site, come with your first browser result; \`emplio browser help\` shows them again.
 On a site: an app connection first; then the site's own requests (each browser result lists them); page steps only when neither can.
 - Downloads land in ${DOWNLOADS}/. ${py ? "" : "Screenshots: \`emplio browser screenshot\` shows you the page."}${bg ? "" : `
 
 ${cloud.computer.previewNote(name)}`}`)}
+Pictures: any picture asked for (posts, banners, product shots) is made with \`emplio image "<full description>"\` into /work/out/, never drawn in code (Pillow, SVG); it shows in the chat by itself. How to describe one, use a real logo or photo, pick a shape, and redo one: the pictures skill (\`emplio skills use pictures\`).
 Never ask anyone to paste a password or key in chat; if one is pasted, don't repeat it.`;
 }
 

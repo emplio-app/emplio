@@ -4,7 +4,7 @@
 // (summary, summaryUpto), so each stretch of chat is summarised once, and the next fold updates them.
 // Checked before every step of a reply, so a long run of commands can't outgrow the window either.
 // ponytail: no re-read of the files the chat had open; the notes say to read them again before relying on them
-import { modelFor, type Settings } from "@emplio/shared";
+import { MODEL_IDS, modelFor, type Settings } from "@emplio/shared";
 import type { Bill } from "./credit";
 import { model } from "./models";
 import { generateText, type LanguageModel, type ModelMessage, type SystemModelMessage, type ToolSet, type UIMessage } from "ai";
@@ -198,7 +198,7 @@ export async function forkNotes(fork: Fork, instructions: SystemModelMessage[], 
 
 // Notes on `messages`, building on `previous`; null when no model managed it (the caller sends the chat as is).
 // the compaction model (settings.summaryModel or its Quality's), then this one if it's down. Cheap, big window, thinking off: this is transcription, not reasoning.
-const BACKUP_MODEL = "deepseek/deepseek-v4-flash";
+const BACKUP_MODEL = MODEL_IDS.notesBackup;
 
 export async function summarise(
   messages: ModelMessage[],

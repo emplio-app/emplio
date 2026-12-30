@@ -8,6 +8,7 @@
 //   in:  binary = mic audio, 16 kHz 16-bit mono; JSON {type: "mute", on} | {type: "typed"} | {type: "drained"} |
 //        {type: "interrupt"} (tapped while it talks)
 //   out: binary = Emplio's voice, 24 kHz 16-bit mono; JSON, see Out below
+import { MODEL_IDS } from "@emplio/shared";
 import { generateId, type UIMessageChunk } from "ai";
 import type { WebSocket as AppSocket } from "@fastify/websocket";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -45,7 +46,7 @@ const HOLD_MAX_MS = 6000;
 // ElevenLabs Flash v2.5: one voice reads English, Hindi and a mix; first sound ~200-500 ms after the request (measured
 // Dec 2026). Chris: a relaxed, upbeat male voice (premade, so every account has it). Swap the id for another voice
 const TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
-const TTS_MODEL = "eleven_flash_v2_5";
+const TTS_MODEL = MODEL_IDS.voice;
 const VOICE = "iP95p4xoKVk53GoZ742B";
 const VOICE_SETTINGS = { stability: 0.5, similarity_boost: 0.75, speed: 1.05 };
 // a piece whose sound hasn't finished by then is given up on (the next one still plays)
