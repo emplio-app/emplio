@@ -35,6 +35,8 @@ type Window = {
   sent: Set<Request>;
   // what was done since the page was last waited for: what's there may be about to go
   stale: false | "opened" | "acted";
+  // when its pages last asked a server for anything, sent it something or went to another address
+  asked: number;
   // its site's requests that never answer: not waited for twice
   slow: Set<string>;
   at: Point | null;
@@ -145,10 +147,11 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   if (downloads) await browser.newBrowserCDPSession().then((cdp) => cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads })).catch((error) => console.error("downloads not allowed:", error));
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, files: [], bare: "", yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, asked: Date.now(), slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, files: [], bare: "", yes: false };
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
+    if (!/^(image|font|stylesheet|script|media)$/.test(r.resourceType()) && !(NOISE.test(r.url()) && siteOf(new URL(r.url()).host) !== siteOf(new URL(w.page?.url() || r.url()).host))) w.asked = Date.now();
   });
   context.on("requestfinished", (r) => void w.loading.delete(r));
   // only a page or a frame turns into a file. Google, LinkedIn and Stripe mark the data, pictures and scripts their pages
@@ -164,6 +167,8 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
     w.page = page;
     w.tabs.push({ id: ++w.tabbed, page });
     page.on("close", () => drop(w, page));
+    page.on("websocket", (s) => s.on("framesent", () => (w.asked = Date.now())));
+    page.on("framenavigated", () => (w.asked = Date.now()));
     page.on("dialog", async (d) => {
       const ok = d.type() === "alert" || d.type() === "beforeunload" || w.yes;
       if (d.type() !== "beforeunload") w.notes.push(`The site said: "${d.message().slice(0, 300)}"${ok ? "" : ' and asked OK or Cancel; Cancel was pressed. If OK is right, call emplio.browser.dialogs("accept") and do the step again'}.`);
@@ -470,6 +475,8 @@ export const downloadsOf = (chat: string) => filesOf(chat).length;
 export const urlOf = (chat: string) => windows.get(chat)?.page.url() ?? "";
 // something else worked the page (a sign-in typed by the server, logins.ts)
 export const touched = (chat: string) => void (windows.has(chat) && Object.assign(windows.get(chat)!, { stale: "acted", used: Date.now() }));
+// Nothing went to any server, and no page was left, since then: what was pressed only opened something here
+export const onlyHere = (chat: string, since: number) => windows.has(chat) && windows.get(chat)!.asked < since;
 export const evaluate = async (chat: string, js: string): Promise<unknown> => (windows.has(chat) ? Promise.race([windows.get(chat)!.page.evaluate(js), Bun.sleep(5000).then(() => null)]) : null);
 
 // Nothing typed as a secret, and no key to someone's account, goes to the model
@@ -769,7 +776,7 @@ export const isFiling = (name: string) => FILING.test(name.replace(/[-‑_]/g, "
 // Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows;
 // picture: the same, as it looks
 export class AskFirst extends Error {
-  constructor(readonly button: string, readonly site: string, readonly page: string, readonly about: string, readonly picture?: string) {
+  constructor(readonly button: string, readonly site: string, readonly page: string, readonly about: string, readonly picture?: string, readonly facts: string[] = []) {
     super(`"${button}" wasn't pressed: it can't be undone, so the person is asked first`);
   }
 }
@@ -789,6 +796,16 @@ const WORDS = (near: Element) => {
   const others = new Set(options.map((o) => tidy(o.text)).filter((x) => !picked.has(x)));
   return ((near as HTMLElement).innerText ?? "").split("\n").map(tidy).filter((l) => l && !others.has(l) && words(l)).join("\n").slice(0, 600);
 };
+// What's filled in there, each box by its label, to know later that it's the same: never a password, a code or a whole card number
+const FILLED = (near: Element) =>
+  [...near.querySelectorAll("input, select, textarea")].flatMap((e) => {
+    const box = e as HTMLInputElement;
+    const name = (box.labels?.[0]?.innerText || box.getAttribute("aria-label") || box.placeholder || box.name || box.id || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!box.getClientRects().length || /^(password|hidden|submit|button|image|file|reset)$/.test(box.type) || /captcha|otp|passw|\bpin\b|cvv|cvc|security|one.?time|verification/i.test(`${name} ${box.name} ${box.id} ${box.autocomplete}`)) return [];
+    const value = /^(checkbox|radio)$/.test(box.type) ? (box.checked ? "yes" : "no") : e.matches("select") ? [...(e as unknown as HTMLSelectElement).selectedOptions].map((o) => o.text).join(", ") : box.value;
+    const said = value.replace(/\s+/g, " ").trim();
+    return [`${name}: ${said.replace(/[\s-]/g, "").match(/^\d{12,}$/) ? `…${said.slice(-4)}` : said.slice(0, 200)}`];
+  });
 // Part of the page, as a data address. Cut out here, never by Chrome (shoot). ring: drawn around what's to be pressed
 type Box = { x: number; y: number; width: number; height: number };
 async function cutOut(w: Window, box: Box, ring?: Box) {
@@ -814,13 +831,16 @@ async function pictureAround(w: Window, e: ElementHandle, near: ElementHandle | 
 }
 async function askFirst(w: Window, button: string, may: Pictures["may"], e: ElementHandle | null) {
   if (!isFinal(button)) return;
+  // taking something out of a cart isn't deleting anything: it can be put back
+  if (/^(delete|remove)( item)?$/i.test(button) && /\/(cart|basket|bag)\b/i.test(new URL(w.page.url()).pathname)) return;
   // a sign-in page's own button may say Submit
   if (/^(submit|continue|next|verify|confirm)$/i.test(button) && (await w.page.locator("input[type=password]:visible").count())) return;
   const site = siteOf(new URL(w.page.url()).host);
-  if (await may?.(button, site, placeOf(w.page.url()))) return;
   const near = (await e?.evaluateHandle(AROUND).catch(() => null))?.asElement() ?? null;
   const about = hide(w, (await near?.evaluate(WORDS).catch(() => "")) ?? "");
-  throw new AskFirst(hide(w, button), site, placeOf(w.page.url()), about, e ? await pictureAround(w, e, near).catch(() => undefined) : undefined);
+  const facts = [...about.split("\n").filter(Boolean), ...((await near?.evaluate(FILLED).catch(() => [])) ?? []).map((l) => hide(w, l))];
+  if (await may?.(hide(w, button), site, placeOf(w.page.url()), facts)) return;
+  throw new AskFirst(hide(w, button), site, placeOf(w.page.url()), about, e ? await pictureAround(w, e, near).catch(() => undefined) : undefined, facts);
 }
 // What's at a spot, inside frames too: a pay button is often in one
 async function whatsAt(w: Window, x: number, y: number) {
@@ -982,10 +1002,31 @@ const DONE = "Done.";
 const SAME: Record<string, string> = { click: "press", goto: "open", navigate: "open", snapshot: "read", type: "write", select: "fill", check: "fill", uncheck: "fill", keyboard: "write", screenshot: "picture", tabs: "tab", dialog: "dialogs", viewport: "size", errors: "console", waitFor: "wait", dblclick: "press", text: "texts", evaluate: "eval" };
 export const HERE = new Set(["open", "press", "fill", "write", "key", "back", "forward", "reload", "hover", "drag", "scroll", "wait", "read", "texts", "links", "html", "eval", "picture", "pdf", "tab", "upload", "calls", "send", "console", "size", "dialogs"]);
 export const nameOf = (what: string) => SAME[what] ?? what;
-// may: whether a press that can't be undone was allowed (the button's words, the site, the page)
-export type Pictures = { may?: (button: string, site: string, page: string) => Promise<boolean>; picture: (jpeg: Buffer) => Promise<unknown>; pdf: (bytes: Buffer, path: string) => Promise<unknown>; file: (path: string) => Promise<File> };
+// may: whether a press that can't be undone was allowed (the button's words, the site, the page, what the page says around it)
+export type Pictures = { may?: (button: string, site: string, page: string, facts: string[]) => Promise<boolean>; picture: (jpeg: Buffer) => Promise<unknown>; save: (bytes: Buffer, path: string) => Promise<unknown>; file: (path: string) => Promise<File> };
 
 // One step: emplio.browser.<what>(...args, { ...flags }). What goes wrong is thrown, and ends the program unless it's caught
+// The page, or one part of it (of), as a file for a document, sharp enough to print. places: where things are in it, in
+// its own width x height, to mark or point at them
+async function keepShot(w: Window, path: string, o: Flags, out: Pictures) {
+  if (!/\.(png|jpe?g)$/i.test(path)) throw new Error("name it .png or .jpg");
+  const type = /\.png$/i.test(path) ? ("png" as const) : ("jpeg" as const);
+  const how = { type, timeout: 20_000, ...(type === "jpeg" && { quality: 90 }) };
+  const part = typeof o.of === "string" ? await handle(w, o.of) : null;
+  if (part) await part.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+  const bytes = part ? await part.screenshot(how) : await w.page.screenshot({ ...how, fullPage: !!o.full });
+  const page = await w.page.evaluate(() => ({ x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, all: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight } }));
+  const box = part ? await part.boundingBox() : null;
+  const from = box ?? (o.full ? { x: -page.x, y: -page.y, ...page.all } : { x: 0, y: 0, width: page.width, height: page.height });
+  const places = await Promise.all(
+    (Array.isArray(o.places) ? o.places : []).map(async (ref) => {
+      const b = await (await handle(w, str(ref, "places takes refs"))).boundingBox();
+      return b ? { ref, x: Math.round(b.x - from.x), y: Math.round(b.y - from.y), width: Math.round(b.width), height: Math.round(b.height) } : { ref, hidden: true };
+    }),
+  );
+  return { path: await out.save(bytes, path), width: Math.round(from.width), height: Math.round(from.height), ...(places.length && { places }) };
+}
+
 export async function act(chat: string, asked: string, args: unknown[], o: Flags, out: Pictures): Promise<unknown> {
   const w = opened(chat);
   const step = one(w, chat, asked, args, o, out);
@@ -1111,7 +1152,7 @@ async function one(w: Window, chat: string, asked: string, args: unknown[], o: F
         let got: unknown;
         let stopped = "";
         if (PRESSES.test(js)) {
-          const may = (words: string) => out.may?.(words, siteOf(new URL(w.page.url()).host), placeOf(w.page.url()));
+          const may = (words: string) => out.may?.(words, siteOf(new URL(w.page.url()).host), placeOf(w.page.url()), []);
           const [grave, other] = await Promise.all([may("Pay"), may("Submit")]);
           await w.page.evaluate(HELD, { final: FINAL.filter((_, i) => !(i ? other : grave)).map(([a, b]) => [a.source, b.source] as [string, string]) });
           const held = await (async () => (got = await w.page.evaluate(js)))().finally(async () => (stopped = await w.page.evaluate(LET_GO).catch(() => ""))).then(() => stopped);
@@ -1123,12 +1164,13 @@ async function one(w: Window, chat: string, asked: string, args: unknown[], o: F
       }
       case "picture": {
         await settle(w);
+        if (typeof args[0] === "string") return keepShot(w, args[0], o, out);
         const jpeg = o.full ? await w.page.screenshot({ type: "jpeg", quality: 60, fullPage: true, timeout: 20_000 }) : await glance(w);
         if (!jpeg) throw new Error("the picture didn't come: try again");
         return out.picture(jpeg);
       }
       case "pdf":
-        return out.pdf(await w.page.pdf({ printBackground: true }), typeof args[0] === "string" ? args[0] : "/work/out/page.pdf");
+        return out.save(await w.page.pdf({ printBackground: true }), typeof args[0] === "string" ? args[0] : "/work/out/page.pdf");
       case "tab": {
         const id = args.find((a) => typeof a === "number" || /^\d+$/.test(String(a)));
         const close = args.includes("close") || !!o.close;
@@ -1311,7 +1353,8 @@ async function checkSend(w: Window, args: unknown[], may: Pictures["may"]) {
   const [method, target] = [String(args[0]).toUpperCase(), String(args[1]).split("?")[0]!];
   if (method === "GET" || !isFinal(`${method} ${target}`.replace(/[^a-z]+/gi, " "))) return;
   const [site, page] = [siteOf(new URL(w.page.url()).host), placeOf(w.page.url())];
-  if (!(await may?.(`${method} ${target}`, site, page))) throw new AskFirst(hide(w, `${method} ${target}`), site, page, hide(w, typeof args[2] === "string" ? args[2] : JSON.stringify(args[2] ?? "")).slice(0, 600));
+  const [button, sent] = [hide(w, `${method} ${target}`), hide(w, typeof args[2] === "string" ? args[2] : JSON.stringify(args[2] ?? ""))];
+  if (!(await may?.(button, site, page, [sent]))) throw new AskFirst(button, site, page, sent.slice(0, 600), undefined, [sent]);
 }
 // how long one request may take: a site that never answered one held the whole program for 5 minutes, on a page that was fine
 export const limits = { send: 45_000 };

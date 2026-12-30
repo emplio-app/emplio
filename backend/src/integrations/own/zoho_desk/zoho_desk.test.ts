@@ -170,6 +170,8 @@ test("filters: department, ticket, direction and the changed field", () => {
 });
 
 test("the shared webhook route: a forged token gets 401, a real one 200", async () => {
+  // other tests leave a key that signs but can't encrypt
+  if (Buffer.from(process.env.ENCRYPTION_KEY ?? "", "base64").length !== 32) process.env.ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   const find = spyOn(db.query.connections, "findFirst");
   const app = Fastify();
   await automationRoutes(app);

@@ -87,14 +87,14 @@ export async function resolveFiles(history: UIMessage[]): Promise<UIMessage[]> {
   return Promise.all(
     history.map(async (m) => ({
       ...m,
-      parts: await Promise.all(
+      parts: (await Promise.all(
         m.parts.map(async (p) => {
           if (p.type !== "file" || !FILE_PATH.test(p.url)) return p;
           if ((await storedSize(p.url).catch(() => 0)) > MODEL_MAX)
             return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" (${p.mediaType}, too big to read here): open it on your computer at /work/in/${inName(p)}` };
           if (TEXT_TYPES.includes(p.mediaType)) {
             const text = await readStored(p.url).then((bytes) => new TextDecoder().decode(bytes)).catch(() => "(file could not be read)");
-            return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}":\n\n${text}` };
+            return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" (/work/in/${inName(p)}):\n\n${text}` };
           }
           if (!MODEL_TYPES.includes(p.mediaType))
             return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" (${p.mediaType}): open it on your computer at /work/in/${inName(p)}` };
@@ -103,9 +103,11 @@ export async function resolveFiles(history: UIMessage[]): Promise<UIMessage[]> {
           // named .pdf/.png but something else inside (e.g. a tax portal download): open it on the computer instead
           if (!MAGIC[p.mediaType]!(bytes))
             return { type: "text" as const, text: `Attached file "${p.filename ?? "file"}" isn't really a ${p.mediaType.split("/")[1]} file inside; open it on your computer at /work/in/${inName(p)}` };
-          return { ...p, url: `data:${p.mediaType};base64,${Buffer.from(await forModel(bytes, p.mediaType)).toString("base64")}` } satisfies FileUIPart;
+          // and where it is: a job is handed the path, not what's shown here (Dec 30: "the sample isn't in /work/in")
+          const at = { type: "text" as const, text: `("${p.filename ?? "file"}" is at /work/in/${inName(p)})` };
+          return [{ ...p, url: `data:${p.mediaType};base64,${Buffer.from(await forModel(bytes, p.mediaType)).toString("base64")}` } satisfies FileUIPart, at];
         }),
-      ),
+      )).flat(),
     })),
   );
 }

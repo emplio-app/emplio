@@ -517,6 +517,8 @@ export const notes = pgTable(
     clientId: uuid().references(() => clients.id, { onDelete: "cascade" }),
     userId: uuid().references(() => users.id, { onDelete: "cascade" }),
     text: text().notNull(),
+    // how a website works, learned by a job there (site-calls.ts): told to the next one that opens it, and to nobody else
+    site: text(),
     // who said it, and where
     byId: uuid().references(() => users.id, { onDelete: "set null" }),
     conversationId: uuid().references(() => conversations.id, { onDelete: "set null" }),
@@ -615,6 +617,14 @@ export const approvals = pgTable(
     // null: waiting for them
     decision: text({ enum: ["once", "always", "deny", "timeout", "skipped"] }),
     result: jsonb().$type<NonNullable<Approval["result"]>>(),
+    // what's needed to carry it out after a restart, when nothing in memory can. app: an app's action, run by the server itself;
+    // press: what the page showed when they were asked, to compare with before it's pressed; opens: it only opened something there (a form), so the same needs no second OK in that chat
+    how: jsonb().$type<{ app?: boolean; account?: string; press?: { button: string; page: string; facts: string[]; opens?: boolean } }>(),
+    // allowed, but not done yet: the job does it again, and the same thing goes through once without a card
+    passedAt: timestamp({ withTimezone: true }),
+    // how it went, for the job that asked, until it's been told
+    untold: jsonb().$type<{ job: string; chat: string; again?: boolean }>(),
+    remindedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.showIn, t.createdAt), index().on(t.conversationId, t.createdAt)],
@@ -798,6 +808,9 @@ export const savedJobs = pgTable(
     skills: text().array().notNull().default([]),
     readyMade: text(),
     removed: boolean().notNull().default(false),
+    // Emplio saved or changed it by itself as work ended (saved-jobs.ts keepNote): in which job's chat, for whom, and the brief
+    // before that (null: there was none), for Undo
+    kept: jsonb().$type<{ chat: string; by: string; at: string; was: string | null }>(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

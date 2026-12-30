@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.88 (2026-12-30)
+
+### What's new
+
+- **Jobs wait for your OK.** A job does everything else it can, asks once, then waits for you, for days if need be. Allow it later, and it carries on from there. If the page has changed in the meantime, it asks again instead of pressing.
+- **Several OKs in one tap.** When a job needs a few, they come on one card: untick what you don't want. Payments, deleting and filing still ask one by one.
+- **Fewer cards.** A test order you've already said is fine on a demo site isn't asked again, nor is taking something out of a cart.
+- **Jobs get better as you use them.** Emplio first looks for work it already does, keeps a useful job on Home by itself, and remembers your corrections for next time. You see it when it's saved, with Undo.
+- **Files look the way you want.** Documents, slides and guides are designed fresh for each job instead of from a fixed design, and Emplio looks over every page before you get it.
+- **Home is easier to read**: a few words under each job, two columns on a computer, and Back takes you to where you were.
+- **Sonnet 5.6** is here, and Emplio works better on Windows.
+
 ## 1.4.87 (2026-12-30)
 
 ### What's new

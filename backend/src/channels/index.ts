@@ -184,7 +184,7 @@ export const chatLink = (conversationId: string) => `${phoneAppUrl()}/chat/${con
 // Something the person should see that was written outside their main chat (a check-in's finding, a task's
 // result, a reminder): onto their channel when they have one in this business, and into the main chat (unless
 // it's already there, `inChat`), so whatever they answer, wherever, carries on from it. `from`: the chat it
-// was worked out in, so the AI there knows it didn't make it up (chat.ts fromNote). `email`: a subject to email it
+// was worked out in, so the AI there gets it as that job's result (chat.ts asJobResult). `email`: a subject to email it
 // to them under when no channel reaches them in this business; only check-ins ask (heartbeat.ts), as an email
 // after every task or automation run would be noise. `buttons: false`: what it asks waits on a card in its own chat, and
 // a second one here would outlive the answer given there. `chat`: the chat it was asked in, told there and not in the main

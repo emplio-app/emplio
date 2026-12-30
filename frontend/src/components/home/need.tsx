@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useOpenFile } from "@/components/files/file-viewer";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Allow, Options, Questions, Quiet, Reply, Round, Row, Small, Title, wide } from "@/components/chat/answer-bar";
+import { Allow, AllowAll, answerAll, Options, Questions, Quiet, Reply, Round, Row, Small, Title, together, wide } from "@/components/chat/answer-bar";
 import { stillWaiting } from "@/components/chat/approval-card";
 import { imageHref } from "@/components/chat/attachments";
 import { ChatSendContext, ConnectCard } from "@/components/chat/connect-card";
@@ -144,7 +144,9 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
   const ask = useQuery({ queryKey: ["task-ask", item.id, item.at], queryFn: () => api<{ card: NextStep | null; asks: AskCard[]; logins: SaveLoginCard[]; connects: App[] }>(`/tasks/${item.id}/ask`), enabled: kind === "answer" && !!task, staleTime: Infinity });
   const files = useQuery({ queryKey: ["made", "chat", item.chat], queryFn: () => api<MadeFile[]>(`/made?chat=${item.chat}`), enabled: kind !== "mine" && !!item.chat });
 
-  const approval = approvals.data?.find(stillWaiting);
+  const cards = (approvals.data ?? []).filter(stillWaiting);
+  const shared = together(cards);
+  const approval = cards[0];
   const asks = ask.data?.asks;
   const card = ask.data?.card;
   const login = ask.data?.logins[0];
@@ -180,7 +182,9 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
             <Skeleton className="h-11 w-40 rounded-2xl" />
           </>
         ) : kind === "ok" ? (
-          approval ? (
+          shared.length ? (
+            <AllowAll key={shared.length} typed approvals={shared} more={more} answer={(yes) => send.mutate(() => answerAll(shared, yes))} />
+          ) : approval ? (
             <Allow key={approval.id} approval={approval} more={more} typed decide={(decision, input, said) => send.mutate(() => api(`/approvals/${approval.id}`, { decision, ...(input !== undefined && { input }), ...(said && { said }) }))} />
           ) : (
             <>

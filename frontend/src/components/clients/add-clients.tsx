@@ -3,8 +3,8 @@
 import type { FoundClient } from "@emplio/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, ImageUpIcon } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useBack } from "@/lib/last-page";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/home/field";
@@ -56,6 +56,7 @@ async function bodyOf(file: File): Promise<Body> {
 // One box for whatever they have: a photo, a file, a pasted list, or names typed in
 export function AddClients() {
   const router = useRouter();
+  const goBack = useBack("/clients");
   const queryClient = useQueryClient();
   const picker = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
@@ -138,7 +139,7 @@ export function AddClients() {
     <div className="under-tabs relative min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-5 pt-4 pb-4 text-base md:pt-14">
         <div className="-ml-2 flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label="Back to clients" nativeButton={false} render={<Link href="/clients" />}>
+          <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label="Back" onClick={goBack}>
             <ArrowLeftIcon className="size-5.5" />
           </Button>
           <h1 className="text-2xl font-bold md:text-3xl">Add clients</h1>

@@ -1,4 +1,7 @@
-"""Documents: reports, proposals, letters and one-pagers as a designed PDF and a matching Word file.
+"""Kept only for tools businesses saved before Dec 30, 2026 that call it (builtin-skills.ts OLD): the AI is never shown it.
+New documents are designed in HTML: ../_kit/page.py.
+
+Documents: reports, proposals, letters and one-pagers as a designed PDF and a matching Word file.
 
 Write the document as Markdown with a few lines on top, then:
     python3 /work/emplio/skillset/documents/doc.py build report.md --out /work/out/q3-report

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { UIMessageChunk } from "ai";
-import { addApp, catchUp, notify } from "./live";
+import { addApp, catchUp, doingNow, follow, notify, settle } from "./live";
 
 test("catching up joins words and keeps only a command's latest progress", () => {
   const chunks = [
@@ -30,4 +30,18 @@ test("a nudge names the lists that changed, to each of the person's open apps", 
   addApp("u-live-test", socket);
   notify("u-live-test", ["tasks"]);
   expect(got.map((s) => JSON.parse(s))).toEqual([{ type: "changed", what: ["tasks"] }]);
+});
+
+test("what a running reply is doing is its latest action's own words, and nothing once it's over", async () => {
+  const chunks = [
+    { type: "tool-input-available", toolCallId: "1", toolName: "code", input: { description: "Opening the store", code: "x" } },
+    { type: "tool-input-available", toolCallId: "2", toolName: "code", input: { description: "Taking a picture of the cart", code: "x" } },
+    { type: "tool-output-available", toolCallId: "2", output: "ok" },
+    { type: "tool-input-available", toolCallId: "3", toolName: "read", input: { path: "a.md" } },
+  ];
+  const reply = follow("doing-now", "nobody", new ReadableStream({ start: (c) => (chunks.forEach((x) => c.enqueue(x as never)), c.close()) }));
+  await Bun.sleep(20);
+  expect(doingNow("doing-now")).toBe("Taking a picture of the cart");
+  settle("doing-now", reply);
+  expect(doingNow("doing-now")).toBeNull();
 });

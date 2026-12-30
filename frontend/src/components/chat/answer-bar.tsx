@@ -13,6 +13,8 @@ import { useConfirm } from "@/components/confirm";
 import { Field } from "@/components/home/field";
 import { SignInBoxes, signInTitle } from "@/components/logins/save-login";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -253,6 +255,62 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
   );
 }
 
+// The cards that can share one: two or more plain ones, asked together. Money, deleting, filing and buttons on a site keep their own
+export const together = (cards: Approval[]) => {
+  const many = cards.filter((a) => a.together);
+  return many.length > 1 ? many : [];
+};
+// all of them answered with one tap: yes to the ticked ones, no to the rest
+export const answerAll = (cards: Approval[], yes: string[]) => api("/approvals", { allow: yes, deny: cards.map((a) => a.id).filter((id) => !yes.includes(id)) });
+
+// Several things waiting for their OK, on one card (typed: on Home, under the job's own line): each opens to read, a tick taken off leaves it undone, and one tap does the rest
+export function AllowAll({ approvals, answer, more, typed }: { approvals: Approval[]; answer: (yes: string[]) => void; more?: ReactNode; typed?: boolean }) {
+  const [off, setOff] = useState<string[]>([]);
+  const yes = approvals.filter((a) => !off.includes(a.id)).map((a) => a.id);
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-3">
+        {!typed && <Round><SendIcon /></Round>}
+        <div className="min-w-0 flex-1">
+          <Title>{`OK to do these ${approvals.length}?`}</Title>
+        </div>
+        {more}
+      </div>
+      <div className="flex min-h-0 flex-col divide-y overflow-y-auto overscroll-contain rounded-xl border bg-background">
+        {approvals.map((a) => {
+          const d = draftOf(a.input, `${a.app} ${a.appName} ${a.action}`);
+          const title = titleOf(a);
+          return (
+            <Collapsible key={a.id} className="shrink-0">
+              <div className="flex items-center gap-1 pl-3">
+                <Checkbox aria-label={title} checked={!off.includes(a.id)} onCheckedChange={(on) => setOff((o) => (on ? o.filter((x) => x !== a.id) : [...o, a.id]))} className="size-5" />
+                <CollapsibleTrigger render={<Button variant="ghost" className="group h-auto min-h-12 min-w-0 flex-1 justify-start gap-2 rounded-xl px-2 py-2 text-left text-base font-normal" />}>
+                  <span className={cn("min-w-0 flex-1", off.includes(a.id) && "text-muted-foreground line-through")}>
+                    <span className="block truncate font-medium">{d?.to && SENDS.test(title) ? `${title} to ${d.to}` : title}</span>
+                    <span className="block truncate text-sm text-muted-foreground">{d?.subject ?? d?.body.split("\n")[0] ?? a.appName}</span>
+                  </span>
+                  <ChevronRightIcon className="shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
+                </CollapsibleTrigger>
+              </div>
+              <CollapsibleContent>
+                <div className="flex flex-col gap-3 p-3 pt-1">
+                  <Fields approval={a} />
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          );
+        })}
+      </div>
+      <Row>
+        <Button className={wide} disabled={!yes.length} onClick={() => answer(yes)} {...MAIN}>
+          {yes.length === approvals.length ? `Yes, do all ${yes.length}` : yes.length === 1 ? "Yes, do this one" : `Yes, do these ${yes.length}`}
+        </Button>
+        <Quiet onClick={() => answer([])}>No to all</Quiet>
+      </Row>
+    </>
+  );
+}
+
 // Starting a job from a chat: their tap starts it. pick: who it's for, when they didn't say
 function StartCard({ title, pick, more, onStart, onNo }: { title: string; pick?: { slug: string; name: string }[]; more?: ReactNode; onStart: (clients?: string[]) => void; onNo: () => void }) {
   // only one it could be for: ticked already
@@ -431,6 +489,8 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
 
 export type BarItem =
   | { kind: "approval"; key: string; approval: Approval }
+  // several, answered with one tap
+  | { kind: "approvals"; key: string; approvals: Approval[] }
   // from: the agent asking, when it isn't Emplio; reply: where its answer goes (an agent's own chat), else the chat
   | { kind: "ask"; key: string; cards: Ask[]; from?: string; reply?: (text: string) => void }
   // a sign-in it needs
@@ -473,7 +533,7 @@ export function AnswerBar({
       return n;
     });
   const [at, setAt] = useState<string | null>(null);
-  const open = items.filter((i) => !gone.has(i.key));
+  const open = items.filter((i) => !gone.has(i.key) && !(i.kind === "approvals" && i.approvals.every((a) => gone.has(a.id))));
   const current = open.find((i) => i.key === at) ?? open[0];
   const index = current ? open.indexOf(current) : -1;
 
@@ -549,6 +609,27 @@ export function AnswerBar({
                     .catch((e: Error) => {
                       // still waiting: back in the bar to answer again
                       forget(a.id, true);
+                      toast.error(e.message || "Couldn't send your answer. Try again.");
+                    })
+                    .finally(() => void queryClient.invalidateQueries({ queryKey: approvalsQueryKey })),
+                );
+              }}
+            />
+          )}
+          {current.kind === "approvals" && (
+            <AllowAll
+              approvals={current.approvals}
+              more={more}
+              answer={(yes) => {
+                const { key, approvals } = current;
+                // each too: they leave the list one by one as they're done
+                const each = (back: boolean) => approvals.forEach((a) => forget(a.id, back));
+                each(false);
+                act(() =>
+                  void answerAll(approvals, yes)
+                    .catch((e: Error) => {
+                      forget(key, true);
+                      each(true);
                       toast.error(e.message || "Couldn't send your answer. Try again.");
                     })
                     .finally(() => void queryClient.invalidateQueries({ queryKey: approvalsQueryKey })),

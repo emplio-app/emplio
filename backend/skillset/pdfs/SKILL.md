@@ -27,4 +27,4 @@ One tool for all of it: `python3 /work/emplio/skillset/pdfs/pdftool.py <command>
 - Checkboxes take the value `fields` lists (often "/Yes"). Add `--flatten` when the filled form goes to someone who shouldn't change it.
 - Signing: only with a signature image the person gave you for this, and only where they said. Look at the page first to find the spot (--at is in points from the bottom-left; A4 is 595 x 842).
 - Check the result with `emplio view` before sending.
-- Making a new PDF (a report, letter, deck)? Use the documents or slides skill instead.
+- Making a new PDF, or one like a PDF they sent? The documents skill (a deck: slides).

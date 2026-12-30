@@ -62,7 +62,7 @@ import { FilePanel, MadeCards, OpenFileProvider, type Shown } from "@/components
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
 import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
-import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
+import { AnswerBar, type BarItem, together } from "@/components/chat/answer-bar";
 import { loginKey, savedWords, useLogins } from "@/components/logins/save-login";
 import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
@@ -76,7 +76,7 @@ import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
 import { type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { haptic } from "@/lib/haptics";
-import { lastPage } from "@/lib/last-page";
+import { useBack } from "@/lib/last-page";
 import { canStop, stateOf, useStop } from "@/lib/recent";
 import { WorkingJobRow } from "@/components/chat/working-jobs";
 
@@ -157,6 +157,7 @@ type Props = { id: string; title?: string; initialMessages: UIMessage[]; initial
 export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Props) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const goBack = useBack();
   const { data: me } = useMe();
   const { from } = useDraft();
   const { data: conversations } = useConversations();
@@ -662,6 +663,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const { data: cards } = useQuery({ queryKey: [...approvalsQueryKey, id], queryFn: () => api<Approval[]>(`/conversations/${id}/approvals`) });
   const kept = useMemo(() => new Map((cards ?? []).map((a) => [a.id, a])), [cards]);
   const asks = (cards ?? []).filter(stillWaiting);
+  const shared = together(asks);
   // the room the cards took goes back when the last one is answered, so the reply isn't left with a gap under it
   const hadAsks = useRef(false);
   // Emplio's questions in its last reply (emplio ask), still unanswered: answered in the bar, not in the reply
@@ -681,7 +683,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const asking = !busy && !queue.length;
   const quiet = asking && !input && !attachments.items.length && !quotes.length;
   const barItems: BarItem[] = [
-    ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
+    ...(shared.length ? [{ kind: "approvals" as const, key: `${shared[0]!.id}+${shared.length}`, approvals: shared }] : []),
+    ...asks.filter((a) => !shared.includes(a)).map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
     ...(status === "ready"
       ? openLogins.map((l, i) => ({
           kind: "login" as const,
@@ -1249,7 +1252,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                   </Message>
                 )}
 
-                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} />}
+                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} seen={messages.length} />}
 
                 {error && !reconnecting && trialOver && <TrialOver chatId={id} asked={messages.findLast((m) => m.role === "user")} owner={!!me && me.workspaces[0]?.role !== "member"} />}
                 {error && !reconnecting && !trialOver && (
@@ -1312,7 +1315,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
           )}
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
             <SidebarTrigger className="max-md:hidden" />
-            <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={() => router.push(lastPage())}>
+            <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={goBack}>
               <ArrowLeftIcon />
             </Button>
             {work && !work.assigneeId ? (
@@ -1504,7 +1507,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                 )}
                 {/* what's waiting on them, one at a time, at the thumb: the buttons never move as the chat scrolls */}
                 <AnswerBar
-                  items={callUp ? [] : onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
+                  items={callUp ? [] : onTelegram ? barItems.filter((x) => x.kind === "approval" || x.kind === "approvals") : barItems}
                   send={sendLatest}
                   onNext={answerNextStep}
                   onCloseNext={closeNextStep}

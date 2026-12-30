@@ -168,12 +168,14 @@ export type Approval = {
   logo?: string;
   title: string;
   input: unknown;
-  // after this nobody can answer it (approvals.ts)
+  // cards from before Dec 30, 2026 ran out; now they wait until they're answered
   expiresAt?: string;
   // asked every time: no "Always allow" (installing a skill from the public store)
   oneOff?: boolean;
   // its text fields can be changed before allowing (app actions: an email's body, a message)
   editable?: boolean;
+  // may be allowed in one tap with others like it (not money, deleting, filing or a button on a site)
+  together?: boolean;
   // starting one of their jobs: clients to pick from, when it isn't said who it's for (input.clients: who)
   job?: { pick?: { slug: string; name: string }[] };
   // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
@@ -279,7 +281,8 @@ export const RESUMED_PREFIX = "[Resumed] ";
 // A job the cheap model couldn't finish, carried on by the strong one (job-tools.ts); shown as "Trying another way".
 export const TAKEN_OVER_PREFIX = "[Taken over] ";
 // Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
-export type Note = { id: string; text: string; place: string; at: string };
+// job: work kept on Home as it ended (saved-jobs.ts keptFrom); id is the job's
+export type Note = { id: string; text: string; place: string; at: string; job?: "saved" | "changed" };
 
 // A note the old background skill review left in chats of what it saved; still shown as a "Learned" line.
 export const LEARNED_PREFIX = "[Learned] ";
@@ -617,7 +620,7 @@ export type Task = {
   doneAt: string | null;
   // the latest line on how it's going, shown under its title
   summary: string | null;
-  // Emplio's own, while it's on it: the step it's at, and how much of its checklist is done (0 to 100)
+  // Emplio's own, while it's on it: the action it's doing (else its checklist's step), and how much of its checklist is done (0 to 100)
   step: string | null;
   progress: number | null;
 };
