@@ -626,6 +626,11 @@ test("a folder with its own .git is saved as files, its history kept aside", asy
   expect(out).toContain("CHANGED\tcompany");
   expect(sh("git ls-files -s", join(work, "company"))).toMatch(/^100644 \S+ 0\tprojects\/tool\/a.txt\n$/);
   expect(sh("ls -a projects/tool", join(work, "company"))).toContain(".git.emplio");
+  // a small logo stays a real file; any other binary goes to storage
+  sh("mkdir -p company/knowledge/brand && printf 'a\\000b' > company/knowledge/brand/logo.png && printf 'a\\000b' > company/knowledge/scan.png");
+  const logo = sh(stageScript(["company"]).replaceAll("/work/", `${work}/`));
+  expect(logo).toContain("BIG\tcompany/knowledge/scan.png");
+  expect(logo).not.toContain("logo.png");
   // run again: nothing new, and the exclude line isn't added twice
   sh(stageScript(["company"]).replaceAll("/work/", `${work}/`));
   expect(sh("grep -c emplio .git/info/exclude", join(work, "company")).trim()).toBe("1");

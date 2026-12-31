@@ -786,6 +786,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   // the content's slide now running: following a reply, or a just-sent message rising
   const glide = useRef<Animation>(undefined);
   const lastUserIdx = messages.findLastIndex((m) => m.role === "user" && !isHidden(m));
+  // the last thing they wrote themselves
+  const wrote = messages.findLast((m) => m.role === "user" && !isHidden(m) && !textOf(m).startsWith(FROM_EMPLIO));
   const contentRef = useRef<HTMLDivElement>(null);
   // reading at the very end of an opened chat (not a just-sent prompt): the end stays in view as what's
   // there finishes drawing (code highlighting, images, diagrams), not just the instant it was opened
@@ -1450,11 +1452,19 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                     <DraftQuoteContext value={draftActions}>
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
+                    {/* about the work above, so it's under it: over the box is only what's asked of them */}
+                    {work?.status === "review" && !busy && !work.replying && !onTelegram && (
+                      <Button className="h-11 self-start rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
+                        Looks good
+                      </Button>
+                    )}
                     {/* what's still going of what was asked here */}
                     {busyJobs.map((w) => (
                       <WorkingJobRow
                         key={w.id}
                         w={w}
+                        replying={busy}
+                        said={wrote && { id: wrote.id, at: (wrote.metadata as Versions | undefined)?.createdAt }}
                         panel={jobPanel}
                         watching={watching === w.id}
                         onWatch={() => (setWatching(w.id), setOpenFile(null), browser.hide())}
@@ -1519,11 +1529,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                 ) : (
                   <>
                     {!onCall() && !barItems.length && <Offers messages={messages} />}
-                    {work?.status === "review" && !busy && !work.replying && (
-                      <Button className="mb-2 h-11 rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
-                        Looks good
-                      </Button>
-                    )}
                     {work?.job && work.status === "done" && !busy && <DoAgain task={work} />}
                     {work?.status === "cancelled" && !busy && !work.replying && (
                       <Button variant="outline" className="mb-2 h-10 rounded-full bg-card" disabled={again.isPending} onClick={() => again.mutate(work)}>

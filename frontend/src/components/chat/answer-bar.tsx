@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard as Ask, NextStep, SaveLoginCard } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
@@ -10,7 +10,6 @@ import { AppLogo } from "@/components/chat/connect-card";
 import { InputEditor, type Json } from "@/components/chat/input-editor";
 import { VoiceInput } from "@/components/chat/voice-input";
 import { useConfirm } from "@/components/confirm";
-import { Field } from "@/components/home/field";
 import { SignInBoxes, signInTitle } from "@/components/logins/save-login";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -42,18 +41,21 @@ export const Title = ({ children }: { children: string }) =>
 // the main answer is found by this: Cmd/Ctrl+Enter and a swipe right press it (AnswerBar)
 const MAIN = { "data-main": "" };
 
-// likely answers, the likeliest first. green: it's the one to tap
-export const Options = ({ of, tell, green }: { of: string[]; tell: (text: string) => void; green?: boolean }) =>
-  of.map((o, i) => (
-    <Button key={o} variant={green && !i ? "default" : "secondary"} className={wide} onClick={() => tell(o)} {...(green && !i && MAIN)}>
+// likely answers, the likeliest first. green: it's the one to tap; on: the one they gave before
+export const Options = ({ of, tell, green, on }: { of: string[]; tell: (text: string) => void; green?: boolean; on?: string }) => {
+  const main = green ? Math.max(0, of.indexOf(on ?? "")) : -1;
+  return of.map((o, i) => (
+    <Button key={o} type="button" variant={i === main ? "default" : "secondary"} className={wide} onClick={() => tell(o)} {...(i === main && MAIN)}>
+      {o === on && <CheckIcon />}
       {o}
     </Button>
   ));
+};
 
 // Their own words, when none of the buttons fit: one slim line under them, always in the same place. main: there are no
-// buttons, so this is how it's answered
-export function Reply({ hint, tell, main }: { hint: string; tell: (text: string) => void; main?: boolean }) {
-  const [text, setText] = useState("");
+// buttons, so this is how it's answered. was: what they typed before
+export function Reply({ hint, tell, main, was = "" }: { hint: string; tell: (text: string) => void; main?: boolean; was?: string }) {
+  const [text, setText] = useState(was);
   return (
     <form
       onSubmit={(e) => {
@@ -410,80 +412,115 @@ const likely = (c: Ask) => {
 const asked = (c: Ask) => c.question.replace(/\s*\(?(pick|choose|select) (all|any)( that apply)?\.?\)?$/i, "");
 const CHANGES = /^(change|edit)\b/i;
 
-// Emplio's questions. One is a tap. Several are one card, the likeliest answer to each picked already, so it can still
-// be one tap; they go as one message, "question answer" a line (ask-card.tsx reads it back)
+// Emplio's questions, one at a time: a tap answers and the next comes up, with a way back. All of them go together after
+// the last, as one message, "question answer" a line (ask-card.tsx reads it back)
 export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; from?: string; tell: (text: string) => void; more?: ReactNode; typed?: boolean }) {
-  const one = cards.length === 1 ? cards[0]! : null;
-  const [picked, setPicked] = useState(() => cards.map((c) => (c.multi ? "" : (likely(c)[0] ?? OTHER))));
+  const several = cards.length > 1;
+  const [step, setStep] = useState(0);
+  const [said, setSaid] = useState(() => cards.map(() => ""));
+  // where any number can be picked: what's ticked, and their own words with it
+  const [ticked, setTicked] = useState<string[][]>(() => cards.map(() => []));
   const [own, setOwn] = useState(() => cards.map(() => ""));
-  const [text, setText] = useState(one?.text ?? "");
+  const c = cards[step]!;
+  // a draft to read, changed if they like
+  const draft = several ? undefined : c.text;
+  const [text, setText] = useState(draft ?? "");
   const [was] = useState(() => before.get("ask"));
-  useEffect(() => void (one?.text && before.set("ask", one.text)), [one?.text]);
-  const head = (
-    <div className="flex shrink-0 items-center gap-3">
-      {/* on Home the card's own head has it */}
-      {!typed && (
-        <Round>
-          <MessageCircleQuestionMarkIcon />
-        </Round>
-      )}
-      <div className="min-w-0 flex-1">
-        {from && <Small>{from}</Small>}
-        <Title>{one ? asked(one) : `${cards.length} quick questions`}</Title>
-      </div>
-      {more}
-    </div>
-  );
-  if (one && !one.multi) {
-    const options = likely(one);
-    // a yes to a draft they fixed themselves: the fixed one goes with it
-    const say = (o: string) => tell(one.text && text.trim() !== one.text.trim() && !/^(no|not|don'?t|skip|cancel)\b/i.test(o) ? `${o}, with my edits:\n\n${text}` : o);
-    const changes = one.text ? options.filter((o) => CHANGES.test(o)) : [];
-    return (
-      <>
-        {head}
-        {one.text && (
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
-            <Message value={{ body: text }} onChange={(v) => setText(v.body)} was={was} chat />
-          </div>
-        )}
-        {options.length > 0 && (
-          <Row>
-            <Options of={options.filter((o) => !changes.includes(o))} tell={say} green />
-            {changes.map((o) => (
-              <Quiet key={o} onClick={() => tell(o)}>
-                {o}
-              </Quiet>
-            ))}
-          </Row>
-        )}
-        {typed && <Reply hint={options.length ? (one.text ? "Or say what to change" : "Or type a reply") : "Your answer"} main={!options.length} tell={tell} />}
-      </>
-    );
-  }
-  const answers = cards.map((_, i) => [...picked[i]!.split("\n").filter((p) => p && p !== OTHER), ...(picked[i]!.split("\n").includes(OTHER) ? [own[i]!.trim()] : [])].filter(Boolean).join(", "));
+  useEffect(() => void (draft && before.set("ask", draft)), [draft]);
+  // the second tap of a double one isn't an answer to the question that just came up
+  const cameUp = useRef(0);
+  const go = (to: number) => ((cameUp.current = Date.now()), setStep(to));
+  const early = () => several && Date.now() - cameUp.current < 400;
+  const answer = (a: string) => {
+    if (early()) return;
+    if (!several) return tell(a);
+    const all = said.with(step, a.replace(/\s*\n\s*/g, " "));
+    setSaid(all);
+    if (step < cards.length - 1) go(step + 1);
+    else tell(cards.map((x, i) => `${x.question} ${all[i]}`).join("\n"));
+  };
+  const options = likely(c);
+  // a yes to a draft they fixed themselves: the fixed one goes with it
+  const say = (o: string) => answer(draft && text.trim() !== draft.trim() && !/^(no|not|don'?t|skip|cancel)\b/i.test(o) ? `${o}, with my edits:\n\n${text}` : o);
+  const changes = draft ? options.filter((o) => CHANGES.test(o)) : [];
+  const ticks = ticked[step]!;
+  const other = ticks.includes(OTHER);
+  const chosen = [...options.filter((o) => ticks.includes(o)), ...(other ? [own[step]!.trim()] : [])];
   return (
-    <form
-      className="flex min-h-0 flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (answers.every(Boolean)) tell(one ? answers[0]! : cards.map((c, i) => `${c.question} ${answers[i]}`).join("\n"));
-      }}
-    >
-      {head}
-      <div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-1">
-        {cards.map((c, i) => (
-          <div key={c.id} className="flex flex-col gap-2">
-            {c.text && <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{c.text}</p>}
-            {c.options.length > 0 && <Field input={{ label: one ? "Pick any" : asked(c), kind: c.multi ? "several" : "choice", options: [...likely(c), OTHER] }} value={picked[i]!} onChange={(v) => (v || c.multi) && setPicked(picked.with(i, v))} />}
-            {picked[i]!.split("\n").includes(OTHER) && <Field input={{ label: c.options.length ? "Your answer" : asked(c), kind: "text", options: [] }} value={own[i]!} onChange={(v) => setOwn(own.with(i, v))} />}
-          </div>
-        ))}
+    <>
+      <div className="flex shrink-0 items-center gap-3">
+        {step > 0 ? (
+          <Button type="button" variant="ghost" size="icon" className="-ml-1.5 size-11 shrink-0 rounded-full text-muted-foreground" aria-label="Back to the question before" onClick={() => go(step - 1)}>
+            <ArrowLeftIcon className="size-5" />
+          </Button>
+        ) : (
+          // on Home the card's own head has it
+          !typed && (
+            <Round>
+              <MessageCircleQuestionMarkIcon />
+            </Round>
+          )
+        )}
+        <div className="min-w-0 flex-1" role={several ? "status" : undefined}>
+          {(from || several) && <Small>{[from, several && `Question ${step + 1} of ${cards.length}`].filter(Boolean).join(" · ")}</Small>}
+          <Title>{asked(c)}</Title>
+        </div>
+        {more}
       </div>
-      <Button type="submit" className={cn(wide, "self-start")} disabled={!answers.every(Boolean)} {...MAIN}>
-        Send
-      </Button>
-    </form>
+      {draft ? (
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+          <Message value={{ body: text }} onChange={(v) => setText(v.body)} was={was} chat />
+        </div>
+      ) : (
+        c.text && <p className="max-h-40 shrink-0 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{c.text}</p>
+      )}
+      {c.multi && options.length > 0 ? (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (chosen.length && chosen.every(Boolean)) answer(chosen.join(", "));
+          }}
+        >
+          <Row>
+            {[...options, OTHER].map((o) => {
+              const on = ticks.includes(o);
+              return (
+                <Button key={o} type="button" variant="outline" aria-pressed={on} className={cn(wide, on && "border-primary! bg-primary/12! text-primary!")} onClick={() => !early() && setTicked(ticked.with(step, on ? ticks.filter((t) => t !== o) : [...ticks, o]))}>
+                  {on && <CheckIcon />}
+                  {o}
+                </Button>
+              );
+            })}
+          </Row>
+          {other && <Input autoFocus aria-label="Your answer" placeholder="Type your answer" maxLength={4000} className="h-11 rounded-2xl px-4 text-base md:text-base" value={own[step]!} onChange={(e) => setOwn(own.with(step, e.target.value))} />}
+          {/* no button till it can be pressed: a grey one looks broken */}
+          <div className="flex min-h-11 items-center">
+            {chosen.length && chosen.every(Boolean) ? (
+              <Button type="submit" className={wide} {...MAIN}>
+                {step < cards.length - 1 ? "Next" : "Send"}
+              </Button>
+            ) : (
+              <Small>{chosen.length ? "Type your answer above" : "Tap all that fit"}</Small>
+            )}
+          </div>
+        </form>
+      ) : (
+        <>
+          {options.length > 0 && (
+            <Row>
+              <Options of={options.filter((o) => !changes.includes(o))} tell={say} green on={said[step]} />
+              {changes.map((o) => (
+                <Quiet key={o} onClick={() => answer(o)}>
+                  {o}
+                </Quiet>
+              ))}
+            </Row>
+          )}
+          {(typed || several) && <Reply key={step} hint={options.length ? (draft ? "Or say what to change" : "Or type a reply") : "Your answer"} main={!options.length} tell={answer} was={options.includes(said[step]!) ? "" : said[step]} />}
+        </>
+      )}
+    </>
   );
 }
 
