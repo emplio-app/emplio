@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@1password/sdk": "0.5.0",
-    "@ai-sdk/anthropic": "^4.0.87",
+    "@ai-sdk/anthropic": "^4.0.129",
     "@ai-sdk/google": "^4.0.104",
     "@ai-sdk/openai": "^4.0.101",
     "@emplio/shared": "workspace:*",
@@ -26,7 +26,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "acorn": "^8.19.2",
-    "ai": "^7.0.150",
+    "ai": "^7.1.23",
     "croner": "^10.0.1",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.7",
