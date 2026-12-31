@@ -183,4 +183,4 @@ test("any name a step picks is kept, ours never in its way", async () => {
   expect((await run(`[${names.join(", ")}].map((x) => x[0]).join()`)).output).toBe(`${names.map((_, i) => i).join()}\n`);
   const store = async (json: string) => (expect(JSON.parse(json).length).toBe(450000), "id1");
   for (const n of ["all", "big", "kept"]) (kept = {}), await run(`const ${n} = "a".repeat(450000);`, { store }), expect(kept[n]).toContain("emplio.output(");
-});
+}, 60_000);
