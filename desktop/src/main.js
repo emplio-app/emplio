@@ -4,7 +4,7 @@
 import { rmSync, readdirSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { BrowserWindow, Menu, Notification, Tray, app, autoUpdater, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell } from "electron";
+import { BrowserWindow, Menu, Notification, Tray, WebContentsView, app, autoUpdater, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell } from "electron";
 import { Boxes } from "./box.js";
 import { Browsers, fetchChrome, findChrome } from "./chrome.js";
 import { Panes } from "./pane.js";
@@ -18,8 +18,11 @@ import { Updater } from "./update.js";
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const DEFAULT_URL = "https://emplio.app";
 
+// The installer runs the app once like this, so Windows' first-time check of it happens under the progress bar
+if (process.argv.includes("--warmup")) app.exit(0);
 const first = app.requestSingleInstanceLock();
-if (!first) app.quit();
+// exit, not quit: quit still lets "ready" run, and the second copy flashed a blank window of its own
+if (!first) app.exit(0);
 
 // The agent's browser is inside this window (pane.js) and reached over the app's own DevTools port, on this computer only.
 // The port is picked by the system and written to a file in the app's folder. Only by the copy that stays: a second
@@ -275,6 +278,13 @@ function showWindow(path) {
   win.focus();
 }
 
+// the window buttons' strip, in the page's own colours (frontend globals.css); without one Windows paints it grey
+// (dim: the same colour under a popup's bg-black/10)
+const buttons = (dark, dim) => ({ height: 56, color: dark ? (dim ? "#0e0e0c" : "#100f0d") : dim ? "#e2e1df" : "#fbfaf8", symbolColor: dark ? "#fbfaf8" : "#100f0d" });
+ipcMain.on("emplio:theme", (event, dark, dim) => {
+  if (process.platform !== "darwin" && win && event.sender === win.webContents) win.setTitleBarOverlay(buttons(dark === true, dim === true));
+});
+
 function openWindow(path = "/login") {
   win = new BrowserWindow({
     width: 1320,
@@ -285,8 +295,10 @@ function openWindow(path = "/login") {
     // Windows/Linux: the window and taskbar show this (a Mac's Dock uses the app's .icns); without it a run from source shows Electron's atom
     ...(process.platform === "darwin" ? {} : { icon: join(import.meta.dirname, "logo.png") }),
     backgroundColor: "#ffffff",
+    // shown below, once there's something drawn: an empty window showed black lines down its sides on some laptops
+    show: false,
     // no title bar: the page draws a thin strip to drag the window by (the traffic lights sit in it)
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22 } } : { titleBarStyle: "hidden", titleBarOverlay: { height: 56 } }),
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22 } } : { titleBarStyle: "hidden", titleBarOverlay: buttons(false) }),
     webPreferences: { preload: join(import.meta.dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, partition: "persist:emplio-app" },
   });
   win.webContents.setUserAgent(`${win.webContents.getUserAgent()} EmplioDesktop`);
@@ -307,6 +319,26 @@ function openWindow(path = "/login") {
       event.preventDefault();
       void shell.openExternal(url);
     }
+  });
+  // the window is blank until the site arrives, so the logo covers it till then
+  const whole = win;
+  const splash = new WebContentsView();
+  const cover = () => splash.setBounds({ x: 0, y: 0, width: whole.getContentBounds().width, height: whole.getContentBounds().height });
+  whole.contentView.addChildView(splash);
+  cover();
+  whole.on("resize", cover);
+  void splash.webContents
+    .loadFile(join(import.meta.dirname, "loading.html"))
+    .catch(() => {})
+    .then(() => {
+      // Windows: open filling the screen (1320x880 is what the restore button goes back to)
+      if (process.platform === "win32") whole.maximize();
+      whole.show();
+    });
+  whole.webContents.once("did-stop-loading", () => {
+    whole.off("resize", cover);
+    whole.contentView.removeChildView(splash);
+    splash.webContents.close();
   });
   void win.loadURL(new URL(path, appUrl()).href).catch(() => {});
   // no internet (or the server is down): a page that says so and comes back by itself (offline.html)
@@ -435,6 +467,8 @@ app.whenReady().then(() => {
   // a Mac's menu bar shows the tray's title (● / ○); Linux shows only an icon, so it gets the logo
   tray = new Tray(process.platform === "darwin" ? nativeImage.createEmpty() : nativeImage.createFromPath(join(import.meta.dirname, "logo.png")).resize({ width: 22 }));
   tray.setToolTip("Emplio");
+  // Windows: a left click opens the window (the menu is on right click)
+  if (process.platform === "win32") tray.on("click", showWindow);
   // Chrome profiles of earlier runs hold sign-in cookies and are never reused: clear them
   try {
     const home = join(homedir(), "Emplio");

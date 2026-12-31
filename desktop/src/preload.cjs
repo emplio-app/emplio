@@ -48,3 +48,16 @@ contextBridge.exposeInMainWorld("emplioDesktop", {
 
 // tells the page it is inside the app (its top strip and spacing depend on it)
 window.addEventListener("DOMContentLoaded", () => document.documentElement.setAttribute("data-desktop", process.platform));
+// Windows and Linux draw the window buttons on top of the page, so the app is told when the page turns light or dark,
+// and when a popup dims it
+window.addEventListener("DOMContentLoaded", () => {
+  let last = "";
+  const send = () => {
+    const dark = document.documentElement.classList.contains("dark");
+    const dim = !!document.querySelector('[data-slot$="-overlay"][data-open]');
+    if (last !== `${dark} ${dim}`) ipcRenderer.send("emplio:theme", dark, dim);
+    last = `${dark} ${dim}`;
+  };
+  new MutationObserver(send).observe(document.documentElement, { attributeFilter: ["class", "data-open"], childList: true, subtree: true });
+  send();
+});
