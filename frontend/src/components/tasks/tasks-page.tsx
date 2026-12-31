@@ -11,6 +11,7 @@ import { PageAsk } from "@/components/chat/composer";
 import { ClientPicker } from "@/components/clients/client-picker";
 import { PrivateSwitch } from "@/components/clients/parts";
 import { useConfirm } from "@/components/confirm";
+import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -30,9 +31,11 @@ import { dayText, daysAway } from "@/lib/when";
 
 const AI = "ai";
 const isOpen = (t: Task) => ["todo", "doing", "waiting", "review"].includes(t.status);
-// the date part of an ISO time, local, for <input type="date">
+// the date part of an ISO time, local, for the date picker
 const dateOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA") : "");
-const byDue = (a: Task, b: Task) => (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") || b.createdAt.localeCompare(a.createdAt);
+// for another day: tomorrow on, unless Emplio has already begun it. No date counts as today
+const isLater = (t: Task) => !!t.dueAt && daysAway(t.dueAt) > 0 && !(!t.assigneeId && (t.running || t.status !== "todo"));
+const byDue = (a: Task, b: Task) => (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9") || b.createdAt.localeCompare(a.createdAt);
 
 // What changing a task needs, here and in the panel opened from a client's page
 function useTaskActions(onRemoved?: () => void) {
@@ -167,6 +170,7 @@ export function TasksPage() {
   const router = useRouter();
   const params = useSearchParams();
   const [shown, setShown] = useState(40);
+  const [showLater, setShowLater] = useState(false);
   const [showDone, setShowDone] = useState(false);
   // /tasks?task=<id>, or the short code Emplio knows it by: open it. In the address, so back closes it
   const asked = params.get("task");
@@ -175,6 +179,8 @@ export function TasksPage() {
 
   // a job that was started is on Home, not here
   const open = (tasks.data ?? []).filter((t) => isOpen(t) && !t.job).sort(byDue);
+  const today = open.filter((t) => !isLater(t));
+  const later = open.filter(isLater);
   const finished = (tasks.data ?? []).filter((t) => t.status === "done" && !t.job).sort((a, b) => (b.doneAt ?? b.updatedAt).localeCompare(a.doneAt ?? a.updatedAt)).slice(0, 30);
 
   return (
@@ -182,7 +188,8 @@ export function TasksPage() {
       <SidebarTrigger className="absolute top-3 left-3" />
       <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-4 pb-4 md:pt-14">
         <h1 className="text-2xl font-semibold">Tasks</h1>
-        <QuickAdd people={people} />
+        {/* one added for another day opens that list, so it is seen to be there */}
+        <QuickAdd people={people} onAdded={(t) => isLater(t) && setShowLater(true)} />
         {!tasks.data ? (
           <div className="grid gap-3">
             {[0, 1, 2, 3].map((i) => (
@@ -191,17 +198,25 @@ export function TasksPage() {
           </div>
         ) : (
           <div>
-            <TaskList tasks={open.slice(0, shown)} onOpen={show} />
-            {!open.length && (
+            <TaskList tasks={today.slice(0, shown)} onOpen={show} />
+            {!today.length && (
               <div className="grid gap-1 py-14 text-center">
-                <p className="font-medium">Nothing to do</p>
+                <p className="font-medium">{later.length ? "Nothing for today" : "Nothing to do"}</p>
                 <p className="text-sm text-muted-foreground">Add something for you, your team or Emplio.</p>
               </div>
             )}
-            {open.length > shown && (
+            {today.length > shown && (
               <Button variant="ghost" className="text-muted-foreground" onClick={() => setShown(shown + 40)}>
                 Show more
               </Button>
+            )}
+            {later.length > 0 && (
+              <div>
+                <Button variant="ghost" className="mt-2 -ml-2.5 h-10 text-muted-foreground" aria-expanded={showLater} onClick={() => setShowLater(!showLater)}>
+                  {showLater ? "Hide upcoming" : "Show upcoming"}
+                </Button>
+                {showLater && <TaskList tasks={later} onOpen={show} />}
+              </div>
             )}
             {finished.length > 0 && (
               <>
@@ -261,7 +276,7 @@ export function TaskPanel({ id, onRemoved, back }: { id: string; onRemoved: () =
 }
 
 // The add box: type what's to be done, Enter. Who and when show once there is something to add (else Emplio, now).
-function QuickAdd({ people }: { people: People }) {
+function QuickAdd({ people, onAdded }: { people: People; onAdded: (t: Task) => void }) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState("");
   const [who, setWho] = useState(AI);
@@ -271,6 +286,7 @@ function QuickAdd({ people }: { people: People }) {
     onSuccess: (task) => {
       setTitle("");
       setDue("");
+      onAdded(task);
       queryClient.setQueryData<Task[]>(tasksQueryKey, (old) => [...(old ?? []), task]);
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
     },
@@ -290,7 +306,7 @@ function QuickAdd({ people }: { people: People }) {
       {!!title.trim() && (
         <div className="flex flex-wrap gap-2">
           <WhoSelect people={people} value={who} onChange={setWho} className="min-w-0 flex-1" />
-          <Input type="date" aria-label="Due" value={due} onChange={(e) => setDue(e.target.value)} className="h-11 min-w-0 flex-1" />
+          <DatePicker label="When" value={due} onChange={setDue} className="min-w-0 flex-1" />
           <Button type="submit" className="h-11 px-6 max-sm:w-full" disabled={add.isPending}>
             Add
           </Button>
@@ -352,7 +368,7 @@ function TaskDetails({ t, people, clients, onChange, onRemove, onStart, starting
         </div>
         <div className="grid gap-2">
           <Label htmlFor="task-due">When</Label>
-          <Input id="task-due" type="date" value={dateOf(t.dueAt)} onChange={(e) => onChange({ dueAt: e.target.value || null })} className="h-11" />
+          <DatePicker id="task-due" label="When" value={dateOf(t.dueAt)} onChange={(v) => onChange({ dueAt: v || null })} className="w-full" />
         </div>
         {clients.length > 0 && (
           <div className="grid gap-2">
