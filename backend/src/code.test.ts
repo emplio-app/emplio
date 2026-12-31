@@ -137,3 +137,50 @@ test("a value too big for the next step is stored, and its name works in the nex
   // far too big to store: the step itself still ends well
   expect(await run("const h = 'x'.repeat(6000000);", { store })).toMatchObject({ exitCode: 0, output: "(not kept for your next step, only plain values and functions are: h)\n" });
 }, 30_000);
+
+test("what a step doesn't use is kept as it was, and found through a function, eval or a tool being saved", async () => {
+  kept = {};
+  await run('const big = Array.from({ length: 3000 }, (_, i) => ({ i, name: "row " + i }));\nconst rate = 3;\nconst times = (n) => n * rate;\nconst twice = (n) => times(n) * 2;\nlet count = 1;');
+  const was = { ...kept };
+  expect((await run("console.log(1)")).kept).toEqual(was);
+  expect(JSON.stringify(kept)).toBe(JSON.stringify(was));
+  // through two functions, by shorthand, in a template, and by a name only put together as it runs
+  expect((await run("twice(2)")).output).toBe("12\n");
+  expect((await run("console.log({ count }, `${big.length}`)")).output).toBe('{"count":1} 3000\n');
+  const { output } = await run('eval("big.le" + "ngth")');
+  expect(output).toMatch(/3000|eval/);
+  // changed in place, and by a function that isn't handed it
+  await run('big.push("last"); const up = () => { count++; };');
+  await run("up()");
+  expect((await run("[big.length, big.at(-1), count]")).output).toBe('[3001,"last",2]\n');
+  // a step that fails loses nothing it didn't touch
+  const failed = await run("twice(1); throw new Error('no')");
+  expect(failed.exitCode).toBe(1);
+  expect(Object.keys(kept).sort()).toEqual(["big", "count", "rate", "times", "twice", "up"]);
+  await run("emplio.tools.save(twice, { area: 'sums', about: 'x' })");
+  expect(Object.keys((calls.find((c) => c[0] === "save")![4] ?? {}) as object).sort()).toEqual(["rate", "times", "twice"]);
+});
+
+test("what's kept has one limit, used or not", async () => {
+  kept = {};
+  const store = async () => "11111111-1111-1111-1111-111111111111";
+  await run('const one = "a".repeat(300000);', { store });
+  await run('const two = "b".repeat(300000);', { store });
+  expect(kept.one!.length).toBe(300002);
+  expect(kept.two).toContain("emplio.output(");
+  // full: a new function still stays, and the big value goes to storage before it
+  await run('const three = "c".repeat(99000);', { store });
+  expect((await run('const four = "d".repeat(90000); const help = () => 4;', { store })).output).toBe("");
+  expect(kept.help).toBe("() => 4");
+  expect(kept.four).toContain("emplio.output(");
+  expect((await run("help()", { store })).output).toBe("4\n");
+});
+
+test("any name a step picks is kept, ours never in its way", async () => {
+  kept = {};
+  const names = ["all", "big", "left", "room", "text", "n", "s", "k", "v", "sources", "used"];
+  await run(names.map((n, i) => `const ${n} = [${i}];`).join("\n"));
+  expect((await run(`[${names.join(", ")}].map((x) => x[0]).join()`)).output).toBe(`${names.map((_, i) => i).join()}\n`);
+  const store = async (json: string) => (expect(JSON.parse(json).length).toBe(450000), "id1");
+  for (const n of ["all", "big", "kept"]) (kept = {}), await run(`const ${n} = "a".repeat(450000);`, { store }), expect(kept[n]).toContain("emplio.output(");
+});
