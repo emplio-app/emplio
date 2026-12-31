@@ -53,7 +53,9 @@ const loaded = load();
 // "listed: no" in its front matter: one only a saved job names, so not in every chat's list (still used by name)
 const unlisted = (md: string) => /^---\n(?:.*\n)*?listed: no\n/.test(md);
 export const builtinSkills = (): Skill[] => loaded.skills.filter((s) => !unlisted(s.md)).map(({ name, description, scope }) => ({ name, description, scope }));
-export const builtinPaths = () => loaded.files.map((f) => f.path);
+// one fixed look for every document: still on the computers for the tools businesses saved that call it, never shown to the AI
+const OLD = new Set(["documents/doc.py"]);
+export const builtinPaths = () => loaded.files.map((f) => f.path).filter((p) => !OLD.has(p));
 export const builtinSkill = (name: string) => loaded.skills.find((s) => s.name === name)?.md ?? null;
 
 // The changes between what a computer has ("<sha256> ./<path>" lines, as sha256sum prints) and what this server has:

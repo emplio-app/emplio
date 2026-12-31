@@ -5,8 +5,8 @@ description: Making or editing a picture: posts, banners, product shots, logos i
 
 # Pictures
 
-Every picture asked for is made with `emplio image`, never drawn in code (Pillow, SVG, HTML screenshots).
-Charts are different: those come from the charts skill.
+A picture asked for (a post, a banner, a product shot) is made with `emplio image`, never drawn in code (Pillow, SVG, HTML screenshots).
+Not these: charts (charts skill); diagrams, and real screenshots with numbers or boxes on them, which are part of a page you design in HTML (documents skill).
 
 ## Make one
 

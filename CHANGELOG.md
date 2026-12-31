@@ -2,6 +2,44 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.89 (2026-12-30)
+
+### What's new
+
+- **Results are easy to read at a glance.** A finished job on Home shows a short headline, then one line for each thing: your day's meetings, who hasn't paid, what was sent. A long list has See all.
+- **Got it, or Looks good.** Something just to read needs one tap on Got it. Only drafts and files ask you to check them.
+
+## 1.4.88 (2026-12-30)
+
+### What's new
+
+- **Jobs wait for your OK.** A job does everything else it can, asks once, then waits for you, for days if need be. Allow it later, and it carries on from there. If the page has changed in the meantime, it asks again instead of pressing.
+- **Several OKs in one tap.** When a job needs a few, they come on one card: untick what you don't want. Payments, deleting and filing still ask one by one.
+- **Fewer cards.** A test order you've already said is fine on a demo site isn't asked again, nor is taking something out of a cart.
+- **Jobs get better as you use them.** Emplio first looks for work it already does, keeps a useful job on Home by itself, and remembers your corrections for next time. You see it when it's saved, with Undo.
+- **Files look the way you want.** Documents, slides and guides are designed fresh for each job instead of from a fixed design, and Emplio looks over every page before you get it.
+- **Home is easier to read**: a few words under each job, two columns on a computer, and Back takes you to where you were.
+- **Sonnet 5.6** is here, and Emplio works better on Windows.
+
+## 1.4.87 (2026-12-30)
+
+### What's new
+
+- **A simpler Home.** All your jobs are in one place, grouped by kind. Type what you need and the matching jobs show up as you type.
+- **Search finds everything**: jobs, clients, tasks, chats, settings and pages, even with a spelling mistake. Start a job right from the results. On a computer, press Cmd or Ctrl and K.
+- **Recent keeps chats and jobs together**, finished ones too. A job started for many clients is one line.
+- **A job started from a chat stays in that chat**: the step it's on, its browser live, and anything it needs from you.
+- **Add people to your team by phone number or email**, with a ready message to send them on WhatsApp.
+- Signed up by email? **Add your phone number** in Settings and sign in with either.
+- **Your own business's details**, like its GST number, now have a place in Settings, so Emplio needn't keep your business as a client.
+- Morning and evening notes now come only on WhatsApp or Telegram. Without either, what needs you is on Home.
+
+## 1.4.86 (2026-12-28)
+
+### What's new
+
+- Emplio **remembers very big lists and long email threads by name** from one step to the next, so it stops tripping over them halfway through a job.
+
 ## 1.4.85 (2026-12-28)
 
 ### What's new

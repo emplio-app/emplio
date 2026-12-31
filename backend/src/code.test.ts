@@ -95,24 +95,41 @@ test("a saved tool runs in the room, asking nothing itself; one that fails says 
   expect(calls.map((c) => c[0])).toEqual(["save"]);
 });
 
-test("a value too big for the next step is stored, and comes back as it was", async () => {
+test("a value too big for the next step is stored, and its name works in the next ones", async () => {
   const stored: string[] = [];
-  const store = async (json: string) => `id${stored.push(json)}`;
+  const store = async (json: string) => `id${(stored.includes(json) ? stored.indexOf(json) : stored.push(json) - 1) + 1}`;
+  const fetched: string[] = [];
+  const o = { store, host: { ...host, emplio: async (path: string, [id]: unknown[]) => {
+    if (path !== "output") throw new Error("error: no client by that name");
+    fetched.push(id as string);
+    const v = stored[Number((id as string).slice(2)) - 1];
+    if (!v) throw new Error("no kept output with that id");
+    return JSON.parse(v);
+  } } as Host };
   const big = "const t = { messages: [{ from: 'a', text: 'é'.repeat(500000), none: undefined }] }; const n = 1;";
+  const size = "const size = () => t.messages[0].text.length;";
   kept = {};
-  const r = await run(big, { store });
-  expect(r.output).toBe('(t is too big to carry over. It\'s kept: `await emplio.output("id1")` gives it to your next program)\n');
-  expect(Object.keys(r.kept)).toEqual(["n"]);
+  expect((await run(big + size, o)).output).toBe("");
   expect(JSON.parse(stored[0]!)).toEqual({ messages: [{ from: "a", text: "é".repeat(500000) }] });
-  // several that only together are too much: what fits stays
-  const two = await run("const a = 'x'.repeat(300000); const b = 'y'.repeat(300000);", { store });
-  expect(Object.keys(two.kept)).toEqual(["n", "a"]);
-  expect(two.output).toStartWith("(b is too big");
-  // told after an error too: that's when it's looked for again
-  kept = {};
-  const failed = await run(big + " await emplio.clients.show('Zed')", { store });
-  expect(failed.exitCode).toBe(1);
-  expect(failed.output).toContain("(t is too big");
+  // fetched only by a step that uses it, by name or through a function, and stored once
+  expect((await run("n + 1", o)).output).toBe("2\n");
+  expect(fetched).toEqual([]);
+  expect((await run("t.messages[0].from", o)).output).toBe("a\n");
+  expect((await run("size()", o)).output).toBe("500000\n");
+  expect([fetched, stored.length]).toEqual([["id1", "id1"], 1]);
+  // still there after a step that can't be read, and after one that fails
+  await run("const x = ;", o);
+  expect((await run("t.messages.push(1); await emplio.clients.show('Zed')", o)).exitCode).toBe(1);
+  expect((await run("t.messages.length", o)).output).toBe("2\n");
+  // set again: small now, so it's kept as the rest is
+  expect((await run("const t = 5; t", o)).output).toBe("5\n");
+  expect(kept.t).toBe("5");
+  // several that only together are too much
+  await run("const a = 'x'.repeat(300000); const b = 'y'.repeat(300000);", o);
+  expect((await run("a.length + b.length", o)).output).toBe("600000\n");
+  // gone from storage: said so, and it can be made again
+  kept = { t: 'await emplio.output("id99")' };
+  expect((await run("typeof t", o)).output).toBe("(t, set in an earlier step, couldn't be fetched: make it again)\nundefined\n");
   // nowhere to put it, or not plain data: the old words
   kept = {};
   expect((await run(big, { store: async () => { throw new Error("down"); } })).output).toBe("(not kept for your next step, only plain values and functions are: t)\n");

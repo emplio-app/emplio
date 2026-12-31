@@ -4,11 +4,14 @@ export type HealthResponse = { ok: boolean; version: string };
 export type Change = { text: string; image?: string };
 export type Release = { version: string; date: string; changes: Change[] };
 
-export type User = { id: string; email: string; name: string | null };
+// email: what they sign in with, so the number (+919876543210) of someone who has no email
+export type User = { id: string; email: string; name: string | null; phone?: string | null; phoneConfirmed?: boolean };
 // currency: what its prices and fees are in (ISO code: INR, USD, GBP)
 export type Workspace = { id: string; name: string; role: "owner" | "admin" | "member"; currency: string; kind: string | null };
 
 export * from "./kinds";
+export * from "./model-ids";
+import { MODEL_IDS } from "./model-ids";
 
 export type AuthStartRequest = { email: string };
 // notEmailed: no email service on this server, so the code is only in its log
@@ -19,7 +22,8 @@ export type AuthVerifyRequest = { email: string; code: string };
 // email: signing up by phone; phone: signing up by email or Google, when phone sign-in is on
 export type SetNameRequest = { name: string; email?: string; phone?: string };
 // a team invite's link, for the sign-up chat's greeting
-export type InviteInfo = { email: string; business: string; inviter: string | null };
+// phone: added by number (no email), and only that number joins
+export type InviteInfo = { email: string | null; phone: string | null; business: string; inviter: string | null };
 // needsEmail: a new number, checked; the account is made once they give their name and email
 export type AuthPhoneVerifyResponse = { ok: true; needsEmail?: boolean };
 
@@ -35,8 +39,12 @@ export type UpdateConversationRequest = { title?: string; archived?: boolean };
 export type Role = Workspace["role"];
 // reportsTo: the user id of who they report to, if anyone
 // slug: their notes' folder, company/team/<slug>/; title: what they do here ("Design lead"); joined: signed in at least once
-export type TeamMember = { id: string; name: string | null; email: string; role: Role; reportsTo: string | null; slug: string | null; title: string | null };
-export type AddMemberRequest = { email: string; name?: string; role?: "admin" | "member"; title?: string };
+// email: what they sign in with, so the number (+919876543210) of someone added by phone
+export type TeamMember = { id: string; name: string | null; email: string; role: Role; reportsTo: string | null; slug: string | null; title: string | null; joined: boolean };
+// email or phone, one of them; by phone their name is needed too
+export type AddMemberRequest = { email?: string; phone?: string; name?: string; role?: "admin" | "member"; title?: string };
+// GET /team/:id/invite: a message to send someone who hasn't joined yet, by WhatsApp or anything else
+export type InviteMessage = { text: string; phone: string | null };
 export type UpdateMemberRequest = { role?: "admin" | "member"; reportsTo?: string | null; title?: string | null };
 
 // label: which account (the Gmail address, or a name the person gave it); tells several of one app apart
@@ -160,12 +168,14 @@ export type Approval = {
   logo?: string;
   title: string;
   input: unknown;
-  // after this nobody can answer it (approvals.ts)
+  // cards from before Dec 30, 2026 ran out; now they wait until they're answered
   expiresAt?: string;
   // asked every time: no "Always allow" (installing a skill from the public store)
   oneOff?: boolean;
   // its text fields can be changed before allowing (app actions: an email's body, a message)
   editable?: boolean;
+  // may be allowed in one tap with others like it (not money, deleting, filing or a button on a site)
+  together?: boolean;
   // starting one of their jobs: clients to pick from, when it isn't said who it's for (input.clients: who)
   job?: { pick?: { slug: string; name: string }[] };
   // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
@@ -271,7 +281,8 @@ export const RESUMED_PREFIX = "[Resumed] ";
 // A job the cheap model couldn't finish, carried on by the strong one (job-tools.ts); shown as "Trying another way".
 export const TAKEN_OVER_PREFIX = "[Taken over] ";
 // Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
-export type Note = { id: string; text: string; place: string; at: string };
+// job: work kept on Home as it ended (saved-jobs.ts keptFrom); id is the job's
+export type Note = { id: string; text: string; place: string; at: string; job?: "saved" | "changed" };
 
 // A note the old background skill review left in chats of what it saved; still shown as a "Learned" line.
 export const LEARNED_PREFIX = "[Learned] ";
@@ -327,7 +338,7 @@ export const SETTING_FIELDS = [
       { value: "free", label: "Free", hint: "Free models. Often busy or wrong, and their makers may keep your data." },
       { value: "save", label: "Standard", hint: "Claude Haiku for everything. Fast, and the cheapest paid option. Fine for most everyday work." },
       { value: "default", label: "Smarter", hint: "Claude Sonnet for chats, Haiku for background and handed-off work. Better at harder jobs, costs more." },
-      { value: "best", label: "Best", hint: "Claude Opus for chats, Sonnet for background and handed-off work. About twice the cost of Smarter." },
+      { value: "best", label: "Best", hint: "Claude Opus for chats, Haiku for handed-off work, Sonnet for small background work. About twice the cost of Smarter." },
     ],
   },
   {
@@ -344,7 +355,7 @@ export const SETTING_FIELDS = [
     section: "work",
     locked: true,
     label: "Background model",
-    help: "Runs check-ins, automations and tasks, with nobody waiting on the reply.",
+    help: "Runs small background work, like reading a client list from a photo. Check-ins don't use it.",
     type: "model",
     default: "auto",
   },
@@ -353,7 +364,7 @@ export const SETTING_FIELDS = [
     section: "work",
     locked: true,
     label: "Job model",
-    help: "Runs the work Emplio hands off in a chat.",
+    help: "Runs jobs, tasks and automations, each in a chat of its own.",
     type: "model",
     default: "auto",
   },
@@ -364,7 +375,7 @@ export const SETTING_FIELDS = [
     label: "Image model",
     help: "Makes and edits pictures when asked.",
     type: "imageModel",
-    default: "google/gemini-nano-banana-2.1",
+    default: MODEL_IDS.image,
   },
   {
     key: "openrouterKey",
@@ -512,10 +523,10 @@ export type Settings = {
 // ponytail: Anthropic for the agent's own work because chat.ts's prompt caching is written for it; test others before adding them
 export const MODEL_SETS = {
   // OpenRouter's own pick among its free models (with tools), a different one per request
-  free: { chatModel: "openrouter/free", backgroundModel: "openrouter/free", jobModel: "openrouter/free", summaryModel: "openrouter/free" },
-  save: { chatModel: "anthropic/claude-haiku-5.5", backgroundModel: "anthropic/claude-haiku-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
-  default: { chatModel: "anthropic/claude-sonnet-5.5", backgroundModel: "anthropic/claude-haiku-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
-  best: { chatModel: "anthropic/claude-opus-5.5", backgroundModel: "anthropic/claude-sonnet-5.5", jobModel: "anthropic/claude-haiku-5.5", summaryModel: "anthropic/claude-haiku-5.5" },
+  free: { chatModel: MODEL_IDS.free, backgroundModel: MODEL_IDS.free, jobModel: MODEL_IDS.free, summaryModel: MODEL_IDS.free },
+  save: { chatModel: MODEL_IDS.haiku, backgroundModel: MODEL_IDS.haiku, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
+  default: { chatModel: MODEL_IDS.sonnet, backgroundModel: MODEL_IDS.haiku, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
+  best: { chatModel: MODEL_IDS.opus, backgroundModel: MODEL_IDS.sonnet, jobModel: MODEL_IDS.haiku, summaryModel: MODEL_IDS.haiku },
 } as const;
 export type ModelJob = keyof (typeof MODEL_SETS)["default"];
 
@@ -603,11 +614,15 @@ export type Task = {
   // (an OK step), and what was filled in when it started
   // the saved job it's a go of (its key), if any
   job: string | null;
+  // nobody pressed Start: a repeating job, or an automation's run
+  byItself: boolean;
   createdAt: string;
   doneAt: string | null;
-  // the latest line on how it's going, shown under its title
+  // how it's going or what came of it: its heading, then a line for each thing (backend card-text.ts)
   summary: string | null;
-  // Emplio's own, while it's on it: the step it's at, and how much of its checklist is done (0 to 100)
+  // finished: they should look it over before it's used, not only read it
+  toCheck: boolean;
+  // Emplio's own, while it's on it: the action it's doing (else its checklist's step), and how much of its checklist is done (0 to 100)
   step: string | null;
   progress: number | null;
 };

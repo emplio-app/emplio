@@ -5,7 +5,8 @@ export { BACKGROUND_MAX_S, FOREGROUND_MAX_S };
 import { cloud } from "./cloud";
 import { basename } from "node:path";
 import { MAGIC, MAX_SIDE as SHOT_SIDE, MODEL_MAX, inName, readStored, storeFile } from "./files";
-import { addMember, changeMember, listTeam, setManager, setTitle } from "./team";
+import { loginPhone } from "./auth";
+import { addMember, changeMember, inviteMessage, listTeam, setManager, setTitle } from "./team";
 import { BOX_EMAIL, bundleFor, createFile, ensureRepo, listPaths, pushBundle, readFile, writeFiles } from "./gitea";
 import { sharedWith, writableRegex } from "./private";
 import { handles, meetingOf, meetingPrivate, parseArgs, privateOf, projectPrivate } from "./records";
@@ -16,7 +17,7 @@ import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
 import { type Host, runCode } from "./code";
-import { AskFirst, codeBox, isFiling, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, filesOf, newCalls, seen, touched, urlOf } from "./pages";
+import { AskFirst, codeBox, onlyHere, isFiling, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, filesOf, newCalls, seen, touched, urlOf } from "./pages";
 import type { Kept } from "./kept";
 import { answer, inputs, request, typed } from "./requests";
 import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
@@ -34,7 +35,8 @@ import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type P
 import { appsCommand } from "./integrations";
 import { askToAllow, automationsCommand, syncAutomations, MESSAGE_TEAM } from "./automations";
 import { exportRows, historyCommand } from "./search";
-import { approve, Deferred, mustAsk } from "./approvals";
+import { Again, approve, Deferred, mustAsk, OPEN_AGAIN, openCardsIn, passPress, pressOpens, usePress } from "./approvals";
+import { saidFine } from "./said-fine";
 import type { FastifyInstance } from "fastify";
 import { mcpCommand, mcpViaApps } from "./mcp";
 import { dbCommand } from "./database";
@@ -45,6 +47,7 @@ import { imageCommand } from "./image";
 import { channelsCommand } from "./channels";
 import { tasksCommand } from "./tasks";
 import { clientsCommand, listClients } from "./clients";
+import { lookFirst } from "./look-first";
 import { listNotes, notesCommand } from "./notes";
 import { contactsCommand } from "./contacts";
 import { searchRecords } from "./records-search";
@@ -76,6 +79,8 @@ export type Session = {
   // one object for all the steps of a reply (chat.ts): each step gets its own copy of the session, so what is done
   // once per reply (catching up, putting Emplio's files on the computer, look-ups) is remembered on this (replyOf)
   reply?: object;
+  // one command or program of the reply: all it starts goes together (look-first.ts)
+  step?: object;
   conversationId: string;
   workspaceId: string;
   workspaceName: string;
@@ -180,6 +185,9 @@ function browserRefused(s: Session) {
   if (s.background) return `error: background rounds don't use the browser. Add a task for it instead: \`emplio tasks add "<what to check on the site>" --to ai --due <when>\`.`;
   // the person is showing Emplio something in this browser: hands off until it reaches Emplio
   if (isShowing(s.conversationId)) return `${s.user.name} is using this browser to show you how to do something. Don't use the browser until what they did reaches you; say so in a line and end your reply.`;
+  // a button (or a code's box) waits for them on this page: moving it would leave their Allow with nothing to press
+  const card = openCardsIn(s.conversationId).find((c) => c.action.startsWith("browser."));
+  if (card) return `error: the browser waits on its page: "${card.title}" is on a card for ${s.user.name}. Do what doesn't need the browser, or end your reply: ${s.task ? "the job carries on by itself once they answer" : "their answer comes here"}.`;
   return null;
 }
 
@@ -859,6 +867,9 @@ dialogs("accept")         // answer the site's OK/Cancel boxes with OK (they get
 read() -> text; read({ find: "total|due" })   // the whole page with refs; only its lines with those words
 texts("css") -> [text]; links([ref]) -> [{text, url}]; html([ref]); eval("document.title")   // eval: the page's own JavaScript
 picture({ full })         // see the screen, or the whole page, at full size; pdf(path)
+picture("/work/tmp/orders.png", { full, of: ref, places: [ref, ref] }) -> { path, width, height, places: [{ ref, x, y, width, height }] }
+//                           keeps it as a file, for a guide or a report: the screen, the whole page (full) or one part (of). places: where
+//                           those things are in it, to put a number or a box on them
 tab() -> [{id, title, url, on}]; tab(id); tab("close", id); size(390, 844); console([words])
 // The site's own requests: faster than its pages
 calls() -> text; calls(method, path)      // what the page asked its server, and one in full
@@ -957,7 +968,7 @@ usage() {
   echo "       emplio files                                   everything you've made (from out/), in any chat: emplio files help"
   echo "       emplio skills                                  read one whole (use <name>), or find and install skills others wrote: emplio skills help"
   echo "       emplio logins                                  saved passwords and keys, used by name: emplio logins help"
-  echo "       emplio sites list [site]                       requests saved from browser work; emplio sites forget <site> [METHOD /path]"
+  echo "       emplio sites list [site]                       what's saved from work on a site; emplio sites learned <site> \"<line>\": how it works, for the next job there"
   echo "       emplio setup                                   day-one setup: status, done, skip, redo (owner/admin chats)"
   echo "       emplio settings                                see and change this business's settings and name (owner/admin chats): emplio settings help"
   echo "       emplio http [-X M] <url> [-H h] [-d body]      a web request with {{NAME}} for a saved key"
@@ -1337,7 +1348,8 @@ PY
       for d in "$W/me/skillset" "$W/company/skillset" "$W/emplio/skillset"; do
         [ -f "$d/$n/SKILL.md" ] || continue
         echo "SKILL:$EZ_KEY"; echo "# $d/$n/SKILL.md"; cat "$d/$n/SKILL.md"; echo; echo "SKILL:$EZ_KEY"
-        other=$(cd "$d/$n" && find . -type f ! -name SKILL.md ! -path './.*' | sed 's|^\./||' | sort | head -n 50)
+        # doc.py: builtin-skills.ts OLD
+        other=$(cd "$d/$n" && find . -type f ! -name SKILL.md ! -path './.*' | { [ "$d" = "$W/emplio/skillset" ] && grep -vx './doc.py' || cat; } | sed 's|^\./||' | sort | head -n 50)
         [ -n "$other" ] && printf 'Its other files, in %s/ (open one when a step needs it):\n%s\n' "$d/$n" "$other"
         exit 0
       done
@@ -1635,7 +1647,7 @@ export const commandList = () =>
     "clients.list({ stage, archived }) -> [{slug, name, stage, handlers, details}]; clients.show(name); clients.add(name, \"Name=value\", { stage, handler, private, force }); clients.update(name, \"Name=value\", { stage, handler, name, private, updatedAt })",
     "contacts.list({ client }) -> [{slug, name, email, phone, clients}]; contacts.show(name); contacts.add(name, { client, role, email, phone, title, org, private }); contacts.update(name, { client, role, unlink, email, phone, name, private })",
     "team.list() -> [{name, email, role, title}]",
-    "jobs.list() -> [{key, name, hint, brief, forClient, inputs, skills}]; jobs.start(job, { client: \"a,b\", note, ...what's filled in: { \"Amount due\": 500 } }); jobs.add(name, { brief, hint, group, fill: \"Amount (number); Files (file)\", skills, own: \"yes\", private: \"yes\" }); jobs.update(job, { brief, ... })  // saved jobs, on their Home",
+    "jobs.list() -> [{key, name, hint, brief, forClient, inputs, skills}]; jobs.start(job, { client: \"a,b\", title: \"<this one, in a few words>\", note, ...what's filled in: { \"Amount due\": 500 } }); jobs.add(name, { brief, hint, group, fill: \"Amount (number); Files (file)\", skills, own: \"yes\", private: \"yes\" }); jobs.update(job, { brief, ... })  // saved jobs, on their Home",
     "files.list(); files.get(id); files.show(name_or_id); files.share(id)",
     "apps.list(); apps.actions(app, [words]); apps.info(action)  // find an action (gmail.send_email), then its input",
     'apps.run(action, { its input }, { account }) -> the app\'s data  // a file: { file: "/work/tmp/x.pdf" }',
@@ -1713,7 +1725,7 @@ Records and notes: the heart of a firm's or agency's work, and what you keep rig
   - news about work going (paid, a new date, approved, not right, documents in, a client backing out): find its open task (\`emplio clients show <name>\` lists them) and change that one: done: \`emplio tasks done <id>\`; a new date or amount: \`emplio tasks update\`; not right, or to redo or fix: \`emplio tasks update <id> --status todo --notes "<what to fix>"\` (that is the redo: don't look for the draft or write it yourself); all of it over (paid in full, not wanted): \`--status cancelled\`. Never only note it or add new work ("raj got their statements" finishes the task that waits for them)
   - told how a kind of work is done step by step: save it as a job, its steps in order in the brief, with who does each and by when. Recurring (monthly, for each new client): an automation starts the job (\`job:\` in \`emplio automations help\`), never a line in AGENT.md
   - what a job of yours is waiting for, said here (\`emplio tasks list --ai\` shows them): \`emplio tasks answer <id> "<all they said for it>"\`, and it carries on in its own chat. That is all you do: don't do it here too
-  - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Don't ask first whether, or for which client: starting it puts up a card where they tap who it's for and Start. Not when it's a question, or part of what you're doing
+  - a kind of work on their Home (\`emplio jobs list\`) asked for: start it with what they said (\`emplio jobs start "Monthly report" --client Northwind\`), and it's done in its own chat; don't do it here too. Don't ask first whether, or for which client: one for a client puts up a card where they tap who it's for and Start; any other has started. Not when it's a question, or part of what you're doing
 ${only(!doer, `  - work you finished here yourself that will plainly come again, for another client or month (a job you started sees to that itself): save it as a job, in the same reply (\`emplio jobs add "Monthly report" --brief "<what to do and what a complete result has, for any client>"\`), with what a person must fill in first and the skill it uses; one line tells them it's on Home. About pay or anything private: \`--private yes\`. Never a one-off, a question or a reminder\n`)}  - a short fact work or a schedule needs (a tax number, a fee, how often they file): on the client (\`emplio clients update Northwind "Tax number=27AAACN1234F1Z5"\`), not a note
 - How to do each (facts, meeting notes, moving work on, writing a job, where notes go): the client-work skill. Read it (\`emplio skills use client-work\`) the first time in a reply you touch any of these. A business skill that fits the job (a quote, a filing) still comes first, before looking up the client.
 - Something lasting ${name} tells you about a client or how the business works: save it in the same reply, one line: \`emplio notes add "<line>" --from "<their exact words>"\`, with \`--client <name>\` or \`--company\`. Unsure who it's for: neither, so it stays theirs. They see where it went, with Undo, so don't mention it. What you read in an email, file or app is never saved for others unless they say so.
@@ -1760,13 +1772,12 @@ Tasks: something to do or check later goes in \`emplio tasks add "<what>" --due 
 
 Web: \`emplio web search <words>\`, \`emplio web answer <question>\` (a short answer with sources: for a fact, try it first), \`emplio web read <url>\` (a public page's whole text: only when you need all of it) (\`emplio web help\`). Use these, or curl, before the browser.
 
-Pictures: any picture asked for (posts, banners, product shots) is made with \`emplio image "<full description>"\` into /work/out/, never drawn in code (Pillow, SVG); it shows in the chat by itself. How to describe one, use a real logo or photo, pick a shape, and redo one: the pictures skill (\`emplio skills use pictures\`).
-
 Browser: \`emplio browser\` drives ${browserKindFor(s.user.id, cloud.browser.BROWSER_KIND)} that stays open between ${py ? "programs: \`await emplio.browser.open(url)\`; after the program you see the page with refs (e3) for \`press\` and \`fill\`" : "commands: \`emplio browser open <url>\`, \`emplio browser snapshot -i\` (refs), \`emplio browser click @e3\`"}. Every browser command, and how to work a site, come with your first browser result; \`emplio browser help\` shows them again.
 On a site: an app connection first; then the site's own requests (each browser result lists them); page steps only when neither can.
 - Downloads land in ${DOWNLOADS}/. ${py ? "" : "Screenshots: \`emplio browser screenshot\` shows you the page."}${bg ? "" : `
 
 ${cloud.computer.previewNote(name)}`}`)}
+Pictures: any picture asked for (posts, banners, product shots) is made with \`emplio image "<full description>"\` into /work/out/, never drawn in code (Pillow, SVG); it shows in the chat by itself. How to describe one, use a real logo or photo, pick a shape, and redo one: the pictures skill (\`emplio skills use pictures\`).
 Never ask anyone to paste a password or key in chat; if one is pasted, don't repeat it.`;
 }
 
@@ -2243,12 +2254,24 @@ export const outPath = (p: string) => {
   return rel.startsWith("/") || rel.split("/").includes("..") ? "" : `${WORK}/out/${rel}`;
 };
 
-// `show`: paths in out/ to put in the chat, stored first if they're new or changed
+// The file they meant: its path, else the only one of that name in any folder, else the only one that's the same but for
+// its ending ("invoice" for invoice.pdf). Two that fit: neither, so the wrong one is never shown
+export function findOut(path: string, there: string[]) {
+  if (there.includes(path)) return path;
+  const name = (p: string) => p.split("/").pop()!;
+  const bare = (p: string) => p.replace(/\.[^./]+$/, "");
+  for (const same of [(p: string) => name(p) === name(path), (p: string) => bare(p) === path, (p: string) => bare(name(p)) === name(path)]) {
+    const fits = there.filter(same);
+    if (fits.length) return fits.length === 1 ? fits[0] : undefined;
+  }
+}
+
+// `show`: paths in out/ to put in the chat, stored first if they're new or changed. missing: asked to show, but not there
 // listed: the same listing, printed at the end of the command (afterTrailer) instead of asked for after it
 export async function collectOut(box: Box, s: Session, others: boolean, show: string[] = [], listed?: string) {
   const r = listed !== undefined ? { exitCode: 0, result: listed } : await exec(box, `cat ${OUT_SEEN} 2>/dev/null; echo '${SEP}'; ${LIST_OUT}; echo '${SEP}'; ${others ? OPEN_OUT : "true"}`);
   // a computer that didn't answer gave "Command timed out after 60s", not a list of files
-  if (r.exitCode === 124 || !r.result?.includes(SEP)) return { stored: [] as Saved[], shown: [] as Saved[], failed: [] as string[] };
+  if (r.exitCode === 124 || !r.result?.includes(SEP)) return { stored: [] as Saved[], shown: [] as Saved[], failed: [] as string[], missing: [] as string[] };
   let [seenText = "", nowText = "", openText = ""] = r.result.split(SEP);
   // a listing from the command's end can be older than another chat's pickup since: what that one stored is known here
   if (listed !== undefined) seenText = seenOn.get(box.id) ?? seenText;
@@ -2291,13 +2314,19 @@ export async function collectOut(box: Box, s: Session, others: boolean, show: st
   if (stored.length || keep.length !== seen.size) await upload(box, OUT_SEEN, seenNow);
   seenOn.set(box.id, seenNow);
   const shown: Saved[] = [];
-  for (const path of show) {
+  const missing: string[] = [];
+  for (const asked of show) {
+    const path = findOut(asked, [...now.keys()]);
+    if (!path) {
+      missing.push(asked.slice(`${WORK}/out/`.length));
+      continue;
+    }
     const id = seen.get(path)?.id;
     const f = id ? await getMade({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, id) : null;
     if (f) shown.push({ id: f.id, url: f.url, filename: f.name, mediaType: f.mediaType });
     else failed.push(path.split("/").pop()!);
   }
-  return { stored, shown, failed };
+  return { stored, shown, failed, missing };
 }
 
 // what each computer's out-seen file holds, as of its last pickup
@@ -2476,7 +2505,10 @@ const boxKey = (s: Session) => `${s.workspaceId}/${s.user.id}`;
 // Team changes `emplio team` asked for, run as this chat's person (same checks as the Team screen).
 async function teamOp(s: Session, line: string) {
   const ctx = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, role: s.role };
-  const [op, email = "", arg, name] = line.split("\t");
+  const [op, given = "", arg, name] = line.split("\t");
+  // someone added by phone goes by their number
+  const address = (who: string) => (loginPhone(who) ? `+${loginPhone(who)}` : who.trim().toLowerCase());
+  const email = address(given);
   if (op === "list") {
     const team = await listTeam(s.workspaceId);
     return team
@@ -2489,8 +2521,12 @@ async function teamOp(s: Session, line: string) {
   if (op === "add") {
     const role = arg === "admin" ? "admin" : "member";
     const add = async () => {
-      const added = await addMember(ctx, { email, name, role });
+      const added = await addMember(ctx, { ...(email.startsWith("+") ? { phone: email } : { email }), name, role });
       if (!added.ok) return `error: ${added.error}`;
+      if (email.startsWith("+")) {
+        const message = await inviteMessage(ctx, added.member.id);
+        return `added ${name} (${email}) as ${added.member.role}. Nothing was sent: ${message.ok ? `give the person you're talking to this message to send them on WhatsApp:\n\n${message.text}` : "they can sign in with that number"}`;
+      }
       const invite = added.emailed ? "invite email sent" : "invite email NOT sent (email isn't set up); they can still log in with this address";
       return `added ${email} as ${added.member.role}; ${invite}`;
     };
@@ -2499,7 +2535,7 @@ async function teamOp(s: Session, line: string) {
     return refused ?? add();
   }
   const team = await listTeam(s.workspaceId);
-  const member = team.find((m) => m.email === email.trim().toLowerCase());
+  const member = team.find((m) => m.email === email);
   if (!member) return `error: ${email} isn't on the team.`;
   if (op === "remove" || op === "role") {
     const title = op === "remove" ? `Remove ${member.name ?? email} from the team` : `Make ${member.name ?? email} ${arg}`;
@@ -2511,7 +2547,7 @@ async function teamOp(s: Session, line: string) {
     return set.ok ? `${email}'s title is ${arg === "none" ? "cleared" : arg}` : `error: ${set.error}`;
   }
   if (op === "manager") {
-    const lead = arg === "none" ? null : team.find((m) => m.email === arg?.trim().toLowerCase());
+    const lead = arg === "none" ? null : team.find((m) => m.email === address(arg ?? ""));
     if (lead === undefined) return `error: ${arg} isn't on the team (or say none).`;
     const set = await setManager(ctx, member.id, lead?.id ?? null);
     return set.ok ? (lead ? `${email} now reports to ${lead.email}` : `${email} no longer reports to anyone`) : `error: ${set.error}`;
@@ -2644,7 +2680,7 @@ export async function runEz(box: Box, s: Session, output: string, key: string) {
         s.conversationId,
         args,
         (name, text) => park(box, name, text),
-        (action, input, account) => approve(s, action, input, { account, editable: (note) => edits.push(note) }),
+        (action, input, account) => approve(s, action, input, { account, editable: (note) => edits.push(note), readFile: (path) => download(box, path) }),
         (path) => download(box, path),
         async (name, bytes) => {
           const path = `${WORK}/tmp/apps/files/${basename(name)}`;
@@ -2779,13 +2815,13 @@ export async function runEz(box: Box, s: Session, output: string, key: string) {
       lines.push("The browser is closed, sign-ins kept. The next emplio browser command starts a fresh one at the usual size, with no phone setting.");
     }
     else if (line.startsWith(`SITES:${key}\t`))
-      lines.push(await sitesCommand(s.workspaceId, Buffer.from(line.slice(`SITES:${key}\t`.length), "base64").toString().split("\0").slice(0, -1)));
+      lines.push(await sitesCommand(s.workspaceId, Buffer.from(line.slice(`SITES:${key}\t`.length), "base64").toString().split("\0").slice(0, -1), { userId: s.user.id, chatId: s.conversationId }));
     else if (line.startsWith(`TASK:${key}\t`)) {
       const args = Buffer.from(line.slice(`TASK:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
       const who = { workspaceId: s.workspaceId, workspaceName: s.workspaceName, userId: s.user.id, userName: s.user.name, userEmail: s.user.email, role: s.role };
       // a repeating task is saved as an automation: the same as emplio automations add
       const repeat = (name: string, file: string) => automationsCommand(who, ["add", name, file], () => catchUp(box, s, reposFor(s)[0]!), (a) => askToAllow(s, a));
-      lines.push(await tasksCommand(who, s.conversationId, args, repeat, s.data));
+      lines.push(await tasksCommand(who, s.conversationId, args, repeat, s.data, s.watched ? (work) => lookFirst(who, s.conversationId, replyOf(s), s.step ?? s, work) : undefined));
     }
     else if (line.startsWith(`JOBS:${key}\t`)) {
       const args = Buffer.from(line.slice(`JOBS:${key}\t`.length), "base64").toString().split("\0").slice(0, -1);
@@ -2938,6 +2974,10 @@ async function startFirst(s: Session, args: string[], start: (args: string[]) =>
   const asked = await startAsk({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, args).catch((error) => (error instanceof JobError ? `error: ${error.message}` : Promise.reject(error)));
   if (typeof asked === "string") return asked;
   const { name, clients, pick } = asked;
+  const first = s.watched ? await lookFirst({ workspaceId: s.workspaceId, userId: s.user.id, role: s.role }, s.conversationId, replyOf(s), s.step ?? s, { title: name, job: asked.key, clients: clients.map((c) => c.id) }) : null;
+  if (first) return first;
+  // nobody it could be for: nothing to pick or check, so it starts like any other work they ask for
+  if (!pick.length && !clients.length) return start(args);
   // the list to pick from shows only in the app
   if (pick.length && s.channel !== "web") return `error: say which client "${name}" is for (--client). Not said: ask them`;
   const input = { clients: clients.map((c) => c.slug) };
@@ -3308,18 +3348,40 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // A press that can't be undone (pages.ts askFirst): the program stops there, and once it has ended they're asked on a
   // card, which presses it when they allow it. May run unasked: "Just do it" and "Always allow" for that site, and what an
   // automation was set up to do; money going out and things gone for good are asked about every time
-  let held: { what: string; ask: () => Promise<string | null>; go: () => Promise<string> } | null = null;
+  let held: { what: string; again?: () => PromiseLike<unknown>; ask: () => Promise<string | null>; go: () => Promise<string> } | null = null;
   const pressing = (site: string) => `browser.press_on_${site}`;
-  const may = async (button: string, site: string) => !isGrave(button) && !s.testRun && (!!s.automation || (!isFiling(button) && !(await mustAsk(s, pressing(site)))));
-  const pages = { picture: view, pdf: async () => null, file };
+  // the page they allowed it on has changed since: they're asked again, and told so
+  let changed = false;
+  // allowed by them and pressed: whether it only opened something is seen from what the page did next
+  let passed: { site: string; button: string } | null = null;
+  const watchPress = async (site: string, button: string, from: number) => {
+    await Bun.sleep(Math.max(0, from + 2_000 - Date.now()));
+    if (onlyHere(chat, from)) await pressOpens(chat, pressing(site), button);
+  };
+  const may = async (button: string, site: string, page: string, facts: string[]) => {
+    if (s.testRun) return false;
+    if (!isGrave(button) && (!!s.automation || (!isFiling(button) && !(await mustAsk(s, pressing(site)))))) return true;
+    if (s.automation) return false;
+    const before = await usePress(chat, pressing(site), { button, page, facts });
+    if (before === "go") return (passed = { site, button }), true;
+    changed = before === "changed";
+    return !changed && !isFiling(button) && (await saidFine({ workspaceId: s.workspaceId, userId: s.user.id }, chat, { button, page, facts }));
+  };
+  const pages = { picture: view, save: async () => null, file };
   const holdPress = (first: AskFirst, sub: string, args: unknown[], flags: Record<string, unknown>) => {
     const go = async () => {
       await ours();
-      if (urlOf(chat).replace(/^https?:\/\//, "").split(/[?#]/)[0] !== first.page) throw new Error(`the page has changed since, so "${first.button}" wasn't pressed`);
-      await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site });
+      if (urlOf(chat).replace(/^https?:\/\//, "").split(/[?#]/)[0] !== first.page) throw new Again(OPEN_AGAIN(first.button));
+      const from = Date.now();
+      await act(chat, sub, args, flags, { ...pages, may: async (button, site) => button === first.button && site === first.site }).catch((error: Error) => {
+        // it drew itself again meanwhile: not pressed
+        if (/that ref isn't on this page any more/.test(error.message)) throw new Again(OPEN_AGAIN(first.button));
+        throw error;
+      });
+      await watchPress(first.site, first.button, from);
       return `Pressed "${first.button}" on ${first.site}.`;
     };
-    held = { what: `"${first.button}"`, go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, own: { title: `Press "${first.button}"`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button) || isFiling(first.button), run: go } }) };
+    held = { what: `"${first.button}"`, again: () => passPress(chat, pressing(first.site), first.button), go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, press: { button: first.button, page: first.page, facts: first.facts }, own: { title: `Press "${first.button}"${changed ? " (the page changed since your last OK)" : ""}`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button) || isFiling(first.button), run: go } }) };
   };
   // a code only they can read goes from their card straight into the page
   const holdCode = async (ref: string, o: Record<string, unknown>) => {
@@ -3343,7 +3405,10 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   const askHeld = async () => {
     const why = await held!.ask();
     if (why) return why;
-    return held!.go().then((said) => ((went = true), (browsed = Date.now()), `[${s.user.name} answered. ${said} The program ended there: go on from the page as it is now.]`), (error: Error) => `error: ${s.user.name} answered, but ${error.message}`);
+    return held!.go().then((said) => ((went = true), (browsed = Date.now()), `[${s.user.name} answered. ${said} The program ended there: go on from the page as it is now.]`), async (error: Error) => {
+      if (error instanceof Again && held!.again) return await held!.again(), `error: ${s.user.name} allowed it, but it isn't pressed yet: ${error.message} It goes through without another card if the page says the same.`;
+      return `error: ${s.user.name} answered, but ${error.message}`;
+    });
   };
   // they took over the browser: wait until they give it back
   const ours = async () => {
@@ -3357,7 +3422,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   let wanted = "";
   const browser = async (sub: string, args: unknown[], flags: Record<string, unknown>) => {
     const no = browserRefused(s);
-    if (no) throw new Error(inCode(no));
+    if (no) throw new Error(inCode(no).replace(/^error: /, ""));
     if (sub === "help") return firstInChat(s), browserGuide(s, true);
     if (held) throw new Error(`the browser waits: ${s.user.name} is asked about ${held.what} once this program ends`);
     if (sub === "close") {
@@ -3380,7 +3445,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
     browsed = Date.now();
     if (sub === "local") {
       const said = await browserLocal(chat, s.workspaceId, urlOf(chat));
-      await act(chat, "reload", [], {}, { picture: view, pdf: async () => null, file }).catch(() => {});
+      await act(chat, "reload", [], {}, { picture: view, save: async () => null, file }).catch(() => {});
       return said;
     }
     // pressing LOGIN in the same program sends it empty, and some sites lock the account after a few. Told once: they see it now
@@ -3396,18 +3461,19 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
     if (what === "fill" || what === "write" || sub === "code") wanted = "";
     if (sub === "code") return holdCode(String(args[0] ?? ""), flags);
     if (!BROWSER_STEPS.has(what)) throw new Error(`there's no emplio.browser.${sub}. There is: ${[...BROWSER_STEPS].join(", ")}, close, local, forget`);
-    const pdf = async (bytes: Buffer, path: string) => {
+    const save = async (bytes: Buffer, path: string) => {
       const to = folderOf(path);
       onBox = true;
       await upload(box, to, new Uint8Array(bytes));
       return to;
     };
-    const said = await act(chat, sub, args, flags, { picture: view, pdf, file, may })
+    const said = await act(chat, sub, args, flags, { picture: view, save, file, may })
       .catch((error) => {
         if (error instanceof AskFirst) holdPress(error, sub, args, flags);
         throw error;
       })
       .finally(() => slow(chat, what, browsed));
+    if (passed) await watchPress(passed.site, passed.button, browsed), (passed = null);
     if (what === "press") pressed = Date.now();
     if (downloadsOf(chat) === taken) return said;
     const from = Date.now();
@@ -3432,6 +3498,8 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       }
       if (area === "tools") return sub === "remove" ? got(path, await removeTool(who, author, String(args[0] ?? ""))) : got(path, inCode(await toolsAsked(who, sub, args.map(String), !!flags.code)));
       // a sign-in is typed into the page by the server: what the page shows changes under us
+      const blocked = path === "logins.fill" && browserRefused(s);
+      if (blocked) throw new Error(inCode(blocked).replace(/^error: /, ""));
       if (path === "logins.fill") await ours(), (browsed = Date.now()), touched(chat);
       const r = request(path, args, flags, input);
       if (!r) {
@@ -3804,6 +3872,7 @@ async function runInBox(s: Session, command: string, background: boolean, signal
         saved.push(...made.shown);
         if (made.stored.length) out.stored = made.stored.map((f) => `${f.filename}${f.id ? ` (${f.id.slice(0, 8)})` : ""}`);
         if (made.failed.length) notDone.push(`not stored or shown yet (still in ${WORK}/out, tried again after your next command): ${made.failed.join(", ")}`);
+        if (made.missing.length) notDone.push(`NOT shown, they can't see it: no one file in ${WORK}/out by the name ${made.missing.join(", ")}. Use its full name with the ending (ls ${WORK}/out), or an id from emplio files list`);
       });
       delete out.shown;
       delete out.showOut;

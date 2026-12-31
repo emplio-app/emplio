@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterTrailer, ask, collectOut, commandEnded, commandStarted, commandList, EZ, LIST_OUT, MAX_COMMANDS, outPath, requestsTrailer, runEz, splitAfter, stageScript, usesBrowser, withRequests, withRoom } from "./sandbox";
+import { afterTrailer, ask, collectOut, commandEnded, commandStarted, commandList, EZ, LIST_OUT, MAX_COMMANDS, findOut, outPath, requestsTrailer, runEz, splitAfter, stageScript, usesBrowser, withRequests, withRoom } from "./sandbox";
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -45,7 +45,7 @@ test("a file in out/ that can't be stored stays there, isn't marked done, and do
     files: { write: async (path: string) => void uploaded.push(path) },
   };
   const made = await collectOut(box as never, who as never, false, ["/work/out/a.txt"]);
-  expect(made).toEqual({ stored: [], shown: [], failed: ["a.txt", "b.txt", "a.txt"] });
+  expect(made).toEqual({ stored: [], shown: [], failed: ["a.txt", "b.txt", "a.txt"], missing: [] });
   expect(tried).toEqual(["/work/out/a.txt", "/work/out/b.txt"]);
   expect(removed).toEqual([]);
 });
@@ -53,15 +53,28 @@ test("a file in out/ that can't be stored stays there, isn't marked done, and do
 test("files already stored, unchanged, aren't stored again", async () => {
   const tried: string[] = [];
   const box = { run: async () => ({ exitCode: 0, result: "/work/out/a.txt\t1.5:1\tid1\n\u001f\n/work/out/a.txt\t1.5\t1\n\u001f\n" }), read: async (p: string) => void tried.push(p) };
-  expect(await collectOut(box as never, who as never, false)).toEqual({ stored: [], shown: [], failed: [] });
+  expect(await collectOut(box as never, who as never, false)).toEqual({ stored: [], shown: [], failed: [], missing: [] });
   expect(tried).toEqual([]);
 });
 
 test("a computer that didn't answer has no made files, rather than its timeout message read as one", async () => {
   const tried: string[] = [];
   const box = { run: async () => ({ exitCode: 124, result: "Command timed out after 60s" }), read: async (path: string) => void tried.push(path) };
-  expect(await collectOut(box as never, who as never, false)).toEqual({ stored: [], shown: [], failed: [] });
+  expect(await collectOut(box as never, who as never, false)).toEqual({ stored: [], shown: [], failed: [], missing: [] });
   expect(tried).toEqual([]);
+});
+
+test("files show finds a file named without its ending or folder, and never guesses between two", async () => {
+  const there = ["/work/out/order.pdf", "/work/out/sub/photo.png", "/work/out/report.docx", "/work/out/report.pdf"];
+  expect(findOut("/work/out/order.pdf", there)).toBe("/work/out/order.pdf");
+  expect(findOut("/work/out/order", there)).toBe("/work/out/order.pdf");
+  expect(findOut("/work/out/photo.png", there)).toBe("/work/out/sub/photo.png");
+  expect(findOut("/work/out/photo", there)).toBe("/work/out/sub/photo.png");
+  expect(findOut("/work/out/report", there)).toBeUndefined();
+  expect(findOut("/work/out/other", there)).toBeUndefined();
+  // it's told, not left to think it was shown
+  const box = { id: "find-out", run: async () => ({ exitCode: 0, result: "/work/out/a.txt\t1.5:1\tid1\n\u001f\n/work/out/a.txt\t1.5\t1\n\u001f\n" }) };
+  expect((await collectOut(box as never, who as never, false, ["/work/out/b"])).missing).toEqual(["b"]);
 });
 
 test("files show takes a name or a path in out/, nothing outside it", () => {

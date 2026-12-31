@@ -4,7 +4,7 @@
 // (summary, summaryUpto), so each stretch of chat is summarised once, and the next fold updates them.
 // Checked before every step of a reply, so a long run of commands can't outgrow the window either.
 // ponytail: no re-read of the files the chat had open; the notes say to read them again before relying on them
-import { modelFor, type Settings } from "@emplio/shared";
+import { MODEL_IDS, modelFor, type Settings } from "@emplio/shared";
 import type { Bill } from "./credit";
 import { model } from "./models";
 import { generateText, type LanguageModel, type ModelMessage, type SystemModelMessage, type ToolSet, type UIMessage } from "ai";
@@ -103,6 +103,15 @@ export function trimSteps(sending: ModelMessage[]): ModelMessage[] | null {
 // what's true at that moment; the notes after a fold get a fresh one, so the note-taker leaves them out.
 export const CONTEXT_MARK = "[As of this message:";
 
+// How a job's result starts in the chat it was asked for in (chat.ts asJobResult): on the person's side of the chat,
+// as that's where news from outside goes, but never their words, their wish or their OK.
+export const JOB_MARK = "[Job result.";
+const isTheirs = (m: { role: string; content?: unknown }) => {
+  if (m.role !== "user") return false;
+  const first = typeof m.content === "string" ? m.content : (m.content as { text?: unknown }[] | undefined)?.[0]?.text;
+  return !(typeof first === "string" && first.startsWith(JOB_MARK));
+};
+
 // The transcript as tagged text rather than a chat: laid out as a chat, a model tends to carry it on.
 const content = (c: unknown) => (typeof c === "string" ? [{ type: "text", text: c }] : (c as Record<string, any>[]));
 function transcribe(m: ModelMessage) {
@@ -116,6 +125,7 @@ function transcribe(m: ModelMessage) {
     }
     return []; // reasoning: the model's own working, not something the notes need
   });
+  if (m.role === "user" && !isTheirs(m)) return `<job_result>\n${parts.join("\n")}\n</job_result>`;
   if (m.role === "user") return `<person>\n${parts.join("\n")}\n</person>`;
   if (m.role === "tool") return parts.join("\n");
   return `<assistant>\n${parts.join("\n")}\n</assistant>`;
@@ -139,7 +149,7 @@ every correction they made to how the AI employee works. A wording, sentence or 
 draft or task is not a preference, even when it reads like one: it goes with that piece of work, under Done once \
 it went out, under Still to do while it hasn't.
 - Their messages: every message the person sent, in order, in their own words. Not a paraphrase and not a \
-selection.
+selection. A job's result (it starts "${JOB_MARK}") isn't theirs: what it found goes under Facts and Done, its files with their paths.
 - Facts: everything established that a later turn would otherwise have to look up again.
 - Done: what was created, changed, sent or deleted, in order, each with its outcome, the date, and any id, \
 path or link it came back with. For each email or message that went out: to whom, when, its id, every point it \
@@ -198,7 +208,7 @@ export async function forkNotes(fork: Fork, instructions: SystemModelMessage[], 
 
 // Notes on `messages`, building on `previous`; null when no model managed it (the caller sends the chat as is).
 // the compaction model (settings.summaryModel or its Quality's), then this one if it's down. Cheap, big window, thinking off: this is transcription, not reasoning.
-const BACKUP_MODEL = "deepseek/deepseek-v4-flash";
+const BACKUP_MODEL = MODEL_IDS.notesBackup;
 
 export async function summarise(
   messages: ModelMessage[],
@@ -258,8 +268,8 @@ type Step = { usage: { inputTokens?: number; outputTokens?: number }; toolResult
 const RECENT_TURNS = 3;
 export const RECENT_TOKENS = 20_000;
 // where the kept tail of `sending` starts: at the last of their messages at least
-export function recentStart(sending: { role: string }[], budget: number) {
-  const asks = sending.flatMap((m, i) => (m.role === "user" ? [i] : []));
+export function recentStart(sending: { role: string; content?: unknown }[], budget: number) {
+  const asks = sending.flatMap((m, i) => (isTheirs(m) ? [i] : []));
   let start = asks.at(-1) ?? sending.length;
   for (let k = 2; k <= Math.min(RECENT_TURNS + 1, asks.length); k++) {
     const i = asks[asks.length - k]!;
@@ -338,7 +348,7 @@ export function foldingStep(o: {
     // hasn't read yet and, folded away, would run again.
     const budget = Math.min(RECENT_TOKENS, o.settings.compactAt / 4);
     const unread = last ? sending.length - sending.map((m) => m.role).lastIndexOf("assistant") : 0;
-    const asked = sending.map((m) => m.role).lastIndexOf("user");
+    const asked = sending.map(isTheirs).lastIndexOf(true);
     const tail = asked > 0 && (!last || estimate(sending.slice(asked)) <= budget) ? recentStart(sending, budget) : 0;
     o.onFolding?.(true);
     // mid-run past the budget: the last steps that fit in it stay word for word, from a step's start (an assistant
@@ -368,7 +378,7 @@ export function foldingStep(o: {
       return { instructions: o.withNotes(notes), messages: [...o.keep, ...sending.slice(from)] };
     }
     const kept = sending.slice(tail);
-    await o.onFold(notes, kept.filter((m) => m.role === "user").length);
+    await o.onFold(notes, kept.filter(isTheirs).length);
     return { instructions: o.withNotes(notes), messages: kept };
   };
   // set once the reply's model and tools exist, after this is made (chat.ts)

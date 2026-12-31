@@ -24,7 +24,7 @@ import { searchRoutes } from "./search";
 import { recordSearchRoutes } from "./records-search";
 import { settingsRoutes } from "./settings";
 import { modelRoutes } from "./models";
-import { approvalRoutes } from "./approvals";
+import { approvalRoutes, loadCards, tellLeft } from "./approvals";
 import { skillRoutes } from "./skills";
 import { mentionRoutes } from "./mentions";
 import { databaseRoutes } from "./database";
@@ -129,7 +129,9 @@ await startAutomations();
 // work once handed to agents (gone Dec 2026) that a restart cut off: nothing carries it on
 await db.update(oldJobs).set({ status: "stopped" }).where(inArray(oldJobs.status, ["working", "asking"]));
 await resumeCutOff();
+await loadCards();
 await resumeTasks();
+await tellLeft();
 startHeartbeat();
 startTasks();
 // paid work measured after the fact (credit.ts): computer time once a box sleeps, browsers once they've stopped

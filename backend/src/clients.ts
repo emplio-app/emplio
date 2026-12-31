@@ -23,7 +23,8 @@ import { fromPicture, fromSheets, MAX_CLIENTS, byHand, readTyped, tidy, Unreadab
 import { detailKey, detailsOf, fieldValue, listFields, nextDetails, notFact } from "./fields";
 import { tooMany } from "./rate";
 import { notesDir, setPrivate, notesAt } from "./private";
-import { clientHandlers, clients, clientStages, contactClients, conversations, processRuns, projects, tasks, users } from "./db/schema";
+import { clientHandlers, clients, clientStages, contactClients, conversations, processRuns, projects, tasks, signInWith, users, workspaces } from "./db/schema";
+import { record } from "./activity";
 import { linkedFrom } from "./knowledge";
 import { listTeam } from "./team";
 import { purging,
@@ -50,6 +51,26 @@ type Row = typeof clients.$inferSelect;
 export const FOLDER = "clients";
 export const notesPath = (c: { slug: string; private?: boolean }) => `${notesDir("client", c)}/index.md`;
 const OPEN = ["todo", "doing", "waiting"] as const;
+
+// --- the business itself: not a client, with facts kept the same way (workspaces.details), for its own GST return and the like ---
+
+export async function ownFirm(workspaceId: string): Promise<{ name: string; details: ClientDetail[] }> {
+  const [ws, fields] = await Promise.all([db.query.workspaces.findFirst({ where: eq(workspaces.id, workspaceId), columns: { name: true, details: true } }), listFields(workspaceId, "client")]);
+  return { name: ws?.name ?? "", details: detailsOf(fields, ws?.details ?? {}) };
+}
+
+export async function updateOwnFirm(w: Who, given: Record<string, string | null>) {
+  const fields = await listFields(w.workspaceId, "client");
+  const error = await db.transaction(async (tx) => {
+    const [ws] = await tx.select({ details: workspaces.details }).from(workspaces).where(eq(workspaces.id, w.workspaceId)).for("update");
+    const d = await nextDetails(tx, w, "client", fields, ws!.details, given);
+    if ("error" in d) return d.error!;
+    await tx.update(workspaces).set({ details: d.details }).where(eq(workspaces.id, w.workspaceId));
+  });
+  if (error) return { ok: false as const, error };
+  record({ workspaceId: w.workspaceId, userId: w.userId, conversationId: w.conversationId ?? undefined, kind: "client", summary: `Changed ${Object.keys(given).join(", ")} of the business itself` });
+  return { ok: true as const, ...(await ownFirm(w.workspaceId)) };
+}
 
 export const detailOf = (c: { details: ClientDetail[] }, name: string) => c.details.find((d) => d.key === detailKey(name) || detailKey(d.name) === detailKey(name))?.value;
 
@@ -101,7 +122,7 @@ export async function listClients(v: Viewer, f: { archived?: boolean; ids?: stri
   const ids = rows.map((r) => r.c.id);
   const [handlers, work, active] = await Promise.all([
     db
-      .select({ clientId: clientHandlers.clientId, id: users.id, name: users.name, email: users.email })
+      .select({ clientId: clientHandlers.clientId, id: users.id, name: users.name, email: signInWith })
       .from(clientHandlers)
       .innerJoin(users, eq(users.id, clientHandlers.userId))
       .where(inArray(clientHandlers.clientId, ids)),
@@ -200,6 +221,9 @@ export async function addClient(w: Who, input: ClientInput, { known = false } = 
         ? `${match.name} is an archived client; ${say(w, "bring them back from the archived clients, or add a new one anyway", `bring them back with emplio clients restore ${match.slug}, or add a new one with --force`)}`
         : `did you mean ${match.name}? (emplio clients show ${match.slug}); if this is another client, add it with --force`,
     };
+  // a warning, not a wall: a client can share the business's name
+  if (w.via === "emplio" && !input.force && slugOf(name) === slugOf((await ownFirm(w.workspaceId)).name))
+    return { ok: false, error: `${name} is this business itself, not a client: keep its facts with emplio clients update own "Name=value" (emplio clients show own). If this really is a client with the same name, add it with --force` };
   const people = input.handlers ? await handlerIds(w, input.handlers) : null;
   if (people && "error" in people) return { ok: false, error: people.error! };
   // someone on the team who adds one is on it
@@ -469,6 +493,7 @@ export const USAGE = `usage: emplio clients list [--stage <stage>] [--archived] 
        emplio clients show <name>                       everything on one: facts, contacts, open work, notes, history
        emplio clients add <name> [options] ["Name=value"]...      a new client (anyone)
        emplio clients update <name> [options] ["Name=value"]...   change one; only what you name changes
+       emplio clients show own | update own "Name=value"...   this business's own facts (its GST number), for work on itself; it isn't a client
        emplio clients archive <name> [--with-work]       out of the lists, kept with all their work (owner and admins)
        emplio clients restore <name>                     bring an archived one back
 options: --stage <stage>      prospect (not won yet), active (being worked for; how one starts) or past
@@ -524,6 +549,17 @@ export async function clientsCommand(base: Omit<Who, "via" | "conversationId">, 
     if (data) return JSON.stringify(list.map(asData));
     if (!list.length) return flags.has("archived") ? "No archived clients." : "No clients yet. Add them with emplio clients add <name>.";
     return [...list.map(line), "", "In full: emplio clients show <name>."].join("\n");
+  }
+  // "own", or the business's name when no client has it
+  if ((sub === "show" || sub === "update") && name) {
+    const own = await ownFirm(w.workspaceId);
+    const same = (n: string) => slugOf(n) === slugOf(name);
+    if ((same("own") || same(own.name)) && !(await listClients(w)).some((c) => same(c.name) || c.slug === name)) {
+      const r = sub === "show" ? { ok: true as const, ...own } : pairs.length ? await updateOwnFirm(w, Object.fromEntries(pairs)) : { ok: false as const, error: "the business itself only has facts to change: \"Name=value\"" };
+      if (!r.ok) return `error: ${r.error}`;
+      if (data) return JSON.stringify({ name: r.name, own: true, facts: Object.fromEntries(r.details.map((d) => [d.name, d.value])) });
+      return [`${r.name}: this business itself, not a client`, ...(r.details.length ? r.details.map((d) => `${d.name}: ${d.value}`) : ["no facts yet"]), 'change them: emplio clients update own "Name=value"'].join("\n");
+    }
   }
   if (sub === "show" && name) {
     const c = await findClient(w, name);
@@ -594,6 +630,19 @@ export async function clientRoutes(app: FastifyInstance) {
     const ctx = await context(req, reply);
     if (!ctx) return;
     return listClients(ctx, { archived: req.query.archived === "1" });
+  });
+  // the business's own facts, in Settings: the owner and admins
+  app.get("/business/details", async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    return isAdmin(ctx) ? (await ownFirm(ctx.workspaceId)).details : reply.code(403).send({ error: "Only the owner or an admin sees this." });
+  });
+  app.patch<{ Body: { details: Record<string, string | null> } }>("/business/details", { schema: { body: { type: "object", required: ["details"], additionalProperties: false, properties: { details: BODY.properties.details } } } }, async (req, reply) => {
+    const ctx = await context(req, reply);
+    if (!ctx) return;
+    if (!isAdmin(ctx)) return reply.code(403).send({ error: "Only the owner or an admin can change this." });
+    const r = await updateOwnFirm(ctx, req.body.details);
+    return r.ok ? r.details : fail(reply, r.error);
   });
   app.get<{ Params: { slug: string } }>("/clients/:slug/page", async (req, reply) => {
     const ctx = await context(req, reply);

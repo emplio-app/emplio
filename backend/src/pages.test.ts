@@ -65,7 +65,7 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   const pictures: unknown[] = [];
   const asked: string[] = [];
   let yes = false;
-  const out = { may: async (button: string) => (asked.push(button), yes), picture: async (j: Buffer) => pictures.push(j.length), pdf: async () => null, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
+  const out = { may: async (button: string) => (asked.push(button), yes), picture: async (j: Buffer) => pictures.push(j.length), save: async (_: Buffer, p: string) => p, file: async (p: string) => ({ name: p.split("/").pop()!, mimeType: "text/plain", buffer: Buffer.from("x") }) };
   const act = (what: string, args: unknown[] = [], o = {}) => pages.act("t", what, args, o, out);
   expect(await act("open", [`http://127.0.0.1:${site.port}/`])).toBe("Done.");
   const page = String(await act("read"));
@@ -114,9 +114,21 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(asked).toContain("Delete");
   // with that part of the page as it looks
   expect(await act("press", ["text=Delete"]).catch((e: pages.AskFirst) => e.picture)).toStartWith("data:image/jpeg;base64,");
+  // what the page says there, with what's filled in, to know it by later: never the password
+  const said = await act("press", ["text=Delete"]).then(() => [], (e: pages.AskFirst) => e.facts);
+  expect(said.some((l) => l.startsWith("Type"))).toBe(true);
+  expect(said.join()).not.toMatch(/hunter2222|Password: /);
   yes = true;
   // OK is pressed only when told to
+  let since = Date.now();
   await act("press", ["text=Delete"]);
+  await Bun.sleep(300);
+  // it only opened a box; Save sends
+  expect(pages.onlyHere("t", since)).toBe(true);
+  since = Date.now();
+  await act("press", ["text=Save"]);
+  await Bun.sleep(300);
+  expect(pages.onlyHere("t", since)).toBe(false);
   expect((await pages.seen("t"))!.text).toContain("Cancel was pressed");
   await act("dialogs", ["accept"]);
   await act("click", ['role=button[name="Delete"]']);
@@ -125,6 +137,13 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
   expect(await act("eval", ["o.textContent"])).toBe("bill.txt");
   expect(await act("links")).toEqual([{ text: "Far link", url: `http://127.0.0.1:${site.port}/far` }]);
   await act("picture");
+  expect(pictures.length).toBe(1);
+  // kept as a file, with where a thing is in it
+  const shot = (await act("picture", ["/work/tmp/a.png"], { full: true, places: ['role=button[name="Delete"]'] })) as { path: string; width: number; places: { x: number; width: number }[] };
+  expect(shot.path).toBe("/work/tmp/a.png");
+  expect(shot.places[0]!.width).toBeGreaterThan(10);
+  expect(shot.places[0]!.x + shot.places[0]!.width).toBeLessThanOrEqual(shot.width);
+  expect(((await act("picture", ["/work/tmp/b.png"], { of: 'role=button[name="Delete"]' })) as { width: number }).width).toBe(shot.places[0]!.width);
   expect(pictures.length).toBe(1);
   // a tracker that never ends holds nothing up; the page's own data is waited for; a wait ends when the page is still
   await act("open", [`http://127.0.0.1:${site.port}/busy`]);
@@ -188,7 +207,7 @@ test.skipIf(!CHROME)("a page is opened, filled, saved, seen and its request sent
 }, 60_000);
 
 test.skipIf(!CHROME)("a wrong choice in a list is said at once, one that fills up later is waited for, and a box goes by its label", async () => {
-  const act = (what: string, args: unknown[] = []) => pages.act("t", what, args, {}, { may: async () => false, picture: async () => {}, pdf: async () => null, file: async () => ({ name: "", mimeType: "", buffer: Buffer.from("") }) } as never);
+  const act = (what: string, args: unknown[] = []) => pages.act("t", what, args, {}, { may: async () => false, picture: async () => {}, save: async (_: Buffer, p: string) => p, file: async () => ({ name: "", mimeType: "", buffer: Buffer.from("") }) } as never);
   await act("open", [`http://127.0.0.1:${site.port}/`]);
   const type = String(await act("read")).match(/"Type"[^\n]*?\[ref=(\w+)\]/)![1]!;
   // a choice that isn't in a list is said at once, with those that are; a box goes by its label too

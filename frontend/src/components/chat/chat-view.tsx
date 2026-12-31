@@ -24,7 +24,6 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   CopyIcon,
   CornerDownRightIcon,
   PaperclipIcon,
@@ -49,8 +48,6 @@ import {
   MessageContent,
   MessageResponse,
 } from "@/components/ai-elements/message";
-import { Shimmer } from "@/components/ai-elements/shimmer";
-import { Spinner } from "@/components/ui/spinner";
 import { useDraft } from "@/components/chat/draft";
 import { Offers, WelcomeDialog } from "@/components/chat/first-run";
 import { TrialOver } from "@/components/chat/trial-over";
@@ -65,7 +62,7 @@ import { FilePanel, MadeCards, OpenFileProvider, type Shown } from "@/components
 import { AssistantReply, CLICK_PREFIX, userFacingText } from "@/components/chat/assistant-reply";
 import { ApprovalsContext, stillWaiting } from "@/components/chat/approval-card";
 import { BrowserStrip, useNarrow } from "@/components/chat/phone-browser";
-import { AnswerBar, type BarItem } from "@/components/chat/answer-bar";
+import { AnswerBar, type BarItem, together } from "@/components/chat/answer-bar";
 import { loginKey, savedWords, useLogins } from "@/components/logins/save-login";
 import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
@@ -79,9 +76,9 @@ import { pausedNote, SeePlans, useCreditStatus } from "@cloud/client";
 import { type Channels, channelsQueryKey } from "@/components/chat/channels-dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { haptic } from "@/lib/haptics";
-import { lastPage } from "@/lib/last-page";
+import { useBack } from "@/lib/last-page";
 import { canStop, stateOf, useStop } from "@/lib/recent";
-import { RecentOnPhone } from "@/components/chat/recent";
+import { WorkingJobRow } from "@/components/chat/working-jobs";
 
 // The server words the common failures for people (chat.ts replyError); anything else (a browser's "Failed to
 // fetch", a JSON body) gets the general line.
@@ -160,6 +157,7 @@ type Props = { id: string; title?: string; initialMessages: UIMessage[]; initial
 export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Props) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const goBack = useBack();
   const { data: me } = useMe();
   const { from } = useDraft();
   const { data: conversations } = useConversations();
@@ -434,6 +432,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const askingChats = busyJobs.filter((w) => w.status === "asking").map((w) => w.chatId).join(" ");
   const browser = useLiveBrowser(id, messages);
   const narrow = useNarrow();
+  const [jobPanel, setJobPanel] = useState<HTMLElement | null>(null);
+  const [watching, setWatching] = useState<string>();
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
   const showFile = useCallback((f: Shown) => {
@@ -663,6 +663,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const { data: cards } = useQuery({ queryKey: [...approvalsQueryKey, id], queryFn: () => api<Approval[]>(`/conversations/${id}/approvals`) });
   const kept = useMemo(() => new Map((cards ?? []).map((a) => [a.id, a])), [cards]);
   const asks = (cards ?? []).filter(stillWaiting);
+  const shared = together(asks);
   // the room the cards took goes back when the last one is answered, so the reply isn't left with a gap under it
   const hadAsks = useRef(false);
   // Emplio's questions in its last reply (emplio ask), still unanswered: answered in the bar, not in the reply
@@ -682,7 +683,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const asking = !busy && !queue.length;
   const quiet = asking && !input && !attachments.items.length && !quotes.length;
   const barItems: BarItem[] = [
-    ...asks.map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
+    ...(shared.length ? [{ kind: "approvals" as const, key: `${shared[0]!.id}+${shared.length}`, approvals: shared }] : []),
+    ...asks.filter((a) => !shared.includes(a)).map((a) => ({ kind: "approval" as const, key: a.id, approval: a })),
     ...(status === "ready"
       ? openLogins.map((l, i) => ({
           kind: "login" as const,
@@ -1250,7 +1252,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                   </Message>
                 )}
 
-                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} />}
+                {messages.length > 0 && <SavedNotes chatId={id} busy={busy} seen={messages.length} />}
 
                 {error && !reconnecting && trialOver && <TrialOver chatId={id} asked={messages.findLast((m) => m.role === "user")} owner={!!me && me.workspaces[0]?.role !== "member"} />}
                 {error && !reconnecting && !trialOver && (
@@ -1296,47 +1298,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         <>
           {stopDialog}
           {stopJobDialog}
-          {/* what's still going: each opens its chat */}
-          {busyJobs.length > 0 && (
-            <div className="mb-2 flex flex-col gap-1">
-              {busyJobs.map((w) => (
-                <Fragment key={w.id}>
-                  <div className="flex min-w-0 items-center rounded-lg border bg-card text-xs text-muted-foreground">
-                    <Link href={`/chat/${w.chatId}`} title={w.name} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 hover:text-foreground">
-                      {w.status === "working" ? <Spinner className="size-3.5" /> : <CircleHelpIcon className="size-3.5 shrink-0" />}
-                      {w.status === "working" ? (
-                        <Shimmer as="span" className="min-w-0 flex-1 truncate">{w.name}</Shimmer>
-                      ) : (
-                        <span className="min-w-0 flex-1 truncate">{`${w.name} · waiting for your answer`}</span>
-                      )}
-                    </Link>
-                    {/* a question they won't answer: stop it waiting, and the line goes. Still working: stop it, Dec 14: there was no way to stop one from here */}
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={w.status === "asking" ? `Stop ${w.name} waiting` : `Stop ${w.name}`}
-                      title={w.status === "asking" ? "Stop waiting" : "Stop"}
-                      onClick={() =>
-                        confirmStop({
-                          title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
-                          description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now. Work it already finished stays.",
-                          action: "Stop",
-                          onConfirm: () =>
-                            void api(`/tasks/${w.id}`, { status: "cancelled" }, "PATCH").then(() => {
-                              void queryClient.invalidateQueries({ queryKey: ["working", id] });
-                              void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-                            }),
-                        })
-                      }
-                      className="mr-1"
-                    >
-                      {w.status === "asking" ? <XIcon className="size-3.5" /> : <SquareIcon className="size-3 fill-current" />}
-                    </Button>
-                  </div>
-                </Fragment>
-              ))}
-            </div>
-          )}
         </>
       }
     />
@@ -1354,7 +1315,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
           )}
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
             <SidebarTrigger className="max-md:hidden" />
-            <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={() => router.push(lastPage())}>
+            <Button variant="ghost" size="icon" className="size-10 shrink-0 text-muted-foreground md:size-8" aria-label="Back" onClick={goBack}>
               <ArrowLeftIcon />
             </Button>
             {work && !work.assigneeId ? (
@@ -1436,7 +1397,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                         </Button>
                       ))}
                     </div>
-                    <RecentOnPhone />
                   </div>
                 </div>}
               </div>
@@ -1490,6 +1450,28 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                     <DraftQuoteContext value={draftActions}>
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
+                    {/* what's still going of what was asked here */}
+                    {busyJobs.map((w) => (
+                      <WorkingJobRow
+                        key={w.id}
+                        w={w}
+                        panel={jobPanel}
+                        watching={watching === w.id}
+                        onWatch={() => (setWatching(w.id), setOpenFile(null), browser.hide())}
+                        onStop={() =>
+                          confirmStop({
+                            title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
+                            description: w.status === "asking" ? "It stops waiting for your answer and won't carry on." : "It stops now. Work it already finished stays.",
+                            action: "Stop",
+                            onConfirm: () =>
+                              void api(`/tasks/${w.id}`, { status: "cancelled" }, "PATCH").then(() => {
+                                void queryClient.invalidateQueries({ queryKey: ["working", id] });
+                                void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+                              }),
+                          })
+                        }
+                      />
+                    ))}
                     {narrow && browser.url && !browser.open && !browser.url.includes("/device-live/") && (
                       <BrowserStrip key={browser.chat} chat={browser.chat} resting={!busy} onOpen={browser.show} />
                     )}
@@ -1525,7 +1507,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                 )}
                 {/* what's waiting on them, one at a time, at the thumb: the buttons never move as the chat scrolls */}
                 <AnswerBar
-                  items={callUp ? [] : onTelegram ? barItems.filter((x) => x.kind === "approval") : barItems}
+                  items={callUp ? [] : onTelegram ? barItems.filter((x) => x.kind === "approval" || x.kind === "approvals") : barItems}
                   send={sendLatest}
                   onNext={answerNextStep}
                   onCloseNext={closeNextStep}
@@ -1559,6 +1541,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         </div>
         <WelcomeDialog />
         <BrowserPanel />
+        {/* a job's browser, made big from its row in the chat */}
+        <div ref={setJobPanel} className="contents" />
         <FilePanel file={browser.open ? null : openFile} onClose={() => setOpenFile(null)} />
       </div>
     </ApprovalsContext>

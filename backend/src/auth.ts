@@ -12,11 +12,11 @@ import type {
 } from "@emplio/shared";
 import { BUSINESS_KINDS } from "@emplio/shared";
 import { db } from "./db";
-import { loginCodes, sessions, users, workspaceMembers, workspaces } from "./db/schema";
+import { loginCodes, sessions, signInWith, users, workspaceMembers, workspaces } from "./db/schema";
 import { cloud, type Visit } from "./cloud";
 import { sendEmail } from "./mail";
 import { clearLimit, tooMany } from "./rate";
-import { claimPhone, normalPhone, userByConfirmedPhone, userByPhone } from "./channels";
+import { claimPhone, invitedByPhone, normalPhone, userByConfirmedPhone, userByPhone } from "./channels";
 
 // production on a plain http address (a self-hosted install on localhost) couldn't keep a secure cookie
 const secure = () => process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL?.startsWith("http:");
@@ -52,7 +52,7 @@ export const emailSchema = { type: "string", format: "email", maxLength: 254 } a
 // Sign-in by phone: MSG91 makes, texts and checks the code (a DLT template with ##OTP##), so nothing is stored here.
 // Off until both are set (self-hosted installs without SMS keep email only); on a laptop 123456 works without them.
 const msg91 = () => (process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID ? { key: process.env.MSG91_AUTH_KEY, template: process.env.MSG91_OTP_TEMPLATE_ID } : null);
-const phoneLogin = () => !!msg91() || devLogin();
+export const phoneLogin = () => !!msg91() || devLogin();
 // MSG91 answers {"type": "success"} or {"type": "error"}, often with a 200
 async function msg91Otp(path: "/otp" | "/otp/verify", params: Record<string, string>) {
   const m = msg91()!;
@@ -73,7 +73,7 @@ export const loginPhone = (raw: string) => {
   const digits = raw.replace(/[\s()-]/g, "");
   return normalPhone(raw) ?? (/^[6-9]\d{9}$/.test(digits) ? `91${digits}` : null);
 };
-const BAD_PHONE = "Write your number with the country code, like +91 98765 43210.";
+export const BAD_PHONE = "Write your number with the country code, like +91 98765 43210.";
 // A new number, checked: the account is made once they give their name and email (/me/name). Held here till then.
 // ponytail: in this process's memory, fine while the API runs as one process (a restart means texting a code again);
 // a table the day it runs as several
@@ -100,7 +100,7 @@ export async function currentUser(req: FastifyRequest) {
   const token = tokenOf(req);
   if (!token) return null;
   const [row] = await db
-    .select({ id: users.id, email: users.email, name: users.name, workspaceId: sessions.workspaceId, tokenHash: sessions.tokenHash })
+    .select({ id: users.id, email: signInWith, name: users.name, phone: users.phone, phoneVerifiedAt: users.phoneVerifiedAt, workspaceId: sessions.workspaceId, tokenHash: sessions.tokenHash })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.tokenHash, hash(token)), gt(sessions.expiresAt, new Date())));
@@ -187,17 +187,18 @@ export async function contextOf(req: FastifyRequest): Promise<Ctx | "Not logged 
 // The cloud then gives that business its free trial.
 // A team invite's link: opening it proves they got that email, so signing in with a number (texted code) joins them
 // to the invited account with no emailed code too. Signed, 7 days, and only until that account is first signed in to.
+// shared: the link an admin copies to send themselves (team.ts), so it says nothing about who owns the email.
 const INVITE_DAYS = 7;
 const inviteSig = (p: string) => createHmac("sha256", process.env.ENCRYPTION_KEY!).update(`invite:${p}`).digest("base64url");
-export const inviteToken = (userId: string, workspaceId: string, by: string) => {
-  const p = Buffer.from(JSON.stringify({ u: userId, w: workspaceId, by, exp: Date.now() + INVITE_DAYS * 86_400_000 })).toString("base64url");
+export const inviteToken = (userId: string, workspaceId: string, by: string, shared = false) => {
+  const p = Buffer.from(JSON.stringify({ u: userId, w: workspaceId, by, ...(shared && { s: 1 }), exp: Date.now() + INVITE_DAYS * 86_400_000 })).toString("base64url");
   return `${p}.${inviteSig(p)}`;
 };
 async function readInvite(token: string | undefined) {
   const [p = "", sig = ""] = (token ?? "").split(".");
   const want = Buffer.from(inviteSig(p));
   if (!p || want.length !== Buffer.from(sig).length || !timingSafeEqual(want, Buffer.from(sig))) return null;
-  const { u, w, by, exp } = JSON.parse(Buffer.from(p, "base64url").toString()) as { u: string; w: string; by: string; exp: number };
+  const { u, w, by, exp, s } = JSON.parse(Buffer.from(p, "base64url").toString()) as { u: string; w: string; by: string; exp: number; s?: 1 };
   if (exp < Date.now()) return null;
   const user = await db.query.users.findFirst({ where: eq(users.id, u) });
   // used: they've signed in since, with a confirmed email or number
@@ -208,7 +209,7 @@ async function readInvite(token: string | undefined) {
     db.query.workspaces.findFirst({ where: eq(workspaces.id, w), columns: { name: true } }),
     db.query.users.findFirst({ where: eq(users.id, by), columns: { name: true } }),
   ]);
-  return { user, info: { email: user.email, business: business?.name ?? "their team", inviter: inviter?.name ?? null } satisfies InviteInfo };
+  return { user, shared: !!s, info: { email: user.email, phone: user.email ? null : user.phone, business: business?.name ?? "their team", inviter: inviter?.name ?? null } satisfies InviteInfo };
 }
 
 // Signed in with Google or an emailed code, not set up yet (no name), and now proving a number another account has: that
@@ -220,7 +221,7 @@ async function takeEmailOf(half: { id: string; name: string | null } | null, to:
     db.query.users.findFirst({ where: eq(users.id, half.id), columns: { email: true, emailVerifiedAt: true } }),
     db.query.users.findFirst({ where: eq(users.id, to), columns: { emailVerifiedAt: true } }),
   ]);
-  if (!from?.emailVerifiedAt || !into || into.emailVerifiedAt) return;
+  if (!from?.email || !from.emailVerifiedAt || !into || into.emailVerifiedAt) return;
   await db.transaction(async (tx) => {
     if ((await tx.select({ id: workspaceMembers.userId }).from(workspaceMembers).where(eq(workspaceMembers.userId, half.id)).limit(1)).length) return;
     await tx.delete(sessions).where(eq(sessions.userId, half.id));
@@ -414,7 +415,7 @@ export async function authRoutes(app: FastifyInstance) {
       // each text costs money: fewer than emails
       if (limited(req, "text", phone, 10, 4)) return reply.code(429).send({ error: SLOW_DOWN });
       // only a confirmed number is anyone's account: a typed one says nothing
-      const user = await userByConfirmedPhone(phone);
+      const user = (await userByConfirmedPhone(phone)) ?? (await invitedByPhone(phone));
       if (!user && process.env.SIGNUPS_CLOSED === "1" && (await db.query.users.findFirst({ columns: { id: true } })))
         return reply.code(403).send({ error: "This Emplio is invite-only. Ask its owner to add you to the team." });
       const res: AuthStartResponse = { isNewUser: !user };
@@ -444,6 +445,9 @@ export async function authRoutes(app: FastifyInstance) {
       if (problem) return (problem === WRONG_TEXT_CODE && loginEvent("login_code_wrong", phone, "phone"), reply.code(401).send({ error: problem }));
       clearLimit(`verify:email:${phone}`);
       loginEvent("login_done", phone, "phone");
+      // someone a team added by this number is in as soon as it's proven, with the link or without
+      const added = await invitedByPhone(phone);
+      if (added) await claimPhone(added.id, phone);
       const user = await userByConfirmedPhone(phone);
       if (user) {
         await takeEmailOf(await currentUser(req), user.id).catch((error) => console.error("moving a sign-in's email failed", user.id, error));
@@ -452,9 +456,12 @@ export async function authRoutes(app: FastifyInstance) {
       }
       // a new number from a team invite's link: it's the invited account's now, and the link proved its email
       const invite = await readInvite(req.body.invite).catch(() => null);
+      if (invite && !invite.user.email)
+        return reply.code(400).send({ error: `This invite is for +${invite.user.phone}. Sign in with that number, or ask ${invite.info.inviter ?? "your team"} to add this one.` });
       if (invite) {
         await claimPhone(invite.user.id, phone);
-        await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, invite.user.id));
+        // a link sent some other way than to their email didn't prove it: then only the number signs them in
+        if (!invite.shared) await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, invite.user.id));
         await startSession(reply, invite.user.id);
         return { ok: true } satisfies AuthPhoneVerifyResponse;
       }
@@ -591,7 +598,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/me", async (req, reply) => {
     const user = await currentUser(req);
     if (!user) return reply.code(401).send({ error: "Not logged in" });
-    return { user: { id: user.id, email: user.email, name: user.name }, workspaces: await workspacesOf(user) } satisfies MeResponse;
+    return { user: { id: user.id, email: user.email, name: user.name, phone: user.phone ? `+${user.phone}` : null, phoneConfirmed: !!user.phoneVerifiedAt }, workspaces: await workspacesOf(user) } satisfies MeResponse;
   });
 
   // Onboarding: new users set their name once, which also creates their first workspace.
@@ -640,7 +647,8 @@ export async function authRoutes(app: FastifyInstance) {
         const phone = loginPhone(req.body.phone ?? "");
         if (!phone) return reply.code(400).send({ error: BAD_PHONE });
         const holder = await userByPhone(phone);
-        if (holder?.phoneVerifiedAt) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
+        // (or a team added them by it: signing in with it joins them, and brings this email along)
+        if (holder?.phoneVerifiedAt || (holder && (await invitedByPhone(phone)))) return reply.code(409).send({ error: "That number already has an account. Sign in with it instead." });
         // ponytail: kept as their contact number only when no one else typed it first (never taken off them: it may be
         // how Channels knows them); otherwise none is saved and they can add it under Channels
         if (!holder) await db.update(users).set({ phone, phoneVerifiedAt: null }).where(eq(users.id, user.id)).catch(() => {});

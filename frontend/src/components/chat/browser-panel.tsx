@@ -53,7 +53,8 @@ export const keepPanel = (id: string, on: boolean) => {
   } catch {}
 };
 
-export function useLiveBrowser(id: string, messages: UIMessage[]) {
+// follow: a job's, watched from the chat it was asked in (working-jobs.tsx): looked for while it works, and opened only by a tap
+export function useLiveBrowser(id: string, messages: UIMessage[], follow = false) {
   const [url, setUrl] = useState<string | null>(null);
   const [open, setShown] = useState(false);
   const setOpen = useCallback(
@@ -111,6 +112,14 @@ export function useLiveBrowser(id: string, messages: UIMessage[]) {
       })
       .catch(() => {});
   }, [id, started, setOpen]);
+
+  useEffect(() => {
+    if (!follow || url) return;
+    const look = () => void api<{ liveUrl: string | null }>(`/conversations/${id}/browser`).then((r) => setUrl(r.liveUrl), () => {});
+    look();
+    const timer = setInterval(look, 5_000);
+    return () => clearInterval(timer);
+  }, [id, url, follow]);
 
   // notice when it stops (idle, or closed elsewhere)
   useEffect(() => {

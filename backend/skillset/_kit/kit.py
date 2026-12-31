@@ -6,6 +6,7 @@ Works on Python 3.9+ with Pillow; reportlab and python-pptx are installed on fir
 """
 from __future__ import annotations
 
+import site as usersite
 import importlib
 import os
 import re
@@ -38,8 +39,10 @@ def ensure(module: str, package: str | None = None):
         subprocess.run(cmd + [pkg], check=True, timeout=300, capture_output=True)
     except subprocess.CalledProcessError:
         subprocess.run(cmd + ["--break-system-packages", pkg], check=True, timeout=300, capture_output=True)
-    if os.path.isdir(site) and site not in sys.path:
-        sys.path.insert(0, site)
+    # the person's own folder of libraries isn't looked in when this very install made it
+    for folder in (site, usersite.getusersitepackages()):
+        if os.path.isdir(folder) and folder not in sys.path:
+            sys.path.insert(0, folder)
     importlib.invalidate_caches()
     return importlib.import_module(module)
 
@@ -137,9 +140,10 @@ def find_font(family: str) -> dict:
                     fam, sub = ImageFont.truetype(p, 10).getname()
                 except Exception:
                     continue
-                if fam.lower().replace(" ", "") != want:
+                # some fonts have no name of their own
+                if (fam or "").lower().replace(" ", "") != want:
                     continue
-                s = sub.replace(" ", "")
+                s = (sub or "Regular").replace(" ", "")
                 s = {"Regular": "Regular", "Bold": "Bold", "Italic": "Italic", "BoldItalic": "BoldItalic", "Book": "Regular", "Roman": "Regular"}.get(s)
                 if s and s not in faces:
                     faces[s] = p

@@ -20,10 +20,11 @@ export const Nothing = ({ title, children }: { title: string; children?: React.R
 );
 
 // Enter here only searches: it never sends the form around it
-export const Search = ({ label, value, onChange }: { label: string; value: string; onChange: (q: string) => void }) => (
-  <div className="relative">
-    <SearchIcon className="pointer-events-none absolute top-3.5 left-3.5 size-5 text-muted-foreground" />
-    <Input type="search" aria-label={label} placeholder={label} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => (e.key === "Enter" && e.preventDefault(), e.key === "Escape" && value && (e.stopPropagation(), onChange("")))} className="h-12 bg-card pl-11 text-lg md:text-lg" />
+// quiet: small, at the end of a heading's line, for a page whose main thing is something else
+export const Search = ({ label, value, onChange, quiet }: { label: string; value: string; onChange: (q: string) => void; quiet?: boolean }) => (
+  <div className={cn("relative", quiet && "shrink-0")}>
+    <SearchIcon className={cn("pointer-events-none absolute text-muted-foreground", quiet ? "top-3.5 left-3 size-4" : "top-3.5 left-3.5 size-5")} />
+    <Input type="search" aria-label={label} placeholder={label} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => (e.key === "Enter" && e.preventDefault(), e.key === "Escape" && value && (e.stopPropagation(), onChange("")))} className={quiet ? cn("h-11 rounded-full border-transparent bg-transparent pl-9 text-base transition-[width] focus:w-52 focus:pr-3 focus-visible:border-input focus-visible:ring-0 md:text-base dark:bg-transparent [&:placeholder-shown::-webkit-search-cancel-button]:hidden", value ? "w-52 pr-3" : "w-28 pr-0") : "h-12 bg-card pl-11 text-lg md:text-lg"} />
   </div>
 );
 

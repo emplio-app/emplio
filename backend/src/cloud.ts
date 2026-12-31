@@ -76,9 +76,10 @@ export type Cloud = typeof cloud;
 
 // The server's entry calls this first, before any route is registered.
 export async function loadCloud() {
-  const entry = new URL("../../cloud/backend/index.ts", import.meta.url).pathname;
+  // a file URL, not its .pathname: on Windows that is "/C:/…", which isn't a path
+  const entry = new URL("../../cloud/backend/index.ts", import.meta.url);
   if (!(await Bun.file(entry).exists())) return false;
-  const { plug } = (await import(entry)) as { plug: (c: Cloud) => void | Promise<void> };
+  const { plug } = (await import(entry.href)) as { plug: (c: Cloud) => void | Promise<void> };
   await plug(cloud);
   return true;
 }

@@ -1,8 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AddMemberRequest, TeamMember } from "@emplio/shared";
-import { MoreHorizontalIcon } from "lucide-react";
+import type { AddMemberRequest, InviteMessage, TeamMember } from "@emplio/shared";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,9 +11,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { useConfirm } from "@/components/confirm";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePhoneSignIn } from "@/components/phone-dialog";
+import { PhoneInput, phoneProblem } from "@/components/phone-input";
 import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, useMe } from "@/lib/api";
+import { countryOf } from "@/lib/countries";
 import Link from "next/link";
 
 const teamQueryKey = ["team"];
@@ -26,7 +30,7 @@ const initials = (name: string) =>
     .join("");
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Staff" } as const;
 
-// Who does the work here: the people (the owner and admins can add people, who get an email, change roles,
+// Who does the work here: the people (the owner and admins can add people by number or email and send them the invite, change roles,
 // set who reports to whom, optional, and remove them).
 export function TeamPage() {
   const open = true;
@@ -39,13 +43,24 @@ export function TeamPage() {
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: teamQueryKey });
 
+  const phoneOn = usePhoneSignIn();
+  const [useEmail, setUseEmail] = useState(false);
+  const byPhone = phoneOn && !useEmail;
+  const [country, setCountry] = useState("IN");
+  const [phone, setPhone] = useState("");
+  const [checked, setChecked] = useState<string | null>(null);
+  // whose invite message is open
+  const [inviting, setInviting] = useState<TeamMember | null>(null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [admin, setAdmin] = useState(false);
   const add = useMutation({
     mutationFn: (body: AddMemberRequest) => api<TeamMember>("/team", body),
-    onSuccess: () => {
+    onSuccess: (member) => {
+      // someone who's on Emplio already is in without an invite
+      if (!member.joined) setInviting(member);
+      setPhone("");
       setEmail("");
       setName("");
       setTitle("");
@@ -120,6 +135,7 @@ export function TeamPage() {
                           </div>
                           <div className="truncate text-sm text-muted-foreground">
                             {[
+                              !m.joined && "Not joined yet",
                               m.title ?? (m.name && m.email),
                               m.reportsTo &&
                                 `reports to ${(() => {
@@ -141,6 +157,7 @@ export function TeamPage() {
                               <MoreHorizontalIcon />
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                              {!m.joined && <DropdownMenuItem onClick={() => setInviting(m)}>Send invite message</DropdownMenuItem>}
                               <DropdownMenuItem
                                 onClick={() =>
                                   change.mutate({
@@ -226,35 +243,43 @@ export function TeamPage() {
         </div>
       </div>
 
-      <Dialog open={adding} onOpenChange={setAdding}>
+      <Dialog open={adding} onOpenChange={(open) => (setAdding(open), setChecked(null), add.reset())}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Invite someone</DialogTitle>
-            <DialogDescription>They get an email to join, and can chat with Emplio right away.</DialogDescription>
+            <DialogDescription>{byPhone ? "Next you get a message to send them on WhatsApp." : "They get an email to join. You also get a message to send them on WhatsApp."}</DialogDescription>
           </DialogHeader>
           <form
             className="grid gap-3"
             onSubmit={(e) => {
               e.preventDefault();
+              const problem = byPhone ? phoneProblem(country, phone) : null;
+              setChecked(problem);
+              if (problem) return;
               add.mutate({
-                email,
+                ...(byPhone ? { phone: `+${countryOf(country).dial}${phone}` } : { email }),
                 name: name || undefined,
                 title: title.trim() || undefined,
                 role: admin ? "admin" : "member",
               });
             }}
           >
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Input
-                type="email"
-                required
-                placeholder="Email"
-                aria-label="Email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <Input placeholder="Full name" aria-label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
-              <Input className="sm:col-span-2" placeholder="Job title (optional), e.g. Account manager" aria-label="Job title" value={title} onChange={(e) => setTitle(e.target.value)} />
+            {phoneOn && (
+              <Tabs value={byPhone ? "phone" : "email"} onValueChange={(v) => (setUseEmail(v === "email"), setChecked(null), add.reset())}>
+                <TabsList className="w-full">
+                  <TabsTrigger value="phone">Phone number</TabsTrigger>
+                  <TabsTrigger value="email">Email</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
+            <div className="grid gap-2">
+              {byPhone ? (
+                <PhoneInput id="invite-phone" country={country} setCountry={setCountry} value={phone} setValue={(v) => (setPhone(v), setChecked(null))} />
+              ) : (
+                <Input type="email" required placeholder="Email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              )}
+              <Input required={byPhone} placeholder="Full name" aria-label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input placeholder="Job title (optional), e.g. Account manager" aria-label="Job title" value={title} onChange={(e) => setTitle(e.target.value)} />
             </div>
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -265,12 +290,48 @@ export function TeamPage() {
                 Invite
               </Button>
             </div>
-            {add.error && <p className="text-sm text-destructive">{add.error.message}</p>}
+            {(checked ?? add.error) && <p className="text-sm text-destructive">{checked ?? add.error?.message}</p>}
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog open={!!inviting} onOpenChange={(open) => !open && setInviting(null)}>
+        <DialogContent className="sm:max-w-md">{inviting && <InviteShare member={inviting} />}</DialogContent>
+      </Dialog>
       {confirmDialog}
     </div>
+  );
+}
+
+// The message that gets someone in, to send them on WhatsApp or paste anywhere (backend team.ts inviteMessage)
+function InviteShare({ member }: { member: TeamMember }) {
+  // a new link each time it's opened, so its 7 days start now
+  const { data, error } = useQuery({ queryKey: [...teamQueryKey, "invite", member.id], queryFn: () => api<InviteMessage>(`/team/${member.id}/invite`), staleTime: 0, gcTime: 0, refetchOnWindowFocus: false });
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Send {(member.name ?? member.email).split(" ")[0]} this message</DialogTitle>
+        <DialogDescription>They tap the link and they're in.</DialogDescription>
+      </DialogHeader>
+      {error ? (
+        <p className="text-sm text-destructive">{error.message}</p>
+      ) : !data ? (
+        <Skeleton className="h-32 w-full" />
+      ) : (
+        <>
+          <p className="rounded-lg border bg-muted/50 p-3 text-sm wrap-anywhere whitespace-pre-wrap">{data.text}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {/* with no number, WhatsApp asks who to send it to */}
+            <Button nativeButton={false} className="h-11" render={<a href={`https://wa.me/${data.phone?.slice(1) ?? ""}?${new URLSearchParams({ text: data.text }).toString().replaceAll("+", "%20")}`} target="_blank" rel="noreferrer" />}>
+              Send on WhatsApp
+            </Button>
+            <Button variant="outline" className="h-11" onClick={() => void navigator.clipboard.writeText(data.text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}>
+              {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied" : "Copy message"}
+            </Button>
+          </div>
+        </>
+      )}
+    </>
   );
 }
 

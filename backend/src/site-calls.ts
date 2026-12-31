@@ -2,10 +2,11 @@
 // kept here, shown once per reply when a site opens so Emplio can skip the clicking, and checked when repeated: a reply
 // that no longer fits gets a warning, and the next time the page itself sends that request, the record is replaced.
 // Addresses and field names only, never values or logins. No model involved.
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { siteCalls } from "./db/schema";
+import { notes as notesTable, siteCalls } from "./db/schema";
+import { keepable } from "./notes";
 
 const SHOWN = 10;
 const KEPT = 100; // per site, the latest
@@ -87,16 +88,43 @@ export async function siteCallsFrom(workspaceId: string, encoded: string, shown:
     const known = (await db.select().from(siteCalls).where(and(eq(siteCalls.workspaceId, workspaceId), eq(siteCalls.site, site))).orderBy(desc(siteCalls.seenAt)).limit(SHOWN + rows.length))
       .filter((c) => !justNow.has(`${c.host} ${c.method} ${c.path} ${c.op}`))
       .slice(0, SHOWN);
+    const learned = await notesOn(workspaceId, site);
+    if (learned.length) notes.push(`[Learned on this site in earlier work (one that's no longer so: emplio sites unlearn <id>):\n${learned.map(noteLine).join("\n")}]`);
     if (known.length) notes.push(`[Requests saved from earlier work on this site, repeat them with emplio browser send (all: emplio sites list ${site}):\n${known.map((c) => lineOf(c, page)).join("\n")}]`);
   }
   return notes.filter(Boolean).join("\n\n") || null;
 }
 
-const USAGE = "usage: emplio sites list [site] | emplio sites forget <site> [METHOD /path]. Requests are added and updated by themselves as you use a site's pages.";
+// What a job learned about working a site, one line each, told to the next one that opens it: about the site, never about a
+// client or what was done there. Changed by taking one out and adding the right one
+const LEARNED = 15;
+const notesOn = async (workspaceId: string, site: string) =>
+  (await db.select().from(notesTable).where(and(eq(notesTable.workspaceId, workspaceId), eq(notesTable.site, site), isNull(notesTable.removedAt))).orderBy(desc(notesTable.createdAt)).limit(LEARNED)).reverse();
+const noteLine = (n: { id: string; text: string }) => `- ${n.id.slice(0, 8)} ${n.text}`;
+
+const USAGE = `usage: emplio sites list [site]                          what's saved for each site, or for one
+       emplio sites learned <site> "<line>"              how this site works, one line, for the next job there: never a client, an amount or a password
+       emplio sites unlearn <id>                         a line that's no longer so
+       emplio sites forget <site> [METHOD /path]         its saved requests; those are added and updated by themselves as you use its pages`;
 
 // `emplio sites`
-export async function sitesCommand(workspaceId: string, args: string[]) {
+export async function sitesCommand(workspaceId: string, args: string[], by: { userId: string; chatId: string } | null = null) {
   const [verb, site, method, path] = args;
+  if (verb === "learned" && site && method) {
+    const on = siteOf(site.replace(/^https?:\/\//, "").split("/")[0]!);
+    const text = args.slice(2).join(" ").replace(/\s+/g, " ").trim();
+    if (!on.includes(".")) return `error: which site? Its address, like example.com, not "${site}"`;
+    if (!text || !keepable(text)) return "error: one line, up to 500 characters, and never a password or code";
+    if ((await notesOn(workspaceId, on)).some((n) => n.text.toLowerCase() === text.toLowerCase())) return `kept for ${on} already`;
+    await db.insert(notesTable).values({ workspaceId, site: on, text, byId: by?.userId ?? null, conversationId: by?.chatId ?? null });
+    return `kept for the next job on ${on}`;
+  }
+  if (verb === "unlearn" && site) {
+    const hit = (await db.select().from(notesTable).where(and(eq(notesTable.workspaceId, workspaceId), sql`${notesTable.site} is not null`, isNull(notesTable.removedAt)))).filter((n) => site.length >= 8 && n.id.startsWith(site));
+    if (hit.length !== 1) return `error: no line ${site} (emplio sites list <site> shows them)`;
+    await db.update(notesTable).set({ removedAt: new Date() }).where(eq(notesTable.id, hit[0]!.id));
+    return "taken out";
+  }
   if (verb === "list" && !site) {
     const sites = await db
       .select({ site: siteCalls.site, n: sql<number>`count(*)::int` })
@@ -104,11 +132,14 @@ export async function sitesCommand(workspaceId: string, args: string[]) {
       .where(eq(siteCalls.workspaceId, workspaceId))
       .groupBy(siteCalls.site)
       .orderBy(siteCalls.site);
-    return sites.length ? sites.map((s) => `${s.site}: ${s.n} saved`).join("\n") : "No requests saved yet.";
+    const learned = await db.select({ site: notesTable.site, n: sql<number>`count(*)::int` }).from(notesTable).where(and(eq(notesTable.workspaceId, workspaceId), sql`${notesTable.site} is not null`, isNull(notesTable.removedAt))).groupBy(notesTable.site).orderBy(notesTable.site);
+    const lines = [...sites.map((s) => `${s.site}: ${s.n} requests saved`), ...learned.map((s) => `${s.site}: ${s.n} learned`)];
+    return lines.length ? lines.sort().join("\n") : "Nothing saved yet.";
   }
   if (verb === "list" && site) {
     const calls = await db.select().from(siteCalls).where(and(eq(siteCalls.workspaceId, workspaceId), eq(siteCalls.site, siteOf(site)))).orderBy(desc(siteCalls.seenAt));
-    return calls.length ? calls.map((c) => lineOf(c)).join("\n") : `No requests saved for ${site}.`;
+    const learned = await notesOn(workspaceId, siteOf(site));
+    return [...(learned.length ? ["Learned:", ...learned.map(noteLine)] : []), ...(calls.length ? ["Requests:", ...calls.map((c) => lineOf(c))] : [])].join("\n") || `Nothing saved for ${site}.`;
   }
   if (verb === "forget" && site && !method) {
     const gone = await db.delete(siteCalls).where(and(eq(siteCalls.workspaceId, workspaceId), eq(siteCalls.site, siteOf(site)))).returning({ path: siteCalls.path });

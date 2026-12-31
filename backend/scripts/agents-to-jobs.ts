@@ -5,6 +5,7 @@
 //   bun scripts/agents-to-jobs.ts            what it would do (changes nothing, asks no AI)
 //   bun scripts/agents-to-jobs.ts --apply    do it
 //   --workspace <id>                         one business only
+import { MODEL_IDS } from "@emplio/shared";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, Output } from "ai";
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
@@ -16,7 +17,7 @@ import { addJob, JobError, listJobs } from "../src/saved-jobs";
 import { slugOf } from "../src/toolset";
 
 const USED = 5; // handed work this often: worth keeping
-const MODEL = "anthropic/claude-sonnet-5.5";
+const MODEL = MODEL_IDS.sonnet;
 
 type Old = { slug: string; name: string; description: string; skills: string[]; tools: string[]; archived: boolean; instructions: string };
 export function parseOld(slug: string, md: string): Old {

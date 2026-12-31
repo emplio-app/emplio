@@ -17,8 +17,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { ArrowLeftIcon, PanelLeftIcon } from "lucide-react"
-import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useBack } from "@/lib/last-page"
 import { isMenuPage, menuAt } from "@/lib/menu"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
@@ -240,12 +240,13 @@ function SidebarTrigger({
 }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar, isMobile } = useSidebar()
   const pathname = usePathname()
+  const goBack = useBack(menuAt(pathname).href)
 
-  // a phone has the tabs instead of the side menu; a page inside one of them gets the way back to it
+  // a phone has the tabs instead of the side menu; a page inside one of them gets the way back
   if (isMobile)
     // (a chat has its own, to wherever it was opened from)
     return !isMenuPage(pathname) && !/^\/chat(\/|$)/.test(pathname) ? (
-      <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Back" nativeButton={false} render={<Link href={menuAt(pathname).href} />}>
+      <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Back" onClick={goBack}>
         <ArrowLeftIcon className="size-5" />
       </Button>
     ) : null

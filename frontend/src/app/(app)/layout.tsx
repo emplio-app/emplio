@@ -13,8 +13,10 @@ import { ChatButton } from "@/components/chat/composer";
 import { SAY_TEXT } from "@/components/chat/attachments";
 import { DraftProvider } from "@/components/chat/draft";
 import { FirmBar } from "@/components/chat/firm";
+import { SearchEverything } from "@/components/chat/search-everything";
 import { CallOverlay, CallPill } from "@/components/chat/voice-call";
 import { DesktopHistory } from "@/components/desktop-history";
+import { PhoneAsk } from "@/components/phone-dialog";
 import { Tour } from "@/components/tour";
 import { useDesktopLink } from "@/components/desktop-link";
 import { useWebNotifications } from "@/components/web-notifications";
@@ -79,7 +81,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* last in the page: of two overlapping window-drag areas, the later one wins, and the sidebar's top row is one */}
         <PullToRefresh />
         <DesktopHistory />
+        <SearchEverything />
         <Tour />
+        <PhoneAsk />
       </TooltipProvider>
     </DraftProvider>
   );

@@ -23,7 +23,7 @@ const TOURS: TourDef[] = [
     when: on(/^\/home/),
     steps: [
       { title: "Say what you need", body: "Type or speak, like messaging a colleague. It opens a chat and gets to work.", at: tip("home-box") },
-      { title: "Or start a job", body: "Tap one to start it. See all has the rest, and what's finished.", at: tip("home-jobs") },
+      { title: "Or start a job", body: "Everything Emplio does, by kind of work. Tap one to start it.", at: tip("home-jobs") },
       { title: "Tasks", body: "Things to do later, for Emplio, you or your team.", at: tip("work") },
       { title: "Clients", body: "Everyone you work for, and what Emplio knows about each.", at: tip("clients") },
       { title: "More", body: "Your team, apps, files and settings.", at: tip("more") },

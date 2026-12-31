@@ -9,7 +9,7 @@ const AREAS: Record<string, Area> = {
   clients: RECORDS, contacts: RECORDS, notes: RECORDS,
   tasks: { tag: "TASK" }, jobs: { tag: "JOBS" }, automations: { tag: "AUTO" }, team: { tag: "TEAM" },
   apps: { tag: "APPS" }, mcp: { tag: "MCP" }, web: { tag: "WEB" }, db: { tag: "DB" }, logins: { tag: "LOGIN" }, settings: { tag: "SETTINGS" },
-  history: { tag: "HIST" }, channels: { tag: "CHAN" }, plan: { tag: "PLAN" }, files: { tag: "FILES" }, skills: { tag: "SKILLS" },
+  history: { tag: "HIST" }, channels: { tag: "CHAN" }, sites: { tag: "SITES" }, plan: { tag: "PLAN" }, files: { tag: "FILES" }, skills: { tag: "SKILLS" },
   ask: { tag: "ASK", leaf: true }, report: { tag: "REPORT", leaf: true }, activity: { tag: "ACT", leaf: true }, search: { tag: "SEARCH", leaf: true },
 };
 // put a file on the computer for the step to open, or are read there; and the team's changes, which are asked another way

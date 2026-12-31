@@ -345,7 +345,7 @@ function TaskDetails({ t, people, clients, onChange, onRemove, onStart, starting
             <Spinner className="size-4" /> Emplio is working on this now.
           </p>
         )}
-        {t.summary && !t.assigneeId && <p className="text-sm text-muted-foreground">{t.summary}</p>}
+        {t.summary && !t.assigneeId && <p className="text-sm whitespace-pre-line text-muted-foreground">{t.summary}</p>}
         <div className="grid gap-2">
           <Label>Who</Label>
           <WhoSelect people={people} value={t.assigneeId ?? AI} onChange={(v) => onChange({ assigneeId: v === AI ? null : v })} className="w-full" />

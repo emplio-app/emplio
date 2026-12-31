@@ -336,10 +336,11 @@ const mentionOf = (o: Open): Mention => ({
 
 // Emplio's message box away from a chat: on Home (inline) and at the foot of a side sheet (sheet). What's sent opens a new
 // chat and goes into it (chat-view.tsx picks SAY_TEXT up) with a hidden note of where it was sent from and what was open.
-export function PageAsk({ open, sheet, inline }: { open?: Open | null; sheet?: boolean; inline?: boolean }) {
+// onTyped: what's in it so far (Home shows the jobs it could mean)
+export function PageAsk({ open, sheet, inline, onTyped }: { open?: Open | null; sheet?: boolean; inline?: boolean; onTyped?: (text: string) => void }) {
   const page = usePathname().split("/")[1] ?? "";
   const key = open ? `${open.kind}:${open.ref}:${open.title}` : page;
-  return <PageBox key={key} page={page} open={open ?? undefined} sheet={sheet} inline={inline} />;
+  return <PageBox key={key} page={page} open={open ?? undefined} sheet={sheet} inline={inline} onTyped={onTyped} />;
 }
 
 // A page with a thing open on it (a client, a note, a table) says so here, for the chat button to pass on.
@@ -412,10 +413,11 @@ export function DropOverlay({ className }: { className: string }) {
   );
 }
 
-function PageBox({ page, open, sheet, inline }: { page: string; open?: Open; sheet?: boolean; inline?: boolean }) {
+function PageBox({ page, open, sheet, inline, onTyped }: { page: string; open?: Open; sheet?: boolean; inline?: boolean; onTyped?: (text: string) => void }) {
   const router = useRouter();
   const { newDraft } = useDraft();
   const c = useComposer(open ? null : `page_draft:${page}`);
+  useEffect(() => onTyped?.(c.input), [c.input, onTyped]);
   // files dropped anywhere on the page go in its box, as in a chat (the first box to see a drop takes it)
   const [dragging, setDragging] = useState(false);
   useEffect(() => {

@@ -13,7 +13,7 @@ import { and, Column, desc, eq, getTableName, is, sql, type SQL } from "drizzle-
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { HistoryEntry, RecordChange, Role } from "@emplio/shared";
 import { db } from "./db";
-import { activity, clientHandlers, clients, contactClients, contacts, meetings, projects, services, users, workspaces } from "./db/schema";
+import { activity, clientHandlers, clients, contactClients, contacts, meetings, projects, services, signInWith, users, workspaces } from "./db/schema";
 
 export type Via = "app" | "emplio" | "import" | "system";
 // who's changing something: the app's signed-in person, or Emplio working for someone (conversationId: where)
@@ -282,7 +282,7 @@ export async function historyOf(workspaceId: string, of: { kind: Kind | "meeting
         and not exists (select 1 from ${meetings} x where x.id = ${activity.subjectId} and x.private)`;
   const where = "clientId" in of ? and(ws, eq(activity.clientId, of.clientId), hide) : and(ws, eq(activity.subjectKind, of.kind), eq(activity.subjectId, of.id));
   const rows = await db
-    .select({ id: activity.id, at: activity.createdAt, who: users.name, email: users.email, via: activity.via, summary: activity.summary, changes: activity.changes })
+    .select({ id: activity.id, at: activity.createdAt, who: users.name, email: signInWith, via: activity.via, summary: activity.summary, changes: activity.changes })
     .from(activity)
     .leftJoin(users, eq(users.id, activity.userId))
     .where(where)
