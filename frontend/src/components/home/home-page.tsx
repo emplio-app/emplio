@@ -252,14 +252,14 @@ function JobLine({ job, repeats }: { job: SavedJob; repeats?: string }) {
   );
 }
 
-// what the list is, for someone who has never seen it. children: the search, once there's enough to search
-const JobsTitle = ({ children }: { children?: React.ReactNode }) => (
+// what the list is, for someone who has never seen it. children: the search
+const JobsTitle = ({ children }: { children: React.ReactNode }) => (
   <div className="mb-3">
     <div className="flex items-center justify-between gap-3">
       <h2 className="font-sans text-lg font-semibold tracking-normal">Jobs</h2>
       {children}
     </div>
-    <p className={cn("text-muted-foreground", children && "mt-1")}>Work Emplio does for you. Tap one to start.</p>
+    <p className="mt-1 text-muted-foreground">Work Emplio does for you. Tap one to start.</p>
   </div>
 );
 
@@ -290,7 +290,7 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
     .filter((a) => !a.job && a.enabled && !a.error)
     .map((a) => {
       const title = (a.prompt.split("\n")[0] ?? a.name).replace(/^#+\s*/, "");
-      return (
+      const row = (
         <div key={`auto ${a.name}`} className={cn(line, "cursor-default")}>
           <button type="button" className="min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default" disabled={!owner} onClick={() => setAuto(true)}>
             <span className="line-clamp-2 leading-snug break-words">{title}</span>
@@ -303,19 +303,27 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
           )}
         </div>
       );
+      return { title, row };
     });
-  const own = [...jobs.filter((j) => !j.readyMade).map(job), ...others];
+  const own = [...jobs.filter((j) => !j.readyMade).map(job), ...others.map((o) => o.row)];
   const groups: Group[] = [
     ...(own.length ? [{ name: "Yours", rows: own }] : []),
     ...[...Map.groupBy(jobs.filter((j) => j.readyMade), (j) => j.group ?? "Other")].map(([name, g]) => ({ name, rows: g.map(job) })),
   ];
   const total = jobs.length + others.length;
   const dialog = <AutomationsDialog open={auto} onOpenChange={setAuto} />;
-  if (total <= LOTS)
-    return (
-      <section data-tip="home-jobs" data-tip-side="top" aria-label="Jobs">
-        <Sample tasks={tasks} />
-        <JobsTitle />
+  const times = Map.groupBy(tasks, (t) => t.job);
+  const most = jobs.filter((j) => times.has(j.key)).sort((a, b) => times.get(b.key)!.length - times.get(a.key)!.length).slice(0, 4);
+  const found = [...closest(jobs, find).map(job), ...others.filter((o) => closeness(find.trim(), o.title, "") > 0).map((o) => o.row)];
+  return (
+    <section data-tip="home-jobs" data-tip-side="top" aria-label="Jobs">
+      {total <= LOTS && <Sample tasks={tasks} />}
+      <JobsTitle>
+        <Search quiet label="Find a job" value={find} onChange={setFind} />
+      </JobsTitle>
+      {find.trim() ? (
+        found.length ? <div className={sides}>{found}</div> : <p className="py-6 text-muted-foreground">No job by that name. Say what you need in the box above.</p>
+      ) : total <= LOTS ? (
         <div className={sides}>
           {columns(groups).map((c, i) => (
             <div key={i} className="min-w-0">
@@ -325,19 +333,6 @@ function Jobs({ jobs, tasks }: { jobs: SavedJob[]; tasks: Task[] }) {
             </div>
           ))}
         </div>
-        {dialog}
-      </section>
-    );
-  const times = Map.groupBy(tasks, (t) => t.job);
-  const most = jobs.filter((j) => times.has(j.key)).sort((a, b) => times.get(b.key)!.length - times.get(a.key)!.length).slice(0, 4);
-  const found = closest(jobs, find);
-  return (
-    <section data-tip="home-jobs" data-tip-side="top" aria-label="Jobs">
-      <JobsTitle>
-        <Search quiet label="Find a job" value={find} onChange={setFind} />
-      </JobsTitle>
-      {find.trim() ? (
-        found.length ? <div className={sides}>{found.map(job)}</div> : <p className="py-6 text-muted-foreground">No job by that name. Say what you need in the box above.</p>
       ) : (
         <>
           {most.length > 0 && <Heading>Used most</Heading>}

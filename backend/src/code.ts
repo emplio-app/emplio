@@ -119,8 +119,11 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
     );
     if (got.status !== "completed") throw new Error("stopped partway");
     const { out: value, wrong, kept: all, big } = got.value;
-    const { kept, lost } = keepable(all);
-    Object.assign(kept, untouched(o.kept, all));
+    const unused = untouched(o.kept, all);
+    const { kept: now, lost } = keepable(all, unused);
+    // in the order they were, so a step that changes nothing saves nothing
+    const after = { ...unused, ...now };
+    const kept: Kept = Object.fromEntries([...new Set([...Object.keys(o.kept), ...Object.keys(now)])].filter((n) => Object.hasOwn(after, n)).map((n) => [n, after[n]!]));
     if (value) print(value);
     const stored = new Set<string>();
     for (const [name, json] of Object.entries(big)) {

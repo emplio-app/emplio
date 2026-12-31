@@ -11,6 +11,11 @@ export type Kept = Record<string, string>;
 export const storedAs = (id: string) => `await emplio.output(${JSON.stringify(id)})`;
 const STORED = /^await emplio\.output\("[^"]*"\)$/;
 const MOST = 400_000;
+// what a step made always has this much room, whatever is kept already, so a function (which can't be stored elsewhere)
+// isn't lost to old data; up to ALL in total. What's kept and not used costs a step next to nothing
+const ALWAYS = 50_000;
+const ALL = 2_000_000;
+const roomBeside = (unused: number) => Math.max(0, MOST - unused, Math.min(ALWAYS, ALL - unused));
 // and of what's too big for that, kept in our storage instead (sandbox.ts): a run's whole answer may be 16 MB, up to 3 bytes a character
 const MOST_STORED = 4_500_000;
 
@@ -119,16 +124,24 @@ export function withKept(js: string, kept: Kept): string {
     it = read(source);
   }
   const text = (n: Node) => it.source.slice(n.start, n.end);
-  // of the stored ones, only what this step uses, itself or through a function kept from before
+  // only what this step uses, itself or through a function kept from before: putting all of it in front, and taking it
+  // out again, cost every step of a chat with much data seconds. The rest stays as it is (untouched)
   const used = new Set<string>();
-  if (Object.values(kept).some((v) => STORED.test(v)))
+  let all = false;
+  try {
     for (const next = [...namesUsed(it.source)]; next.length; ) {
       const n = next.pop()!;
       if (used.has(n)) continue;
       used.add(n);
       if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
     }
-  const names = new Set(Object.keys(kept).filter((n) => !STORED.test(kept[n]!) || used.has(n)));
+    // code made from text can use any name
+    all = used.has("eval") || used.has("Function");
+  } catch {
+    all = true;
+  }
+  const names = new Set(Object.keys(kept).filter((n) => used.has(n) || (all && !STORED.test(kept[n]!))));
+  const unused = Object.entries(kept).reduce((sum, [n, v]) => sum + (names.has(n) ? 0 : v.length), 0);
   const first: string[] = [];
   const rest: string[] = [];
   for (const s of it.body) {
@@ -153,21 +166,21 @@ export function withKept(js: string, kept: Kept): string {
 let __line = 0;
 ${list.length ? `let ${list.join(", ")};` : ""}
 ${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
-const __sources = () => { const all = {}; ${list.map((n) => `try { all.${n} = __show(${n}); } catch { all.${n} = null; }`).join(" ")} return all; };
+const __sources = () => { const __a = {}; ${list.map((n) => `try { __a.${n} = __show(${n}); } catch { __a.${n} = null; }`).join(" ")} return __a; };
 __host.sources = __sources;
 const __kept = () => {
-  const kept = __sources(), big = {}, now = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
-  let left = ${MOST}, room = ${MOST_STORED};
-  for (const [n, s] of Object.entries(kept)) {
-    if (s === null) continue;
+  const __k = __sources(), __b = {}, __v = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
+  let left = ${roomBeside(unused)}, room = ${MOST_STORED};
+  // the smallest first: functions stay, and what goes to storage is the biggest
+  for (const [n, s] of Object.entries(__k).filter((x) => x[1] !== null).sort((x, y) => x[1].length - y[1].length)) {
     if (s.length <= left) { left -= s.length; continue; }
-    kept[n] = null;
+    __k[n] = null;
     try {
-      const text = JSON.stringify(now[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
-      if (text.length <= room) (big[n] = text), (room -= text.length);
+      const text = JSON.stringify(__v[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
+      if (text.length <= room) (__b[n] = text), (room -= text.length);
     } catch {}
   }
-  return { kept, big };
+  return { kept: __k, big: __b };
 };
 let __out, __wrong = null;
 try {
@@ -182,14 +195,14 @@ if (__wrong) await __host.settled(true);
 return { out: __host.text(__out), wrong: __wrong, ...__kept() };`;
 }
 
-// The stored ones a step didn't use: still there for the next
-export const untouched = (kept: Kept, all: Record<string, unknown>): Kept => Object.fromEntries(Object.entries(kept).filter(([n, v]) => STORED.test(v) && !Object.hasOwn(all, n)));
+// What a step didn't use: still there for the next, as it was
+export const untouched = (kept: Kept, all: Record<string, unknown>): Kept => Object.fromEntries(Object.entries(kept).filter(([n]) => !Object.hasOwn(all, n)));
 
 // What to keep of what came back, and the names of what couldn't be
-export function keepable(all: Record<string, string | null>): { kept: Kept; lost: string[] } {
+export function keepable(all: Record<string, string | null>, unused: Kept = {}): { kept: Kept; lost: string[] } {
   const kept: Kept = {};
   const lost: string[] = [];
-  let left = MOST;
+  let left = roomBeside(Object.values(unused).reduce((sum, v) => sum + v.length, 0));
   for (const [name, source] of Object.entries(all)) {
     try {
       if (source === null || source.length > left) throw 0;
