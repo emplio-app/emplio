@@ -2,6 +2,12 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.92 (2026-12-31)
+
+### What's new
+
+- **See what Emplio did, in plain words.** Open a reply's actions and each thing it did is its own line, like "Checking emails in Gmail", with no code to read.
+
 ## 1.4.91 (2026-12-31)
 
 ### What's new

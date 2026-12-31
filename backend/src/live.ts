@@ -12,6 +12,32 @@ import type { WebSocket } from "@fastify/websocket";
 
 // skip: chunks the catch-up merged away, so its numbering stays gapless (the app drops a reply that skips one)
 type Watcher = { socket: WebSocket; requestId: string; skip?: number };
+// The code Emplio writes and what it printed stay on the server: a person sees what was done in words (did.ts). The console
+// reads them from the database.
+const COMMAND = /^(tool-)?(code|bash|python)$/;
+export const withoutCode = <P extends object>(p: P): P => {
+  const less = (v: unknown, ...keys: string[]) => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k))) : v);
+  const { input, output, errorText } = p as { input?: unknown; output?: unknown; errorText?: unknown };
+  return { ...p, ...(input !== undefined && { input: less(input, "code", "command") }), ...(output !== undefined && { output: less(output, "output", "note") }), ...(errorText !== undefined && { errorText: "" }) };
+};
+// The same for a reply as it's written. Its label comes first, so it shows while the code is still being typed
+export function onScreen() {
+  // each step's input so far; null: its label has gone out
+  const typed = new Map<string, string | null>();
+  return (c: UIMessageChunk): UIMessageChunk | null => {
+    if (c.type === "tool-input-start" && COMMAND.test(c.toolName)) typed.set(c.toolCallId, "");
+    if (!("toolCallId" in c) || !(typed.has(c.toolCallId) || ("toolName" in c && COMMAND.test(c.toolName)))) return c;
+    if (!typed.has(c.toolCallId)) typed.set(c.toolCallId, null);
+    if (c.type !== "tool-input-delta") return c.type === "tool-input-start" ? c : withoutCode(c);
+    const before = typed.get(c.toolCallId);
+    if (before === null || before === undefined) return null;
+    const all = before + c.inputTextDelta;
+    const label = /^\s*\{\s*"description"\s*:\s*"(?:[^"\\]|\\.)*"/.exec(all)?.[0];
+    typed.set(c.toolCallId, label ? null : all);
+    return label ? { ...c, inputTextDelta: label } : null;
+  };
+}
+
 type Reply = { userId: string; chunks: UIMessageChunk[]; watchers: Set<Watcher>; ended: boolean };
 
 const replies = new Map<string, Reply>();
@@ -49,9 +75,12 @@ export const send = (socket: WebSocket, frame: WebSocketChatTransportResponse | 
 export function follow(id: string, userId: string, stream: ReadableStream<UIMessageChunk>) {
   const reply: Reply = { userId, chunks: [], watchers: new Set(), ended: false };
   replies.set(id, reply);
+  const screen = onScreen();
   void (async () => {
     try {
-      for await (const chunk of stream) {
+      for await (const whole of stream) {
+        const chunk = screen(whole);
+        if (!chunk) continue;
         const sequence = reply.chunks.push(chunk) - 1;
         toTaps(id, chunk);
         for (const w of reply.watchers) send(w.socket, { type: "chunk", requestId: w.requestId, sequence: sequence - (w.skip ?? 0), chunk });
@@ -80,7 +109,8 @@ export const isReplying = (id: string) => replies.has(id);
 
 // What the reply in this chat is doing now, in the words its own chat shows for it ("Opening the store's cart"): its latest action's
 export function doingNow(id: string) {
-  const said = (c: UIMessageChunk) => (c.type === "tool-input-available" ? (c.input as { description?: unknown } | undefined)?.description : undefined);
+  const said = (c: UIMessageChunk) =>
+    c.type === "tool-input-available" ? (c.input as { description?: unknown } | undefined)?.description : c.type === "tool-output-available" && c.preliminary ? (c.output as { now?: unknown } | undefined)?.now : undefined;
   const chunks = replies.get(id)?.chunks ?? [];
   for (let i = chunks.length - 1; i >= 0; i--) {
     const words = said(chunks[i]!);

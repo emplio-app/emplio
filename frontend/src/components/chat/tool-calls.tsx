@@ -1,9 +1,8 @@
 "use client";
 
 import { type Approval, type AskCard as Ask, type ConnectCard as Card, type PlanStep, type SaveLoginCard } from "@emplio/shared";
-import { useQuery } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
-import { ChevronRightIcon, TerminalIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, MinusIcon } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { BrowserChip } from "@/components/chat/browser-panel";
 import { ApprovalCard } from "@/components/chat/approval-card";
@@ -17,7 +16,6 @@ import { PlanCard } from "@/components/chat/plan-card";
 type Saved = { id?: string; url: string; filename: string; mediaType?: string };
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Spinner } from "@/components/ui/spinner";
-import { api } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 
@@ -25,19 +23,17 @@ import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 export const isStep = (type: string) => type === "tool-code" || type === "tool-bash" || type === "tool-python";
 
 type BashPart = {
-  // a program is input.code, a bash command input.command
   type: "tool-code" | "tool-bash" | "tool-python";
   toolCallId: string;
   state: string;
-  input?: { description?: string; command?: string; code?: string; background?: boolean };
-  // a saved reply's long command or output stays on the server: the message to ask for it, when its line is opened
-  cut?: string;
+  // its code and what that printed never leave the server
+  input?: { description?: string };
   output?: {
     exitCode?: number;
     refused?: boolean;
-    output?: string;
-    pid?: number;
-    note?: string;
+    // each thing it did, in words, and the one under way (backend did.ts)
+    did?: Line[];
+    now?: string;
     saved?: Saved[];
     browser?: { id?: string; liveUrl?: string };
     connect?: Card[];
@@ -55,7 +51,6 @@ type BashPart = {
     // where it ran (sandbox.ts runBash)
     where?: string;
   };
-  errorText?: string;
   preliminary?: boolean;
 };
 
@@ -195,16 +190,15 @@ export function ThinkingLine({ text }: { text: string }) {
 // still running: no output yet, or only an in-progress one (waiting on an approval card)
 const isPending = (p: BashPart) => p.state === "input-streaming" || p.state === "input-available" || !!p.preliminary;
 
-// mid-stream the command may arrive before its label: don't flash the raw command
-const label = (p: BashPart) =>
-  p.input?.description || (p.state === "input-streaming" ? "…" : (p.input?.command ?? p.input?.code)) || "…";
+// its label comes first as it's written; steps from long ago have none
+const label = (p: BashPart) => p.input?.description || (p.state === "input-streaming" ? "…" : "Working on it");
 
-// A run of commands behind one line: "Ran 3 actions". Open, it's each command.
+// A run of steps behind one line: "Ran 3 actions". Open, it's each thing they did.
 // Downloads stay outside the fold: they're what the user came for.
 function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]; streaming: boolean; live: boolean }) {
   const [open, setOpen] = useState(false);
   const tools = steps.filter((t): t is BashPart => !isThought(t));
-  const n = tools.length;
+  const n = tools.reduce((sum, p) => sum + linesOf(p).length, 0);
   const noun = n === 1 ? "action" : "actions";
   const saved = tools.flatMap((p) => p.output?.saved ?? []);
   const cards = [...new Map(tools.flatMap((p) => p.output?.connect ?? []).map((c) => [c.app, c])).values()];
@@ -235,12 +229,15 @@ function Actions({ steps, streaming, live }: { steps: (BashPart | ThoughtPart)[]
       </button>
       <Collapsible open={open}>
         <CollapsibleContent>
-        <div className="flex flex-col gap-1.5 border-l pl-3">
+        <div className="flex flex-col border-l pl-3">
           {steps.map((p, i) =>
             isThought(p) ? (
-              <Thought key={`t${i}`} text={p.thought} thinking={streaming && p.thinking} ms={p.ms} />
+              <div key={`t${i}`} className="flex items-start gap-2 py-1 text-sm text-muted-foreground">
+                <span className="flex h-5 shrink-0 items-center">{streaming && p.thinking ? <Spinner className="size-3.5" /> : <CheckIcon className="size-3.5" />}</span>
+                <span>{streaming && p.thinking ? "Thinking…" : tookFor(p.ms)}</span>
+              </div>
             ) : (
-              <ToolCall key={p.toolCallId} part={p} streaming={streaming} />
+              <Did key={p.toolCallId} part={p} streaming={streaming} />
             ),
           )}
         </div>
@@ -302,103 +299,35 @@ export const doing = (message?: UIMessage) => {
   const end = message?.parts.at(-1);
   if (!last && end?.type === "reasoning" && end.state === "streaming" && end.text.trim()) return null;
   if (last?.preliminary && last.output?.approvals?.some((a) => !a.decision)) return "Waiting for your OK…";
+  if (last?.preliminary && last.output?.now) return last.output.now;
   return last && label(last) !== "…" ? label(last) : "Thinking…";
 };
 
-// A search or check that ended the command and found nothing (grep, test) exits 1: not a failure.
-const foundNothing = (p: BashPart) =>
-  p.output?.exitCode === 1 && /(^|[;&|]\s*)(grep|egrep|rg|test|\[\[?)\s[^;&|]*$/.test(p.input?.command?.trim() ?? "") && p.type === "tool-bash";
+// What one step did, a line each (backend did.ts): never its code, which is in the console. A step that did one thing, or
+// one from before, is its own label.
+type Line = { text: string; on?: boolean; failed?: boolean };
+const linesOf = (p: BashPart): Line[] => {
+  const did = p.output?.did ?? [];
+  return did.length > 1 ? did : [{ text: label(p), on: isPending(p), failed: p.state === "output-error" || !!p.output?.exitCode }];
+};
 
-// Code in its colours, like an editor shows it (shiki, loaded the first time a step is opened). Plain text until then.
-// shiki escapes the code itself, so its HTML is safe to put in; globals.css .shiki-tokens picks the light or dark colour.
-function Coloured({ code, lang }: { code: string; lang: "javascript" | "python" | "bash" }) {
-  const { data: html } = useQuery({
-    queryKey: ["coloured", lang, code],
-    queryFn: async () =>
-      (await import("shiki")).codeToHtml(code, { lang, themes: { light: "github-light", dark: "github-dark" }, defaultColor: false, structure: "inline" }),
-    staleTime: Infinity,
-  });
-  return html ? <span className="shiki-tokens" dangerouslySetInnerHTML={{ __html: html }} /> : code;
-}
-
-// One command the agent ran in the sandbox: a line, click to see the output.
-function ToolCall({
-  part: p,
-  streaming,
-}: {
-  part: BashPart;
-  streaming: boolean;
-}) {
-  const pending = isPending(p);
-  // a reply that ended with the command still pending was stopped
-  const running = pending && streaming;
-  const stopped = pending && !streaming;
-  const failed = p.state === "output-error" || ((p.output?.exitCode ?? 0) !== 0 && !foundNothing(p));
-  const [opened, setOpened] = useState(false);
-  const full = useQuery({
-    queryKey: ["tool-log", p.cut, p.toolCallId],
-    queryFn: () => api<{ command?: string; output?: string }>(`/messages/${encodeURIComponent(p.cut!)}/tools/${encodeURIComponent(p.toolCallId)}`),
-    enabled: opened && !!p.cut,
-    staleTime: Infinity,
-  });
-  const command = full.data?.command ?? p.input?.command ?? p.input?.code;
-  const result = p.errorText ?? full.data?.output ?? p.output?.output ?? p.output?.note ?? (p.cut && full.isPending ? "Loading…" : full.isError ? "Couldn't load this. Close and open it to try again." : "");
-  return (
-    <div className="flex w-full flex-col gap-1.5">
-      <details className="group/tool w-full rounded-lg border bg-card text-sm" onToggle={(e) => setOpened(e.currentTarget.open)}>
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted-foreground [&::-webkit-details-marker]:hidden">
-          {running ? (
-            <Spinner className="size-3.5" />
-          ) : (
-            <TerminalIcon className="size-3.5 shrink-0" />
-          )}
-          {/* older replies have no description: fall back to the command */}
-          {p.input?.description ? (
-            // cut to one line; opened (tap on touch), it shows in full
-            <span className="min-w-0 flex-1 truncate text-xs text-foreground group-open/tool:whitespace-normal group-open/tool:[overflow-wrap:anywhere]" title={p.input.description}>{p.input.description}</span>
-          ) : p.state === "input-streaming" ? (
-            // the model may write the command before the label: wait for the label
-            <span className="min-w-0 flex-1 truncate text-xs">…</span>
-          ) : (
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground group-open/tool:whitespace-normal group-open/tool:[overflow-wrap:anywhere]" title={p.input?.command}>
-              {p.input?.command ?? "…"}
-            </code>
-          )}
-          {/* for testing: where each step ran and how long it took, on a development server only */}
-          {process.env.NODE_ENV === "development" && p.output?.where && (
-            <Badge variant={p.output.where.startsWith("Server") ? "secondary" : "outline"} className="shrink-0" title={p.output.where}>
-              {p.output.ms !== undefined ? `${(p.output.ms / 1000).toFixed(1)}s` : p.output.where}
-            </Badge>
-          )}
-          {p.output?.pid && (
-            <span className="text-xs">background · pid {p.output.pid}</span>
-          )}
-          {stopped && <span className="text-xs">stopped</span>}          {failed && (
-            // the agent usually tries another way next: a quiet note, not an alarm
-            <span className="text-xs text-muted-foreground" title={`exit ${p.output?.exitCode ?? "error"}`}>
-              Error
-            </span>
-          )}
-          <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-open/tool:rotate-90" />
-        </summary>
-        {/* only once opened: a closed step doesn't load the colouring or colour its code */}
-        {opened && (
-        <pre className="max-h-72 overflow-auto border-t px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
-          {process.env.NODE_ENV === "development" && p.output?.where && <span className="mb-2 block">{p.output.where}</span>}
-          {p.input?.description && command && (
-            <span className="mb-2 block text-foreground">
-              {p.type === "tool-bash" && "$ "}
-              <Coloured code={command} lang={p.type === "tool-code" ? "javascript" : p.type === "tool-python" ? "python" : "bash"} />
-            </span>
-          )}
-          {running
-            ? "Running…"
-            : stopped
-              ? "Stopped before it finished."
-              : result || "(no output)"}
-        </pre>
+function Did({ part: p, streaming }: { part: BashPart; streaming: boolean }) {
+  return linesOf(p).map((l, i) => {
+    // a reply that ended with it still going was stopped
+    const stopped = l.on && !streaming;
+    return (
+      <div key={i} className="flex items-start gap-2 py-1 text-sm text-muted-foreground">
+        <span className="flex h-5 shrink-0 items-center">{l.on && streaming ? <Spinner className="size-3.5" /> : l.failed || stopped ? <MinusIcon className="size-3.5" /> : <CheckIcon className="size-3.5" />}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{l.text}</span>
+        {/* it usually tries another way next: a quiet note, not an alarm */}
+        {(stopped || l.failed) && <span className="shrink-0 text-xs leading-5 opacity-70">{stopped ? "stopped" : "didn't work"}</span>}
+        {/* for testing: where the step ran and how long it took, on a development server only */}
+        {process.env.NODE_ENV === "development" && i === 0 && p.output?.where && (
+          <Badge variant={p.output.where.startsWith("Server") ? "secondary" : "outline"} className="ml-auto shrink-0" title={p.output.where}>
+            {p.output.ms !== undefined ? `${(p.output.ms / 1000).toFixed(1)}s` : p.output.where}
+          </Badge>
         )}
-      </details>
-    </div>
-  );
+      </div>
+    );
+  });
 }
