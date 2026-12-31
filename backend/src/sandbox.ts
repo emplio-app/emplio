@@ -54,6 +54,8 @@ import { searchRecords } from "./records-search";
 import { JobError, jobsCommand as savedJobsCommand, startAsk } from "./saved-jobs";
 import { previewSkill, skillsCommand } from "./skill-store";
 import { siteCallsFrom, siteOf, sitesCommand } from "./site-calls";
+import { type Did, Doings, fileName, named, nameOf } from "./did";
+import { catalogApp } from "./integrations/catalog";
 import { filesCommand, getMade, recordMade, uploadRead, uploadUnread, type Saved } from "./made";
 import { linkedFrom } from "./knowledge";
 import type { Bill } from "./credit";
@@ -110,6 +112,8 @@ export type Session = {
   background?: boolean;
   // shows an approval card in the chat while a command waits on it; missing: can't ask
   notify?: (approval: Approval) => void;
+  // hears each thing a program does as it does it, for the chat's screen (did.ts)
+  did?: (now: () => { did: Did[]; now?: string }) => void;
   signal?: AbortSignal;
   // sites whose saved requests this reply has already been shown (site-calls.ts)
   sitesShown?: Set<string>;
@@ -1672,10 +1676,10 @@ const codeModeNote = (name: string, admin: boolean, doer: boolean, seconds: numb
     commandList(),
     `- \`emplio.skills.use(name)\` shows you the skill once the program ends: open it in a program that only looks things up, then act on it in the next.`,
     `- A call that didn't work throws an error, so one that came back is done: no second look to check it. A wrong name or input throws too saying what exists; \`console.log(await emplio.<area>.help())\` for the rest. A job started, and an action waiting for ${name}'s OK, finish after the program: don't build on them in the same one. Never bash("emplio ...").`,
-    `- The computer: \`await bash("cmd")\` gives its output (throws when it fails; { check: false } to get it anyway); files with \`await readFile(path)\`, \`await writeFile(path, text)\`. Text in backticks goes there exactly as you write it. \`now()\` is ${name}'s { date, time, weekday }.`,
+    `- The computer: \`await bash("cmd", { doing: "Reading Acme's ledger" })\` gives its output (doing: what the person watching reads for it, in 3-5 plain words; python takes it too; throws when it fails; { check: false } to get it anyway); files with \`await readFile(path)\`, \`await writeFile(path, text)\`. Text in backticks goes there exactly as you write it. \`now()\` is ${name}'s { date, time, weekday }.`,
     ...(doer
       ? [
-          `- Python, for spreadsheets, documents, PDFs and data (pandas, openpyxl): \`await python(\`...\`, { data: { rows } })\` runs it on the computer in a session kept for this chat and gives what it prints; data arrives as its variables. Plain sums, dates and text: here, in JavaScript.`,
+          `- Python, for spreadsheets, documents, PDFs and data (pandas, openpyxl): \`await python(\`...\`, { data: { rows }, doing: "Adding up the charges" })\` runs it on the computer in a session kept for this chat and gives what it prints; data arrives as its variables. Plain sums, dates and text: here, in JavaScript.`,
           `- Many rows go in one call (one SQL statement, or \`emplio.db.script\`). Many items at once: \`await map(fn, items, { limit: 5 })\`; one that failed comes back in its place as { failed, item, error }.`,
           `- Tools: functions kept so the next job is one call, one file per area (gmail, billing) in toolset/ folders. Before writing a step: \`emplio.tools.search("<words>")\`; call one as \`emplio.tools.<area>.<name>(...)\`.${saves ? ` Keep one you wrote: \`emplio.tools.save(fn, { area: "<area>", about: "<what it does. What it returns.>" })\`; a tool never asks for an OK, the step inside it that needs one does${admin ? ` (\`bucket: "me"\` if only for ${name}, \`"restricted"\` for money, HR or the owner's matters)` : ""} (it brings fn's helpers along, and refuses a value of this job that should be an input). Each one step, generic; never customer data or keys. One that fails: fix it and save it again. Its inputs are plain details only (a link, a quantity, a date), never emplio or a function: those are there inside it.` : " One that fails: do that step another way."} An older skill may name a Python tool (\`from tools.mail import send\`): those are gone, so search for one, or write that step here.`,
           `- A program stops after ${seconds} seconds unless you give it a timeout (seconds; finishing early returns at once, so be generous), up to ${FOREGROUND_MAX_S / 60} minutes. Longer work on the computer (OCR, a big download, a server): \`bash(cmd, { background: true, timeout: 1800 })\` or python(...) the same way, up to ${BACKGROUND_MAX_S / 60} minutes; it returns at once.`,
@@ -3303,9 +3307,10 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
     if ("error" in a) throw new Error(inCode(a.error));
     return a.value;
   };
+  const LATER = "its answer comes below, after this program)";
   const later = (path: string, tag: string, words: string[]) => {
     print(line(tag, words));
-    return `(emplio.${path}: its answer comes below, after this program)`;
+    return `(emplio.${path}: ${LATER}`;
   };
 
   const file = async (path: string) => {
@@ -3484,7 +3489,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
     return typeof said === "string" ? `${said} ${files.length ? `Downloaded: ${files.join(", ")}` : `A download began and isn't here yet: it lands in ${DOWNLOADS}/ after this program`}` : said;
   };
 
-  const host: Host = {
+  const does: Host = {
     emplio: async (path, given) => {
       const [area = "", sub = ""] = path.split(".");
       const { args, flags, input } = inputs(path, given);
@@ -3547,6 +3552,33 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
       return said;
     },
   };
+  // each thing it does is a line for whoever's watching, by the name it gave (`doing`) or ours (did.ts)
+  const did = new Doings(s.label ?? "Working on it", () => s.did?.(() => ({ did: did.lines(), now: did.now() })));
+  const told = { waits: (v: unknown) => typeof v === "string" && v.endsWith(LATER), held: () => !!held };
+  const site = () => {
+    try {
+      return browserId ? siteOf(new URL(urlOf(chat)).host) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const host: Host = {
+    ...does,
+    emplio: (path, given) => {
+      const { doing, args } = named(given);
+      return did.run(path === "apps.run" ? String(args[0]) : path, doing ?? nameOf(path, args, { appName: (app) => catalogApp(app)?.name ?? app, site: site() }), () => does.emplio(path, args), told);
+    },
+    bash: (command, given) => {
+      const { doing, args } = named([given]);
+      return did.run("bash", doing ?? undefined, () => does.bash(command, (args[0] ?? {}) as typeof given), told);
+    },
+    python: (code, given) => {
+      const { doing, args } = named([given]);
+      return did.run("python", doing ?? undefined, () => does.python(code, (args[0] ?? {}) as typeof given), told);
+    },
+    readFile: (path) => did.run("readFile", fileName(path, "Reading") ?? undefined, () => does.readFile(path), told),
+    writeFile: (path, text) => did.run("writeFile", fileName(path, "Writing") ?? undefined, () => does.writeFile(path, text), told),
+  };
 
   const go = async () => {
     const [row] = alone ? [] : await db.select({ kept: codeSessions.kept }).from(codeSessions).where(eq(codeSessions.conversationId, chat));
@@ -3559,6 +3591,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   };
   // one at a time per chat: a step sees what the one before it set
   const ran = alone ? await go() : await serialize(`code:${chat}`, go);
+  s.did?.(() => ({ did: did.lines(true) }));
   // what waits for their OK
   const last = await runEz(box, s, ran.output, key);
   join(extra, { connect: last.connect, logins: last.logins, asks: last.asks, saved: last.shown, viewed: last.viewed, plan: last.plan });
@@ -3570,8 +3603,9 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   if (Date.now() - began >= 1_000) console.log(`program in chat ${chat}: ${((Date.now() - began) / 1000).toFixed(1)}s${onBox || box.used() ? ", with the computer" : ""}${browsed ? ", with the browser" : ""}`);
   // where it ran: shown on its line on a development server only (tool-calls.tsx), kept from the model (toModelOutput)
   const where = ["Server", ...(onBox || box.used() ? [deviceFor(s.user.id, true) ? "own computer" : "sandbox"] : []), ...(browsed ? ["browser"] : [])].join(" + ");
+  const lines = did.lines(true);
   // stopped only for their OK, and they gave it
-  return { exitCode: went ? 0 : ran.exitCode, output, ...extra, where };
+  return { exitCode: went ? 0 : ran.exitCode, output, ...extra, ...(lines.length && { did: lines }), where };
 }
 
 // For finding out what holds a chat's browser up: only what was done, never where or with what

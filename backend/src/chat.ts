@@ -60,7 +60,7 @@ import { askLine, BUTTONS_NOTE, keepingSent, sameAsk, writeNextStep } from "./ne
 import { goEnded, goOf } from "./job-tools";
 import { cardAnswered, guideOf, isOwnWork, openTaskIn, reopen, reopenedNote, repliedIn, startedNote, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
-import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch } from "./live";
+import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch, withoutCode } from "./live";
 import { z } from "zod";
 
 // a reply's time limit; a job goes on again after it (tasks.ts run)
@@ -202,7 +202,7 @@ export const chatFiles = async (conversationId: string, workspaceId: string) =>
 
 // How many messages a chat sends at a time; scrolling up asks for more.
 const PAGE = 60;
-// Longer than this, a command or its output stays on the server until its line is opened (GET /messages/:id/tools/:tool).
+// Longer than this, a command or its output stays on the server until its line in the console is opened.
 const LOG_KEPT = 500;
 
 // Where a page ending at `end` starts: on someone's message, so a prompt and its reply aren't split across pages.
@@ -231,17 +231,19 @@ export const timeThinking = <C extends { type: string; id?: string; providerMeta
   });
 };
 
-type ScreenPart = { type: string; input?: { command?: unknown; [key: string]: unknown }; output?: { output?: unknown; [key: string]: unknown }; [key: string]: unknown };
+export type ScreenPart = { type: string; input?: { command?: unknown; [key: string]: unknown }; output?: { output?: unknown; [key: string]: unknown }; [key: string]: unknown };
 const tooLong = (text: unknown): text is string => typeof text === "string" && text.length > LOG_KEPT;
 
 // A message's parts as the screen needs them. Off the wire: the provider's data for replaying to the model (most of a
-// long chat's size), empty thinking (some models only send it sealed), and long logs; `cut` says where to ask for those.
-export const forScreen = (id: string, parts: ScreenPart[]) =>
+// long chat's size), empty thinking (some models only send it sealed), and the code with what it printed (withoutCode).
+// Only the console asks for that (`code`): there long logs stay behind, and `cut` says where to ask for them.
+export const forScreen = (id: string, parts: ScreenPart[], code = false) =>
   parts
     .filter((p) => p.type !== "reasoning" || (typeof p.text === "string" && p.text.trim()))
     .map(({ callProviderMetadata: _call, resultProviderMetadata: _result, providerMetadata, ...p }) => {
       const ms = (providerMetadata as Meta)?.emplio?.ms;
       const part = (typeof ms === "number" ? { ...p, ms } : p) as ScreenPart;
+      if (!code) return isCommandPart(part.type) ? withoutCode(part) : part;
       // code mode's parts carry code where bash's carry a command
       const field = part.input && "code" in part.input ? "code" : "command";
       const command = part.input?.[field];
@@ -258,7 +260,7 @@ export const forScreen = (id: string, parts: ScreenPart[]) =>
 // The chat's latest messages for the screen, or those just before `before`. `older` is what to ask for next, null at
 // the start of the chat. Only the page's parts are read, not the whole chat's. Rounds with nothing to say are hidden
 // where people talk (hide), and a stretch of them mustn't leave a page empty, so it goes back until it has enough.
-export async function chatPage(conversationId: string, { before, limit = PAGE, hide }: { before?: string; limit?: number; hide: boolean }) {
+export async function chatPage(conversationId: string, { before, limit = PAGE, hide, code }: { before?: string; limit?: number; hide: boolean; code?: boolean }) {
   const { path, versionsOf } = await chatPath(conversationId);
   let start = before ? Math.max(0, path.findIndex((m) => m.id === before)) : path.length;
   let shown: UIMessage[] = [];
@@ -273,7 +275,7 @@ export async function chatPage(conversationId: string, { before, limit = PAGE, h
         ({
           id: m.id,
           role: m.role,
-          parts: forScreen(m.id, parts.get(m.id) ?? []),
+          parts: forScreen(m.id, parts.get(m.id) ?? [], code),
           metadata: { parentId: m.parentId, versions: versionsOf(m), createdAt: m.createdAt },
         }) as UIMessage,
     );
@@ -1266,14 +1268,22 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
         wake();
       };
       const now = { ...session, notify, signal: abortSignal, stop: helpers.signal, limit: limit.seconds, label: description, ...(talking && { noBrowser: NO_BROWSER }) };
-      const done = (code !== undefined ? codeStep(now, code, abortSignal) : runBash(now, command, background, abortSignal)).then((r) =>
+      // what it does, line by line, as it does it (did.ts). At most a few times a second: a loop can do hundreds
+      let doings = (): object => ({});
+      const did = (now: () => object) => {
+        doings = now;
+        changed = true;
+        wake();
+      };
+      const done = (code !== undefined ? codeStep({ ...now, did }, code, abortSignal) : runBash(now, command, background, abortSignal)).then((r) =>
         limit.promoted ? { ...r, note: `It needs more than ${FOREGROUND_MAX_S / 60} minutes, so it runs in the background. ${String(r.note ?? "")}` } : r,
       );
       done.finally(() => ((finished = true), wake())).catch(() => {});
       while (!finished) {
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));
         changed = false;
-        if (!finished) yield { approvals: [...cards.values()] };
+        if (!finished) yield { ...(cards.size && { approvals: [...cards.values()] }), ...doings() };
+        if (!finished) await Promise.race([Bun.sleep(600), done.catch(() => {})]);
       }
       let result = await judged(await done);
       const ranAt = Date.now();
@@ -1297,7 +1307,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     // files from `emplio view` go to the model as real images/PDFs, not as JSON
     toModelOutput: async ({ output: all }) => {
-      const { ms: _ms, where: _where, picture, ...output } = withoutCards(all) as Record<string, unknown>;
+      const { ms: _ms, where: _where, did: _did, picture, ...output } = withoutCards(all) as Record<string, unknown>;
       const viewed = ((output as { viewed?: unknown }).viewed ?? []) as { url?: string; mediaType?: string; filename?: string }[];
       // the page a program left, as it looks: kept in memory only, so one from before a restart is its text alone
       const page = pictureOf(picture);
@@ -1793,17 +1803,6 @@ export async function chatRoutes(app: FastifyInstance) {
       return { id: conversation.id, title: conversation.title, running: isReplying(conversation.id), ...page };
     },
   );
-
-  // a long command and its output, when its line in the chat is opened
-  app.get<{ Params: { id: string; tool: string } }>("/messages/:id/tools/:tool", async (req, reply) => {
-    const ctx = await context(req, reply);
-    if (!ctx) return;
-    const message = await db.query.messages.findFirst({ where: eq(messages.id, req.params.id), columns: { conversationId: true, parts: true } });
-    if (!message || !(await findConversation(message.conversationId, ctx))) return reply.code(404).send({ error: "Not found" });
-    const part = (message.parts as (ScreenPart & { toolCallId?: string })[]).find((p) => p.toolCallId === req.params.tool);
-    if (!part) return reply.code(404).send({ error: "Not found" });
-    return { command: part.input?.command ?? part.input?.code, output: part.output?.output };
-  });
 
   // Report a reply as offensive, harmful or wrong (the Report button under it; app stores require it for AI
   // content). Goes to the people running this install (REPORTS_EMAIL) and the server log.
