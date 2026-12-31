@@ -13,7 +13,7 @@ A client's brand never goes in that file: `brand.py save ... --to /work/company/
 2. Find it. The website is usually in company/README.md or the person's email domain.
    - `python3 /work/emplio/skillset/brand/brand.py from-site <website>` prints colours, fonts, a suggested main colour, and saves logo candidates.
    - Look at the candidates picture it names (`emplio view ...`). Pick the full logo (name + mark), not a small square icon and not another company's logo. Clear background is best.
-   - No good candidate, or its colours look wrong (a logo drawn by the site's code can lose its colours)? Open the site in the browser, take a screenshot, crop the logo with Pillow, save it as PNG in /work/tmp/brand/. Or ask the person for the logo file.
+   - No good candidate, or its colours or letters don't match the site's own (compare with a screenshot of it)? Open the site in the browser, take a screenshot, crop the logo with Pillow, save it as PNG in /work/tmp/brand/. Or ask the person for the logo file.
    - From a logo file or a letterhead: `brand.py from-file <picture>` gives its colours.
 3. Choose:
    - Primary: the main colour of the logo or the site's buttons, not a library default blue and not a grey.

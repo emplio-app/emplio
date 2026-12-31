@@ -1,11 +1,11 @@
 ---
 name: documents
-description: Design any document as a PDF - report, SOP, manual, proposal, letter, brochure, one-pager - from scratch or to match a sample they sent.
+description: Design any document as a PDF or Word file, always from HTML - report, SOP, manual, proposal, letter, brochure, one-pager - from scratch or to match a sample they sent.
 ---
 
 # Documents
 
-You are the designer. Write the page yourself in HTML and CSS, exactly as this job needs it; a tool turns it into a PDF and shows you the pages. There is no template: any page size, layout, colours, type, pictures, diagrams (inline SVG).
+You are the designer. Write the page yourself in HTML and CSS, exactly as this job needs it; a tool turns it into the file they need (PDF, Word, PowerPoint) and shows you the pages. There is no template: any page size, layout, colours, type, pictures, diagrams (inline SVG).
 
 What decides the look, in this order:
 1. What they asked for, in their words.
@@ -31,6 +31,12 @@ A sample in Word or PowerPoint: `soffice --headless --convert-to pdf` first, the
 - Read everything you already have on it: the newest version of the file, what a job tested or found, their notes. Start from that, never from memory.
 - Only facts you have. Never invent a figure, name, step or button. Something unchecked: check it, or tell them in your message; no notes to yourself in the document.
 - A guide to a site or an app: a job goes through it in Emplio's own browser (`emplio.browser`, already there: never install one) and takes the screenshots as it goes. `await emplio.browser.picture("/work/tmp/orders.png", { places: ["e12", "e20"] })` saves the page and says where those things are in it, so your numbered markers land on the real buttons: position them over the `<img>` in HTML, as percentages of its width and height. Marker 3 sits on what step 3 names: every screenshot beside steps has its markers, set beside the button and never on its words, and only the ones its own step names; a step with nothing to point at gets none, and a number never points at something else. Show the part of the screen the step is about, big enough to read its words on the page (`of`, or a crop), with enough around it to see where on the screen it is: not a whole page shrunk, not a lone button. The picture fills the space it has. No private data of theirs in a picture that others will see.
+
+## The logo
+
+- A document that carries a brand has its logo: clear on the cover, small in the same place on every page. Don't wait to be asked.
+- The real file only (brand.md names it; the brand skill finds one). Never drawn, typed out as text, recoloured or stretched: set its height, leave its width. About 8 to 12mm high in a header.
+- Dark page: the version made for dark, or the logo on a white panel. Look at it close up on each kind of background.
 
 ## Design
 
@@ -65,4 +71,9 @@ Send it once, finished. A part you can't get yet (it waits for their OK, a sign-
 
 ## Word or Google Docs
 
-Only when they'll edit it there. Write it with python-docx (real heading styles, real lists and tables, A4 or their size), change a Word file they sent in place keeping its styles, then `soffice --headless --convert-to pdf` and look at the pages. For design, the PDF is the better file: say so in a line.
+They want Word, or will edit it: the same HTML, with `--docx` on the end of the make command. Out come a real Word file (text, headings, lists and tables they can edit) and its PDF.
+- Plain running HTML: h1 to h3, p, ul/ol, table, img. No `.page` sections, columns, flex, grid or things placed by position: Word drops them.
+- On every page: `<div title="header"><p><img src="/full/path/logo.png" height="36"></p></div>` first in the body, `<div title="footer"><p>Page <sdfield type="page"></sdfield></p></div>` last.
+- A new page: `style="page-break-before: always"` on its heading. Fonts everyone has (Arial, Calibri, Georgia), unless their brand says otherwise.
+
+A Word file they sent to fill or change: python-docx on that file, keeping its styles, then `soffice --headless --convert-to pdf` and look.

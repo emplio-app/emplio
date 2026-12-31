@@ -54,6 +54,54 @@ def _hex_colors(css):
     return out
 
 
+def _as_shown(page, at, site, to):
+    """A logo drawn in the page's own code, as the site shows it: its colours, font and shapes come from the site's styles,
+    which a copy of the drawing alone loses. Everything else on the page is hidden; no script of the site runs."""
+    import page as pagetool
+    from PIL import Image
+    hide = ("<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; frame-src 'none'; object-src 'none'\"><base href=\"%s\">" % htmllib.escape(site),
+            "<style>html,body{background:none!important}*{visibility:hidden!important;animation:none!important;transition:none!important}"
+            ":not([data-logo-shot] *){opacity:1!important;filter:none!important}"
+            "[data-logo-shot],[data-logo-shot] *,symbol,symbol *,defs,defs *{visibility:visible!important}</style>")
+    doc = page[:at + 4] + " data-logo-shot" + page[at + 4:]
+    doc = re.sub(r"<script\b[\s\S]*?</script>", "", doc, flags=re.I)
+    doc = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + "<meta charset='utf-8'>" + hide[0], doc, count=1, flags=re.I)
+    doc = doc.replace("</body>", hide[1] + "</body>", 1) if "</body>" in doc else doc + hide[1]
+    src, shot = os.path.join(WORK, "shown.html"), os.path.join(WORK, "shown.png")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write(doc)
+    if os.path.exists(shot):
+        os.remove(shot)
+    # web security off so the site's own fonts load from here; safe as nothing on the page can run
+    pagetool.run_chrome(["--disable-web-security", "--default-background-color=00000000", "--force-device-scale-factor=5", "--virtual-time-budget=8000",
+                         "--screenshot=" + shot, pagetool.url(src)], size=(1440, 700), timeout=60)
+    im = Image.open(shot).convert("RGBA")
+    box = im.getchannel("A").getbbox()
+    if not box or box[2] - box[0] < 40:
+        return ""
+    im.crop(box).save(to)
+    return to
+
+
+def trim(path):
+    """A logo file without the empty space around it: with it, the logo comes out small and off its line."""
+    if path.lower().endswith(".svg"):
+        return
+    from PIL import Image, ImageChops
+    im = Image.open(path)
+    full = im.convert("RGBA")
+    box = full.getchannel("A").getbbox()
+    if box == (0, 0) + im.size:  # no see-through edge: a plain one, the colour of all four corners
+        flat = full.convert("RGB")
+        w, h = flat.size
+        corners = [flat.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+        if any(max(abs(a - b) for a, b in zip(c, corners[0])) > 8 for c in corners):
+            return
+        box = ImageChops.difference(flat, Image.new("RGB", flat.size, corners[0])).convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    if box and (box[2] - box[0] < im.width * .97 or box[3] - box[1] < im.height * .97):
+        im.crop(box).save(path)
+
+
 def from_site(url):
     if not re.match(r"^https?://", url):
         url = "https://" + url
@@ -137,7 +185,7 @@ def from_site(url):
         if score < 4:
             continue
         if is_svg:
-            scored.append((score, ("inline-svg", tag)))
+            scored.append((score, ("inline-svg", tag, m.start())))
         else:
             src = re.search(r'\ssrc=["\']([^"\']+)', tag)
             if src:
@@ -173,7 +221,15 @@ def from_site(url):
             p = os.path.join(WORK, f"candidate-{len(saved) + 1}{ext}")
             with open(p, "wb") as f:
                 f.write(data)
-            png = _as_png(p)
+            png = ""
+            if isinstance(c, tuple) and saved and re.search(r"<(text|use)\b", c[1]):
+                continue  # words and borrowed shapes come out wrong without the site's styles
+            if isinstance(c, tuple) and not saved:  # the best guess: the browser is slow, and the rest are mostly icons
+                try:
+                    png = _as_shown(page, c[2], final, os.path.join(WORK, f"candidate-{len(saved) + 1}.png"))
+                except (Exception, SystemExit):
+                    pass
+            png = png or _as_png(p)
             if png:
                 import hashlib
                 from PIL import Image
@@ -289,7 +345,10 @@ def save(fields, to=None):
             os.makedirs(folder, exist_ok=True)
             ext = os.path.splitext(v)[1].lower()
             name = ("logo" if k == "logo" else "logo-on-dark") + ext
-            shutil.copy(v, os.path.join(folder, name))
+            to = os.path.join(folder, name)
+            if os.path.abspath(v) != os.path.abspath(to):
+                shutil.copy(v, to)
+            trim(to)
             fields[k] = "brand/" + name
     merged = {}
     for k in ("name", "website", "primary", "accent", "background", "text", "heading font", "body font", "logo", "logo on dark", "tagline", "voice"):

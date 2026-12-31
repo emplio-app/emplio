@@ -2360,6 +2360,8 @@ ${NESTED}
 git add -A
 git diff --cached --name-only --diff-filter=AM | while IFS= read -r f; do
   sz=$(($(wc -c < "$f")))
+  # a logo stays a real file: designs use it by its path, and a pointer there reads as no logo
+  case "$f" in brand/*.png|*/brand/*.png|*/brand/*.jpg|*/brand/*.jpeg|*/brand/*.webp) [ "$sz" -le 524288 ] && continue ;; esac
   if [ "$sz" -gt ${BIG_FILE} ] || { [ "$sz" -gt 0 ] && ! grep -qI . -- "$f"; }; then printf 'BIG\\t${dir}/%s\\n' "$f"; fi
 done
 git diff --cached --quiet || printf 'CHANGED\\t${dir}\\n')`,

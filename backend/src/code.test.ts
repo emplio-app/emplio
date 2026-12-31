@@ -176,6 +176,20 @@ test("what's kept has one limit, used or not", async () => {
   expect((await run("help()", { store })).output).toBe("4\n");
 });
 
+test("what a step only reads stays as it was, not handed out or stored again; any change to it is kept", async () => {
+  kept = {};
+  let stored = 0;
+  const store = async () => `id${++stored}`;
+  await run('const rows = [{ n: 1 }], seen = new Map([[1, 2]]), day = new Date(5), count = (x) => x + rows.length;');
+  await run('const big = "a".repeat(450000);', { store });
+  const before = kept;
+  await run("count(1) + seen.size + day.getTime() + big.length", { store });
+  expect(kept).toEqual(before);
+  expect(stored).toBe(1);
+  await run("rows[0].n = 2; const add = () => seen.set(3, 4); add(); day.setTime(9);");
+  expect(kept).toMatchObject({ rows: '[{"n":2}]', seen: "new Map([[1,2],[3,4]])", day: "new Date(9)" });
+}, 60_000);
+
 test("any name a step picks is kept, ours never in its way", async () => {
   kept = {};
   const names = ["all", "big", "left", "room", "text", "n", "s", "k", "v", "sources", "used"];

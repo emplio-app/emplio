@@ -164,13 +164,18 @@ export function withKept(js: string, kept: Kept): string {
   const own = [...names].filter((n) => CALLS.has(n));
   return `${SHOW}
 let __line = 0;
+const __was = {};
 ${list.length ? `let ${list.join(", ")};` : ""}
-${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
+${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); __was.${n} = ${STORED.test(source) ? `__show(${n})` : JSON.stringify(source)}; } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
 const __sources = () => { const __a = {}; ${list.map((n) => `try { __a.${n} = __show(${n}); } catch { __a.${n} = null; }`).join(" ")} return __a; };
 __host.sources = __sources;
 const __kept = () => {
   const __k = __sources(), __b = {}, __v = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
-  let left = ${roomBeside(unused)}, room = ${MOST_STORED};
+  // read and not changed: it's kept as it was, as what's not used is (untouched). Handing it all out again is the slow part
+  const __size = { ${list.filter((n) => Object.hasOwn(kept, n)).map((n) => `${n}: ${kept[n]!.length}`).join(", ")} };
+  let unused = ${unused};
+  for (const n in __was) if (__k[n] === __was[n]) delete __k[n], (unused += __size[n]);
+  let left = Math.max(0, ${MOST} - unused, Math.min(${ALWAYS}, ${ALL} - unused)), room = ${MOST_STORED};
   // the smallest first: functions stay, and what goes to storage is the biggest
   for (const [n, s] of Object.entries(__k).filter((x) => x[1] !== null).sort((x, y) => x[1].length - y[1].length)) {
     if (s.length <= left) { left -= s.length; continue; }

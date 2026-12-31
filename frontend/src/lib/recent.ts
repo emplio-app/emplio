@@ -41,6 +41,9 @@ export function useRecent(old?: Task[]) {
   const chats = useConversations().data;
   const latest = useTasks().data;
   const tasks = old ?? latest;
+  // jobs started from a chat are in that chat, not a row of their own: its row says how they're going (backend workingFrom)
+  const inside = Map.groupBy((latest ?? []).filter((t) => t.conversationId && t.workConversationId && !t.assigneeId && !t.byItself && t.requesterId === me), (t) => t.conversationId!);
+  const has = (c: ConversationSummary, status: Task["status"]) => !!inside.get(c.id)?.some((t) => t.status === status);
   const ofChat = (c: ConversationSummary): Recent => ({
     id: c.id,
     href: `/chat/${c.id}`,
@@ -49,7 +52,7 @@ export function useRecent(old?: Task[]) {
     client: null,
     at: c.updatedAt,
     chat: c,
-    ...(c.waiting ? { state: "needs", label: "Needs you" } : c.running ? { state: "doing", label: "Working" } : c.unread ? { state: "new", label: "New reply" } : { state: null, label: "" }),
+    ...(c.waiting || (!c.running && has(c, "waiting")) ? { state: "needs", label: "Needs you" } : c.running || has(c, "doing") ? { state: "doing", label: "Working" } : c.unread ? { state: "new", label: "New reply" } : { state: null, label: "" }),
   });
   const ofTask = (t: Task): Recent => ({ id: t.workConversationId!, href: `/chat/${t.workConversationId}`, own: !t.byItself && !t.conversationId, title: t.title, client: t.clientName, at: t.doneAt ?? t.updatedAt, task: t, ...stateOf(t) });
   const newest = (a: Recent, b: Recent) => b.at.localeCompare(a.at);

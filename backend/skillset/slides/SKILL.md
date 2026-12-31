@@ -1,6 +1,6 @@
 ---
 name: slides
-description: Design a presentation, pitch deck or slides, from scratch or to match a deck they sent, as PDF (and PowerPoint). Use for any deck, pitch, slides or presentation.
+description: Design a presentation, pitch deck or slides, from scratch or to match a deck they sent, as PDF and PowerPoint (a PPT too: designed in HTML, each slide a picture; never promise an editable one). Use for any deck, pitch, slides or presentation.
 ---
 
 # Slides
@@ -28,4 +28,4 @@ One line per slide: what it says, and what they see.
 
 Look at every slide at full size, fix, make it again. Send the PDF. The .pptx has each slide as a picture with the notes: its text can't be edited.
 
-They must edit it in PowerPoint, or sent a .pptx to fill or change: python-pptx on their own file, with its layouts and styles (look at every slide first, choose the layout that fits each message, remove what's left over), then `soffice --headless --convert-to pdf` and look.
+A PPT is made this way too, even if the task's notes say "editable": never build slides with python-pptx. The one exception, they sent their own .pptx to fill or change: python-pptx on their own file, with its layouts and styles (look at every slide first, choose the layout that fits each message, remove what's left over), then `soffice --headless --convert-to pdf` and look.

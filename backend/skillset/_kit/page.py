@@ -3,6 +3,7 @@
 
   python3 page.py make design.html --out /work/out/<name>            <name>.pdf, and a picture of every page in tmp/pages-<name>/
   python3 page.py make design.html --out /work/out/<name> --pptx     and a PowerPoint with each page as a picture (notes: <aside class="notes">)
+  python3 page.py make design.html --out /work/out/<name> --docx     and a Word file they can edit, made from the same page
   python3 page.py look sample.pdf [mine.pdf]                         size, pages, fonts and colours of a PDF, and its pages as pictures; two: side by side
   python3 page.py icons <word>                                       names of the 1,500 icons (Lucide): <i data-icon="name"></i>
 """
@@ -108,7 +109,8 @@ CHECK_JS = r"""
   await Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
   const words = el => (el.innerText || el.getAttribute('src') || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
   const say = (kind, m) => { if (msgs.length < 60 && !msgs.some(x => x[1] === m)) msgs.push([kind, m]); };
-  document.querySelectorAll('img').forEach(i => { if (!i.naturalWidth) say('ERROR', 'picture not found: ' + (i.getAttribute('src') || '(no src)').slice(-90)); });
+  document.querySelectorAll('img').forEach(i => { if (!i.naturalWidth) say('ERROR', 'picture not found: ' + (i.getAttribute('src') || '(no src)').slice(-90));
+    else { const r = i.getBoundingClientRect(), was = i.naturalWidth / i.naturalHeight; if (r.width > 8 && r.height > 8 && getComputedStyle(i).objectFit === 'fill' && Math.abs(r.width / r.height / was - 1) > .04) say('ERROR', 'picture squashed or stretched: ' + (i.getAttribute('src') || '').slice(-60) + ' (set its height or its width, not both)'); } });
   const list = [...document.querySelectorAll('section.page, section.slide')];
   pages = list.length;
   list.forEach((s, i) => {
@@ -279,7 +281,98 @@ def to_pptx(pngs: list, notes: list, path: str, title: str, size: tuple):
     prs.save(path)
 
 
-def make(src: str, out: str, pptx=False) -> int:
+WORD_JS = r"""
+<script>
+(async () => { try {
+  await document.fonts.ready;
+  await Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+  const seen = c => c && !/^(transparent|rgba\(\d+, \d+, \d+, 0\))$/.test(c);
+  const hex = c => '#' + c.match(/[\d.]+/g).slice(0, 3).map(n => Math.round(+n).toString(16).padStart(2, '0')).join('');
+  // drawings and pictures: inside the file, at the size they're shown
+  for (const el of [...document.querySelectorAll('svg')].filter(s => !s.parentElement.closest('svg'))) {
+    const r = el.getBoundingClientRect(), c = document.createElement('canvas'), i = new Image(), copy = el.cloneNode(true);
+    if (!r.width || !r.height) { el.remove(); continue; }
+    const from = [el, ...el.querySelectorAll('*')];
+    [copy, ...copy.querySelectorAll('*')].forEach((n, k) => { const s = getComputedStyle(from[k]);
+      for (const p of ['fill', 'stroke', 'stroke-width', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor']) n.style.setProperty(p, s.getPropertyValue(p)); });
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); copy.setAttribute('width', r.width); copy.setAttribute('height', r.height);
+    c.width = r.width * 4; c.height = r.height * 4;
+    i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+    await new Promise(k => { i.onload = i.onerror = k; });
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    const img = document.createElement('img'); img.src = c.toDataURL('image/png'); img.width = Math.round(r.width); img.height = Math.round(r.height); el.replaceWith(img);
+  }
+  document.querySelectorAll('img').forEach(i => { const r = i.getBoundingClientRect(); if (r.width) { i.setAttribute('width', Math.round(r.width)); i.setAttribute('height', Math.round(r.height)); } });
+  // the styles Word's converter only takes on the thing itself
+  document.querySelectorAll('table').forEach(t => {
+    const cells = [...t.querySelectorAll('td, th')], s = cells[0] && getComputedStyle(cells[0]), lined = cells.find(c => ['Top', 'Bottom', 'Left', 'Right'].some(d => parseFloat(getComputedStyle(c)['border' + d + 'Width'])));
+    if (lined && !t.hasAttribute('border')) t.setAttribute('border', '1');
+    if (s && !t.hasAttribute('cellpadding')) t.setAttribute('cellpadding', Math.round(parseFloat(s.paddingLeft)) || 4);
+    t.setAttribute('cellspacing', '0');
+    t.setAttribute('width', Math.min(100, Math.round(t.getBoundingClientRect().width / t.parentElement.getBoundingClientRect().width * 100)) + '%');
+    const row = [...cells].map(c => { const r = c.getBoundingClientRect(), k = getComputedStyle(c); let b = c, bg = k.backgroundColor;
+      while (!seen(bg) && b !== t) { b = b.parentElement; bg = getComputedStyle(b).backgroundColor; }
+      return [c, Math.round(r.width / t.getBoundingClientRect().width * 100), seen(bg) ? hex(bg) : '', k.textAlign.replace('start', 'left').replace('end', 'right')]; });
+    row.forEach(([c, w, bg, al]) => { c.setAttribute('width', w + '%'); if (bg) c.setAttribute('bgcolor', bg); c.setAttribute('align', al); });
+  });
+  const looks = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) { const n = walk.currentNode, p = n.parentElement; if (n.data.trim() && !p.closest('script, style')) { const s = getComputedStyle(p); looks.push([n, s.fontFamily.split(',')[0].replace(/["']/g, ''), parseFloat(s.fontSize) * .75, hex(s.color), +s.fontWeight >= 600, s.fontStyle === 'italic']); } }
+  looks.forEach(([n, f, z, c, b, i]) => { const s = document.createElement('span'); const at = n.parentElement.tagName === 'SDFIELD' ? n.parentElement : n; s.style.cssText = "font-family:'" + f + "';font-size:" + z.toFixed(1) + 'pt;color:' + c + ';font-weight:' + (b ? 'bold' : 'normal') + (i ? ';font-style:italic' : ''); at.replaceWith(s); s.append(at); });
+  document.querySelectorAll('[style*="background"]').forEach(e => e.matches('td, th, tr') && (e.style.background = ''));
+  } catch (e) { document.body.dataset.stopped = e; }
+  document.body.dataset.ready = 1;
+})();
+</script>"""
+
+
+def soffice(args: list, folder: str):
+    """LibreOffice, with a profile of its own: a second one running at once would do nothing."""
+    exe = shutil.which("soffice") or "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+    if not os.path.exists(exe):
+        sys.exit("LibreOffice isn't on this computer (soffice), so no Word file could be made. Send the PDF instead.")
+    home = tempfile.mkdtemp(prefix="emplio-office-")
+    r = subprocess.run([exe, "-env:UserInstallation=" + url(home), "--headless"] + args + ["--outdir", folder], capture_output=True, text=True, timeout=240)
+    shutil.rmtree(home, ignore_errors=True)
+    return r
+
+
+def inside(doc: str, base: str) -> str:
+    """Pictures written into the page itself: a linked one is missing on every computer but this one."""
+    import base64, mimetypes, urllib.parse
+    def rep(m):
+        p = urllib.parse.unquote(re.sub(r"^file://", "", htmllib.unescape(m.group(2))))
+        p = p if os.path.isabs(p) else os.path.join(base, p)
+        if m.group(2).startswith("data:") or not os.path.exists(p):
+            return m.group(0)
+        if p.lower().endswith(".svg"):
+            p = kit.svg_to_png(p) or p
+        return m.group(1) + "data:%s;base64,%s" % (mimetypes.guess_type(p)[0] or "image/png", base64.b64encode(open(p, "rb").read()).decode()) + m.group(3)
+    return re.sub(r'(<img[^>]*?\ssrc=")([^"]+)(")', rep, doc)
+
+
+def to_docx(doc: str, base: str, path: str, folder: str) -> str:
+    """The page as a real Word file (its text, headings, lists and tables can be edited), and that file as a PDF to look at."""
+    src = os.path.join(folder, "word.html")
+    doc = inside(doc, base)
+    open(src, "w", encoding="utf-8").write(doc.replace("</body>", WORD_JS + "</body>") if "</body>" in doc else doc + WORD_JS)
+    dom = run_chrome(["--virtual-time-budget=10000", "--dump-dom", url(src)], size=(794, 1123)).stdout
+    if 'data-ready="1"' not in dom:
+        sys.exit("The page didn't load, so no Word file was made: check the HTML.")
+    page = "".join(re.findall(r"@page\s*\{[^}]*\}", doc))
+    dom = re.sub(r"<(script|style)\b[\s\S]*?</\1>|<base[^>]*>", "", dom)
+    open(src, "w", encoding="utf-8").write(dom.replace("</head>", "<meta charset='utf-8'><style>%s</style></head>" % page, 1))
+    r = soffice(["--infilter=HTML (StarWriter)", "--convert-to", "docx", src], folder)
+    made = os.path.join(folder, "word.docx")
+    if not os.path.exists(made):
+        sys.exit("The Word file couldn't be made:\n" + (r.stderr or r.stdout)[-800:])
+    shutil.move(made, path)
+    shutil.copy(path, os.path.join(folder, "word-look.docx"))
+    soffice(["--convert-to", "pdf", os.path.join(folder, "word-look.docx")], folder)
+    return os.path.join(folder, "word-look.pdf")
+
+
+def make(src: str, out: str, pptx=False, docx=False) -> int:
     name = os.path.basename(out)
     folder = os.path.join(kit.ROOT, "tmp", "pages-" + name_of(name + ".pdf"))
     os.makedirs(folder, exist_ok=True)
@@ -302,6 +395,10 @@ def make(src: str, out: str, pptx=False) -> int:
     r = run_chrome(["--virtual-time-budget=10000", "--no-pdf-header-footer", "--print-to-pdf=" + os.path.abspath(pdf), url(page)])
     if not os.path.exists(pdf):
         sys.exit("The browser didn't make the PDF:\n" + r.stderr[-1500:])
+    if docx:  # the PDF is the Word file's own, so the two never differ
+        word = to_docx(doc, os.path.dirname(os.path.abspath(src)), out + ".docx", folder)
+        if os.path.exists(word):
+            shutil.copy(word, pdf)
     dims = sizes(pdf)
     w, h = max(set(dims), key=dims.count)
     # the same page, asked what broke, in a window of the paper's size
@@ -312,6 +409,9 @@ def make(src: str, out: str, pptx=False) -> int:
     m = re.search(r'<script type="application/json" id="__report">([\s\S]*?)</script>', dom)
     report = json.loads(m.group(1)) if m else {"msgs": [["LOOK", "the checks didn't run: look at every page extra carefully"]], "pages": 0}
     msgs = report["msgs"]
+    for p in re.findall(r'src="([^"]+)"', raw):
+        if not os.path.exists(p) and os.path.exists(p + ".media"):
+            msgs.append(["ERROR", "%s is kept in storage: run emplio media get %s.media, then use /work/tmp/media/%s" % (p, p, os.path.basename(p))])
     if report["pages"] and report["pages"] != len(dims):
         msgs.append(["ERROR", "%d pages designed but %d came out: one is taller than the paper (or @page size and the section's size differ)" % (report["pages"], len(dims))])
     pngs = pictures(pdf, folder)
@@ -322,13 +422,15 @@ def make(src: str, out: str, pptx=False) -> int:
             msgs.append(["ERROR", "page %d is empty" % i])
         elif 1 < i < len(pngs) and bare(p):
             msgs.append(["LOOK", "page %d: %s is bare. Make what's there bigger, or bring the next part up" % (i, bare(p))])
+    if not re.search(r"<img[^>]*logo", raw, re.I):
+        msgs.append(["LOOK", "no logo in it (no picture with 'logo' in its name). If it carries a brand, put the real file on the cover and small on each page"])
     msgs += [["LOOK", "no icon called '%s': page.py icons <word>" % n] for n in sorted(set(missing))]
     msgs += [["LOOK", "the font %s isn't here or on Google Fonts, so another took its place" % f] for f in lacking]
     sheet(pngs, os.path.join(folder, "all-pages.png"))
     if pptx:
         title = re.search(r"<title>([^<]*)</title>", raw)
         to_pptx(pngs if len(pngs) > 40 else pictures(pdf, folder, 160), notes_of(raw), out + ".pptx", htmllib.unescape(title.group(1)) if title else name, (w, h))
-    print("%d pages, %.0f x %.0f pt -> %s%s" % (len(dims), w, h, pdf, " and %s.pptx" % out if pptx else ""))
+    print("%d pages, %.0f x %.0f pt -> %s%s" % (len(dims), w, h, pdf, " and %s.pptx" % out if pptx else " and %s.docx" % out if docx else ""))
     print("The whole of it: %s/all-pages.png. Then see every page, big enough to read (numbers start at the name's):\n  emplio view %s\nOne page alone: page-01.png ..." % (folder, " ".join(close_up(pngs, folder))))
     errors = sum(k == "ERROR" for k, _ in msgs)
     if msgs:
@@ -359,7 +461,7 @@ def main():
             print("Together (the first on top): %s" % to)
     elif a[:1] == ["make"] and len(a) > 1:
         out = a[a.index("--out") + 1] if "--out" in a else os.path.join(kit.ROOT, "out", name_of(a[1]))
-        sys.exit(1 if make(a[1], re.sub(r"\.(pdf|pptx)$", "", out), "--pptx" in a) else 0)
+        sys.exit(1 if make(a[1], re.sub(r"\.(pdf|pptx|docx)$", "", out), "--pptx" in a, "--docx" in a) else 0)
     else:
         print(__doc__)
 

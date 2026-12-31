@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.91 (2026-12-31)
+
+### What's new
+
+- **Better-looking slides and Word files.** Presentations are fully designed, and Word files keep their design while you can still edit the text.
+- **Your logo comes out right**: its own colours and letters, never stretched, on every page.
+- **One question at a time.** When Emplio needs a few answers, you tap one and the next comes up.
+- **A chat shows as Working** in the list while a job you started from it is still going, and as Needs you when it's waiting for you.
+- Steps that only read what Emplio is already holding are faster.
+
 ## 1.4.90 (2026-12-31)
 
 ### What's new
