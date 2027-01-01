@@ -1453,7 +1453,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
 <InBarContext value={inBar}>{list}</InBarContext>
 </DraftQuoteContext>
                     {/* about the work above, so it's under it: over the box is only what's asked of them */}
-                    {work?.status === "review" && !busy && !work.replying && !onTelegram && (
+                    {work?.status === "review" && !work.following && !busy && !work.replying && !onTelegram && (
                       <Button className="h-11 self-start rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
                         {work.toCheck ? "Looks good" : "Got it"}
                       </Button>

@@ -399,7 +399,7 @@ export const runMessage = (row: Pick<Row, "name" | "prompt">, userName: string, 
     "",
     test
       ? TEST_END
-      : `End with exactly ${SILENT} unless ${userName} must do or decide something now; then one line of under 12 simple words saying only that. What you did goes in the day's report, not to them. If the work didn't get done (something blocked it so little or none of it went through), start that line with ${NOT_DONE} and say why in under 12 simple words, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done, and so is nothing to do this time.`,
+      : `End with exactly ${SILENT} unless ${userName} must do or decide something now; then one line of under 12 simple words saying only that. What you did goes in the day's report, not to them. A job you started tells them itself when it needs them: that it started is nothing to say. If the work didn't get done (something blocked it so little or none of it went through), start that line with ${NOT_DONE} and say why in under 12 simple words, even when it's the same as last time; never ${SILENT} then. Most of it done with a few left over is done, and so is nothing to do this time.`,
   ].join("\n");
 
 // Start a run in a new chat; returns once the chat exists, while the reply carries on in the background.

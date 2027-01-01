@@ -12,6 +12,8 @@ export type State = "doing" | "needs" | "later" | "stopped" | "done";
 export function stateOf(t: Task): { state: State; label: string } {
   // they wrote to one that was finished or stopped: it's on it again. One that's waiting asked them mid-reply, and still does
   if (t.replying && t.status !== "waiting") return { state: "doing", label: "Doing now" };
+  // it only started a job, and that one is still going
+  if (t.following) return t.following === "waiting" ? { state: "needs", label: "Needs you" } : { state: "doing", label: "Doing now" };
   // (one only to read is on Home till they've seen it, and needs nothing of them)
   if (t.status === "done" || (t.status === "review" && !t.toCheck)) return { state: "done", label: "Done" };
   if (t.status === "waiting" || t.status === "review") return { state: "needs", label: "Needs you" };
@@ -22,7 +24,7 @@ export function stateOf(t: Task): { state: State; label: string } {
 // what came of a job, in one line: the rest of its lines are on its card and in its chat
 export const headline = (summary?: string | null) => summary?.split("\n")[0]!.replace(/:$/, "");
 // it has a run behind it or under way, so its chat has something to see
-const begun = (t: Task) => !!t.workConversationId && !t.assigneeId && (t.status !== "todo" || !!t.job || !!t.summary);
+const begun = (t: Task) => !t.following && !!t.workConversationId && !t.assigneeId && (t.status !== "todo" || !!t.job || !!t.summary);
 
 // The chat they share with their phone goes by that app's name; without one, it's a chat like any other
 export const chatName = (c: ConversationSummary) => (c.kind !== "main" || c.channel === "web" ? c.title : c.channel === "whatsapp" ? "WhatsApp" : "Telegram");

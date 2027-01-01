@@ -617,6 +617,8 @@ export type Task = {
   job: string | null;
   // nobody pressed Start: a repeating job, or an automation's run
   byItself: boolean;
+  // an automation's run that started a job still going: how that one is. The job is the one to show, not this
+  following: "doing" | "waiting" | null;
   createdAt: string;
   doneAt: string | null;
   // how it's going or what came of it: its heading, then a line for each thing (backend card-text.ts)

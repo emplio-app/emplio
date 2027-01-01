@@ -23,6 +23,24 @@ const task = (values: Partial<typeof tasks.$inferInsert>) =>
   db.insert(tasks).values({ workspaceId: ws!.id, title: "t", requesterId: user!.id, ...values }).returning().then((r) => r[0]!);
 const get = async (id: string) => (await db.query.tasks.findFirst({ where: eq(tasks.id, id) }))!;
 
+test("an automation's run that started a job follows it while it goes: never done before the job is", async () => {
+  const chat = crypto.randomUUID();
+  await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "Automation: salary", kind: "background" });
+  const run = await task({ title: "Start the salary", status: "review", toCheck: false, conversationId: chat, workConversationId: chat });
+  const follows = async () => (await listTasks(who)).find((t) => t.id === run.id)!.following;
+  expect(await follows()).toBeNull();
+  const job = await task({ title: "Salary", status: "doing", conversationId: chat });
+  expect(await follows()).toBe("doing");
+  await db.update(tasks).set({ status: "waiting" }).where(eq(tasks.id, job.id));
+  expect(await follows()).toBe("waiting");
+  // files of its own to look over are still asked about
+  await db.update(tasks).set({ toCheck: true }).where(eq(tasks.id, run.id));
+  expect(await follows()).toBeNull();
+  await db.update(tasks).set({ toCheck: false }).where(eq(tasks.id, run.id));
+  await db.update(tasks).set({ status: "done" }).where(eq(tasks.id, job.id));
+  expect(await follows()).toBeNull();
+});
+
 test("a client named in the main chat never sticks to it, a guessed one never labels a chat, and none clears it", async () => {
   const c = await addClient(who, { name: `Soulchef ${tag}`, stage: "prospect" });
   if (!c.ok) throw new Error(c.error);

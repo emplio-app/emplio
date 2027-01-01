@@ -75,12 +75,26 @@ async function stepsOf(rows: Row[]) {
   );
 }
 
+// An automation's run is over once it has started a job; the work itself goes on in that job. By the run's chat, how the jobs
+// it started are: one waiting on them counts first. Files of its own to look over are its own result
+async function followsOf(rows: Row[]) {
+  const runs = rows.flatMap((t) => (t.workConversationId && t.conversationId === t.workConversationId && !t.assigneeId && (t.status === "done" || (t.status === "review" && t.toCheck === false)) ? [t.workConversationId] : []));
+  const going = runs.length
+    ? await db
+        .select({ chat: tasks.conversationId, status: tasks.status })
+        .from(tasks)
+        .where(and(inArray(tasks.conversationId, runs), isNull(tasks.assigneeId), sql`${tasks.workConversationId} is distinct from ${tasks.conversationId}`, or(inArray(tasks.status, ["doing", "waiting"]), and(eq(tasks.status, "todo"), or(isNotNull(tasks.job), isNull(tasks.dueAt), lte(tasks.dueAt, new Date()))))))
+    : [];
+  return new Map(going.sort((a, b) => Number(a.status === "waiting") - Number(b.status === "waiting")).map((g) => [g.chat!, g.status === "waiting" ? ("waiting" as const) : ("doing" as const)]));
+}
+
 async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
   const names = new Map((await listTeam(workspaceId)).map((m) => [m.id, m.name ?? m.email]));
   const ids = [...new Set(rows.flatMap((t) => (t.clientId ? [t.clientId] : [])))];
   const clientRows = ids.length ? await db.select({ id: clients.id, slug: clients.slug, name: clients.name }).from(clients).where(inArray(clients.id, ids)) : [];
   const clientOf = new Map(clientRows.map((c) => [c.id, c]));
   const steps = await stepsOf(rows);
+  const follows = await followsOf(rows);
   const chats = rows.flatMap((t) => t.workConversationId ?? []);
   const unread = new Set(chats.length ? (await db.select({ id: conversations.id }).from(conversations).where(and(inArray(conversations.id, chats), eq(conversations.unread, true)))).map((c) => c.id) : []);
   return rows.map((t) => ({
@@ -107,6 +121,7 @@ async function toTask(rows: Row[], workspaceId: string): Promise<Task[]> {
     job: t.job,
     // (an automation's run is made with its own chat as where it came from)
     byItself: !!t.repeatKey || (!!t.conversationId && t.conversationId === t.workConversationId),
+    following: (t.conversationId === t.workConversationId && follows.get(t.workConversationId ?? "")) || null,
     createdAt: t.createdAt.toISOString(),
     doneAt: t.doneAt?.toISOString() ?? null,
     summary: t.summary,
