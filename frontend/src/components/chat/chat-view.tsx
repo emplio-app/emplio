@@ -1045,7 +1045,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
     ];
     // and a skill review's note of what it saved, as one line
     // which work: each report opens `<id> "<name>" (<agent>): <status>, N actions` (backend jobs.ts)
-    const finished = text.startsWith(JOBS_DONE_PREFIX) ? [...text.matchAll(/^[0-9a-f]{4,} "(.+)"(?: \((.+?)\))?: \w+, \d+ actions$/gm)].map(([, name, agent]) =>
+    const finished = text.startsWith(JOBS_DONE_PREFIX) ? [...text.matchAll(/^[0-9a-f]{4,} "(.+)"(?: \((.+?)\))?(?:: \w+, \d+ actions)?$/gm)].map(([, name, agent]) =>
           // a job that carried on keeps its first name, so the agent says whose it was
           agent ? `${agent.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}: ${name}` : name,
         ) : [];
@@ -1687,7 +1687,8 @@ const fromOf = (m: UIMessage) =>
   m.parts.some((p) => p.type === "text" && p.text.includes("See how I got there"))
     ? undefined
     : // several tasks' notes sent as one: no single place to point at
-      (m.parts.filter((p) => p.type === "data-from") as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
+      // one Emplio read and told in its own words (tasks.ts readFirst) names its jobs apart
+      (m.parts.flatMap((p) => (p.type === "data-from" ? [p] : p.type === "data-job" ? (p as unknown as { data: string[] }).data.map((data) => ({ ...p, data })) : [])) as { data?: string }[]).reduce<string | undefined>((_, p, i, all) => (all.length === 1 ? p.data : undefined), undefined);
 // a job's answer, back in the chat that asked for it (backend channels post): what it made, if anything
 const madeOf = (m: UIMessage) => (m.parts.find((p) => p.type === "data-made") as { data?: { id?: string; url: string; filename: string }[] } | undefined)?.data;
 // the automation a note came from (backend channels post), for its "Stop telling me"

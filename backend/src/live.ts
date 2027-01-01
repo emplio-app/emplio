@@ -38,7 +38,38 @@ export function onScreen() {
   };
 }
 
-type Reply = { userId: string; chunks: UIMessageChunk[]; watchers: Set<Watcher>; ended: boolean };
+// Words come out evenly for whoever reads along, instead of in the bursts the model sends. On its way to the screen only:
+// the reply itself never waits for it, and a step that starts (or the answer, after its thinking) puts everything before it
+// up at once. About half a second behind: the further behind, the more words at a time.
+export async function* paced(stream: AsyncIterable<UIMessageChunk>): AsyncGenerator<UIMessageChunk> {
+  const waiting: UIMessageChunk[] = [];
+  let over: { error?: unknown } | null = null;
+  let wake = () => {};
+  void (async () => {
+    for await (const chunk of stream) waiting.push(chunk), wake();
+  })().then(() => (over = {}), (error) => (over = { error })).then(() => wake());
+  for (;;) {
+    const c = waiting[0];
+    if (!c) {
+      const end = over as { error?: unknown } | null;
+      if (end && "error" in end) throw end.error;
+      if (end) return;
+      await new Promise<void>((go) => (wake = go));
+    } else if ((c.type !== "text-delta" && c.type !== "reasoning-delta") || waiting.some((w) => w.type.startsWith("tool-") || (c.type === "reasoning-delta" && w.type === "text-delta"))) yield waiting.shift()!;
+    else {
+      let text = "";
+      let n = 0;
+      for (let w = waiting[n]; w?.type === c.type && w.id === c.id; w = waiting[++n]) text += w.delta;
+      const words = text.match(/\s*\S+\s*/g) ?? [text];
+      const now = words.slice(0, Math.ceil(words.length / 20)).join("");
+      waiting.splice(0, n, ...(now.length < text.length ? [{ ...c, delta: text.slice(now.length) }] : []));
+      yield { ...c, delta: now };
+      await Bun.sleep(25);
+    }
+  }
+}
+
+type Reply = { userId: string; chunks: UIMessageChunk[]; watchers: Set<Watcher>; ended: boolean; shown: Promise<void> };
 
 const replies = new Map<string, Reply>();
 // Server-side listeners on a chat's replies (a voice call, voice.ts): every chunk of every reply in that chat, then
@@ -72,11 +103,11 @@ export const send = (socket: WebSocket, frame: WebSocketChatTransportResponse | 
 };
 
 // A reply has started in conversation `id`: keep its chunks and pass each to whoever is watching.
-export function follow(id: string, userId: string, stream: ReadableStream<UIMessageChunk>) {
-  const reply: Reply = { userId, chunks: [], watchers: new Set(), ended: false };
+export function follow(id: string, userId: string, stream: AsyncIterable<UIMessageChunk>) {
+  const reply: Reply = { userId, chunks: [], watchers: new Set(), ended: false, shown: Promise.resolve() };
   replies.set(id, reply);
   const screen = onScreen();
-  void (async () => {
+  reply.shown = (async () => {
     try {
       for await (const whole of stream) {
         const chunk = screen(whole);

@@ -26,7 +26,7 @@ export async function areasFor(who: Who, js: string, kept: Kept): Promise<Area[]
     if (done.has(area)) continue;
     const source = (await files.read(area)) ?? "";
     if (!source) continue;
-    done.set(area, { area, source, tools: toolsIn(area, source).map((t) => ({ name: t.name.split(".")[1]! })) });
+    done.set(area, { area, source, tools: toolsIn(area, source).map((t) => ({ name: t.name.split(".")[1]!, signature: t.signature })) });
     next.push(...areasIn(source));
   }
   return [...done.values()];

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { UIMessageChunk } from "ai";
-import { addApp, catchUp, doingNow, follow, notify, onScreen, settle } from "./live";
+import { addApp, catchUp, doingNow, follow, notify, onScreen, paced, settle } from "./live";
 
 test("catching up joins words and keeps only a command's latest progress", () => {
   const chunks = [
@@ -68,4 +68,32 @@ test("a reply being written shows what a step is, never its code or what that pr
   expect(out.filter((c) => c.type === "tool-output-available").at(-1).output).toEqual({ exitCode: 0, did: [{ text: "Reading a.pdf" }] });
   // other tools go as they are
   expect(out.at(-1)).toEqual(chunks.at(-1));
+});
+
+test("words come out evenly, never hold up the reply, and all of them are there when a step starts", async () => {
+  const words = Array.from({ length: 60 }, (_, i) => ({ type: "reasoning-delta", id: "r", delta: `w${i} ` }));
+  let sentBy = 0;
+  let stepBy = 0;
+  const began = Date.now();
+  async function* reply() {
+    yield* words.slice(0, 30);
+    await Bun.sleep(100);
+    yield* words.slice(30);
+    yield { type: "tool-input-start", toolCallId: "t", toolName: "code" };
+    yield { type: "text-delta", id: "a", delta: "All  done\n\nnow " };
+    sentBy = Date.now() - began;
+  }
+  const got: UIMessageChunk[] = [];
+  for await (const c of paced(reply() as never)) {
+    if (c.type === "tool-input-start") stepBy = Date.now() - began;
+    got.push(c);
+  }
+  expect(sentBy).toBeLessThan(150);
+  expect(stepBy).toBeLessThan(200);
+  const step = got.findIndex((c) => c.type === "tool-input-start");
+  const said = (cs: UIMessageChunk[]) => cs.map((c) => ("delta" in c ? c.delta : "")).join("");
+  expect(said(got.slice(0, step))).toBe(words.map((w) => w.delta).join(""));
+  expect(said(got.slice(step))).toBe("All  done\n\nnow ");
+  const broken = (async function* () { yield words[0]; throw new Error("cut off"); })();
+  expect((async () => { for await (const _ of paced(broken as never)); })()).rejects.toThrow("cut off");
 });

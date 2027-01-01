@@ -4,7 +4,6 @@ import {
   generateId,
   generateText,
   readUIMessageStream,
-  smoothStream,
   safeValidateWebSocketChatTransportRequest,
   stepCountIs,
   streamText,
@@ -26,7 +25,7 @@ import { mcpServerList } from "./mcp";
 import { context, contextOf, type Ctx } from "./auth";
 import { db } from "./db";
 import { channelLinks, conversations, messages, tasks, users } from "./db/schema";
-import { mainChat, type ChannelName } from "./channels";
+import { mainChat, type ChannelName, type Notice } from "./channels";
 import { isDeviceBrowser } from "./device-browser";
 import { canReopen, liveNow, liveView, reopenBrowser, stopBrowser } from "./browser";
 import { attach, screen, touch, went, type Touch } from "./pages";
@@ -60,7 +59,7 @@ import { askLine, BUTTONS_NOTE, keepingSent, sameAsk, writeNextStep } from "./ne
 import { goEnded, goOf } from "./job-tools";
 import { cardAnswered, guideOf, isOwnWork, openTaskIn, reopen, reopenedNote, repliedIn, startedNote, TASK, updateTask } from "./tasks";
 import { pushTo } from "./push";
-import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch, withoutCode } from "./live";
+import { addApp, follow, isLooking, isReplying, isWatched, notify, onCall, send, settle, unwatch, watch, withoutCode, paced } from "./live";
 import { z } from "zod";
 
 // a reply's time limit; a job goes on again after it (tasks.ts run)
@@ -480,20 +479,23 @@ export function contextNote(current: Record<string, string>, earlier: UIMessage[
 export const quiet = async (conversationId: string) => (await holdChat(conversationId))();
 
 // A turn in a chat that nobody typed (a background run ended, a site was shown), once the chat is free; on the person's
-// phone too if that's where they last wrote.
+// phone too if that's where they last wrote. Gives the reply it got, or null when none came (paused, the AI is down).
 // ponytail: the text of the reply goes to the phone, not approval buttons or files (channels.converse does those)
-export async function wake(w: { workspaceId: string; userId: string; conversationId: string }, text: string) {
+export async function wake(w: { workspaceId: string; userId: string; conversationId: string }, text: string, notice?: Notice) {
   const person = await personFor(w.workspaceId, w.userId);
-  if (!person) return;
+  if (!person) return null;
   const { wroteFromPhone, post } = await import("./channels");
   const log = { error: (obj: unknown, msg: string) => console.error(`chat ${w.conversationId}: ${msg}`, obj) };
   let failed = false;
-  for await (const chunk of (await generateReply(person, w.conversationId, { id: generateId(), role: "user", parts: [{ type: "text", text }] }, log))!) if (chunk.type === "error") failed = true;
-  if (failed) return;
+  const asked = generateId();
+  for await (const chunk of (await generateReply(person, w.conversationId, { id: asked, role: "user", parts: [{ type: "text", text }] }, log))!) if (chunk.type === "error") failed = true;
+  if (failed) return null;
   await quiet(w.conversationId);
-  if (!(await wroteFromPhone(w.conversationId))) return;
-  const said = await lastWords(w.conversationId);
-  if (said && !said.includes(SILENT)) await post(w.workspaceId, w.userId, said, { inChat: true });
+  const reply = await db.query.messages.findFirst({ where: and(eq(messages.parentId, asked), eq(messages.role, "assistant")), columns: { id: true, parts: true } });
+  if (!reply) return null;
+  const said = (reply.parts as UIMessage["parts"]).flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : [])).at(-1) ?? "";
+  if (said && !said.includes(SILENT) && (await wroteFromPhone(w.conversationId))) await post(w.workspaceId, w.userId, said, { inChat: true, notice });
+  return { ...reply, said };
 }
 
 // A message added at the end of the chat once no reply is running in it.
@@ -1373,10 +1375,6 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     onAbort: () => void save(),
     abortSignal: AbortSignal.any([stopper.signal, AbortSignal.timeout(until - Date.now())]),
-    // the main chat's words come out one by one for whoever is watching; not in agents' threads or automations,
-    // where nobody reads along and tool calls and the next step would wait for the text to drain (#427), nor on a call
-    // ponytail: the main chat's own tool calls wait for the drain too (40 words a second); move this to the page if that bites
-    experimental_transform: (chat.kind === "main" || chat.kind === "chat") && !automation && !voice.length ? smoothStream({ delayInMs: 25 }) : undefined,
   });
   // keep generating (and saving) even if the browser disconnects
   result.consumeStream();
@@ -1435,6 +1433,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
           if (!inFront && answer && !automation && !doer && (!via || via === "web") && !stopper.signal.aborted) void pushTo(ctx.userId, answer, id);
         })
         .catch((error) => log.error(error, "marking reply unread failed"))
+        // its last words are still coming up on their screen
+        .then(() => live.shown)
         .finally(() => {
           settle(id, live);
           release();
@@ -1467,7 +1467,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
   // Save the reply as it grows too, so a server restart or crash mid-reply keeps what was done.
   const [toCaller, toSave] = withNews.tee();
   const [toClient, toLive] = toCaller.tee();
-  const live = follow(id, ctx.userId, toLive);
+  // a chat's words come out evenly for whoever reads along; not in a job or automation, where nobody does, nor on a call
+  const live = follow(id, ctx.userId, (chat.kind === "main" || chat.kind === "chat") && !automation && !voice.length ? paced(toLive) : toLive);
   void (async () => {
     let savedAt = 0;
     for await (const partial of readUIMessageStream({ stream: toSave }))

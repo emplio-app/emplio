@@ -2,6 +2,14 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.93 (2027-01-01)
+
+### What's new
+
+- **Emplio is quicker between steps**, most of all when it's working through big lists, long email threads and large files.
+- **Emplio checks a job before telling you.** When a job you started from a chat finishes, Emplio reads the result first. If something is missing it sends the job back, otherwise you get a short answer with the files.
+- **Fewer hiccups**: what Emplio sets aside in one step is there in the next, and it finds the right saved tool sooner.
+
 ## 1.4.92 (2026-12-31)
 
 ### What's new
