@@ -2,6 +2,13 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.95 (2027-01-01)
+
+### What's new
+
+- **One line for one piece of work.** When an automation starts a job, Home shows just that job, and it says Needs you or Doing now until the job is really finished.
+- **Amounts and lists are easy to read before you approve them.** Headings, lists and tables on a question now show properly.
+
 ## 1.4.94 (2027-01-01)
 
 ### What's new

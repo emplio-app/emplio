@@ -30,7 +30,7 @@ import { dayText, daysAway } from "@/lib/when";
 // and what waits on them is on Home.
 
 const AI = "ai";
-const isOpen = (t: Task) => ["todo", "doing", "waiting", "review"].includes(t.status);
+const isOpen = (t: Task) => !t.following && ["todo", "doing", "waiting", "review"].includes(t.status);
 // the date part of an ISO time, local, for the date picker
 const dateOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA") : "");
 // for another day: tomorrow on, unless Emplio has already begun it. No date counts as today

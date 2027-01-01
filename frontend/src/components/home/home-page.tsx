@@ -152,7 +152,7 @@ function useWork(tasks: Task[], needs: ReturnType<typeof useNeeds>): Work[] {
   const on = (t: Task) => stateOf(t).state === "doing" && (t.running || !!t.job || (t.status === "doing" && daysAway(t.updatedAt) >= -1));
   const fresh = (at: string) => Date.now() - Date.parse(at) < 86_400_000;
   const seen = seenBatches();
-  const work = [...Map.groupBy(tasks.filter((t) => !t.assigneeId), batchOf)].flatMap(([key, g]): Work[] => {
+  const work = [...Map.groupBy(tasks.filter((t) => !t.assigneeId && !t.following), batchOf)].flatMap(([key, g]): Work[] => {
     // with one that waits on them, its line is among those
     if (g.some((t) => waiting.has(t.id))) return [];
     const running = g.filter(on);

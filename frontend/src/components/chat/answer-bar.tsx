@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
 import { AppLogo } from "@/components/chat/connect-card";
+import { MessageResponse } from "@/components/ai-elements/message";
 import { InputEditor, type Json } from "@/components/chat/input-editor";
 import { VoiceInput } from "@/components/chat/voice-input";
 import { useConfirm } from "@/components/confirm";
@@ -435,6 +436,17 @@ const CHANGES = /^(change|edit)\b/i;
 
 // Emplio's questions, one at a time: a tap answers and the next comes up, with a way back. All of them go together after
 // the last, as one message, "question answer" a line (ask-card.tsx reads it back)
+// Laid out to be read (headings, a table, bold), not a message to send: shown that way, its marks never seen. They say what to
+// change instead of typing in it
+const isPage = (text = "") => /^#{1,6}\s|^\s*\|.*\|\s*$|\*\*\S/m.test(text);
+function Page({ text }: { text: string }) {
+  return (
+    <div className="max-h-96 min-h-0 overflow-y-auto overscroll-contain rounded-2xl bg-muted px-4 py-3">
+      <MessageResponse className="leading-relaxed [&_:is(h1,h2,h3)]:mt-4 [&_:is(h1,h2,h3)]:mb-1 [&_:is(h1,h2,h3)]:text-base [&_:is(h1,h2,h3)]:font-semibold [&_li]:my-0.5">{text}</MessageResponse>
+    </div>
+  );
+}
+
 export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; from?: string; tell: (text: string) => void; more?: ReactNode; typed?: boolean }) {
   const several = cards.length > 1;
   const [step, setStep] = useState(0);
@@ -444,7 +456,7 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
   const [own, setOwn] = useState(() => cards.map(() => ""));
   const c = cards[step]!;
   // a draft to read, changed if they like
-  const draft = several ? undefined : c.text;
+  const draft = several || isPage(c.text) ? undefined : c.text;
   const [text, setText] = useState(draft ?? "");
   const [was] = useState(() => before.get("ask"));
   useEffect(() => void (draft && before.set("ask", draft)), [draft]);
@@ -492,6 +504,8 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
           <Message value={{ body: text }} onChange={(v) => setText(v.body)} was={was} chat />
         </div>
+      ) : isPage(c.text) ? (
+        <Page key={step} text={c.text!} />
       ) : (
         c.text && <p className="max-h-40 shrink-0 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{c.text}</p>
       )}
