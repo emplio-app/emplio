@@ -1,5 +1,37 @@
 // What every program finds in the room when it starts (code.ts runs this in front of it, sealed in: no files, no network).
 // __h and __s are the only ways out: what the server answers later, and at once.
+// Text handed out as text is gone over letter by letter inside the room, 3 seconds a megabyte on a fast computer; as
+// bytes it's a third of that. And JSON is read and written by the engine itself, many times faster than by a program
+const __pack = (t) => {
+  const n = t.length;
+  if (n < 2048) return t;
+  const b = new Uint8Array(n);
+  let i = 0;
+  for (let c; i < n && (c = t.charCodeAt(i)) < 256; i++) b[i] = c;
+  if (i === n) return b;
+  const w = new Uint16Array(n);
+  for (i = 0; i < n; i++) w[i] = t.charCodeAt(i);
+  return w;
+};
+const __plain = Object.prototype, __list = Array.prototype, __above = Object.getPrototypeOf;
+// a value as JSON, or nothing when JSON would lose some of it (a function, a date, undefined, a class of its own)
+const __json = (v) => {
+  try {
+    return JSON.stringify(v, function (k, x) {
+      if (x !== this[k] || x === undefined) throw 0;
+      if (typeof x === "number") { if (x - x !== 0) throw 0; }
+      else if (typeof x === "object" ? x !== null && __above(x) !== __plain && !(Array.isArray(x) && __above(x) === __list) : typeof x !== "string" && typeof x !== "boolean") throw 0;
+      return x;
+    });
+  } catch {}
+};
+// what the server answered with, by its text: kept as it came, it needn't be handed back to be kept (code.ts)
+const __came = new Map();
+const __open = (r) => {
+  if (!r || typeof r !== "object" || typeof r.__text !== "string") return r;
+  __came.set(r.__text, r.__n);
+  return JSON.parse(r.__text);
+};
 const __isRows = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => x && typeof x === "object" && !Array.isArray(x));
 // a value as it's printed: rows one to a line, half the length of one value to a line
 const __text = (v) => {
@@ -26,7 +58,11 @@ const __later = (p) => {
   const seen = (f) => (...a) => ((one.seen = true), p[f](...a));
   return { then: seen("then"), catch: seen("catch"), finally: seen("finally") };
 };
-const __call = (what, ...args) => __later(__h.call(what, args));
+const __ask = (what, args) => {
+  const text = __json(args);
+  return __h.call(what, text && text.length >= 2048 ? __pack(text) : args).then(__open);
+};
+const __call = (what, ...args) => __later(__ask(what, args));
 // a value that isn't there would otherwise go on as nothing, or as a file called "undefined"
 const __there = (what, args) => {
   const at = args.findIndex((v, i) => v === undefined && !(i > 0 && i === args.length - 1));
@@ -40,7 +76,7 @@ const __host = {
     await Promise.allSettled(__all.map((x) => x.p));
   },
 };
-const print = (...a) => void __s.print(a.map(__text).join(" "));
+const print = (...a) => void __s.print(__pack(a.map(__text).join(" ")));
 const console = { log: print, info: print, warn: print, error: print, debug: print, table: print, dir: print };
 // text in backticks for bash, Python or a file: taken as it's written, backslashes too
 const __asIs = (s, ...v) => s.raw.map((t, i) => t.replaceAll("\\`", "`").replaceAll("\\$" + "{", "$" + "{") + (i < v.length ? __text(v[i]) : "")).join("");
@@ -143,11 +179,15 @@ const __do = (path, args) => {
   if (path.join(".") === "tools.save" && typeof args[0] === "function") {
     const { area } = args[1] ?? {}, run = args[0];
     // this program can call it too, not only the next one
-    return __later(__h.call("save", [run.name, String(run), args[1] ?? {}, __host.sources()]).then((v) => ((__tools[area] ??= {})[run.name] = { run }, v)));
+    return __later(__ask("save", [run.name, String(run), args[1] ?? {}, __host.sources()]).then((v) => ((__tools[area] ??= {})[run.name] = { run }, v)));
   }
   if (path[0] === "tools" && path.length === 3) {
     const name = path[1] + "." + path[2], f = __tools[path[1]]?.[path[2]];
-    if (!f) throw new Error("no saved tool " + name + ': emplio.tools.search("<words>") finds them');
+    if (!f) {
+      // what this area does have, so finding the right one isn't another step
+      const has = Object.values(__tools[path[1]] ?? {}).map((t) => t.how).filter(Boolean);
+      throw new Error("no saved tool " + name + (has.length ? ". In " + path[1] + ": " + has.slice(0, 20).join(", ") : "") + ': emplio.tools.search("<words>") finds them');
+    }
     return __later((async () => {
       try {
         return await f.run(...args);
@@ -158,7 +198,7 @@ const __do = (path, args) => {
     })());
   }
   __there("emplio." + path.join("."), args);
-  return __later(__h.call("emplio", [path.join("."), args]).then(__said));
+  return __later(__ask("emplio", [path.join("."), args]).then(__said));
 };
 const __node = (path) =>
   new Proxy(() => {}, {

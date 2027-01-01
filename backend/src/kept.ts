@@ -35,12 +35,24 @@ const namesIn = (p: Pattern | null): string[] => {
 type Any = Node & Record<string, unknown>;
 const isNode = (v: unknown): v is Any => !!v && typeof v === "object" && typeof (v as Any).type === "string";
 const childrenOf = (n: Any) => Object.values(n).flatMap((v) => (Array.isArray(v) ? v.filter(isNode) : isNode(v) ? [v] : []));
+const isGlobal = (n: Any) => n.type === "Identifier" && n.name === "globalThis";
+// what's set as globalThis.rows = …: meant for the steps after, and told nowhere that it wasn't kept
+function setOnGlobal(n: Any, found: string[] = []): string[] {
+  const to = n.left as Any;
+  if (n.type === "AssignmentExpression" && to.type === "MemberExpression" && !to.computed && isGlobal(to.object as Any)) found.push((to.property as Any).name as string);
+  childrenOf(n).forEach((c) => setOnGlobal(c, found));
+  return found;
+}
 // every name a piece of code reads (not the names of properties)
 export function namesUsed(source: string): Set<string> {
   const found = new Set<string>();
   const go = (n: Any) => {
     if (n.type === "Identifier") found.add(n.name as string);
-    if (n.type === "MemberExpression" && !n.computed) return go(n.object as Any);
+    if (n.type === "MemberExpression" && !n.computed) {
+      // globalThis.rows is rows
+      if (isGlobal(n.object as Any)) found.add((n.property as Any).name as string);
+      return go(n.object as Any);
+    }
     if (n.type === "Property" && !n.computed && !n.shorthand) return go(n.value as Any);
     childrenOf(n).forEach(go);
   };
@@ -78,6 +90,8 @@ function slips(program: Program, source: string) {
 
 // Runs in the room: a value as the source that makes it again. Throws for what can't be
 const SHOW = `const __show = (v, deep = 0) => {
+  const __j = deep ? undefined : __json(v);
+  if (__j !== undefined) return __j;
   if (deep > 30) throw 0;
   if (typeof v === "function") { const s = String(v); if (/\\[native code\\]|__host\\b/.test(s)) throw 0; return s; }
   if (typeof v === "bigint") return v + "n";
@@ -94,6 +108,16 @@ const SHOW = `const __show = (v, deep = 0) => {
 };`;
 
 export class Unreadable extends Error {}
+
+// Plain data, as most of what's kept is: read by the engine itself, in the room too, far faster than as source
+const isJson = (source: string) => {
+  if (!/^[[{"\d\-tfn]/.test(source)) return false;
+  try {
+    return JSON.parse(source), true;
+  } catch {
+    return false;
+  }
+};
 
 // The step with what was kept in front, answering { out, kept, big, wrong }. big: what's too big to put in front, as JSON
 export function withKept(js: string, kept: Kept): string {
@@ -133,7 +157,7 @@ export function withKept(js: string, kept: Kept): string {
       const n = next.pop()!;
       if (used.has(n)) continue;
       used.add(n);
-      if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
+      if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!) && !isJson(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
     }
     // code made from text can use any name
     all = used.has("eval") || used.has("Function");
@@ -158,6 +182,7 @@ export function withKept(js: string, kept: Kept): string {
       rest.push(`;${at}return await (${text(s.expression)}\n);`);
     } else rest.push(`;${at}${text(s)}`);
   }
+  for (const n of setOnGlobal(it.program as unknown as Any)) names.add(n);
   for (const n of names) if (n.startsWith("__")) names.delete(n);
   // Emplio's own names stay Emplio's in the steps after
   const list = [...names].filter((n) => !CALLS.has(n));
@@ -166,7 +191,8 @@ export function withKept(js: string, kept: Kept): string {
 let __line = 0;
 const __was = {};
 ${list.length ? `let ${list.join(", ")};` : ""}
-${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); __was.${n} = ${STORED.test(source) ? `__show(${n})` : JSON.stringify(source)}; } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
+${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${isJson(source) ? `${n} = JSON.parse(__was.${n} = ${JSON.stringify(source)})` : `${n} = (${source}\n); __was.${n} = ${STORED.test(source) ? `__show(${n})` : JSON.stringify(source)}`}; } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
+${used.has("globalThis") ? list.map((n) => `try { Object.defineProperty(globalThis, "${n}", { get: () => ${n}, set: (v) => { ${n} = v; }, configurable: true }); } catch {}`).join("\n") : ""}
 const __sources = () => { const __a = {}; ${list.map((n) => `try { __a.${n} = __show(${n}); } catch { __a.${n} = null; }`).join(" ")} return __a; };
 __host.sources = __sources;
 const __kept = () => {
@@ -181,11 +207,13 @@ const __kept = () => {
     if (s.length <= left) { left -= s.length; continue; }
     __k[n] = null;
     try {
-      const text = JSON.stringify(__v[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
+      const text = __json(__v[n]()) ?? JSON.stringify(__v[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
       if (text.length <= room) (__b[n] = text), (room -= text.length);
     } catch {}
   }
-  return { kept: __k, big: __b };
+  // one that's as the server gave it: by its number, the server has the text
+  const out = (all) => { for (const n in all) if (all[n] !== null) all[n] = __came.get(all[n]) ?? __pack(all[n]); return all; };
+  return { kept: out(__k), big: out(__b) };
 };
 let __out, __wrong = null;
 try {
@@ -197,7 +225,7 @@ ${rest.join("\n")}
   await __host.settled();
 } catch (e) { __wrong = { line: __line, name: e?.name ?? "Error", message: String(e?.message ?? e) }; }
 if (__wrong) await __host.settled(true);
-return { out: __host.text(__out), wrong: __wrong, ...__kept() };`;
+return { out: __pack(__host.text(__out)), wrong: __wrong, ...__kept() };`;
 }
 
 // What a step didn't use: still there for the next, as it was
@@ -211,7 +239,7 @@ export function keepable(all: Record<string, string | null>, unused: Kept = {}):
   for (const [name, source] of Object.entries(all)) {
     try {
       if (source === null || source.length > left) throw 0;
-      parse(`(${source}\n)`, { ecmaVersion: "latest", allowAwaitOutsideFunction: false });
+      if (!isJson(source)) parse(`(${source}\n)`, { ecmaVersion: "latest", allowAwaitOutsideFunction: false });
       kept[name] = source;
       left -= source.length;
     } catch {

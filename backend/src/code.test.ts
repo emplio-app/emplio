@@ -198,3 +198,33 @@ test("any name a step picks is kept, ours never in its way", async () => {
   const store = async (json: string) => (expect(JSON.parse(json).length).toBe(450000), "id1");
   for (const n of ["all", "big", "kept"]) (kept = {}), await run(`const ${n} = "a".repeat(450000);`, { store }), expect(kept[n]).toContain("emplio.output(");
 }, 60_000);
+
+test("what's set on globalThis is there for the next steps too, by either name, and in functions", async () => {
+  kept = {};
+  await run("globalThis.total = 5; globalThis.add = (n) => (globalThis.total += n); if (false) globalThis.later = 1; 1");
+  expect(Object.keys(kept).sort()).toEqual(["add", "later", "total"]);
+  expect((await run("add(2); [total, globalThis.total, typeof later]")).output).toBe('[7,7,"undefined"]\n');
+  expect((await run("const total = globalThis.total ?? 0; const one = (total) => globalThis.total + total; [total, one(1)]")).output).toBe("[7,8]\n");
+  kept = { rows: "[1,2]" };
+  expect((await run("const r = globalThis.rows; r.length")).output).toBe("2\n");
+});
+
+test("big data comes and goes whole: letters of every kind, dates, gaps, and what's changed in it", async () => {
+  kept = {};
+  const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, t: 'say "é ₹ 😀" \u2028 \\ ' + i, none: null }));
+  const text = "ab\n\ud83d ₹".repeat(900);
+  const wrote: string[] = [];
+  const big = { host: { ...host, emplio: async () => rows, readFile: async () => text, writeFile: async (_: string, t: string) => (wrote.push(t), "ok") } as unknown as Host };
+  await run("const rows = await emplio.x.list(), t = await readFile('a'); await writeFile('b', t + '!'); await writeFile('c', JSON.stringify(rows)); 1", big);
+  expect(wrote).toEqual([`${text}!`, JSON.stringify(rows)]);
+  expect(kept).toEqual({ rows: JSON.stringify(rows), t: JSON.stringify(text) });
+  await run("rows[0].when = new Date(7); rows[1].n = NaN; rows[2].f = () => 3; 1", big);
+  expect((await run("[rows[0].when.getTime(), String(rows[1].n), rows[2].f(), rows[199].t, rows.length].join('|')")).output).toBe(`7|NaN|3|${rows[199]!.t}|200\n`);
+  const out = await run("console.log(t); t");
+  expect(out.output).toBe(`${text}\n${text}\n`);
+});
+
+test("a saved tool that isn't there: told which its area has", async () => {
+  const areas = [{ area: "wa", source: "const chatLines = async (chat) => chat;", tools: [{ name: "chatLines", signature: "chatLines(chat)" }] }];
+  expect((await run("await emplio.tools.wa.read_chat('x')", { areas })).output).toContain('no saved tool wa.read_chat. In wa: chatLines(chat): emplio.tools.search(');
+});
