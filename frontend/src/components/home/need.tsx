@@ -224,7 +224,7 @@ function One({ item, bring, leave, more, foot }: { item: Item; bring: boolean; l
           </>
         ) : kind === "answer" ? (
           <>
-            {!asks?.length && title(card?.question || task?.waitingOn || "Your answer?")}
+            {!asks?.length && title(card?.question || task?.waitingOn?.replace(/^your answer: /, "") || "Your answer?")}
             {!asks?.length && card?.summary && <Small>{card.summary}</Small>}
             <Files of={files.data} />
             {asks?.length ? <Questions cards={asks} tell={tell} more={more} typed /> : !!card?.buttons.length && <Row><Options of={card.buttons} tell={tell} green /></Row>}

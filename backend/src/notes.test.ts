@@ -56,6 +56,17 @@ test("said here goes to the client's people or the team; read elsewhere, or with
   expect((await listNotes(who, { clientId: c.client.id })).length).toBe(0);
 });
 
+test("a filed return's number isn't noted by a job; told or typed by them, it is", async () => {
+  const c = await addClient(who, { name: `Initech ${tag}`, stage: "prospect" });
+  if (!c.ok) throw new Error(c.error);
+  const text = "GSTR-1 for December filed, ARN AA2770797835230P";
+  const mine = async () => (await listNotes(who, "me")).some((n) => n.text === text);
+  for (const client of [c.client.slug, undefined]) expect(await saveNote(who, { text, client, watched: false })).toMatchObject({ ok: false });
+  expect(await saveNote(who, { text, client: c.client.slug, watched: true, from: "not theirs" })).toMatchObject({ ok: false });
+  expect(await mine()).toBe(false);
+  expect(await saveNote(who, { text, client: c.client.slug, typed: true })).toMatchObject({ ok: true, note: { place: c.client.name } });
+});
+
 test("typed into the app, it goes where it's put; a team member can't write the team's", async () => {
   const c = await addClient(who, { name: `Globex ${tag}`, stage: "active" });
   if (!c.ok) throw new Error(c.error);

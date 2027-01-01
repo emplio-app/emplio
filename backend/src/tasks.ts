@@ -18,7 +18,7 @@ import { context } from "./auth";
 import { listAutomations, personFor } from "./automations";
 import { addMessage, generateReply, lastWords, loadMessages, noteCard, postMessage, quiet, replyFromNotification, steer, stopReply, theirsNext, wake } from "./chat";
 import { cardText } from "./card-text";
-import { doingNow, isReplying, notify } from "./live";
+import { doingNow, isLooking, isReplying, notify } from "./live";
 import { heldBack, mainChat, post, sendTo, type Notice } from "./channels";
 import { db } from "./db";
 import { at, DEFAULT_ZONE, hourIn, timezoneOf, when } from "./time";
@@ -27,7 +27,7 @@ import { findClient, labelChat, listClients, oneClientChat } from "./clients";
 import { handles, stale, visibleProject } from "./records";
 import { listTeam } from "./team";
 import { slugOf } from "./toolset";
-import { takeOver, unproven } from "./job-tools";
+import { endedFailing, filed, proven, takeOver, unproven } from "./job-tools";
 import { jobIn } from "./saved-jobs";
 import { creditLeft } from "./models";
 import { RESUMED } from "./resume";
@@ -355,23 +355,26 @@ export async function startDueTasks() {
 // ponytail: held in memory; a restart in the wait drops them (each is still in its task's chat and in Tasks)
 const QUIET_MS = 2 * 60_000;
 const MAX_HOLD_MS = 10 * 60_000;
-const held = new Map<string, { lines: string[]; from: string[]; first: number; notice: Notice; timer?: ReturnType<typeof setTimeout> }>();
+type Line = { text: string; from: string; notice: Notice; still?: () => boolean };
+const held = new Map<string, { lines: Line[]; first: number; timer?: ReturnType<typeof setTimeout> }>();
 // chat: the one it was asked in, told there; none: their main chat. files: what it made, shown under it
-function report(workspaceId: string, userId: string, line: string, from: string, notice: Notice, chat?: string, files: Made[] = []) {
+// still: whether it's still so when it goes (a card they've answered meanwhile isn't told)
+function report(workspaceId: string, userId: string, line: string, from: string, notice: Notice, chat?: string, files: Made[] = [], still?: () => boolean) {
   // asked for in a chat, someone's waiting on it: told at once
   if (chat) return void post(workspaceId, userId, line, { chat, files, from, notice, buttons: false }).catch((e) => console.error("task report failed", e));
   const key = `${workspaceId}/${userId}`;
-  const h = held.get(key) ?? { lines: [], from: [], first: Date.now(), notice };
+  const h = held.get(key) ?? { lines: [], first: Date.now() };
   clearTimeout(h.timer);
-  h.lines.push(line);
-  h.from.push(from);
+  h.lines.push({ text: line, from, notice, still });
   held.set(key, h);
   const send = () => {
     held.delete(key);
+    const lines = h.lines.filter((l) => l.still?.() ?? true);
+    if (!lines.length) return;
     // in the AI's own words, like a ping from a colleague: no task titles or links (the app shows an Open under it)
-    const text = h.lines.join("\n\n");
-    const notice: Notice = h.lines.length === 1 ? h.notice : { kind: "attention", about: `${h.lines.length} tasks` };
-    void post(workspaceId, userId, text, { from: h.from, notice, buttons: false }).catch((e) => console.error("task report failed", e));
+    const text = lines.map((l) => l.text).join("\n\n");
+    const notice: Notice = lines.length === 1 ? lines[0]!.notice : { kind: "attention", about: `${lines.length} tasks` };
+    void post(workspaceId, userId, text, { from: lines.map((l) => l.from), notice, buttons: false }).catch((e) => console.error("task report failed", e));
   };
   h.timer = setTimeout(send, Math.max(0, Math.min(QUIET_MS, h.first + MAX_HOLD_MS - Date.now())));
 }
@@ -689,41 +692,69 @@ async function run(t: Row, asked: boolean, told: string | undefined, latest: () 
   if (!finished) await say(message);
   // they wrote while it worked: their message goes first, and its reply carries on with the work (chat.ts cutOff)
   let wrote = false;
-  while (await theirsNext(chatId)) {
-    wrote = true;
-    stopped = false;
-    error = null;
-    await quiet(chatId);
-  }
+  const theirs = async () => {
+    while (await theirsNext(chatId)) {
+      wrote = true;
+      stopped = false;
+      error = null;
+      await quiet(chatId);
+    }
+  };
+  await theirs();
   // our AI account ran dry (chat.ts creditAlert mails us): it carries on by itself once that's topped up
   if (error && !stopped && (await creditBack(chatId, t.id))) await say({ id: generateId(), role: "user", parts: [{ type: "text", text: CREDIT_BACK }] });
-  // their answer to a card came as it ended, and a newer run carries on from it: that one sees to the rest
-  if (!latest()) return;
-  // it ended with nothing said about the task: it couldn't finish, or only said what's next. A job done before: Sonnet carries on
-  // there (job-tools.ts); any other is sent back to it. Once
+  const parts = async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never);
   // they said no to a card: it's theirs to say what next, nothing is stuck
   const no = !!told?.startsWith(CARD_DONE_PREFIX) && told.includes(CARD_NO);
-  const open = !stopped && !error && !no && !(await (await import("./approvals")).waitingIn(chatId)) && (await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), eq(tasks.status, "doing")), columns: { id: true } }));
-  const parts = async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never);
-  // or it's called done, and what it should have made isn't there
-  const missing = stopped || error || open ? null : await unproven(person, chatId, parts);
-  if ((open || missing) && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
-    // stopped by a message, not stuck: no need for the better model
-    const over = wrote && !missing ? null : await takeOver(person, chatId, parts, missing);
-    if (over && missing) await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
-    if (open || over) await say({ id: generateId(), role: "user", parts: [{ type: "text", text: over ?? NOT_FINISHED(person.userName) }] });
+  // How it left things. cards: what waits for their OK; asks: what its last words ask them, which nothing else may answer;
+  // open: it ended with nothing said about the task; missing: it's called done, and what it should have made isn't there
+  const look = async () => {
+    const { settledCards, waitingIn } = await import("./approvals");
+    const cards = stopped ? [] : await settledCards(chatId);
+    const doing = !!(await db.query.tasks.findFirst({ where: and(eq(tasks.id, t.id), eq(tasks.status, "doing")), columns: { id: true } }));
+    const open = doing && !stopped && !error && !no && !cards.length && !(await waitingIn(chatId));
+    return { cards, asks: questionIn(await lastReply(chatId)), open, missing: stopped || error || open ? null : await unproven(person, chatId, parts) };
+  };
+  let left = await look();
+  // their answer to a card came as it ended, and a newer run carries on from it: that one sees to the rest
+  if (!latest()) return;
+  const stuck = () => !left.asks && (left.open || !!left.missing);
+  const on = async (text: string) => {
+    await say({ id: generateId(), role: "user", parts: [{ type: "text", text }] });
+    await theirs();
+    left = await look();
+    return latest();
+  };
+  if (stuck() && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
+    // it only stopped, or a message of theirs stopped it: told to go on, once
+    const nudge = NOT_FINISHED(person.userName);
+    let nudged = told === nudge;
+    if (left.open && !nudged && (wrote || !endedFailing(await lastReply(chatId)))) {
+      nudged = true;
+      if (!(await on(nudge))) return;
+    }
+    // something failed on it, or its result isn't there: Sonnet carries on there, if it's a job done before (job-tools.ts). Once
+    if (stuck()) {
+      const over = wrote && !left.missing ? null : await takeOver(person, chatId, parts, left.missing);
+      if (over && left.missing) await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
+      if ((over || (left.open && !nudged)) && !(await on(over ?? nudge))) return;
+    }
   }
+  // called done with its result missing, and it asks them about that: it waits for what they say
+  if (left.asks && left.missing) await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
 
   // it did all it could, and cards are up: it waits on their OK, whatever it said of itself. Asked now, for all of them at once
-  const cards = stopped ? [] : (await import("./approvals")).openCardsIn(chatId);
+  const { cards } = left;
   if (cards.length) await cardAsked(chatId, cards.length === 1 ? cards[0]!.title : `${cards.length} things`);
 
   // left as doing (it didn't say how it went, or it failed): waiting on the person, never retried in a loop
   const now = await db.query.tasks.findFirst({ where: eq(tasks.id, t.id) });
-  const last = await ended(t.id, chatId, error ? "a fix: the AI hit an error" : `a look from ${person.userName}`);
+  const last = await ended(t.id, chatId, error ? "a fix: the AI hit an error" : left.asks ? `${ANSWER}${left.asks}` : `a look from ${person.userName}`);
   // they pressed Stop: they know
   if (stopped && now?.status === "cancelled") return;
-  const note = error ? `I couldn't finish "${t.title}": something went wrong. It's under Needs you on Home.` : last && `"${t.title}": ${last}`;
+  // a card is up: it may have said nothing, and what it waits for is on the card
+  const needs = !error && cards.length ? `${await chatTitle(t)} needs you: ${cards.length === 1 ? cards[0]!.title.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : `${cards.length} things to OK`}` : null;
+  const note = error ? `I couldn't finish "${t.title}": something went wrong. It's under Needs you on Home.` : (needs ?? (last && `"${t.title}": ${last}`));
   record({
     workspaceId: t.workspaceId,
     userId: person.userId,
@@ -736,15 +767,18 @@ async function run(t: Row, asked: boolean, told: string | undefined, latest: () 
   // done in their main chat: it's there already, only their phone needs it; done elsewhere: posted to the main
   // chat with the way to where it was done, so it reads in context and an answer can follow it up there
   // nothing new since its last run ("Adam still hasn't replied" again): no message, the task shows it
-  const again = !!last && !!now?.summary && sameAsk(last, now.summary);
+  const again = !needs && !!last && !!now?.summary && sameAsk(last, now.summary);
   if (!note || !(needsThem || asked || back) || (again && !error)) return;
+  // it's in front of them
+  if (needs && isLooking(person.userId, `/chat/${chatId}`)) return;
   const inMain = chatId === (await mainChat(t.workspaceId, person.userId));
   const notice: Notice = { kind: error ? "attention" : after?.status === "waiting" ? "question" : "done", about: t.title };
-  if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : last!, { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
+  if (inMain) return void (await post(t.workspaceId, person.userId, error ? note : (needs ?? last!), { inChat: true, from: chatId, notice }).catch((e) => console.error("task report failed", t.id, e)));
   const made = back && !error ? await shownFiles(chatId) : [];
   // finished, and asked for in a chat: Emplio reads it there first, and sends it back or answers. A question goes straight to them
   if (back && !needsThem && last && (await readFirst({ workspaceId: t.workspaceId, userId: person.userId, name: person.userName }, back.id, { id: t.id, title: t.title, chatId, said: last, made }))) return;
-  report(t.workspaceId, person.userId, error ? note : last!, chatId, notice, back?.id, made);
+  const { openCardsIn } = await import("./approvals");
+  report(t.workspaceId, person.userId, error ? note : (needs ?? last!), chatId, notice, back?.id, made, needs ? () => openCardsIn(chatId).length > 0 : undefined);
 }
 
 type Finished = { id: string; title: string; chatId: string; said: string; made: Made[] };
@@ -799,20 +833,37 @@ export async function readFirst(p: { workspaceId: string; userId: string; name: 
   return true;
 }
 
+const lastReply = async (chatId: string) => ((await loadMessages(chatId)).filter((m) => m.role === "assistant").at(-1)?.parts ?? []) as { type: string; text?: string; output?: unknown; state?: string }[];
+// What a reply's last words ask them, if they do: said after its last step, in its last two lines (answers to pick from may
+// follow). An address with a ? in it isn't a question
+export function questionIn(parts: { type: string; text?: string }[]): string | null {
+  const step = parts.reduce((at, p, i) => (p.type.startsWith("tool-") || p.type === "dynamic-tool" ? i : at), -1);
+  const lines = parts.slice(step + 1).flatMap((p) => (p.type === "text" && p.text ? p.text.split("\n") : [])).map((l) => l.trim().replace(/^[*•]\s/, "- ").replace(/[*_`]/g, "").trim()).filter(Boolean);
+  const ask = /[?？؟]["'”’)]*$/;
+  while (lines.length > 1 && /^(-|\d+[.)])\s/.test(lines.at(-1)!) && !ask.test(lines.at(-1)!)) lines.pop();
+  const said = lines.slice(-2).flatMap((l) => l.replace(/^([-#>]+|\d+[.)])\s+/, "").split(/(?<=[.!?？؟।:]["'”’)]*)\s+/));
+  return said.filter((s) => ask.test(s)).at(-1) ?? null;
+}
+
 // Work on a task is over for now: its last words are what the person reads on it, and one still "doing" waits on them.
 // again: it was a stopped one, which stays stopped
 export async function ended(id: string, chatId: string, left: string, again = false) {
   await db.update(tasks).set({ ...(again ? { status: "cancelled" as const } : { status: "waiting" as const, waitingOn: left }), updatedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.status, "doing")));
   const last = await lastWords(chatId);
-  const [t] = last ? await db.update(tasks).set({ summary: cardText(last), ...((await shownFiles(chatId)).length > 0 && { toCheck: true }) }).where(eq(tasks.id, id)).returning() : [];
-  // its question and buttons are written now, so they're there when Needs you is opened
-  if (t?.status === "waiting" && t.requesterId) void taskAsk({ workspaceId: t.workspaceId, userId: t.requesterId, role: "member" }, id).catch((error) => console.error("writing a job's card failed", id, error));
+  const files = (await shownFiles(chatId)).length > 0;
+  const of = files ? await db.query.tasks.findFirst({ where: eq(tasks.id, id), columns: { workspaceId: true, requesterId: true } }) : null;
+  const sent = !!of?.requesterId && (await filed({ workspaceId: of.workspaceId, userId: of.requesterId, role: "member" }, chatId, async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never)));
+  const [t] = last ? await db.update(tasks).set({ summary: cardText(last), ...(files && { toCheck: !sent }) }).where(eq(tasks.id, id)).returning() : [];
+  // its question and buttons are written now, so they're there when Needs you is opened (a card for their OK has its own)
+  if (t?.status === "waiting" && t.requesterId && !t.waitingOn?.startsWith(OK)) void taskAsk({ workspaceId: t.workspaceId, userId: t.requesterId, role: "member" }, id).catch((error) => console.error("writing a job's card failed", id, error));
   return last;
 }
 // The same after a reply to something they wrote in its chat, which no run of ours (work) is waiting for
 // cut: what they wrote stopped it partway. Its reply left the work open: sent back to it, once
 export async function repliedIn(chatId: string, person: { userId: string; userName: string }, again: boolean, cut = false) {
   await quiet(chatId);
+  const { settledCards, waitingIn } = await import("./approvals");
+  await settledCards(chatId);
   let t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
   if (!t || working.has(t.id)) return;
   // they wrote again meanwhile: that message's reply sees to it
@@ -820,20 +871,25 @@ export async function repliedIn(chatId: string, person: { userId: string; userNa
   t = await db.query.tasks.findFirst({ where: ownTask(chatId) });
   if (!t || working.has(t.id)) return;
   if (cut && !again && t.status === "doing") return work(t, true, NOT_FINISHED(person.userName));
-  // it carried on after their answer (a sign-in, a file) and got stuck, or shows no result: Sonnet's turn, as in run()
+  const reply = await lastReply(chatId);
+  // it asks them something: that's theirs to answer, as in run()
+  const asks = questionIn(reply);
   const who = !again && (await personFor(t.workspaceId, person.userId));
   if (who && (await settingsFor(t.workspaceId)).modelSet !== "free" && !(await heldBack(t.workspaceId))) {
     const parts = async () => (await loadMessages(chatId)).flatMap((m) => m.parts as never);
     const missing = await unproven(who, chatId, parts);
     // an Allow card still up: it waits on them, it isn't stuck
-    const stuck = t.status === "doing" && !(await (await import("./approvals")).waitingIn(chatId));
-    const over = stuck || missing ? await takeOver(who, chatId, parts, missing) : null;
+    const stuck = t.status === "doing" && !(await waitingIn(chatId));
+    if (asks && missing) await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
+    // a job that only stopped goes on; one that failed, or shows no result, is Sonnet's
+    if (!asks && stuck && (t.job || t.repeatKey) && !endedFailing(reply) && !(await proven(who, chatId, parts))) return work(t, true, NOT_FINISHED(person.userName));
+    const over = !asks && (stuck || missing) ? await takeOver(who, chatId, parts, missing) : null;
     if (over) {
       await db.update(tasks).set({ status: "doing" }).where(eq(tasks.id, t.id));
       return work({ ...t, status: "doing" }, true, over);
     }
   }
-  await ended(t.id, chatId, `a look from ${person.userName}`, again);
+  await ended(t.id, chatId, asks ? `${ANSWER}${asks}` : `a look from ${person.userName}`, again);
   notify(person.userId, ["tasks"]);
 }
 
@@ -1045,7 +1101,7 @@ const asData = (t: Task) => ({ id: t.id.slice(0, 8), title: t.title, status: t.s
 // REVIEW_DAYS), unless they get it as the answer in the chat they asked in. A person's task it marks done for them (they said so) is done.
 const finishedAs = async (t: Row | undefined): Promise<TaskStatus> => (t && !t.assigneeId && !(await askedIn(t)) ? "review" : "done");
 
-// Whether its card on Home asks for a check or is only to read. A file it made is always one to look over (ended, above: this
+// Whether its card on Home asks for a check or is only to read. A file it made is always one to look over, a filed return's receipt never (ended, above: this
 // is run mid-reply, before the file it just showed is saved with it)
 const toCheck = async (t: Row | undefined, said: boolean) => void (t && !t.assigneeId && (await db.update(tasks).set({ toCheck: said }).where(eq(tasks.id, t.id))));
 

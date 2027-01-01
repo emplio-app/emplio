@@ -1,7 +1,7 @@
 import type { Approval } from "@emplio/shared";
 import { afterAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { Again, approve, decide, loadCards, mayShare, moveOn, openCardsIn, passPress, pressOpens, remindCards, sameFacts, usePress } from "./approvals";
+import { Again, approve, decide, loadCards, mayShare, moveOn, NOT_YET, openCardsIn, pageClosed, passPress, pressOpens, remindCards, sameFacts, settledCards, usePress } from "./approvals";
 import { db } from "./db";
 import { approvals, conversations, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { isDemoSite } from "./said-fine";
@@ -107,6 +107,49 @@ test("a button allowed after its page closed: pressed only if the page says the 
   for (let i = 0; i < 2; i++) expect(await usePress(chat, action, press)).toBe("go");
   expect(await usePress(chat, action, { ...press, facts: ["Total 900"] })).toBeNull();
   expect(sameFacts({ page: "a", facts: [] }, { page: "b", facts: [] })).toBe(false);
+});
+
+test("a page's card in a job: nothing waits on it, whoever the job is answering; an app's action still gathers", async () => {
+  // they wrote in the job's own chat (not a run of ours): the same
+  for (const task of [true, false]) {
+    const { s, shown, chat } = await job({ task, ownWork: true, live: false });
+    const said = await approve(s, "browser.type_code", { code: "" }, { box: { label: "Type it" }, own: own("Type it", undefined, true) });
+    expect(said).toStartWith(NOT_YET);
+    expect(said).toContain("stops here by itself");
+    expect(openCardsIn(chat).map((c) => c.id)).toEqual([shown[0]!.id]);
+  }
+  const { s } = await job({ ownWork: true });
+  expect(await approve(s, "mail.send", {}, { own: own("Send email") })).toContain("do everything else");
+});
+
+test("a code whose page has closed: the card asks if they're here, what they type is never used, and the job gets a new one", async () => {
+  const { s, shown, chat } = await job({ ownWork: true });
+  let typed = 0;
+  const input = { code: "" };
+  await approve(s, "browser.type_code", input, { box: { label: "Type it", picture: "data:x" }, own: own("Type it", async () => void typed++, true) });
+  await approve(s, "browser.press_on_x.com", {}, { press: { button: "Pay", page: "x.com", facts: [] }, own: own('Press "Pay"', undefined, true) });
+  await pageClosed(chat);
+  const [code, press] = [await row(shown[0]!.id), await row(shown[1]!.id)];
+  expect(code.card.box).toEqual({ label: "Type it", old: true });
+  expect(press.card.box).toBeUndefined();
+  // (no task here carries on, so nothing starts: the words are kept for whoever does)
+  await db.update(approvals).set({ conversationId: chat }).where(eq(approvals.id, code.id));
+  const said = decide(code.id, ws!.id, user!.id, "once", { code: "1234" });
+  expect(await said).toBe("Getting a new one now.");
+  expect(typed).toBe(0);
+  expect(JSON.stringify(await row(code.id))).not.toContain("1234");
+});
+
+test("a job whose card was just answered isn't looked at until it's been told", async () => {
+  const { s, shown, chat } = await job({ ownWork: true });
+  await approve(s, "browser.type_code", { code: "" }, { box: { label: "Type it" }, own: own("Type it", () => Bun.sleep(400), true) });
+  await holdBack(s);
+  const began = Date.now();
+  const going = decide(shown[0]!.id, ws!.id, user!.id, "once", { code: "1" });
+  await Bun.sleep(20);
+  await settledCards(chat);
+  expect(Date.now() - began).toBeGreaterThan(380);
+  await going;
 });
 
 test("only plain things share a card: never money, deleting, filing or a button on a site", () => {

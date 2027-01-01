@@ -172,6 +172,27 @@ export function Allow({ approval: a, decide, more, typed, above }: { approval: A
   const [was] = useState(() => before.get(name));
   useEffect(() => void (d && before.set(name, d.body)), [d, name]);
 
+  // its page has closed since: a new code is got once they're here to read it
+  if (a.box?.old)
+    return (
+      <>
+        <div className="flex items-center gap-3">
+          <Round>
+            <HashIcon />
+          </Round>
+          <div className="min-w-0 flex-1">
+            <Title>Ready for a new code?</Title>
+          </div>
+          {more}
+        </div>
+        <Small>The last one is too old now.</Small>
+        <Row>
+          <Button className={wide} onClick={() => decide("once")} {...MAIN}>
+            I&apos;m ready
+          </Button>
+        </Row>
+      </>
+    );
   if (a.box) return <CodeIn box={a.box} title={titleOf(a)} more={more} onSend={(code) => decide("once", { code })} onNew={() => decide("deny", undefined, a.box!.picture ? "I can't read it. Get a new picture." : "The code didn't come, or it's too old. Get a new one.")} />;
 
   if (a.job) return <StartCard title={titleOf(a)} pick={a.job.pick} more={more} onStart={(clients) => decide("once", clients && { clients })} onNo={() => decide("deny", undefined, "Not now.")} />;

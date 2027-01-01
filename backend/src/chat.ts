@@ -962,6 +962,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     // an automation's run: what that automation was allowed to do, and all it lists
     ...(await allowedIn(id).then((a) => ({ allowedActions: a.allowed, testRun: a.test }))),
     task: automation === TASK,
+    ownWork: doer && chat.kind !== "job" && (!automation || automation === TASK),
     watched: !automation && !doer && chat.kind !== "background",
     sitesShown: new Set(),
     notesUpto: summaryUpto,
@@ -1309,7 +1310,7 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     },
     // files from `emplio view` go to the model as real images/PDFs, not as JSON
     toModelOutput: async ({ output: all }) => {
-      const { ms: _ms, where: _where, did: _did, picture, ...output } = withoutCards(all) as Record<string, unknown>;
+      const { ms: _ms, where: _where, did: _did, paused: _paused, picture, ...output } = withoutCards(all) as Record<string, unknown>;
       const viewed = ((output as { viewed?: unknown }).viewed ?? []) as { url?: string; mediaType?: string; filename?: string }[];
       // the page a program left, as it looks: kept in memory only, so one from before a restart is its text alone
       const page = pictureOf(picture);
@@ -1360,7 +1361,8 @@ async function runReply(ctx: Ctx, id: string, message: UIMessage, log: Log, auto
     tools,
     // browser work (emplio browser) takes many small steps. A message they sent meanwhile ends the reply after the
     // command running now, so it goes in as their own message and the next reply carries on from there
-    stopWhen: [stepCountIs(maxSteps), () => !!steering.get(id)?.size],
+    // A job that needs them on a page stops with the card: it has nothing to add, and their answer carries it on
+    stopWhen: [stepCountIs(maxSteps), () => !!steering.get(id)?.size, ({ steps }) => !!steps.at(-1)?.toolResults.some((r) => (r.output as { paused?: boolean } | undefined)?.paused)],
     // one git save per reply (stopped or not), not per command
     onFinish: async ({ steps }) => {
       if (steering.get(id)?.size && steps.at(-1)?.finishReason === "tool-calls") cutOff.add(id);

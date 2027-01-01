@@ -17,7 +17,7 @@ import { activityCommand, record } from "./activity";
 import { syncSkills } from "./skills";
 import { builtinPaths, builtinSkill, syncBuiltins } from "./builtin-skills";
 import { type Host, runCode } from "./code";
-import { AskFirst, codeBox, onlyHere, isFiling, isGrave, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, filesOf, newCalls, seen, touched, urlOf } from "./pages";
+import { AskFirst, codeBox, onlyHere, isFiling, isGrave, leadsOn, ledHere, tell, nameOf as browserStep, HERE as BROWSER_STEPS, act, attach, downloadsOf, evaluate, filesOf, newCalls, seen, touched, urlOf } from "./pages";
 import type { Kept } from "./kept";
 import { answer, inputs, request, typed } from "./requests";
 import { areasFor, removeTool, saveTool, toolsAsked } from "./saved-tools";
@@ -35,7 +35,7 @@ import { isReport, SILENT, type Approval, type AskCard, type ConnectCard, type P
 import { appsCommand } from "./integrations";
 import { askToAllow, automationsCommand, syncAutomations, MESSAGE_TEAM } from "./automations";
 import { exportRows, historyCommand } from "./search";
-import { Again, approve, Deferred, mustAsk, OPEN_AGAIN, openCardsIn, passPress, pressOpens, usePress } from "./approvals";
+import { Again, approve, NOT_YET, Deferred, mustAsk, OPEN_AGAIN, openCardsIn, passPress, pressOpens, usePress } from "./approvals";
 import { saidFine } from "./said-fine";
 import type { FastifyInstance } from "fastify";
 import { mcpCommand, mcpViaApps } from "./mcp";
@@ -108,6 +108,8 @@ export type Session = {
   // one of the AI's tasks, run on its own (tasks.ts): nobody is watching either, but gated actions are refused
   // straight away instead of run, so the task waits for the person instead
   task?: boolean;
+  // a task's own chat, whoever it's answering there: a card for a page ends its turn (approvals.ts)
+  ownWork?: boolean;
   // a check-in, brief or report (heartbeat.ts), the owner's or a staff member's: no browser
   background?: boolean;
   // shows an approval card in the chat while a command waits on it; missing: can't ask
@@ -3360,17 +3362,20 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // the page they allowed it on has changed since: they're asked again, and told so
   let changed = false;
   // allowed by them and pressed: whether it only opened something is seen from what the page did next
-  let passed: { site: string; button: string } | null = null;
-  const watchPress = async (site: string, button: string, from: number) => {
+  type Pressed = { site: string; button: string; page: string; facts: string[] };
+  let passed: Pressed | null = null;
+  const watchPress = async (was: Pressed, from: number) => {
     await Bun.sleep(Math.max(0, from + 2_000 - Date.now()));
-    if (onlyHere(chat, from)) await pressOpens(chat, pressing(site), button);
+    if (onlyHere(chat, from)) await pressOpens(chat, pressing(was.site), was.button);
+    await leadsOn(chat, was);
   };
   const may = async (button: string, site: string, page: string, facts: string[]) => {
     if (s.testRun) return false;
     if (!isGrave(button) && (!!s.automation || (!isFiling(button) && !(await mustAsk(s, pressing(site)))))) return true;
     if (s.automation) return false;
+    if (ledHere(chat, button, site)) return true;
     const before = await usePress(chat, pressing(site), { button, page, facts });
-    if (before === "go") return (passed = { site, button }), true;
+    if (before === "go") return (passed = { site, button, page, facts }), true;
     changed = before === "changed";
     return !changed && !isFiling(button) && (await saidFine({ workspaceId: s.workspaceId, userId: s.user.id }, chat, { button, page, facts }));
   };
@@ -3385,7 +3390,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
         if (/that ref isn't on this page any more/.test(error.message)) throw new Again(OPEN_AGAIN(first.button));
         throw error;
       });
-      await watchPress(first.site, first.button, from);
+      await watchPress(first, from);
       return `Pressed "${first.button}" on ${first.site}.`;
     };
     held = { what: `"${first.button}"`, again: () => passPress(chat, pressing(first.site), first.button), go, ask: () => approve(s, pressing(first.site), first.about ? { "the website says": first.about } : { on: first.page }, { picture: first.picture, press: { button: first.button, page: first.page, facts: first.facts }, own: { title: `Press "${first.button}"${changed ? " (the page changed since your last OK)" : ""}`, readOnly: false, appName: first.site, alwaysAsk: isGrave(first.button) || isFiling(first.button), run: go } }) };
@@ -3480,7 +3485,7 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
         throw error;
       })
       .finally(() => slow(chat, what, browsed));
-    if (passed) await watchPress(passed.site, passed.button, browsed), (passed = null);
+    if (passed) await watchPress(passed, browsed), (passed = null);
     if (what === "press") pressed = Date.now();
     if (downloadsOf(chat) === taken) return said;
     const from = Date.now();
@@ -3596,7 +3601,10 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   const last = await runEz(box, s, ran.output, key);
   join(extra, { connect: last.connect, logins: last.logins, asks: last.asks, saved: last.shown, viewed: last.viewed, plan: last.plan });
   const parts = [await clip(box, s, last.output.trimEnd()), last.skill, ...skills];
-  if (held) parts.push(await askHeld());
+  const asked = held ? await askHeld() : "";
+  parts.push(asked);
+  // the job's turn ends with this step (chat.ts stopWhen)
+  const paused = !!s.ownWork && asked.startsWith(NOT_YET);
   if (browsed && browserId) parts.push(...(await afterBrowser(s, browserId, browsed, box, downloadsOf(chat) > known, extra, land).catch((error) => (console.error("looking at the page after a step failed", error), []))));
   for (const k of LISTS) if (Array.isArray(extra[k]) && !(extra[k] as unknown[]).length) delete extra[k];
   const output = parts.filter(Boolean).join("\n\n") || (ran.exitCode ? "" : "(done; nothing printed)");
@@ -3604,8 +3612,8 @@ export async function codeStep(given: Session, js: string, signal?: AbortSignal,
   // where it ran: shown on its line on a development server only (tool-calls.tsx), kept from the model (toModelOutput)
   const where = ["Server", ...(onBox || box.used() ? [deviceFor(s.user.id, true) ? "own computer" : "sandbox"] : []), ...(browsed ? ["browser"] : [])].join(" + ");
   const lines = did.lines(true);
-  // stopped only for their OK, and they gave it
-  return { exitCode: went ? 0 : ran.exitCode, output, ...extra, ...(lines.length && { did: lines }), where };
+  // stopped only for their OK: they gave it, or it waits for it
+  return { exitCode: went || paused ? 0 : ran.exitCode, output, ...extra, ...(paused && { paused }), ...(lines.length && { did: lines }), where };
 }
 
 // For finding out what holds a chat's browser up: only what was done, never where or with what

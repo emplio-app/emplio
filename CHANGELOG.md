@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.94 (2027-01-01)
+
+### What's new
+
+- **Jobs wait for you.** When a website needs a code from you, or your OK to file or pay, the job stops there and carries on from the same step when you answer, even days later.
+- **Code ran out?** If that happened while you were away, tap I'm ready and Emplio gets a new one.
+- **A question is yours to answer.** When Emplio asks you something in a job, it waits for your answer.
+- **Fewer taps to file a return.** GSTR-1 asks for your OK once, then the code.
+- **No sales this month?** It's now one tick under the sales file, and the same for purchases.
+
 ## 1.4.93 (2027-01-01)
 
 ### What's new

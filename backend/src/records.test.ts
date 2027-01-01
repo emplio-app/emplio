@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
-import { addClient, clientsCommand, findClient, listClients } from "./clients";
+import { addClient, clientsCommand, findClient, listClients, updateClient } from "./clients";
 import { addContact, listContacts, updateContact } from "./contacts";
 import { db } from "./db";
 import { clientHandlers, clientFields, clients, contacts, meetings, projects, tasks, users, workspaceMembers, workspaces } from "./db/schema";
@@ -41,6 +41,15 @@ test("a client that still has work can't be deleted underneath it", async () => 
 test("clients added at once with the same new fact all get in", async () => {
   const all = await Promise.all(["Alpha", "Beta", "Gamma"].map((n) => addClient(who, { name: `${n} ${tag}`, stage: "prospect", details: { "Return due": "29 Nov" } })));
   expect(all.map((r) => r.ok)).toEqual([true, true, true]);
+});
+
+test("Emplio keeps what a client is as a fact, never what one month's filing was; a person names theirs as they like", async () => {
+  const c = await addClient(who, { name: `Delta ${tag}`, stage: "prospect" });
+  if (!c.ok) throw new Error(c.error);
+  const run = (...args: string[]) => clientsCommand(who, null as never, args);
+  for (const f of ["GSTR-1 Dec 2026 ARN", "December 2026 sales", "GSTR-3B ARN", "Acknowledgement number"]) expect(await run("update", c.client.slug, `${f}=x1`)).toContain("one month or one filing");
+  for (const f of ["GST number", "Return due", "Market 2026", "Fee 2026-27", "May contact owner"]) expect([f, await run("update", c.client.slug, `${f}=x1`)]).toEqual([f, expect.not.stringContaining("error")]);
+  expect(await updateClient(who, c.client.slug, { details: { "Dec 2026 fee": "500" } })).toMatchObject({ ok: true });
 });
 
 test("the business itself keeps its own facts, and adding it as a client only warns", async () => {

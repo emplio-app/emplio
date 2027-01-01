@@ -1,6 +1,6 @@
 "use client";
 
-import type { Automation, Client, JobStart, SavedJob, Task } from "@emplio/shared";
+import type { Automation, Client, JobInput, JobStart, SavedJob, Task } from "@emplio/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon, PaperclipIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { AttachmentTray, useAttachments } from "@/components/chat/attachments";
-import { Field } from "@/components/home/field";
+import { Field, isNone } from "@/components/home/field";
 import { Heading, many, Search, TextButton } from "@/components/home/rows";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -192,6 +192,7 @@ function StartJob({ job, client, answers, setAnswers, note, setNote, done }: { j
 
   if (filling) {
     const ready = !files.uploading && !start.isPending;
+    const field = (i: JobInput) => <Field key={i.label} input={i} value={answers[i.label] ?? ""} onChange={(v) => setAnswers((a) => ({ ...a, [i.label]: v }))} />;
     const noteField = <Field input={{ label: "Anything else", kind: "long", options: [] }} value={note} onChange={setNote} />;
     const filesField = (
     <div className="flex flex-col gap-1.5">
@@ -224,10 +225,10 @@ function StartJob({ job, client, answers, setAnswers, note, setNote, done }: { j
       >
         <p className="text-lg text-muted-foreground">{job.inputs.length ? "All optional. Emplio asks for what it needs." : "Tell Emplio anything it should know."}</p>
         {on.length === 1 && <p className="truncate text-lg font-semibold">For {on[0] === OWN ? firm : clients?.find((c) => c.slug === on[0])?.name}</p>}
-        {inputs.filter((i) => i.kind !== "file").map((i) => (
-          <Field key={i.label} input={i} value={answers[i.label] ?? ""} onChange={(v) => setAnswers((a) => ({ ...a, [i.label]: v }))} />
-        ))}
+        {inputs.filter((i) => i.kind !== "file" && !isNone(i)).map(field)}
         {wants.length > 0 && filesField}
+        {/* instead of the file, so it's under it */}
+        {inputs.filter(isNone).map(field)}
         {bare ? (
           <>
             {noteField}

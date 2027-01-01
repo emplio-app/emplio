@@ -27,6 +27,8 @@ const site = Bun.serve({
     if (u.pathname === "/api/slow") return Bun.sleep(700).then(() => new Response("late news"));
     if (u.pathname === "/api/collect") return new Promise<Response>(() => {});
     if (u.pathname === "/busy") return new Response(`<title>Busy</title><script>fetch("/api/collect",{method:"POST"})</script><h1>Busy</h1><p id=n>none</p><button onclick="let i=0;const m=setInterval(()=>{n.style.opacity=i/9;if(++i>9){clearInterval(m);fetch('/api/slow').then(()=>document.cookie='kept=yes')}},60)">Add</button><button onclick="fetch('/api/slow').then(r=>r.text()).then(t=>n.textContent=t)">News</button>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/sum") return new Response(`<title>Sum</title><main><p>Period: December, FY 2026-27, the total of all its bills</p>${u.search ? "" : "<p>8,94,050.00</p>"}<a href="/evc">FILE STATEMENT</a></main>`, { headers: { "content-type": "text/html" } });
+    if (u.pathname === "/evc") return new Response("<title>Sign</title><p>I declare that what is given here is true and correct, all of it</p><button>FILE GSTR-1 WITH EVC</button><button>FILE GSTR-1 WITH DSC</button>", { headers: { "content-type": "text/html" } });
     if (u.pathname === "/save") return new Response(`<title>Saved</title><p>${await req.text()}</p>`, { headers: { "content-type": "text/html" } });
     return new Response(`<title>Expenses</title><h1>Expenses</h1>
 <label>Amount <input id=a></label><label>Type <select id=t><option>Food<option>Travel</select></label><label><input type=checkbox id=c> Paid</label>
@@ -228,6 +230,35 @@ test.skipIf(!CHROME)("a wrong choice in a list is said at once, one that fills u
   await act("open", [`http://127.0.0.1:${site.port}/busy`]);
   expect(await act("read")).toContain("Busy");
 }, 90_000);
+
+test.skipIf(!CHROME)("one yes for a return: allowed where its figures are, the press that only sends the code asks nothing, on that page alone", async () => {
+  const act = (what: string, args: unknown[] = []) => pages.act("t", what, args, {}, { may: async () => true, picture: async () => {}, save: async (_: Buffer, p: string) => p, file: async () => ({ name: "", mimeType: "", buffer: Buffer.from("") }) } as never);
+  const here = `127.0.0.1:${site.port}`;
+  const evc = (button = "FILE GSTR-1 WITH EVC", on = here) => pages.ledHere("t", button, on);
+  const lead = async (query = "", facts = ["Total 8,94,050.00"]) => {
+    await act("open", [`http://${here}/sum${query}`]);
+    await act("press", ["text=FILE STATEMENT"]);
+    await pages.leadsOn("t", { button: "FILE STATEMENT", site: here, page: `${here}/sum`, facts });
+  };
+  await act("open", [`http://${here}/evc`]);
+  expect(evc()).toBe(false);
+  await lead();
+  expect([evc(), evc()]).toEqual([true, true]);
+  // the signing key files at once, with no code after it; another site is another yes
+  expect([evc("FILE GSTR-1 WITH DSC"), evc("File GSTR-3B"), evc("Pay"), evc(undefined, "other.example")]).toEqual([false, false, false, false]);
+  // loaded again, or left and come back to
+  await act("reload");
+  expect(evc()).toBe(false);
+  await lead();
+  await act("open", [`http://${here}/sum`]);
+  await act("open", [`http://${here}/evc`]);
+  expect(evc()).toBe(false);
+  // the card showed no figures: it wasn't a yes to them
+  await lead("?bare", ["Period: December"]);
+  expect(evc()).toBe(false);
+  await lead("?nil", ["Nil return: no sales in this period."]);
+  expect(evc()).toBe(true);
+}, 60_000);
 
 test("on a person's computer one chat's browser doesn't hold another chat's new page", () => {
   const params = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };

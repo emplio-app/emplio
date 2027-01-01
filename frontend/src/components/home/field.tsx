@@ -2,16 +2,27 @@ import type { JobInput } from "@emplio/shared";
 import { CheckIcon } from "lucide-react";
 import { VoiceInput } from "@/components/chat/voice-input";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 const joined = (a: string, b: string) => [a.trim(), b].filter(Boolean).join(" ");
 
+// "No sales in December": said by ticking it. Yes and No under it would read as two nos
+export const isNone = (i: Pick<JobInput, "label" | "kind">) => i.kind === "yesno" && /^no\s/i.test(i.label);
+
 // One thing to fill in, or one of a few answers to tap: before a job starts, and on Emplio's own questions
 export function Field({ input, value, onChange }: { input: Pick<JobInput, "label" | "kind" | "options">; value: string; onChange: (v: string) => void }) {
   const box = "bg-card px-3.5 text-lg md:text-lg";
   const title = <span className="font-medium">{input.label}</span>;
+  if (isNone(input))
+    return (
+      <label className="flex min-h-12 cursor-pointer items-center gap-3 text-lg font-medium">
+        <Checkbox className="size-6" checked={value === "Yes"} onCheckedChange={(v) => onChange(v ? "Yes" : "")} />
+        {input.label}
+      </label>
+    );
   if (input.kind === "choice" || input.kind === "several" || input.kind === "yesno") {
     const many = input.kind === "several";
     const options = input.kind === "yesno" ? ["Yes", "No"] : input.options;

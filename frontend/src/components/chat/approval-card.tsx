@@ -116,12 +116,12 @@ export function ApprovalCard({ approval: card, waiting }: { approval: Approval; 
         <span className={`flex shrink-0 items-center gap-1 text-xs ${allowed && !failed ? "text-primary" : failed ? "text-destructive" : "text-muted-foreground"}`}>
           {!approval.decision ? (
             <>
-              <Spinner className="size-3" /> Waiting for your OK
+              <Spinner className="size-3" /> {approval.box ? "Waiting for you" : "Waiting for your OK"}
             </>
           ) : (
             <>
               {allowed && !failed ? <CheckIcon className="size-3.5" /> : <XIcon className="size-3.5" />}
-              {failed ? "Allowed, but it failed" : `${DONE[approval.decision]}${approval.result?.ok ? ", done" : ""}`}
+              {approval.box ? (failed ? "It didn't go in" : allowed ? (approval.box.old ? "Getting a new one" : "Typed in") : "Skipped") : failed ? "Allowed, but it failed" : `${DONE[approval.decision]}${approval.result?.ok ? ", done" : ""}`}
             </>
           )}
         </span>

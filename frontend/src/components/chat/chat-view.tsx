@@ -1026,7 +1026,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
         ? when(new Date(at(message)!))
         : null;
     // how a card went, told to the task that waited on it: the card says it already
-    if (message.role === "user" && text.startsWith(CARD_DONE_PREFIX)) return null;
+    // and one told to carry on: nothing for them to know
+    if (message.role === "user" && [CARD_DONE_PREFIX, TAKEN_OVER_PREFIX].some((p) => text.startsWith(p))) return null;
     // instructions for the agent (a check-in, an automation, a task) or jobs' late reports: just say what happened
     const DIVIDERS = [
       [CHECK_IN_PREFIX, "Check-in"],
@@ -1037,7 +1038,6 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
       [JOB_NOTE_PREFIX, "Message from Emplio's work"],
       [WORKERS_DONE_PREFIX, "Work finished"],
       [RESUMED_PREFIX, "Picked up after a restart"],
-      [TAKEN_OVER_PREFIX, "Trying another way"],
       [AUTOMATION_PREFIX, "Automation started"],
       [TEST_DONE_PREFIX, "Automation tested"],
       [TASK_PREFIX, "Started"],
@@ -1455,7 +1455,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                     {/* about the work above, so it's under it: over the box is only what's asked of them */}
                     {work?.status === "review" && !busy && !work.replying && !onTelegram && (
                       <Button className="h-11 self-start rounded-2xl px-5 text-base font-semibold" disabled={accept.isPending} onClick={() => accept.mutate(work)}>
-                        Looks good
+                        {work.toCheck ? "Looks good" : "Got it"}
                       </Button>
                     )}
                     {/* what's still going of what was asked here */}
@@ -1568,8 +1568,15 @@ const JobCard = ({ title, client, filled }: { title: string; client: string | nu
       <dl className="flex flex-col gap-2 text-sm">
         {filled.map((f) => (
           <div key={f.label}>
-            <dt className="text-muted-foreground">{f.label}</dt>
-            <dd className="line-clamp-3 break-words whitespace-pre-wrap">{f.value}</dd>
+            {/* a tick, like "No sales in December": said once, with no Yes under it */}
+            {/^no\s/i.test(f.label) && f.value === "Yes" ? (
+              <dt>{f.label}</dt>
+            ) : (
+              <>
+                <dt className="text-muted-foreground">{f.label}</dt>
+                <dd className="line-clamp-3 break-words whitespace-pre-wrap">{f.value}</dd>
+              </>
+            )}
           </div>
         ))}
       </dl>
