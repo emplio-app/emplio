@@ -3,8 +3,9 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { conversations, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
 import { addClient } from "./clients";
+import { cloud } from "./cloud";
 import { RESUMED } from "./resume";
-import { cardAnswered, cardAsked, chase, ended, listTasks, pickUp, picksUp, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
+import { cardAnswered, cardAsked, chase, ended, listTasks, pickUp, picksUp, questionIn, REVIEW_DAYS, reopen, startDueTasks, SUGGEST_DAYS, tasksCommand, updateTask } from "./tasks";
 
 // against the local database, with no model: every task Emplio finishes waits for a look
 const tag = crypto.randomUUID().slice(0, 8);
@@ -117,6 +118,18 @@ test("a restart picks up a job hours in, but not one it already picked up, or an
   expect(picksUp(undefined)).toBe(false);
 });
 
+test("what its last words ask them, and only that", () => {
+  const text = (t: string) => ({ type: "text", text: t });
+  const step = { type: "tool-code" };
+  const asks = (...p: { type: string; text?: string }[]) => questionIn(p);
+  expect(asks(step, text("The site still shows ₹0 in Sharma's cash ledger, so the ₹13,790.50 isn't there yet. Should I write to Sharma Textiles, or wait and check again later?"))).toBe("Should I write to Sharma Textiles, or wait and check again later?");
+  expect(asks(text("**How do you want to go on?**\n\n* Write to the client\n* Wait"))).toBe("How do you want to go on?");
+  expect(asks(text("No sales in December. File a nil return?\n\nI'll wait for your answer."))).toBe("File a nil return?");
+  expect(asks(text("1. Which bank?\n2. Which month?"))).toBe("Which month?");
+  // said before it went on working, an address, nothing at all, a plain ending
+  for (const p of [[text("Is it filed? Let me look."), step], [text("It's at https://x.in/r?fy=2026 now.")], [step], [], [text("Filed. The receipt is below.")], [text("Why it stopped? The page was slow.\nI opened it again.\nIt's filed now.")]]) expect([p, asks(...p)]).toEqual([p, null]);
+});
+
 test("doing isn't set from another chat on a job with its own: what they said goes there", async () => {
   const chat = crypto.randomUUID();
   await db.insert(conversations).values({ id: chat, workspaceId: ws!.id, userId: user!.id, title: "x", kind: "background" });
@@ -149,4 +162,15 @@ test("finished work is only to read, unless it says they must check it or made a
   await tasksCommand(who, made.workConversationId!, ["update", made.id, "--status", "done"]);
   await ended(made.id, made.workConversationId!, "a look");
   expect(await get(made.id)).toMatchObject({ status: "review", toCheck: true, summary: "The report is ready\n3 pages" });
+  // a return that's filed: its receipt is nothing to look over. Without its number it isn't filed, and is
+  await db.update(workspaces).set({ kind: "accounting" }).where(eq(workspaces.id, ws!.id));
+  const packs = cloud.jobPacks;
+  cloud.jobPacks = { accounting: [{ key: "ret", group: "Tax", name: "File it", hint: "", brief: "File it.", filing: true, proof: { files: [".pdf"], seen: "\\bAA\\d{12,13}[A-Z0-9]\\b", what: "receipt" } }] };
+  for (const [said, toCheck] of [["ARN AA2770797835230P", false], ["Saved", true]] as const) {
+    const t = await task({ status: "doing", job: "ready:ret", workConversationId: await chat([{ type: "dynamic-tool", output: { output: said, saved: [{ filename: "receipt.pdf" }] } }, { type: "text", text: "It's filed" }]) });
+    await tasksCommand(who, t.workConversationId!, ["done", t.id]);
+    await ended(t.id, t.workConversationId!, "a look");
+    expect([said, await get(t.id)]).toMatchObject([said, { status: "review", toCheck }]);
+  }
+  cloud.jobPacks = packs;
 });

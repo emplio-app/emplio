@@ -54,6 +54,11 @@ export function notFact(raw: string, kind: FieldKind): string | null {
   return null;
 }
 
+// What belongs to one month or one filing isn't what a client is: kept as a fact, every month would add another to the list.
+// Only Emplio is held to it; a person names theirs as they like
+const ONE_MONTH = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)[\s,'’-]*(20)?\d\d\b|\backnowledge?ment\b|\b(gstr|itr)\b.*\barn\b/i;
+export const ofOneMonth = (raw: string) => (ONE_MONTH.test(raw) ? `"${clean(raw)}" is about one month or one filing, not the client: it stays in this job's result and files, where it's found again. Keep it nowhere else` : null);
+
 // The details after the changes given (by a fact's name or key; "" or null empties one). A name not there yet is added.
 export async function nextDetails(tx: Tx, w: Who, kind: FieldKind, fields: ClientField[], old: Record<string, string>, given: Record<string, string | null>) {
   const out = { ...old };
@@ -64,7 +69,7 @@ export async function nextDetails(tx: Tx, w: Who, kind: FieldKind, fields: Clien
     let f = fields.find((x) => x.key === key || detailKey(x.name) === key);
     if (!f) {
       if (!clean(v)) continue;
-      const no = notFact(raw, kind);
+      const no = notFact(raw, kind) ?? (w.via === "emplio" ? ofOneMonth(raw) : null);
       if (no) return { error: no };
       if (fields.length >= MAX) return { error: `a business has at most ${MAX} kinds of fact about a ${kind}: use one there is` };
       const [row] = await tx

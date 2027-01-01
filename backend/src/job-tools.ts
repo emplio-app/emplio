@@ -12,7 +12,7 @@ import { jobIn, splitLearned } from "./saved-jobs";
 import { openTaskIn } from "./tasks";
 
 type Who = { workspaceId: string; userId: string; role: Role };
-type Part = { input?: { code?: string }; output?: unknown };
+type Part = { input?: { code?: string }; output?: unknown; state?: string };
 type Go = { learning: boolean; strong: boolean; note: string | null };
 // a list longer than this is no help to the run reading it
 const MOST = 12;
@@ -67,6 +67,12 @@ export function brokenIn(parts: Part[]) {
   return [...broken];
 }
 
+// This reply ended on something that failed: a tool of its own, or its last step
+export function endedFailing(parts: Part[]) {
+  const last = parts.filter((p) => p.output !== undefined || p.state === "output-error").at(-1);
+  return brokenIn(parts).length > 0 || last?.state === "output-error" || !!(last?.output as { exitCode?: number } | undefined)?.exitCode;
+}
+
 const LEARN = `Do the job first, as asked. Then, before you mark it finished or end, keep each step that worked as a tool (emplio.tools.save), making the file or the sheet included, so the next go only calls them:
 - One tool does one thing on one site or app, and is named for it (amazon.addToCart, then amazon.placeOrder), never the whole job in one. The step that pays, files, sends or deletes is a tool of its own.
 - Its inputs are only the plain details that change (a link, a quantity, a date). Nothing of this client or this month is written in it.
@@ -87,9 +93,20 @@ export async function unproven(w: Who, chatId: string, all: () => Promise<Part[]
   const proof = await proofOf(w, chatId);
   return proof ? lacking(proof, await all()) : null;
 }
-async function proofOf(w: Who, chatId: string) {
+// What this job should make is here already: whatever they ask next, it isn't unfinished
+export async function proven(w: Who, chatId: string, all: () => Promise<Part[]>) {
+  const proof = await proofOf(w, chatId);
+  return !!proof && !lacking(proof, await all());
+}
+// A return that's in, its receipt here: there's nothing to change, so it's only told
+export async function filed(w: Who, chatId: string, all: () => Promise<Part[]>) {
+  const job = await readyOf(w, chatId);
+  return !!job?.filing && !!job.proof && !lacking(job.proof, await all());
+}
+const proofOf = async (w: Who, chatId: string) => (await readyOf(w, chatId))?.proof;
+async function readyOf(w: Who, chatId: string) {
   const job = await jobIn(w, chatId);
-  return job && Object.values(cloud.jobPacks).flat().find((p) => p && `ready:${p.key}` === job.key)?.proof;
+  return job && Object.values(cloud.jobPacks).flat().find((p) => p && `ready:${p.key}` === job.key);
 }
 export function lacking(proof: Proof, parts: Part[]) {
   const outs = parts.map((p) => p.output as { output?: unknown; saved?: { filename: string }[] } | undefined);

@@ -298,7 +298,8 @@ export const doing = (message?: UIMessage) => {
   // nothing here meanwhile dropped the line for a moment: the chat jumped)
   const end = message?.parts.at(-1);
   if (!last && end?.type === "reasoning" && end.state === "streaming" && end.text.trim()) return null;
-  if (last?.preliminary && last.output?.approvals?.some((a) => !a.decision)) return "Waiting for your OK…";
+  const card = last?.preliminary ? last.output?.approvals?.find((a) => !a.decision) : undefined;
+  if (card) return card.box ? "Waiting for you…" : "Waiting for your OK…";
   if (last?.preliminary && last.output?.now) return last.output.now;
   return last && label(last) !== "…" ? label(last) : "Thinking…";
 };

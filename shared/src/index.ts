@@ -180,7 +180,8 @@ export type Approval = {
   job?: { pick?: { slug: string; name: string }[] };
   // something only they can read, typed straight into the page (a code sent to them, a CAPTCHA): a box for it in place of
   // Allow. It comes back as input.code, which isn't kept. picture: what's to be read, as a data address
-  box?: { label: string; picture?: string };
+  // old: its page has closed since, so what they'd type is too old: it asks whether they're here, and a new one is got then
+  box?: { label: string; picture?: string; old?: boolean };
   // a press on a website: that part of the page, as a data address, shown in place of its words
   picture?: string;
   // skipped: they wrote a message instead of answering
@@ -278,7 +279,7 @@ export const isHidden = (m: { parts: { type: string }[] }) => m.parts.some((p) =
 export const WORKERS_DONE_PREFIX = "[Workers done] ";
 // A reply a server restart cut off, carried on once it's back (resume.ts); shown as "Picked up after a restart".
 export const RESUMED_PREFIX = "[Resumed] ";
-// A job the cheap model couldn't finish, carried on by the strong one (job-tools.ts); shown as "Trying another way".
+// A job told to carry on, by itself or by the stronger model (tasks.ts run, job-tools.ts). The chat doesn't show it
 export const TAKEN_OVER_PREFIX = "[Taken over] ";
 // Something Emplio remembered (notes.ts), and where: a client's name, Company, or Me
 // job: work kept on Home as it ended (saved-jobs.ts keptFrom); id is the job's

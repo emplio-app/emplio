@@ -33,6 +33,9 @@ const PASS_MS = 24 * 60 * 60_000;
 const REST_MS = 2 * 60_000;
 const REMIND_MS = 24 * 60 * 60_000;
 
+// how every "it waits on a card" begins (sandbox.ts codeStep: the turn ends there)
+export const NOT_YET = "NOT DONE YET: ";
+
 type Waiting = { workspaceId: string; userId: string; conversationId: string; showIn: string | null; card: Approval; edited?: (note: string) => void; hear: (said: string) => void; decide: (d: NonNullable<Approval["decision"]>) => void };
 const waiting = new Map<string, Waiting>();
 type How = NonNullable<(typeof approvals.$inferSelect)["how"]>;
@@ -42,6 +45,15 @@ type Later = { workspaceId: string; userId: string; conversationId: string; show
 const later = new Map<string, Later>();
 // being carried out right now: card id to its chat
 const busy = new Map<string, string>();
+// answered, and whoever asked not told yet: card id to its chat
+const telling = new Map<string, string>();
+// Once an answer that's on its way has reached the job: the cards still open then. Looked at in between, a job they just
+// answered would seem to have stopped for nothing
+// ponytail: looks every 100 ms, for 2 minutes at most (a slow page after their OK)
+export async function settledCards(chatId: string) {
+  for (const end = Date.now() + 2 * 60_000; [...telling.values()].includes(chatId) && Date.now() < end; ) await Bun.sleep(100);
+  return openCardsIn(chatId);
+}
 
 // Allowed, but it can't be done from here (the page has closed, the server restarted): the job does it again, and it goes
 // through without another card. The message is for the job: what to do
@@ -160,7 +172,10 @@ export async function usePress(conversationId: string, action: string, now: { bu
 // Only for callers that run that same object (sandbox.ts apps, mcp.ts); not saved tools, whose card shows other words.
 export async function approve(s: Session, action: string, input: unknown, { account, own, wait: asked = true, editable, box, job, picture, press, readFile }: { account?: string; own?: Own; wait?: boolean; editable?: (note: string) => void; box?: Approval["box"]; job?: Approval["job"]; picture?: string; press?: How["press"]; readFile?: (path: string) => Promise<Uint8Array> } = {}): Promise<string | null> {
   // a job's run (tasks.ts work): nobody is there to tap now, so its card waits in the job's chat, and the job with it
-  const wait = asked && !s.task;
+  // a button or a code on a page, in a job: nothing goes on without it, so the job's turn ends with the card (chat.ts stopWhen)
+  // and the answer starts the next, seconds or days later
+  const stops = !!s.ownWork && action.startsWith("browser.");
+  const wait = asked && !s.task && !stops;
   // "Just do it" counts only where someone is watching; background runs change things only when "Always allow"ed
   const asks = !!own?.alwaysAsk;
   if (s.settings.approvals === "auto" && !s.automation && !asks) return null;
@@ -187,9 +202,10 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   if (!s.notify) return `error: ${action} needs ${s.user.name}'s OK first, which can't be asked from here. Leave it to the main chat.`;
 
   const WAITS = (title: string) =>
-    `NOT DONE YET: ${title} waits for ${s.user.name}'s OK, on a card. Nothing was sent, pressed or changed. Now do everything else that doesn't depend on it; if more needs their OK, ask for that too, so they answer it all together. Then end your reply in a few words. The job stays open and carries on by itself once they answer: don't say it's done, don't ask for it again (no question about it, no task update: the card asks), and don't do it another way.`;
+    stops ? `${NOT_YET}${title} waits for ${s.user.name}, on a card. Nothing was pressed or typed. The job stops here by itself, and goes on from this step once they answer.` :
+    `${NOT_YET}${title} waits for ${s.user.name}'s OK, on a card. Nothing was sent, pressed or changed. Now do everything else that doesn't depend on it; if more needs their OK, ask for that too, so they answer it all together. Then end your reply in a few words. The job stays open and carries on by itself once they answer: don't say it's done, don't ask for it again (no question about it, no task update: the card asks), and don't do it another way.`;
   // asked already in this job, word for word
-  const open = s.task && [...later.values()].find((l) => l.conversationId === s.conversationId && l.card.action === action && Bun.deepEquals(l.card.input, input));
+  const open = (s.task || stops) && [...later.values()].find((l) => l.conversationId === s.conversationId && l.card.action === action && Bun.deepEquals(l.card.input, input));
   if (open) return WAITS(open.card.title);
 
   const app = own ? { name: own.appName, logo: own.logo } : await connectCard(action.split(".")[0]!).catch(() => null);
@@ -227,7 +243,7 @@ export async function approve(s: Session, action: string, input: unknown, { acco
   };
   if (!wait) {
     keepLater();
-    if (s.task) return WAITS(card.title);
+    if (s.task || stops) return WAITS(card.title);
     return `Asked ${s.user.name} on a card to allow ${card.title}. If they tap Allow it's done then and you'll see it in this chat; the card stays up until they answer. Say in a few words that it's waiting for their OK; don't ask it again.`;
   }
   let said = "";
@@ -346,6 +362,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   }
   later.delete(id);
   busy.set(id, l.conversationId);
+  telling.set(id, l.conversationId);
   const allowed = decision !== "deny";
   // what the job hears if the server stops before it's done
   await keep(id, userId, { decision, untold: { chat: `You allowed ${l.card.title}.`, again: allowed, job: allowed ? `${l.card.title}: they allowed it, and the server restarted as it was being done. Check whether it went through; only if it didn't, do it now.` : `${l.card.title}: ${CARD_NO}.` } });
@@ -366,7 +383,7 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
           },
         ).then(() => `Done: ${l.card.title} (you allowed it).${note ? `\n\n${note}` : ""}`).catch(
           async (error: unknown) => {
-            if (error instanceof Again) return (again = error.message), `You allowed ${l.card.title}. Doing it now.`;
+            if (error instanceof Again) return (again = error.message), l.card.box?.old ? "Getting a new one now." : `You allowed ${l.card.title}. Doing it now.`;
             const why = error instanceof Error ? error.message : "something went wrong";
             await keep(id, userId, { result: { ok: false, text: why.slice(0, 300) } });
             return `You allowed ${l.card.title}, but it failed: ${why}.`;
@@ -376,7 +393,9 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   const what = `${l.card.title} (${l.card.action})`;
   const job = again
     ? l.card.box
-      ? `${what}: ${name} answered, but ${again}`
+      ? l.card.box.old
+        ? `${what}: ${name} is here now. The page had closed, so nothing was typed: open it again and ask for a new code straight away.`
+        : `${what}: ${name} answered, but ${again}`
       : `${what}: ${name} allowed it. It isn't done yet: ${again} It goes through without another card as long as it's exactly what they saw${l.how?.press ? "" : `: ${JSON.stringify(l.card.input)}`}.${note ? `\n${note}` : ""}`
     : decision === "deny"
       ? said
@@ -388,7 +407,8 @@ async function decideOne(id: string, workspaceId: string, userId: string, decisi
   await keep(id, userId, { ...(again && !l.card.box && { passedAt: new Date() }), untold: { job, chat: text, ...(again && { again: true }) } });
   busy.delete(id);
   // not awaited: a reply running in the chat now holds it (chat.ts holdChat), and the button shouldn't wait for that
-  void tellJob(l.conversationId, workspaceId, userId).catch((error) => console.error("telling a job about its card failed", id, error));
+  // a page waits with its job: told at once, whatever else is still open
+  void tellJob(l.conversationId, workspaceId, userId, l.card.action.startsWith("browser.")).catch((error) => console.error("telling a job about its card failed", id, error)).finally(() => telling.delete(id));
   return text;
 }
 
@@ -436,9 +456,28 @@ async function tellJob(chatId: string, workspaceId: string, userId: string, now 
 // Its work is called off: nothing allowed for it is done later
 export const dropPasses = (chatId: string) => db.update(approvals).set({ passedAt: null, untold: null }).where(eq(approvals.conversationId, chatId));
 
+// A code's card whose page is gone: what it shows is too old by the time they come back, and typing it would be for nothing.
+// It asks whether they're here instead, and a fresh one is got then (savedRun)
+async function makeOld(l: Later) {
+  if (!l.card.box || l.card.box.old) return;
+  l.card.box = { label: l.card.box.label, old: true };
+  delete l.run;
+  await db.update(approvals).set({ card: l.card }).where(and(eq(approvals.id, l.card.id), isNull(approvals.decision)));
+  notify(l.userId, CARDS);
+}
+// This chat's browser has closed (browser.ts)
+export async function pageClosed(chatId: string) {
+  // a chat still waiting on one stops: its card stays up as the others do
+  for (const w of [...waiting.values()]) if (w.conversationId === chatId && w.card.box) w.decide("timeout");
+  await Bun.sleep(0);
+  for (const l of [...later.values()]) if (l.conversationId === chatId) await makeOld(l);
+}
+
 // The cards still open when the server last stopped
 export async function loadCards() {
   for (const r of await db.select().from(approvals).where(isNull(approvals.decision))) if (!later.has(r.id) && !waiting.has(r.id)) later.set(r.id, { workspaceId: r.workspaceId, userId: r.userId, conversationId: r.conversationId, showIn: r.showIn, card: r.card, how: r.how });
+  // the way into its page went with the server
+  for (const l of later.values()) if (!l.run) await makeOld(l);
 }
 // And the answers nobody was told of
 export async function tellLeft() {

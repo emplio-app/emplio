@@ -44,6 +44,8 @@ async function saidIn(conversationId: string, userId: string) {
     .filter((t) => !t.startsWith(BRIEF_PREFIX) && !t.startsWith(REPORT_PREFIX));
 }
 
+// the number a filed GST return gets: it's in the job's result and on the receipt
+const FILED = /\bAA\d{12,13}[A-Z0-9]\b/;
 // one line, and no password in it
 export const keepable = (text: string) => text.length <= MAX && !SECRET.test(text);
 
@@ -64,6 +66,8 @@ export async function saveNote(w: Who, i: { text: string; client?: string; compa
   if (i.company && !client && !isAdmin(w)) return { ok: false, error: "the team's notes are the owner's and admins' to add to; put it in company/inbox/ as a proposal" };
   const wide = !!client || !!i.company;
   const may = wide && (!!i.typed || (!!i.watched && !!w.conversationId && theirs(await saidIn(w.conversationId, w.userId), i.from ?? "", text)));
+  // a job's own note of it would go to Me, one for every client every month
+  if (!i.typed && !may && (wide || !i.watched) && FILED.test(text)) return { ok: false, error: "a filing's number isn't a note: it's in this job's result and on its receipt, where it's found again. Keep it nowhere else" };
   const place = wide && may ? { clientId: client?.id ?? null, userId: null } : { clientId: null, userId: w.userId };
   const why = wide && !may ? "it isn't in what they typed here, so it stays theirs; to share it, ask them to say so" : undefined;
   const show = (n: typeof notes.$inferSelect): Note => ({ id: n.id, text: n.text, place: place.userId ? "Me" : (client?.name ?? "Company"), at: n.createdAt.toISOString() });

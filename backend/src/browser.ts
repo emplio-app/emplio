@@ -47,12 +47,15 @@ onGone((deviceId) => {
 });
 
 // The chat's browser is gone: the next command starts one again
+// (a code they were to type on its page is asked for anew)
+const closed = (conversationId: string) => void import("./approvals").then((a) => a.pageClosed(conversationId)).catch((error) => console.error("a code's card not put right:", error));
 export async function forget(conversationId: string, live: LiveBrowser) {
   const pending = open.get(conversationId);
   if ((await pending?.catch(() => null)) !== live || open.get(conversationId) !== pending) return;
   clearTimeout(live.timer);
   clearInterval(live.keeper);
   open.delete(conversationId);
+  closed(conversationId);
 }
 
 // A browser that closed (the person quit the Chrome their computer started) while their computer stayed online
@@ -241,6 +244,7 @@ export async function stopBrowser(conversationId: string) {
   const pending = open.get(conversationId);
   if (!pending) return;
   open.delete(conversationId);
+  closed(conversationId);
   const live = await pending.catch(() => null);
   if (!live) return;
   clearTimeout(live.timer);

@@ -37,6 +37,8 @@ type Window = {
   stale: false | "opened" | "acted";
   // when its pages last asked a server for anything, sent it something or went to another address
   asked: number;
+  // how many times its pages went to another address, or loaded again
+  moves: number;
   // its site's requests that never answer: not waited for twice
   slow: Set<string>;
   at: Point | null;
@@ -147,7 +149,7 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
   if (downloads) await browser.newBrowserCDPSession().then((cdp) => cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads })).catch((error) => console.error("downloads not allowed:", error));
   const context = browser.contexts()[0] ?? (await browser.newContext());
   context.setDefaultTimeout(10_000);
-  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, asked: Date.now(), slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, files: [], bare: "", yes: false };
+  const w: Window = { id, browser, context, page: null as never, tabs: [], tabbed: 0, used: Date.now(), secrets: new Set(), notes: [], loading: new Set(), net: [], said: [], told: new Set(), sent: new Set(), stale: false, asked: Date.now(), moves: 0, slow: new Set(), at: null, trail: [], watched: 0, there: 0, size: null, inPage: !!pointer, files: [], bare: "", yes: false };
   context.on("request", (r) => {
     if (needed(r) && !w.slow.has(keyOf(r))) w.loading.add(r);
     if (/^https?:/.test(r.url()) && ["xhr", "fetch", "document"].includes(r.resourceType())) latest(w.net, r);
@@ -168,7 +170,7 @@ async function connect(chat: string, id: string, cdpUrl: string, pointer: string
     w.tabs.push({ id: ++w.tabbed, page });
     page.on("close", () => drop(w, page));
     page.on("websocket", (s) => s.on("framesent", () => (w.asked = Date.now())));
-    page.on("framenavigated", () => (w.asked = Date.now()));
+    page.on("framenavigated", (f) => ((w.asked = Date.now()), f.parentFrame() || w.moves++));
     page.on("dialog", async (d) => {
       const ok = d.type() === "alert" || d.type() === "beforeunload" || w.yes;
       if (d.type() !== "beforeunload") w.notes.push(`The site said: "${d.message().slice(0, 300)}"${ok ? "" : ' and asked OK or Cancel; Cancel was pressed. If OK is right, call emplio.browser.dialogs("accept") and do the step again'}.`);
@@ -773,6 +775,28 @@ export const isGrave = (name: string) => MONEY.test(name);
 // to do still runs (sandbox.ts may)
 const FILING = /\bfile\b.*\b(gstr|itr|return|statement|form|evc|dsc)\b|\bwith (evc|dsc)\b|\be-?(verify|sign)\b/i;
 export const isFiling = (name: string) => FILING.test(name.replace(/[-‑_]/g, "-"));
+// A return takes two presses: one on the page with its figures, and then one that only sends a code to the signatory's phone,
+// without which nothing is filed. Allowed on the first, the second asks nothing, for as long as the page that came is still the
+// one there. Loaded again, another page or other figures: asked again
+const LEADS = /^(file statement|proceed to file)$/i;
+const SENDS_CODE = /^file\b.*\bwith evc$/i;
+const led = new WeakMap<Window, { site: string; at: string }>();
+const placeIn = (w: Window) => `${w.tabs.find((t) => t.page === w.page)?.id} ${w.moves} ${w.page.url()}`;
+// pressed, and allowed: was. The card has to have shown figures, or that there's nothing to pay
+export async function leadsOn(chat: string, was: { button: string; site: string; page: string; facts: string[] }) {
+  const w = windows.get(chat);
+  if (!w || !LEADS.test(was.button.trim()) || !was.facts.some((f) => /\d[\d,]*\.\d\d\b|\bnil return\b/i.test(f))) return;
+  // a slow site is still on its way there
+  for (let i = 0; i < 50 && placeOf(w.page.url()) === was.page; i++) await Bun.sleep(200);
+  if (placeOf(w.page.url()) === was.page) return;
+  await w.page.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
+  led.set(w, { site: was.site, at: placeIn(w) });
+}
+export function ledHere(chat: string, button: string, site: string) {
+  const w = windows.get(chat);
+  const l = w && led.get(w);
+  return !!l && SENDS_CODE.test(button.trim().replace(/[-‑_]/g, "-")) && l.site === site && l.at === placeIn(w);
+}
 // Thrown before such a press. about: the words around the button, so the person sees the figures the page itself shows;
 // picture: the same, as it looks
 export class AskFirst extends Error {

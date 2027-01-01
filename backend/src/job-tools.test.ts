@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { cloud } from "./cloud";
 import { db } from "./db";
 import { approvals, conversations, jobTools, messages, tasks, users, workspaceMembers, workspaces } from "./db/schema";
-import { brokenIn, goEnded, goOf, lacking, sameWork, takeOver } from "./job-tools";
+import { brokenIn, endedFailing, goEnded, goOf, lacking, proven, sameWork, takeOver } from "./job-tools";
 import { makesTools, TOOL_MODEL } from "./models";
 import { addJob, updateJob } from "./saved-jobs";
 import { repliedIn } from "./tasks";
@@ -28,6 +28,15 @@ const start = async () => {
 };
 const status = (chatId: string, s: "review" | "cancelled") => db.update(tasks).set({ status: s }).where(eq(tasks.workConversationId, chatId));
 const row = () => db.query.jobTools.findFirst({ where: and(eq(jobTools.workspaceId, ws!.id), eq(jobTools.job, key)) });
+
+test("ended on something that failed, not on one it got past", () => {
+  const ran = (exitCode: number, output = "") => ({ type: "tool-code", output: { exitCode, output } });
+  expect(endedFailing([ran(1), ran(0), { output: undefined }])).toBe(false);
+  expect(endedFailing([])).toBe(false);
+  expect(endedFailing([ran(0), ran(1)])).toBe(true);
+  expect(endedFailing([ran(0), { state: "output-error" }])).toBe(true);
+  expect(endedFailing([ran(1, "emplio.tools.gst.openReturn stopped: no button"), ran(0)])).toBe(true);
+});
 
 test("one first go works the tools out, the rest run cheap until the brief changes or a tool breaks", async () => {
   const [a, b] = [await start(), await start()];
@@ -117,6 +126,20 @@ test("a go waiting on an OK isn't stuck: nobody takes it over", async () => {
   expect(await db.query.messages.findFirst({ where: eq(messages.conversationId, chat) })).toBeUndefined();
 });
 
+test("a go that asks them something waits for their answer: nobody takes it over, whatever had failed", async () => {
+  await db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.workspaceId, ws!.id));
+  const chat = await start();
+  await db.update(conversations).set({ kind: "background" }).where(eq(conversations.id, chat));
+  await goOf(w, chat, true);
+  const id = crypto.randomUUID();
+  const failed = { type: "tool-code", state: "output-available", toolCallId: "1", input: {}, output: { exitCode: 1, output: "emplio.tools.gst.openReturn stopped: no button" } };
+  await db.insert(messages).values({ id, conversationId: chat, role: "assistant", parts: [failed, { type: "text", text: "There's no cash yet. Should I write to them, or wait?" }] } as never);
+  await db.update(conversations).set({ headId: id }).where(eq(conversations.id, chat));
+  await repliedIn(chat, { userId: owner!.id, userName: "owner" }, false);
+  expect(await db.query.tasks.findFirst({ where: eq(tasks.workConversationId, chat) })).toMatchObject({ status: "waiting", waitingOn: "your answer: Should I write to them, or wait?" });
+  expect(await db.query.messages.findMany({ where: eq(messages.conversationId, chat) })).toHaveLength(1);
+});
+
 test("a job whose result is there already isn't taken over for what they ask next", async () => {
   await db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.workspaceId, ws!.id));
   const chat = await start();
@@ -126,6 +149,7 @@ test("a job whose result is there already isn't taken over for what they ask nex
   cloud.jobPacks = { other: [{ key: "gstr1", name: "File GSTR-1", brief: "File it", hint: "", group: "GST", proof: { files: [".pdf"], seen: "ARN AA", what: "ARN" } }] };
   try {
     expect(await takeOver(w, chat, async () => filed)).toBeNull();
+    expect([await proven(w, chat, async () => filed), await proven(w, chat, async () => [])]).toEqual([true, false]);
     expect(await takeOver(w, chat, async () => [])).toContain("got stuck");
   } finally {
     cloud.jobPacks = packs;
