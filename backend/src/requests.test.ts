@@ -74,6 +74,7 @@ test("help is in the words a program writes", () => {
   expect(inCode("usage: emplio clients list [--stage <stage>] [--archived]   every client")).toBe('usage: emplio.clients.list({ stage?: "<stage>", archived?: true })   every client');
   expect(inCode("       emplio jobs start <job> --client <name> [--<input> <value>]...   start one")).toBe('       emplio.jobs.start("<job>", { client: "<name>", <input>?: "<value>" })   start one');
   expect(inCode("       emplio contacts archive <name> | restore <name>  (owner)")).toBe('       emplio.contacts.archive("<name>") | emplio.contacts.restore("<name>")  (owner)');
+  expect(inCode("       emplio mcp update <name> [--url <url>] [--on | --off]")).toBe('       emplio.mcp.update("<name>", { url?: "<url>", on?: true, off?: true })');
   expect(inCode("       emplio automations on|off <name>           turn it on")).toBe('       emplio.automations.on|off("<name>")           turn it on');
   expect(inCode('Run `emplio db sql "select 1" --limit 5`, or `--all`.')).toBe('Run `emplio.db.sql("select 1", { limit: 5 })`, or `all: true`.');
 });

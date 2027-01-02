@@ -1599,7 +1599,7 @@ function usageLine(line: string): string {
   const options: string[] = [];
   const named = (flag: string, v: string | undefined, maybe: boolean) => void options.push(`${flag.startsWith("<") ? flag : camel(flag)}${maybe ? "?" : ""}: ${v ? (/^["']/.test(v) ? v : JSON.stringify(v)) : "true"}`);
   for (const t of words.matchAll(/\[(--[^\]]+)\](?:\.\.\.)?|(--(?:<[^>]+>|[\w-]+))(?: (<[^>]+>|"[^"]*"|'[^']*'))?(?:\.\.\.)?|- <<.*|<<.*|\[([^\]]+)\](\.\.\.)?|"[^"]*"|<[^>]+>(?:\.\.\.)?|\S+/g)) {
-    if (t[1]) for (const one of t[1].split("|")) named(.../^--(<[^>]+>|[\w-]+)\s*(.*)$/.exec(one)!.slice(1, 3) as [string, string], true);
+    if (t[1]) for (const one of t[1].split(/\s*\|\s*(?=--)/)) named(.../^--(<[^>]+>|[\w-]+)\s*(.*)$/.exec(one)!.slice(1, 3) as [string, string], true);
     else if (t[2]) named(t[2].slice(2), t[3], false);
     else if (/^(- )?<</.test(t[0]) || t[0] === "-") options.push("input: `...`");
     else if (t[4] === "options") options.push("...options");

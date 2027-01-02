@@ -2,6 +2,16 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.97 (2027-01-02)
+
+### What's new
+
+- **Connect an MCP server from the chat again.** Give Emplio the server's address and it adds it, then shows you a button to sign in.
+
+### For developers
+
+- `inCode` no longer fails on a usage line with `[--on | --off]`, which broke `emplio.mcp.help()` and any `emplio.mcp` call answered with its usage.
+
 ## 1.4.96 (2027-01-02)
 
 ### What's new
