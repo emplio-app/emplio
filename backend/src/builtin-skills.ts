@@ -29,12 +29,14 @@ function load() {
   const paths = ROOTS.filter((r) => existsSync(r)).flatMap((root) => walk(root).map((p) => [root, p] as const));
   const files = paths.sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(([root, p]): File => {
     const bytes = new Uint8Array(readFileSync(p));
-    return { path: relative(root, p), bytes, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 16) };
+    // "/" even on a Windows server: these are paths on the Linux computer, and SKILL.md is found by them
+    return { path: relative(root, p).replaceAll("\\", "/"), bytes, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 16) };
   });
   const skills = files.flatMap((f) => {
     const name = /^([^/_][^/]*)\/SKILL\.md$/.exec(f.path)?.[1];
     if (!name) return [];
-    const md = new TextDecoder().decode(f.bytes);
+    // a Windows checkout may have CRLF line ends, which hid every description and "listed: no"
+    const md = new TextDecoder().decode(f.bytes).replaceAll("\r\n", "\n");
     return [{ name, description: describe(md), scope: "emplio" as const, md }];
   });
   const version = createHash("sha256").update(files.map((f) => `${f.hash} ${f.path}`).join("\n")).digest("hex").slice(0, 16);

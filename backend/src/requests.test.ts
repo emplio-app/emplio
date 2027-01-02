@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+
+// needs a Linux computer's shell and Python
+const linuxOnly = test.skipIf(process.platform === "win32");
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +34,7 @@ const CALLS: [string, ...unknown[]][] = [
   ["files.share", "ab12cd34"],
   ["team.list"],
 ];
-test("every call asks for the same thing here as the command does on a computer", () => {
+linuxOnly("every call asks for the same thing here as the command does on a computer", () => {
   const home = mkdtempSync(join(tmpdir(), "requests-"));
   writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
   for (const [path, ...given] of CALLS) {

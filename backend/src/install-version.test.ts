@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+
+// needs a Linux computer's shell and Python
+const linuxOnly = test.skipIf(process.platform === "win32");
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,7 +9,7 @@ import { dirname, join } from "node:path";
 process.env.CODE_MODE = "0"; // no pip in a test
 const { forgetInstalled, installEmplio, missingEmplio } = await import("./sandbox");
 
-test("emplio's files go to a computer once per version, and again only when they went missing", async () => {
+linuxOnly("emplio's files go to a computer once per version, and again only when they went missing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "install-version-"));
   const at = (p: string) => p.replaceAll("/work", join(dir, "work"));
   mkdirSync(at("/work/tmp"), { recursive: true });

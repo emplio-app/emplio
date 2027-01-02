@@ -1,6 +1,7 @@
 // Emplio for the desktop: the Emplio web app in its own window, and, while it is open and awake, this computer's folder
 // and Chrome for Emplio to work with (the server decides when; see backend/src/devices.ts). Close the lid, quit the
 // app (Cmd+Q keeps it in the menu bar; "Quit Emplio completely" ends it) or lose the connection and the cloud computer and browser carry on from the last save.
+import { execFile } from "node:child_process";
 import { rmSync, readdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
@@ -24,6 +25,15 @@ if (process.argv.includes("--warmup")) app.exit(0);
 const first = app.requestSingleInstanceLock();
 // exit, not quit: quit still lets "ready" run, and the second copy flashed a blank window of its own
 if (!first) app.exit(0);
+
+// Windows takes a notification's name and logo from the app's ID in the registry; without it, run from source, they
+// are Electron's
+if (process.platform === "win32") {
+  const id = "app.emplio.desktop";
+  app.setAppUserModelId(id);
+  for (const [name, value] of [["DisplayName", "Emplio"], ["IconUri", join(import.meta.dirname, "logo.png")]])
+    execFile("reg", ["add", `HKCU\\Software\\Classes\\AppUserModelId\\${id}`, "/v", name, "/d", value, "/f"], () => {});
+}
 
 // The agent's browser is inside this window (pane.js) and reached over the app's own DevTools port, on this computer only.
 // The port is picked by the system and written to a file in the app's folder. Only by the copy that stays: a second

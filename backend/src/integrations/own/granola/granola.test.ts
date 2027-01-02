@@ -9,7 +9,8 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 beforeAll(() => {
-  process.env.ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
+  // another test file may have left a short one behind
+  if (Buffer.from(process.env.ENCRYPTION_KEY ?? "", "base64").length !== 32) process.env.ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.WEBHOOK_URL = "https://api.test";
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
