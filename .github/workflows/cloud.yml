@@ -1,9 +1,9 @@
 name: Emplio Cloud
-# Going live: a push to `production` here deploys emplio.app and runs Emplio Cloud's private checks.
-# Those run and log in its own repo. Only in this repo, and only once its token is set: forks skip this.
+# The spare way to go live, by hand: deploys emplio.app and runs Emplio Cloud's private checks, which run and log in
+# its own repo. Releases normally go out from the maintainer's computer, and `production` then marks what's live.
+# Only in this repo, and only once its token is set: forks skip this.
 on:
-  push:
-    branches: [production]
+  workflow_dispatch:
 jobs:
   tell:
     if: github.repository == 'emplio-app/emplio'

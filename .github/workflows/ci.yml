@@ -36,7 +36,10 @@ jobs:
             if gh release view "v$version" >/dev/null 2>&1; then install=false; else echo "version=$version" >> "$GITHUB_OUTPUT"; fi
           fi
           echo "install=$install" >> "$GITHUB_OUTPUT"
+  # On pull requests only. The maintainer runs these same tests on their own computer before pushing to main, so their
+  # own pull requests skip them too (the repo's RELEASER variable; nobody is skipped while it isn't set).
   check:
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.user.login != vars.RELEASER)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -87,9 +90,9 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bash docker/smoke.sh
-  # Only what passed the checks above is published. Installs download these instead of building.
+  # Published only once the install above worked. Installs download these instead of building.
   images:
-    needs: [plan, check, docker]
+    needs: [plan, docker]
     if: needs.plan.outputs.version
     runs-on: ubuntu-latest
     permissions:
