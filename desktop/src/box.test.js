@@ -52,6 +52,13 @@ test("a command can be cancelled", async () => {
   expect(r.result).not.toContain("late");
 });
 
+test("a program a command leaves running doesn't keep the command running", async () => {
+  const started = Date.now();
+  const r = await boxes.run(8, p("sleep 4 & echo hi"));
+  expect(r).toEqual({ exitCode: 0, result: "hi\n" });
+  expect(Date.now() - started).toBeLessThan(3500);
+});
+
 test("files go in and out under /work only", async () => {
   await boxes.write(p("", { path: "/work/tmp/in.bin", b64: Buffer.from("héllo").toString("base64") }));
   expect(Buffer.from((await boxes.read(p("", { path: "/work/tmp/in.bin" }))).b64, "base64").toString()).toBe("héllo");
