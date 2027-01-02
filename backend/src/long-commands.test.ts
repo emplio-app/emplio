@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+
+// needs a Linux computer's shell and Python
+const linuxOnly = test.skipIf(process.platform === "win32");
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +50,7 @@ test("a step that starts by sleeping isn't run; a short pause or a sleep later o
 
 const KERNEL = join(import.meta.dir, "python/kernel.py");
 
-test("a background run stops at its limit, says so as its log's last line, and tells the server", async () => {
+linuxOnly("a background run stops at its limit, says so as its log's last line, and tells the server", async () => {
   const work = mkdtempSync(join(tmpdir(), "work-"));
   const log = join(work, "run.log");
   let told = "";
@@ -65,7 +68,7 @@ test("a background run stops at its limit, says so as its log's last line, and t
   expect(told).toContain("[background run ended: stopped at its time limit of 1 seconds]");
 }, 15_000);
 
-test("a background run that ends by itself says its exit code", async () => {
+linuxOnly("a background run that ends by itself says its exit code", async () => {
   const work = mkdtempSync(join(tmpdir(), "work-"));
   const p = Bun.spawn(["python3", KERNEL, "once"], { stdin: new Blob(["raise SystemExit(3)"]), env: { PATH: process.env.PATH!, EMPLIO_WORK: work, EMPLIO_LIMIT: "60" } });
   const out = await new Response(p.stdout).text();
@@ -80,13 +83,13 @@ const py = (code: string) => {
   return { out: p.stdout.toString().trim(), err: p.stderr.toString() };
 };
 
-test("wait_until returns what the check found, checking no faster than every 5 seconds", () => {
+linuxOnly("wait_until returns what the check found, checking no faster than every 5 seconds", () => {
   const { out, err } = py(`n = [0]\ndef check():\n    n[0] += 1\n    return n[0] >= 3 and "paid"\nprint(emplio.wait_until(check, every=1, timeout=60), n[0], slept)`);
   expect(err).toBe("");
   expect(out).toBe("paid 3 [5, 5]");
 });
 
-test("wait_until gives up at its time limit and says so", () => {
+linuxOnly("wait_until gives up at its time limit and says so", () => {
   const { err } = py(`emplio.wait_until(lambda: None, every=5, timeout=12)`);
   expect(err).toContain("TimeoutError: still not ready after 12s (3 checks)");
 });

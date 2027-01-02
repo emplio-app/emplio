@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Boxes } from "./box.js";
+import { Tools } from "./tools.js";
 
 // on Windows the first command fetches and unpacks Git for Windows
 if (process.platform === "win32") setDefaultTimeout(180_000);
@@ -12,6 +13,8 @@ const p = (command, extra = {}) => ({ box: "11112222-0000", name: "Acme", comman
 beforeAll(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), "emplio-box-")));
   boxes = new Boxes(base);
+  // kept between runs, so Git and Python are fetched once, not every time
+  boxes.tools = new Tools(join(tmpdir(), "emplio-test-tools"));
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -22,10 +25,10 @@ test("commands see /work as their folder and print it as /work", async () => {
 });
 
 test("a command can't write outside the folder, or read the person's keys", async () => {
-  const w = await boxes.run(2, p(`echo x > "${process.env.HOME}/emplio-should-not-exist" 2>&1; echo code=$?`));
+  const w = await boxes.run(2, p(`echo x > "${homedir()}/emplio-should-not-exist" 2>&1; echo code=$?`));
   expect(w.result).toContain("code=1");
-  expect(existsSync(join(process.env.HOME, "emplio-should-not-exist"))).toBe(false);
-  const rd = await boxes.run(3, p(`ls "${process.env.HOME}/Documents" 2>&1; echo code=$?`));
+  expect(existsSync(join(homedir(), "emplio-should-not-exist"))).toBe(false);
+  const rd = await boxes.run(3, p(`ls "${homedir()}/Documents" 2>&1; echo code=$?`));
   expect(rd.result).toMatch(/not permitted|Permission denied/);
 });
 
@@ -67,7 +70,7 @@ test("a background command keeps running after the command that started it", asy
 test("with full access on (the Mac's Settings), a command runs unfenced", async () => {
   if (process.platform !== "darwin") return;
   const open = new Boxes(base, { fullAccess: () => true });
-  const out = join(process.env.HOME, `emplio-full-access-${process.pid}`);
+  const out = join(homedir(), `emplio-full-access-${process.pid}`);
   try {
     const r = await open.run(99, p(`echo x > "${out}" && echo ok`));
     expect(r.result).toBe("ok\n");

@@ -12,7 +12,8 @@ const who = { workspaceId: ws!.id, userId: user!.id, role: "owner" as const };
 const url = async () => (await db.query.workspaces.findFirst({ where: eq(workspaces.id, ws!.id) }))!.dataDb;
 afterAll(async () => {
   const made = await url();
-  if (made?.startsWith("file:")) await rm(made.slice(5), { force: true });
+  // Windows keeps the open database file locked, so there it is left behind
+  if (made?.startsWith("file:")) await rm(made.slice(5), { force: true }).catch((e) => { if (process.platform !== "win32") throw e; });
   await db.delete(workspaces).where(eq(workspaces.id, ws!.id));
   await db.delete(users).where(eq(users.id, user!.id));
 });

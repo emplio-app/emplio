@@ -33,7 +33,8 @@ function mac(allow: boolean) {
   return { conn: attach({ id: crypto.randomUUID(), userId: "u1", name: "mac" }, socket), app };
 }
 
-test("a local MCP server's tools can be listed and called through the device link", async () => {
+// the app starts these through a Unix shell only (desktop/src/mcp.js); Windows without $SHELL has none yet
+test.skipIf(process.platform === "win32" && !process.env.SHELL)("a local MCP server's tools can be listed and called through the device link", async () => {
   const { conn, app } = mac(true);
   const client = new Client({ name: "t", version: "1" });
   await client.connect(new DeviceTransport(conn, "k1", `bun ${import.meta.dir}/test-fixtures/echo-mcp.ts`));

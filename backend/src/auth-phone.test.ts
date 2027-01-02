@@ -164,6 +164,8 @@ test("a typed email never joins a number: without its own sign-in the old accoun
 });
 
 test("five wrong codes kill the code, even the right one after, until a new one is sent", async () => {
+  // a new number must be allowed to ask for a code, whatever the local .env says
+  delete process.env.SIGNUPS_CLOSED;
   const phone = number();
   const go = browser();
   await go("/auth/phone/start", { phone: `+${phone}` });

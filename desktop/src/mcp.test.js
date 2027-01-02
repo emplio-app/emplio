@@ -15,7 +15,10 @@ test("a command the person refuses never runs", async () => {
   expect(sent).toEqual([{ ev: "mcp.closed", key: "a", e: "the person said no on their Mac" }]);
 });
 
-test("an allowed command's lines come back, messages go in, and it is remembered", async () => {
+// ponytail: local MCP runs through a Unix shell only (mcp.js); Windows without $SHELL has none yet
+const noShell = process.platform === "win32" && !process.env.SHELL;
+
+test.skipIf(noShell)("an allowed command's lines come back, messages go in, and it is remembered", async () => {
   const { mcp, sent, known } = setup(true);
   // answers each line it is given with the same line wrapped
   await mcp.open({ key: "b", command: `while read l; do echo "got $l"; done` });
@@ -26,7 +29,7 @@ test("an allowed command's lines come back, messages go in, and it is remembered
   mcp.close({ key: "b" });
 });
 
-test("a command that fails says why", async () => {
+test.skipIf(noShell)("a command that fails says why", async () => {
   const { mcp, sent } = setup(true);
   await mcp.open({ key: "c", command: "echo nope >&2; exit 3" });
   await wait(500);

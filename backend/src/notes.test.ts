@@ -93,4 +93,5 @@ test.skipIf(!process.env.GITEA_TOKEN)("a page of the owners' folder is seen by t
   expect(await pagePeopleOf(as(ana!), "pay")).toBeNull();
   await setPagePeople(who, "pay", []);
   expect((await sharedWith(ws!.id, ana!.id)).test("pay/2026.md")).toBe(false);
-});
+  // several trips to Gitea: over 5 seconds on a Windows laptop
+}, 30_000);

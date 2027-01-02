@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+
+// needs a Linux computer's shell and Python
+const linuxOnly = test.skipIf(process.platform === "win32");
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +16,7 @@ const py = (code: string, env: Record<string, string> = {}) => {
   return { out: p.stdout.toString(), err: p.stderr.toString(), home };
 };
 
-test("input= reaches commands that read it after a '-'", () => {
+linuxOnly("input= reaches commands that read it after a '-'", () => {
   const { out, err } = py(`print(emplio.automations.add("daily", input="---\\nwhen: manual\\n---\\nhi"))\nprint(emplio.db.sql(input="select 1"))\nprint(emplio.apps.run("gmail.send", input="{}"))`);
   expect(err).toBe("");
   const [auto, sql, app] = out.trim().split("\n").map((l) => JSON.parse(l.replace(/'/g, '"')));
@@ -23,13 +26,13 @@ test("input= reaches commands that read it after a '-'", () => {
   expect(app.args).toEqual(["apps", "run", "gmail.send", "-"]);
 });
 
-test("options go in as flags, due_date= as --due-date, numbers as text", () => {
+linuxOnly("options go in as flags, due_date= as --due-date, numbers as text", () => {
   const { out, err } = py(`print(emplio.jobs.start("payment chase", client="Northwind", amount=85000, due_date="2026-12-01"))`);
   expect(err).toBe("");
   expect(JSON.parse(out.trim().replace(/'/g, '"')).args).toEqual(["jobs", "start", "payment chase", "--client", "Northwind", "--amount", "85000", "--due-date", "2026-12-01"]);
 });
 
-test("Stop ends what the code started, not just Python", async () => {
+linuxOnly("Stop ends what the code started, not just Python", async () => {
   const work = mkdtempSync(join(tmpdir(), "work-"));
   const p = Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "stop"], {
     // the program writes the file itself: a shell that ran it is killed by Python either way
@@ -67,24 +70,24 @@ async function stopMidway(code: string, waitMs: number) {
   return { work, alive };
 }
 
-test("Stop force-ends a program that ignores the interrupt, after a short grace", async () => {
+linuxOnly("Stop force-ends a program that ignores the interrupt, after a short grace", async () => {
   const { work, alive } = await stopMidway(`sh("python3 -c \\"import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(5); open('WORK/ran', 'w')\\" && true")`, 6000);
   expect(existsSync(join(work, "ran"))).toBe(false);
   expect(alive).toBe(true); // Python stopped by itself: the session is kept
 }, 15_000);
 
-test("Stop ends a session whose Python won't stop, so the computer is freed", async () => {
+linuxOnly("Stop ends a session whose Python won't stop, so the computer is freed", async () => {
   const { alive } = await stopMidway(`import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(30)`, 7000);
   expect(alive).toBe(false);
 }, 15_000);
 
-test("Stop ends a wait_until mid-wait: no more checks after it", async () => {
+linuxOnly("Stop ends a wait_until mid-wait: no more checks after it", async () => {
   const { work, alive } = await stopMidway(`emplio.wait_until(lambda: open("WORK/checks", "a").write("x") and False, every=5, timeout=60)`, 6000);
   expect(readFileSync(join(work, "checks"), "utf8")).toBe("x");
   expect(alive).toBe(true);
 }, 15_000);
 
-test("Stop leaves alone what an earlier step left running (a server, a watcher)", async () => {
+linuxOnly("Stop leaves alone what an earlier step left running (a server, a watcher)", async () => {
   const work = mkdtempSync(join(tmpdir(), "work-"));
   const step = (code: string) =>
     Bun.spawn(["python3", join(import.meta.dir, "python/kernel.py"), "run", "keep"], { stdin: new Blob([code]), env: { PATH: process.env.PATH!, EMPLIO_WORK: work } });

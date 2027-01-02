@@ -199,8 +199,14 @@ export class Boxes {
     let why = null;
     const stop = (reason) => {
       why ??= reason;
-      if (WIN) execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
-      else
+      if (WIN) {
+        // Git Bash's fork breaks Windows' parent links, so taskkill's tree alone leaves `sleep` and the like running.
+        // Its process group goes first, asked from a fenced bash (only Low sees Low), then the tree. setsid stays.
+        const group = `for d in /proc/[0-9]*; do [ "$(<$d/winpid)" = ${child.pid} ] && kill -9 -- -$(<$d/pgid); done 2>/dev/null`;
+        execFile(this.tools.bash(), ["--noprofile", "--norc", "-c", group], { windowsHide: true }, () =>
+          execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {}),
+        );
+      } else
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch {}

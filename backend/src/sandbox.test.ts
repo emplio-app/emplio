@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+
+// needs a Linux computer's shell and Python
+const linuxOnly = test.skipIf(process.platform === "win32");
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +9,7 @@ import { afterTrailer, ask, collectOut, commandEnded, commandStarted, commandLis
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
-test("out/ is listed with each file's time and size, so a changed file reads as changed", () => {
+linuxOnly("out/ is listed with each file's time and size, so a changed file reads as changed", () => {
   const dir = mkdtempSync(join(tmpdir(), "list-out-"));
   mkdirSync(join(dir, "out/sub"), { recursive: true });
   writeFileSync(join(dir, "out/a.txt"), "x");
@@ -173,7 +176,7 @@ test("a command that drives the browser is spotted, from the shell or from Pytho
   for (const c of ["emplio web read x", "echo a browser", "emplio browsers"]) expect(usesBrowser(c)).toBe(false);
 });
 
-test("a failed browser step shows at the end of the result even when the command hides its output", async () => {
+linuxOnly("a failed browser step shows at the end of the result even when the command hides its output", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   // stands in for agent-browser: `click @bad` is refused, anything else works
@@ -206,7 +209,7 @@ test("a failed browser step shows at the end of the result even when the command
   rmSync(home, { recursive: true });
 });
 
-test("code that doesn't say emplio browser (a saved tool) gets the chat's browser at its first browser command", async () => {
+linuxOnly("code that doesn't say emplio browser (a saved tool) gets the chat's browser at its first browser command", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   // stands in for agent-browser: says which browser it was pointed at
@@ -246,7 +249,7 @@ test("code that doesn't say emplio browser (a saved tool) gets the chat's browse
   rmSync(home, { recursive: true });
 });
 
-test("a request with no clear answer isn't done again after the step: it may already have gone out", async () => {
+linuxOnly("a request with no clear answer isn't done again after the step: it may already have gone out", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
   let status = 500;
@@ -273,7 +276,7 @@ test("a request with no clear answer isn't done again after the step: it may alr
   rmSync(home, { recursive: true });
 });
 
-test("the page's calls show once, without secrets, and send repeats them with the login", async () => {
+linuxOnly("the page's calls show once, without secrets, and send repeats them with the login", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   const page = "https://app.test/home";
@@ -362,7 +365,7 @@ elif "url" in a: print(${JSON.stringify(page)})
   rmSync(home, { recursive: true });
 });
 
-test("an old site's whole-page form save is listed and kept like any call, but its sign-in form never is", async () => {
+linuxOnly("an old site's whole-page form save is listed and kept like any call, but its sign-in form never is", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   const form = "https://old.test/invoices/12/edit";
@@ -409,7 +412,7 @@ elif "url" in a: print(${JSON.stringify(form)})
   rmSync(home, { recursive: true });
 });
 
-test("a busy page lists its 5 newest calls, counts the rest and looks closer at only those 5", async () => {
+linuxOnly("a busy page lists its 5 newest calls, counts the rest and looks closer at only those 5", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   const records = Array.from({ length: 7 }, (_, i) => ({ requestId: `R${i}`, method: "GET", url: `https://busy.test/api/n${i}`, status: 200, resourceType: "Fetch", mimeType: "application/json", headers: {} }));
@@ -441,7 +444,7 @@ elif "url" in a: print("https://busy.test/")
   rmSync(home, { recursive: true });
 });
 
-test("emplio browser run: a saved script drives the browser, takes arguments, and stops at the first failed step", async () => {
+linuxOnly("emplio browser run: a saved script drives the browser, takes arguments, and stops at the first failed step", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\ncase "$*" in *@bad*) echo "✗ covered" >&2; exit 1;; *) echo "did $*";; esac\n`, { mode: 0o755 });
@@ -469,7 +472,7 @@ test("emplio browser run: a saved script drives the browser, takes arguments, an
   rmSync(home, { recursive: true });
 });
 
-test("emplio report reads what's on stdin, and the old agent commands say what to do instead", async () => {
+linuxOnly("emplio report reads what's on stdin, and the old agent commands say what to do instead", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   writeFileSync(join(home, "emplio"), EZ, { mode: 0o755 });
   const key = `test${Date.now()}`;
@@ -493,7 +496,7 @@ test("emplio report reads what's on stdin, and the old agent commands say what t
   expect(guessed.err).toStartWith("error: emplio skill: no such command\nusage: emplio <command>");
 });
 
-test("a browser size Emplio set is put back before each later command, for that browser only", async () => {
+linuxOnly("a browser size Emplio set is put back before each later command, for that browser only", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   // stands in for agent-browser: writes down every call it gets
@@ -515,7 +518,7 @@ test("a browser size Emplio set is put back before each later command, for that 
   rmSync(home, { recursive: true, force: true });
 });
 
-test("clicking a dropdown by position says to pick its option by name instead", async () => {
+linuxOnly("clicking a dropdown by position says to pick its option by name instead", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\ncase "$*" in *eval*) echo '"SELECT|#status|Pending, Shipped"' ;; *) echo done ;; esac\n`, { mode: 0o755 });
@@ -528,7 +531,7 @@ test("clicking a dropdown by position says to pick its option by name instead", 
 });
 
 // #390: the dropdown check's pattern once matched everything, so no spot was ever clicked (8 of 8 refused, Nov 26-28)
-test("clicking a plain spot by position moves the mouse there and clicks", async () => {
+linuxOnly("clicking a plain spot by position moves the mouse there and clicks", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\ncase "$*" in *eval*) echo '"320 160"' ;; *) echo done ;; esac\n`, { mode: 0o755 });
@@ -542,7 +545,7 @@ test("clicking a plain spot by position moves the mouse there and clicks", async
   rmSync(home, { recursive: true, force: true });
 });
 
-test("a step that changes the page answers with what's new on it, and says so when nothing changed", async () => {
+linuxOnly("a step that changes the page answers with what's new on it, and says so when nothing changed", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   // stands in for agent-browser: the page is a file; clicking Save adds a message, Cancel does nothing
@@ -566,7 +569,7 @@ esac
   rmSync(home, { recursive: true, force: true });
 });
 
-test("close asks the server to stop the browser, and later browser steps in that command stop", async () => {
+linuxOnly("close asks the server to stop the browser, and later browser steps in that command stop", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\necho done\n`, { mode: 0o755 });
@@ -582,7 +585,7 @@ test("close asks the server to stop the browser, and later browser steps in that
   rmSync(out.match(/\t@(\S+)/)![1], { force: true });
 });
 
-test("a size the browser said yes to but didn't take goes to the server, and later browser steps in that command stop", async () => {
+linuxOnly("a size the browser said yes to but didn't take goes to the server, and later browser steps in that command stop", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   // stands in for a browser whose size is fixed: says done, stays 1280 wide
@@ -601,7 +604,7 @@ test("a size the browser said yes to but didn't take goes to the server, and lat
   rmSync(file!, { force: true });
 });
 
-test("on a person's own computer, its folder's paths reach the server as /work ones, and skills are found there", async () => {
+linuxOnly("on a person's own computer, its folder's paths reach the server as /work ones, and skills are found there", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   const work = join(home, "my work");
   mkdirSync(join(work, "company/skillset/quote"), { recursive: true });
@@ -618,7 +621,7 @@ test("on a person's own computer, its folder's paths reach the server as /work o
   rmSync(home, { recursive: true });
 });
 
-test("a folder with its own .git is saved as files, its history kept aside", async () => {
+linuxOnly("a folder with its own .git is saved as files, its history kept aside", async () => {
   const work = mkdtempSync(join(tmpdir(), "emplio-"));
   const sh = (c: string, cwd = work) => Bun.spawnSync(["/bin/bash", "-c", c], { cwd, env: { PATH: process.env.PATH!, HOME: work, GIT_CONFIG_NOSYSTEM: "1" } }).stdout.toString();
   sh(`git init -q company && cd company && git -c user.email=a@b -c user.name=a commit -q --allow-empty -m init && mkdir -p projects/tool && cd projects/tool && git init -q && echo hi > a.txt && git add a.txt && git -c user.email=a@b -c user.name=a commit -q -m x`);
@@ -653,7 +656,7 @@ test("each command in the code-mode list is a real command, with flags it really
 });
 
 
-test("out/ and the member check come back with the command itself, its output and exit code untouched", () => {
+linuxOnly("out/ and the member check come back with the command itself, its output and exit code untouched", () => {
   const dir = mkdtempSync(join(tmpdir(), "after-"));
   mkdirSync(join(dir, "out"), { recursive: true });
   writeFileSync(join(dir, "out/a.txt"), "x");
@@ -685,7 +688,7 @@ test("a pickup from the command's end trusts what this server last stored over i
   expect(stored).toEqual([]);
 });
 
-test("forget asks the server to clear those sites, without touching the browser tool", async () => {
+linuxOnly("forget asks the server to clear those sites, without touching the browser tool", async () => {
   const home = mkdtempSync(join(tmpdir(), "emplio-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/agent-browser"), `#!/bin/bash\necho "$*" >> "$HOME/calls"\necho done\n`, { mode: 0o755 });
