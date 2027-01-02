@@ -66,6 +66,7 @@ import { AnswerBar, type BarItem, together } from "@/components/chat/answer-bar"
 import { loginKey, savedWords, useLogins } from "@/components/logins/save-login";
 import { SavedNotes } from "@/components/chat/saved-notes";
 import { ReportButton } from "@/components/chat/report-reply";
+import { endsWantingFiles } from "@/lib/opens-files";
 import { aboutOpen, ASK_FOOT, Composer, DropOverlay, dropInto, keepDraft, keptDraft, useComposer } from "@/components/chat/composer";
 import { MessageAttachments, SAY_FILES, SAY_META, SAY_TEXT } from "@/components/chat/attachments";
 import { QuoteButton, QuotedText, addQuote } from "@/components/chat/quote";
@@ -629,6 +630,8 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const nextStepAfter = useRef(status);
   const lastRef = useRef<string | undefined>(undefined);
   const closedFor = useRef<string | undefined>(undefined);
+  // the reply whose "Attach files" card they closed
+  const [noFiles, setNoFiles] = useState<string | undefined>();
   lastRef.current = messages.at(-1)?.id;
   useEffect(() => {
     const wasBusy = nextStepAfter.current === "submitted" || nextStepAfter.current === "streaming";
@@ -697,6 +700,9 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
     ...(asking && openAsks.length ? [{ kind: "ask" as const, key: openAsks[0]!.id, cards: openAsks }] : []),
     ...(quiet && !openAsks.length && !openLogins.length && nextStep ? [{ kind: "next" as const, key: `next-${lastId}`, card: nextStep }] : []),
   ];
+  // it asked for files in its own words, with no card: the button that picks them
+  if (!barItems.length && quiet && status === "ready" && last?.role === "assistant" && noFiles !== last.id && endsWantingFiles(textOf(last)))
+    barItems.push({ kind: "next", key: `files-${last.id}`, card: { summary: "", question: "Send me the files", buttons: ["Attach files"] } });
   // the last reply's questions show as one line in the reply from the moment they're asked, even while the reply is
   // still being written: the card itself comes up in the bar once it ends (showing), so it never jumps from one to the other
   const lastAsks = last?.role === "assistant" ? last.parts.flatMap((p) => (isStep(p.type) ? ((p as { output?: { asks?: AskCardData[] } }).output?.asks ?? []) : [])) : [];
@@ -729,6 +735,7 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   );
   const closeNextStep = () => {
     closedFor.current = lastRef.current;
+    setNoFiles(lastRef.current);
     setNextStep(null);
   };
 

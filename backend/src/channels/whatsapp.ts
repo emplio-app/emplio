@@ -5,25 +5,25 @@
 // Meta's rules this file is shaped by:
 // - 24-hour window: for 24 hours after their last message anything can be sent; after that only an approved
 //   template. What Emplio says meanwhile is held on their link and one notice template goes out; its "Show details"
-//   button (or any message from them) opens the window again and the held messages follow.
+//   button (or any message from them) opens the window again and what was held follows as one catch-up message.
 // - Sent messages can't be edited and buttons can't be taken off, so a checklist goes out at the start and
 //   when it's done, and a tap on a decided OK just says so.
 // ponytail: one number (WHATSAPP_PHONE_NUMBER_ID). A number per business (Meta's Embedded Signup) means a
 // numbers table and the phone number id on each link; the rest of this file stays the same.
-import type { Approval } from "@emplio/shared";
+import { SILENT, type Approval } from "@emplio/shared";
 import type { UIMessage } from "ai";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { decide, moveOn } from "../approvals";
 import { personFor } from "../automations";
 import { freshStart, steer } from "../chat";
 import { cloud } from "../cloud";
 import { db } from "../db";
-import { channelLinks, users } from "../db/schema";
+import { approvals, channelLinks, users } from "../db/schema";
 import { storeFile, transcribe } from "../files";
 import { connectLink } from "../integrations";
-import { askText, claimPhone, converse, findLink, gather, inLine, link, mainChat, membershipsOf, setLink, tokenUser, userByConfirmedPhone, type Channel, type Link, type Notice, type Out } from ".";
+import { askText, chatLink, claimPhone, converse, findLink, gather, inLine, link, mainChat, membershipsOf, setLink, tokenUser, userByConfirmedPhone, type Channel, type Link, type Notice, type Out } from ".";
 
 type Json = Record<string, any>;
 const env = () => ({
@@ -225,16 +225,46 @@ const sendTemplate = (to: string, name: TemplateName, params: string[]) =>
     template: { name, language: { code: "en" }, components: [{ type: "body", parameters: params.map((p) => ({ type: "text", text: templateText(p, p === params.at(-1) ? 120 : 60) })) }] },
   });
 
-// They're back: what waited goes out, oldest first.
-async function sendHeld(l: Link) {
+const CATCH_UP = 3; // how many held notes, and how many OKs, someone coming back is sent
+
+// Everything that waited as one message: a few as they are, more as a count and the latest few. `first`: they tapped
+// the notice, which told of the oldest, so that one is in it too. All of it is in their Emplio chat already.
+export function catchUp(held: string[], link: string, first = false) {
+  const texts = held.map((t) => t.replaceAll(SILENT, "").trim()).filter(Boolean);
+  if (texts.length < 2) return texts[0] ?? null;
+  // one link to the chat at the end, not one under each
+  const short = (t: string) => {
+    const s = t.replace(/\s*\[More in Emplio\]\([^)]*\)\s*$/, "");
+    return s.length > 600 ? `${s.slice(0, 599)}…` : s;
+  };
+  const shown = texts.length <= CATCH_UP ? texts : first ? [texts[0]!, ...texts.slice(1 - CATCH_UP)] : texts.slice(-CATCH_UP);
+  const more = texts.length - shown.length;
+  return [
+    more ? `**${texts.length} updates while you were away.** A few of them:` : "**While you were away:**",
+    ...shown.map(short),
+    more ? `[See the other ${more} in Emplio](${link})` : `[Open Emplio](${link})`,
+  ].join("\n\n");
+}
+
+// They're back: what waited goes out as one message, then the latest OKs still waiting for an answer.
+async function sendHeld(l: Link, tappedNotice: boolean) {
   const held = await oneAtATime(l.address, async () => {
     const now = (await linkOf(l.address))?.held;
     if (now) await db.update(channelLinks).set({ held: null }).where(linkWhere(l.address));
     return now;
   });
   if (!held || (!held.texts.length && !held.approvals.length)) return false;
-  for (const t of held.texts) await say(l.address, t).catch((error) => console.error("whatsapp: sending a held message failed", error));
-  for (const a of held.approvals) await askOk(l.address, a).catch((error) => console.error("whatsapp: sending a held OK failed", error));
+  const ids = held.approvals.map((a) => a.id);
+  const open = ids.length
+    ? await db.select({ id: approvals.id }).from(approvals).where(and(inArray(approvals.id, ids), isNull(approvals.decision))).catch((error) => (console.error("whatsapp: reading held OKs failed", error), []))
+    : [];
+  const asks = held.approvals.filter((a) => open.some((o) => o.id === a.id)).slice(-CATCH_UP);
+  const note = held.texts.length
+    ? catchUp(held.texts, await mainChat(l.workspaceId, l.userId).then(chatLink, () => `${process.env.FRONTEND_URL ?? "https://emplio.app"}/home`), tappedNotice)
+    : null;
+  if (!note && !asks.length) return false;
+  if (note) await say(l.address, note).catch((error) => console.error("whatsapp: sending the catch-up failed", error));
+  for (const a of asks) await askOk(l.address, a).catch((error) => console.error("whatsapp: sending a held OK failed", error));
   return true;
 }
 
@@ -413,7 +443,7 @@ async function onMessage(msg: Json, address: string) {
     }
   }
   await db.update(channelLinks).set({ lastInboundAt: new Date() }).where(linkWhere(address));
-  const wasHeld = await sendHeld(l);
+  const wasHeld = await sendHeld(l, msg.type === "button");
   l = { ...l, held: null };
 
   // a template's "Show details": the held messages were what they asked for

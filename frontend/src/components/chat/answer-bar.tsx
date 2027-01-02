@@ -2,7 +2,7 @@
 
 import type { Approval, AskCard as Ask, NextStep, SaveLoginCard } from "@emplio/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, HashIcon, LockIcon, MessageCircleIcon, MessageCircleQuestionMarkIcon, PaperclipIcon, PencilIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Fields, titleOf } from "@/components/chat/approval-card";
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, approvalsQueryKey } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
+import { opensFiles, pickFiles, wantsFiles } from "@/lib/opens-files";
 import { cn } from "@/lib/utils";
 import { wordDiff } from "@/lib/word-diff";
 
@@ -474,7 +475,7 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
   };
   const options = likely(c);
   // a yes to a draft they fixed themselves: the fixed one goes with it
-  const say = (o: string) => answer(draft && text.trim() !== draft.trim() && !/^(no|not|don'?t|skip|cancel)\b/i.test(o) ? `${o}, with my edits:\n\n${text}` : o);
+  const say = (o: string) => (!typed && opensFiles(o) && pickFiles()) || answer(draft && text.trim() !== draft.trim() && !/^(no|not|don'?t|skip|cancel)\b/i.test(o) ? `${o}, with my edits:\n\n${text}` : o);
   const changes = draft ? options.filter((o) => CHANGES.test(o)) : [];
   const ticks = ticked[step]!;
   const other = ticks.includes(OTHER);
@@ -550,6 +551,14 @@ export function Questions({ cards, from, tell, more, typed }: { cards: Ask[]; fr
                   {o}
                 </Quiet>
               ))}
+            </Row>
+          )}
+          {/* files answer it: the chat box takes them, and the card stays till they're sent */}
+          {!options.length && !typed && wantsFiles(c.question) && (
+            <Row>
+              <Button type="button" className={wide} onClick={pickFiles} {...MAIN}>
+                <PaperclipIcon /> Attach files
+              </Button>
             </Row>
           )}
           {(typed || several) && <Reply key={step} hint={options.length ? (draft ? "Or say what to change" : "Or type a reply") : "Your answer"} main={!options.length} tell={answer} was={options.includes(said[step]!) ? "" : said[step]} />}
@@ -735,7 +744,7 @@ export function AnswerBar({
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
                 {current.card.buttons.map((b, i) => (
-                  <Button key={b} variant={i ? "secondary" : "default"} className="h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-left text-base font-semibold whitespace-normal" onClick={() => act(() => onNext(b, current.card.question))} {...(!i && MAIN)}>
+                  <Button key={b} variant={i ? "secondary" : "default"} className="h-auto min-h-11 max-w-full shrink rounded-2xl px-4 py-2 text-left text-base font-semibold whitespace-normal" onClick={() => (opensFiles(b) && pickFiles()) || act(() => onNext(b, current.card.question))} {...(!i && MAIN)}>
                     {b}
                   </Button>
                 ))}

@@ -2,6 +2,18 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.96 (2027-01-02)
+
+### What's new
+
+- **One WhatsApp message when you come back.** If you've been away, Emplio sends a single short catch-up with the latest updates and a link to the rest.
+- **Attach files in one tap.** When Emplio asks for a file, the button opens your files right away.
+- **What's new is easier to read**, with the main point of each line in bold.
+
+### For developers
+
+- Releases are tested and sent from the maintainer's computer; CI runs the tests on everyone else's pull requests.
+
 ## 1.4.95 (2027-01-01)
 
 ### What's new

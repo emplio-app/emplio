@@ -6,7 +6,7 @@ import { linkToken } from ".";
 import { db } from "../db";
 import { channelLinks, users, workspaceMembers, workspaces } from "../db/schema";
 import { cloud } from "../cloud";
-import { command, pieces, priceOf, signatureOk, templateText, toWhatsApp, tokenIn, whatsapp, whatsappRoutes, windowOpen } from "./whatsapp";
+import { catchUp, command, pieces, priceOf, signatureOk, templateText, toWhatsApp, tokenIn, whatsapp, whatsappRoutes, windowOpen } from "./whatsapp";
 
 process.env.ENCRYPTION_KEY ??= "test";
 Object.assign(process.env, { WHATSAPP_ACCESS_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "111", WHATSAPP_APP_SECRET: "secret", WHATSAPP_VERIFY_TOKEN: "verify", WHATSAPP_NUMBER: "+1 555 0100" });
@@ -106,11 +106,31 @@ test("in the window it's sent; after it, held behind one template until they tap
   expect((await theLink())?.held?.texts).toEqual(["First **note**", "Second note"]);
 
   await deliver({ type: "button", button: { text: "Show details", payload: "Show details" } });
-  await until(() => texts().length === 2);
-  expect(texts()).toEqual(["First *note*", "Second note"]);
+  await until(() => texts().length > 0);
+  await Bun.sleep(100);
+  // one message, however many waited
+  expect(texts().length).toBe(1);
+  expect(texts()[0]).toStartWith("*While you were away:*\n\nFirst *note*\n\nSecond note\n\nOpen Emplio: ");
   const l = await theLink();
   expect(l?.held).toBeNull();
   expect(windowOpen(l!)).toBe(true);
+});
+
+test("a long backlog comes as one message: a count, the latest few and a link", async () => {
+  const held = Array.from({ length: 49 }, (_, i) => `Note ${i + 1}\n\n[More in Emplio](https://x.com/chat/1)`);
+  expect(catchUp(held, "https://x.com/c")).toBe("**49 updates while you were away.** A few of them:\n\nNote 47\n\nNote 48\n\nNote 49\n\n[See the other 46 in Emplio](https://x.com/c)");
+  // the notice they tapped was about the first
+  expect(catchUp(held, "https://x.com/c", true)).toContain("Note 1\n\nNote 48\n\nNote 49");
+  expect(catchUp(["Only one"], "https://x.com/c")).toBe("Only one");
+  expect(catchUp(["[SILENT]\n\n[SILENT]"], "https://x.com/c")).toBeNull();
+
+  await db.update(channelLinks).set({ lastInboundAt: new Date(Date.now() - 6 * 24 * 3600_000), held: { texts: held, approvals: [] } }).where(and(eq(channelLinks.channel, "whatsapp"), eq(channelLinks.address, address)));
+  sent.length = 0;
+  await deliver({ type: "button", button: { text: "Show details", payload: "Show details" } });
+  await until(() => texts().length > 0);
+  await Bun.sleep(100);
+  expect(texts().length).toBe(1);
+  expect((await theLink())?.held).toBeNull();
 });
 
 test("a note of a known kind gets its own notice; one Meta hasn't approved falls back to the general one", async () => {

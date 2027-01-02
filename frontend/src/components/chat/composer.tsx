@@ -261,6 +261,7 @@ export function Composer({ c, onSend, placeholder, busy = false, status, onStop,
         <PromptInputTools>
           <input
             ref={fileInput}
+            data-attach=""
             type="file"
             multiple
             className="hidden"

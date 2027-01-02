@@ -55,6 +55,10 @@ const day = (date: string) => new Date(date).toLocaleDateString(undefined, { dat
 
 const changelogQuery = { queryKey: ["changelog"], queryFn: () => api<Release[]>("/changelog") };
 
+// changelog lines mark their main point in **bold**; nothing else of markdown is used in them
+const withBold = (text: string) =>
+  text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? <strong key={i} className="font-semibold">{part}</strong> : part));
+
 function Releases() {
   const { data } = useQuery(changelogQuery);
   if (!data) return <Skeleton className="h-24 w-full" />;
@@ -67,7 +71,7 @@ function Releases() {
           <ul className="mt-2 list-disc space-y-1 pl-4 text-sm">
             {r.changes.map((change) => (
               <li key={change.text}>
-                {change.text}
+                {withBold(change.text)}
                 {change.image && <img src={change.image} alt="" className="mt-1.5 w-full rounded-md border" />}
               </li>
             ))}
@@ -151,7 +155,7 @@ export function JustUpdated() {
           <DialogDescription>{slides.length > 1 ? `${i + 1} of ${slides.length}` : "Here's what's new."}</DialogDescription>
         </DialogHeader>
         <img key={i} src={slide.image} alt="" className="aspect-video w-full rounded-md border bg-muted object-contain" />
-        <p className="text-sm">{slide.text}</p>
+        <p className="text-sm">{withBold(slide.text)}</p>
         {slides.length > 1 && (
           <div className="flex justify-center gap-1.5">
             {slides.map((s, n) => (
