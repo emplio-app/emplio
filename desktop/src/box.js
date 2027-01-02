@@ -218,7 +218,17 @@ export class Boxes {
         out = Buffer.from(`could not start the command: ${error.message}`);
         done(127);
       });
-      child.on("close", (c, signal) => done(c ?? (signal ? 128 : 1)));
+      const end = (c, signal) => done(c ?? (signal ? 128 : 1));
+      child.on("close", end);
+      // a program the command started (a browser, say) holds the output open for as long as it runs: once the command
+      // itself is over, take what it printed and stop waiting
+      child.on("exit", (c, signal) =>
+        setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          end(c, signal);
+        }, 500),
+      );
     });
     clearTimeout(timer);
     if (id !== undefined) this.running.delete(id);

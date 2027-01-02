@@ -3,24 +3,43 @@
 import type { WorkingJob } from "@emplio/shared";
 import { ChevronDownIcon, MessageCircleQuestionMarkIcon, SquareIcon, XIcon } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrowserPanel, BrowserProvider, useLiveBrowser } from "@/components/chat/browser-panel";
-import { BrowserStrip } from "@/components/chat/phone-browser";
+import { BrowserStrip, isNarrow } from "@/components/chat/phone-browser";
 import { Need } from "@/components/home/need";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useTasks } from "@/lib/api";
 
 const NONE: never[] = [];
+// jobs whose browser has opened by itself: once each, also across leaving the chat and coming back
+const autoOpened = new Set<string>();
 
 // A job started from this chat, right in it: the step it's on, its browser live (a tap makes it big, to take over), and
 // what it needs from them: its question, till they write on in this chat (said). Nothing while that's answered, as it may
 // be the answer, passed on; then, if the job still waits, a line that opens the question again.
-// panel: where the big browser goes, beside the chat. watching: this one's is the big one
-export function WorkingJobRow({ w, said, replying, panel, watching, onWatch, onStop }: { w: WorkingJob; said?: { id: string; at?: string }; replying: boolean; panel: HTMLElement | null; watching: boolean; onWatch: () => void; onStop: () => void }) {
-  const live = useLiveBrowser(w.chatId, NONE, true);
+// panel: where the big browser goes, beside the chat. watching: this one's is the big one. Its browser opens there by
+// itself (not on a phone, where it would cover the chat). done: the job is over, and only its open browser still shows.
+// free: nothing else is beside the chat, so it may open by itself
+export function WorkingJobRow({ w, said, replying, panel, watching, done, free, onWatch, onStop }: { w: WorkingJob; said?: { id: string; at?: string }; replying: boolean; panel: HTMLElement | null; watching: boolean; done: boolean; free: boolean; onWatch: () => void; onStop: () => void }) {
+  // a finished job with no browser by now has none to show: stop looking
+  const [gaveUp, setGaveUp] = useState(false);
+  const live = useLiveBrowser(w.chatId, NONE, !gaveUp);
+  useEffect(() => {
+    if (!done || live.url) return;
+    const timer = setTimeout(() => setGaveUp(true), 15_000);
+    return () => clearTimeout(timer);
+  }, [done, live.url]);
+  // closed by them, it stays closed; and it never takes the place of what they're looking at
+  useEffect(() => {
+    if (!live.url || autoOpened.has(w.id) || isNarrow()) return;
+    autoOpened.add(w.id);
+    if (!free) return;
+    onWatch();
+    live.show();
+  }, [live, onWatch, free, w.id]);
   const task = useTasks().data?.find((t) => t.id === w.id);
   const asking = w.status === "asking";
   // a message just sent has no time yet: it's a new one since the question came up
@@ -32,6 +51,16 @@ export function WorkingJobRow({ w, said, replying, panel, watching, onWatch, onS
   const [opened, setOpened] = useState<string>();
   const small = wroteOn && opened !== `${at} ${said.id}`;
   const watch = () => (onWatch(), live.show());
+  const big =
+    watching &&
+    panel &&
+    createPortal(
+      <BrowserProvider value={live}>
+        <BrowserPanel />
+      </BrowserProvider>,
+      panel,
+    );
+  if (done) return big || null;
   if (task && small && replying) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -72,14 +101,7 @@ export function WorkingJobRow({ w, said, replying, panel, watching, onWatch, onS
         ) : (
           <BrowserStrip chat={w.chatId} resting={asking} onOpen={watch} />
         ))}
-      {watching &&
-        panel &&
-        createPortal(
-          <BrowserProvider value={live}>
-            <BrowserPanel />
-          </BrowserProvider>,
-          panel,
-        )}
+      {big}
     </div>
   );
 }

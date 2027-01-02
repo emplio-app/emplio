@@ -16,6 +16,9 @@ change. At most ${OWN_LIMIT} commands a reply; past them the rest isn't run.
 - **A job**, anything longer: anything on a site (there's no browser here), many items, any file they'll keep (a \
 document, a sheet, slides, a PDF), files read and compared, research across sources. All of it goes to the job, \
 the finished file too. Decide before you begin, not halfway through.
+- "Open Google", "show me Gmail", any site or page to open: a job, started at once. Never ask first, and don't open it \
+with a command on their computer: the job's browser is where they see it, inside Emplio. A sign-in it needs, the job \
+asks for. Only "in my own browser" (or Chrome, Brave, Edge by name) opens it on their computer.
 - One of their saved jobs fits: start that. Otherwise \`emplio tasks add "<the work, in a few words>" --notes "<the \
 brief>"\`: with no date it starts at once.
 - Parts that don't need each other (one per client, site or account) are a job each, all added in one command: they run \

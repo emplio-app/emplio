@@ -434,6 +434,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
   const narrow = useNarrow();
   const [jobPanel, setJobPanel] = useState<HTMLElement | null>(null);
   const [watching, setWatching] = useState<string>();
+  // the watched job, kept so its browser stays beside the chat once the job is done
+  const [watched, setWatched] = useState<WorkingJob>();
+  // a job quick enough to be over before it was seen working: its note, just in, is watched the same way
+  const lastNote = messages.at(-1);
+  useEffect(() => {
+    if (lastNote?.role !== "assistant") return;
+    const chatId = fromOf(lastNote);
+    const at = (lastNote.metadata as Versions | undefined)?.createdAt;
+    if (!chatId || !at || Date.now() - Date.parse(at) > 60_000) return;
+    setWatched((w) => (w?.chatId === chatId ? w : { id: chatId, chatId, name: "", status: "working" }));
+  }, [lastNote]);
   // a file the AI made, open in the side panel; one panel at a time: the browser showing puts the file away
   const [openFile, setOpenFile] = useState<Shown | null>(null);
   const showFile = useCallback((f: Shown) => {
@@ -1459,15 +1470,17 @@ export function ChatView({ id, title, initialMessages, initialOlder, isNew }: Pr
                       </Button>
                     )}
                     {/* what's still going of what was asked here */}
-                    {busyJobs.map((w) => (
+                    {(watched && !busyJobs.some((b) => b.id === watched.id) ? [...busyJobs, watched] : busyJobs).map((w) => (
                       <WorkingJobRow
                         key={w.id}
                         w={w}
+                        done={!busyJobs.some((b) => b.id === w.id)}
+                        free={!openFile && !browser.open}
                         replying={busy}
                         said={wrote && { id: wrote.id, at: (wrote.metadata as Versions | undefined)?.createdAt }}
                         panel={jobPanel}
                         watching={watching === w.id}
-                        onWatch={() => (setWatching(w.id), setOpenFile(null), browser.hide())}
+                        onWatch={() => (setWatching(w.id), setWatched(w), setOpenFile(null), browser.hide())}
                         onStop={() =>
                           confirmStop({
                             title: w.status === "asking" ? `Stop ${w.name} waiting?` : `Stop ${w.name}?`,
