@@ -107,6 +107,31 @@ test("Google doesn't open an account a phone sign-up made", async () => {
   }
 });
 
+test("the desktop app's Google sign-in: the browser stays signed out, and only the app's secret turns the code into a session, once", async () => {
+  const them = await person({ emailVerifiedAt: new Date() });
+  Object.assign(process.env, { GOOGLE_SIGN_IN: "1", GOOGLE_CLIENT_ID: "test", GOOGLE_CLIENT_SECRET: "test" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) =>
+    Response.json(String(url).includes("token") ? { access_token: "t" } : { email: them.email, email_verified: true, name: "Someone" })) as typeof fetch;
+  const signedIn = (res: { cookies: { name: string; value: string }[] }) => res.cookies.some((c) => c.name.includes("session") && c.value);
+  const secret = "the app's secret";
+  const desktop = new Bun.CryptoHasher("sha256").update(secret).digest("hex");
+  const code = async () => {
+    const res = await app.inject({ method: "GET", url: "/auth/google/callback?code=c&state=s", cookies: { google_state: JSON.stringify({ state: "s", next: "/home", desktop }) } });
+    expect(signedIn(res)).toBe(false);
+    return res.body.match(/emplio:\/\/auth\?code=([\w-]+)/)![1]!;
+  };
+  const swap = async (c: string, s: string) => signedIn(await app.inject({ method: "GET", url: `/auth/desktop?${new URLSearchParams({ code: c, secret: s })}` }));
+  try {
+    expect(await swap(await code(), "someone else's")).toBe(false);
+    const good = await code();
+    expect(await swap(good, secret)).toBe(true);
+    expect(await swap(good, secret)).toBe(false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("a phone sign-up giving an email already on an account signs in to it with that email, and the number joins it", async () => {
   // their older account, with the same number only typed in (as before numbers were confirmed)
   const taken = await person({ emailVerifiedAt: new Date() });

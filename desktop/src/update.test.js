@@ -17,7 +17,8 @@ test("versions compare by number, not text", () => {
   expect(newer("0.1.1", "0.2.0")).toBe(false);
 });
 
-test("Linux: once the app quits, the new folder takes the old one's place and opens", async () => {
+// needs /bin/sh
+test.skipIf(process.platform === "win32")("Linux: once the app quits, the new folder takes the old one's place and opens", async () => {
   const dir = mkdtempSync(join(tmpdir(), "emplio-update-"));
   const install = join(dir, "Emplio linux");
   const fresh = join(dir, ".emplio-update", "Emplio-linux-x64");

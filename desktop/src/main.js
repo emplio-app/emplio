@@ -2,6 +2,7 @@
 // and Chrome for Emplio to work with (the server decides when; see backend/src/devices.ts). Close the lid, quit the
 // app (Cmd+Q keeps it in the menu bar; "Quit Emplio completely" ends it) or lose the connection and the cloud computer and browser carry on from the last save.
 import { rmSync, readdirSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { BrowserWindow, Menu, Notification, Tray, WebContentsView, app, autoUpdater, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell } from "electron";
@@ -315,7 +316,16 @@ function openWindow(path = "/login") {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== appOrigin()) {
+    // Google refuses a sign-in inside an app: it happens in the person's browser, which hands it back (finishSignIn)
+    const to = new URL(url);
+    if (process.platform !== "linux" && to.pathname.endsWith("/auth/google") && sameSite(to.href, appUrl())) {
+      event.preventDefault();
+      signingIn = { server: url.split("/auth/google")[0], secret: randomBytes(32).toString("base64url") };
+      to.searchParams.set("desktop", createHash("sha256").update(signingIn.secret).digest("hex"));
+      void shell.openExternal(to.href);
+      return;
+    }
+    if (to.origin !== appOrigin()) {
       event.preventDefault();
       void shell.openExternal(url);
     }
@@ -345,6 +355,18 @@ function openWindow(path = "/login") {
   win.webContents.on("did-fail-load", (_e, code, _text, url, main) => {
     if (main && code !== -3 && url.startsWith("http")) void win.loadFile(join(import.meta.dirname, "offline.html"), { query: { to: url } });
   });
+}
+
+// --- Google sign-in, back from the browser -----------------------------------------------------------------
+let signingIn; // { server, secret } while the person is in their browser
+// emplio://auth?code=…, opened by the browser once Google is done: the window swaps the code for its own sign-in
+function finishSignIn(link) {
+  const code = link && URL.canParse(link) ? new URL(link).searchParams.get("code") : null;
+  if (!code || !signingIn) return;
+  const { server, secret } = signingIn;
+  signingIn = undefined;
+  showWindow();
+  void win.loadURL(`${server}/auth/desktop?${new URLSearchParams({ code, secret })}`).catch(() => {});
 }
 
 // --- the page asks ----------------------------------------------------------------------------------------
@@ -444,12 +466,22 @@ app.on("window-all-closed", () => {
   // the computer stays available to Emplio from the menu bar, like any app that keeps working in the background
 });
 app.on("activate", showWindow);
-app.on("second-instance", showWindow);
+// Windows: an emplio:// link starts a second copy, which hands it to this one. A Mac sends it straight here.
+app.on("second-instance", (_event, argv) => {
+  showWindow();
+  finishSignIn(argv.find((a) => a.startsWith("emplio://")));
+});
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  finishSignIn(url);
+});
 
 app.whenReady().then(() => {
   // the computer doesn't fall asleep on its own while the app runs, so work going on finishes (#194); the screen
   // can still go dark, and closing the lid still sleeps it. Quitting the app lets it sleep again.
   powerSaveBlocker.start("prevent-app-suspension");
+  // emplio:// links come to this app (run from source, Electron also has to be told which app to start)
+  app.setAsDefaultProtocolClient("emplio", process.execPath, app.isPackaged ? [] : [app.getAppPath()]);
   const file = join(app.getPath("userData"), "config.json");
   config = loadConfig(file, vault);
   if (arg("url")) config.appUrl = arg("url");

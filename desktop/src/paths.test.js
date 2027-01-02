@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { folderName, localPath, shellPath, toLocal, toRemote } from "./paths.js";
 
 const work = "/Users/me/Emplio/acme-1a2b3c4d/work";
@@ -16,12 +17,13 @@ test("the real folder is /work again in what comes back", () => {
 });
 
 test("a path from the server stays inside the folder", () => {
-  expect(localPath(work, "/work/tmp/a.txt")).toBe(`${work}/tmp/a.txt`);
+  // resolve: the machine's own form of the path (backslashes and a drive on Windows)
+  expect(localPath(work, "/work/tmp/a.txt")).toBe(resolve(`${work}/tmp/a.txt`));
   expect(() => localPath(work, "/work/../.ssh/id_rsa")).toThrow();
   expect(() => localPath(work, "/etc/passwd")).toThrow();
   expect(() => localPath(work, "/workspace/x")).toThrow();
   // the real folder's own path, as a command printed it
-  expect(localPath(work, `${work}/out/a.pdf`)).toBe(`${work}/out/a.pdf`);
+  expect(localPath(work, `${work}/out/a.pdf`)).toBe(resolve(`${work}/out/a.pdf`));
   expect(() => localPath(work, `${work}/../x`)).toThrow();
 });
 

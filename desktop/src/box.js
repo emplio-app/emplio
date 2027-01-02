@@ -82,9 +82,10 @@ export class Boxes {
         await label([...hiddenOnWindows(), ...this.hide].map((p) => [p, HIDDEN]));
         await writeFile(once, "");
       }
+      // the installed app's own folder, after the hidden ones, which it may have inherited from. Windows can refuse it
+      // (it did for Electron's folder run from source), and that mustn't stop the PC taking work
+      if (process.versions.electron && !process.defaultApp) await label([[dirname(process.execPath), APP_TREE]]).catch((e) => console.error("couldn't label the app's folder:", e.message));
       await label([
-        // after the hidden ones, which it may have inherited from (not under bun, whose folder isn't ours)
-        ...(process.versions.electron ? [[dirname(process.execPath), APP_TREE]] : []),
         [this.tools.bash(), LOW_FILE],
         [test, LOW_TREE],
       ]);
