@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fenceHolds, fenceTest, hiddenOnWindows, HIDDEN, label, LOW_FILE, LOW_TREE } from "./fence-win.js";
+import { APP_TREE, fenceHolds, fenceTest, hiddenOnWindows, HIDDEN, label, LOW_FILE, LOW_TREE } from "./fence-win.js";
 import { folderName, localPath, shellPath, toLocal, toRemote } from "./paths.js";
 import { Tools } from "./tools.js";
 
@@ -82,6 +82,9 @@ export class Boxes {
         await label([...hiddenOnWindows(), ...this.hide].map((p) => [p, HIDDEN]));
         await writeFile(once, "");
       }
+      // the installed app's own folder, after the hidden ones, which it may have inherited from. Windows can refuse it
+      // (it did for Electron's folder run from source), and that mustn't stop the PC taking work
+      if (process.versions.electron && !process.defaultApp) await label([[dirname(process.execPath), APP_TREE]]).catch((e) => console.error("couldn't label the app's folder:", e.message));
       await label([
         [this.tools.bash(), LOW_FILE],
         [test, LOW_TREE],

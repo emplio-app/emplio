@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Boxes } from "./box.js";
+
+// on Windows the first command fetches and unpacks Git for Windows
+if (process.platform === "win32") setDefaultTimeout(180_000);
 
 let base, boxes;
 const p = (command, extra = {}) => ({ box: "11112222-0000", name: "Acme", command, cwd: "/work", timeoutMs: 20000, ...extra });
@@ -23,7 +26,7 @@ test("a command can't write outside the folder, or read the person's keys", asyn
   expect(w.result).toContain("code=1");
   expect(existsSync(join(process.env.HOME, "emplio-should-not-exist"))).toBe(false);
   const rd = await boxes.run(3, p(`ls "${process.env.HOME}/Documents" 2>&1; echo code=$?`));
-  expect(rd.result).toContain("not permitted");
+  expect(rd.result).toMatch(/not permitted|Permission denied/);
 });
 
 test("setsid, timeout and a git of its own work", async () => {

@@ -17,7 +17,8 @@ test("versions compare by number, not text", () => {
   expect(newer("0.1.1", "0.2.0")).toBe(false);
 });
 
-test("Linux: once the app quits, the new folder takes the old one's place and opens", async () => {
+// needs /bin/sh
+test.skipIf(process.platform === "win32")("Linux: once the app quits, the new folder takes the old one's place and opens", async () => {
   const dir = mkdtempSync(join(tmpdir(), "emplio-update-"));
   const install = join(dir, "Emplio linux");
   const fresh = join(dir, ".emplio-update", "Emplio-linux-x64");
@@ -45,4 +46,7 @@ test("Linux: once the app quits, the new folder takes the old one's place and op
 test("Windows: paths with quotes stay inside their quotes", () => {
   const s = swapScript("win32", { pid: 1, install: "C:\\Users\\O'Neil\\Emplio-win32-x64", fresh: "C:\\Users\\O'Neil\\.emplio-update\\Emplio-win32-x64", open: "C:\\Users\\O'Neil\\Emplio-win32-x64\\Emplio.exe" });
   expect(s).toContain("'C:\\Users\\O''Neil\\Emplio-win32-x64\\Emplio.exe'");
+  // the swapped-in folder is labelled readable before it's opened
+  expect(s).toContain("icacls.exe\" 'C:\\Users\\O''Neil\\Emplio-win32-x64' /setintegritylevel '(OI)(CI)M'");
+  expect(s.indexOf("icacls.exe")).toBeLessThan(s.indexOf("Start-Process"));
 });

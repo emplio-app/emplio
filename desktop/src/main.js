@@ -2,9 +2,10 @@
 // and Chrome for Emplio to work with (the server decides when; see backend/src/devices.ts). Close the lid, quit the
 // app (Cmd+Q keeps it in the menu bar; "Quit Emplio completely" ends it) or lose the connection and the cloud computer and browser carry on from the last save.
 import { rmSync, readdirSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { BrowserWindow, Menu, Notification, Tray, app, autoUpdater, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell } from "electron";
+import { BrowserWindow, Menu, Notification, Tray, WebContentsView, app, autoUpdater, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell } from "electron";
 import { Boxes } from "./box.js";
 import { Browsers, fetchChrome, findChrome } from "./chrome.js";
 import { Panes } from "./pane.js";
@@ -18,8 +19,11 @@ import { Updater } from "./update.js";
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const DEFAULT_URL = "https://emplio.app";
 
+// The installer runs the app once like this, so Windows' first-time check of it happens under the progress bar
+if (process.argv.includes("--warmup")) app.exit(0);
 const first = app.requestSingleInstanceLock();
-if (!first) app.quit();
+// exit, not quit: quit still lets "ready" run, and the second copy flashed a blank window of its own
+if (!first) app.exit(0);
 
 // The agent's browser is inside this window (pane.js) and reached over the app's own DevTools port, on this computer only.
 // The port is picked by the system and written to a file in the app's folder. Only by the copy that stays: a second
@@ -275,6 +279,13 @@ function showWindow(path) {
   win.focus();
 }
 
+// the window buttons' strip, in the page's own colours (frontend globals.css); without one Windows paints it grey
+// (dim: the same colour under a popup's bg-black/10)
+const buttons = (dark, dim) => ({ height: 56, color: dark ? (dim ? "#0e0e0c" : "#100f0d") : dim ? "#e2e1df" : "#fbfaf8", symbolColor: dark ? "#fbfaf8" : "#100f0d" });
+ipcMain.on("emplio:theme", (event, dark, dim) => {
+  if (process.platform !== "darwin" && win && event.sender === win.webContents) win.setTitleBarOverlay(buttons(dark === true, dim === true));
+});
+
 function openWindow(path = "/login") {
   win = new BrowserWindow({
     width: 1320,
@@ -285,8 +296,10 @@ function openWindow(path = "/login") {
     // Windows/Linux: the window and taskbar show this (a Mac's Dock uses the app's .icns); without it a run from source shows Electron's atom
     ...(process.platform === "darwin" ? {} : { icon: join(import.meta.dirname, "logo.png") }),
     backgroundColor: "#ffffff",
+    // shown below, once there's something drawn: an empty window showed black lines down its sides on some laptops
+    show: false,
     // no title bar: the page draws a thin strip to drag the window by (the traffic lights sit in it)
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22 } } : { titleBarStyle: "hidden", titleBarOverlay: { height: 56 } }),
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22 } } : { titleBarStyle: "hidden", titleBarOverlay: buttons(false) }),
     webPreferences: { preload: join(import.meta.dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, partition: "persist:emplio-app" },
   });
   win.webContents.setUserAgent(`${win.webContents.getUserAgent()} EmplioDesktop`);
@@ -303,16 +316,57 @@ function openWindow(path = "/login") {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== appOrigin()) {
+    // Google refuses a sign-in inside an app: it happens in the person's browser, which hands it back (finishSignIn)
+    const to = new URL(url);
+    if (process.platform !== "linux" && to.pathname.endsWith("/auth/google") && sameSite(to.href, appUrl())) {
+      event.preventDefault();
+      signingIn = { server: url.split("/auth/google")[0], secret: randomBytes(32).toString("base64url") };
+      to.searchParams.set("desktop", createHash("sha256").update(signingIn.secret).digest("hex"));
+      void shell.openExternal(to.href);
+      return;
+    }
+    if (to.origin !== appOrigin()) {
       event.preventDefault();
       void shell.openExternal(url);
     }
+  });
+  // the window is blank until the site arrives, so the logo covers it till then
+  const whole = win;
+  const splash = new WebContentsView();
+  const cover = () => splash.setBounds({ x: 0, y: 0, width: whole.getContentBounds().width, height: whole.getContentBounds().height });
+  whole.contentView.addChildView(splash);
+  cover();
+  whole.on("resize", cover);
+  void splash.webContents
+    .loadFile(join(import.meta.dirname, "loading.html"))
+    .catch(() => {})
+    .then(() => {
+      // Windows: open filling the screen (1320x880 is what the restore button goes back to)
+      if (process.platform === "win32") whole.maximize();
+      whole.show();
+    });
+  whole.webContents.once("did-stop-loading", () => {
+    whole.off("resize", cover);
+    whole.contentView.removeChildView(splash);
+    splash.webContents.close();
   });
   void win.loadURL(new URL(path, appUrl()).href).catch(() => {});
   // no internet (or the server is down): a page that says so and comes back by itself (offline.html)
   win.webContents.on("did-fail-load", (_e, code, _text, url, main) => {
     if (main && code !== -3 && url.startsWith("http")) void win.loadFile(join(import.meta.dirname, "offline.html"), { query: { to: url } });
   });
+}
+
+// --- Google sign-in, back from the browser -----------------------------------------------------------------
+let signingIn; // { server, secret } while the person is in their browser
+// emplio://auth?code=…, opened by the browser once Google is done: the window swaps the code for its own sign-in
+function finishSignIn(link) {
+  const code = link && URL.canParse(link) ? new URL(link).searchParams.get("code") : null;
+  if (!code || !signingIn) return;
+  const { server, secret } = signingIn;
+  signingIn = undefined;
+  showWindow();
+  void win.loadURL(`${server}/auth/desktop?${new URLSearchParams({ code, secret })}`).catch(() => {});
 }
 
 // --- the page asks ----------------------------------------------------------------------------------------
@@ -412,12 +466,22 @@ app.on("window-all-closed", () => {
   // the computer stays available to Emplio from the menu bar, like any app that keeps working in the background
 });
 app.on("activate", showWindow);
-app.on("second-instance", showWindow);
+// Windows: an emplio:// link starts a second copy, which hands it to this one. A Mac sends it straight here.
+app.on("second-instance", (_event, argv) => {
+  showWindow();
+  finishSignIn(argv.find((a) => a.startsWith("emplio://")));
+});
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  finishSignIn(url);
+});
 
 app.whenReady().then(() => {
   // the computer doesn't fall asleep on its own while the app runs, so work going on finishes (#194); the screen
   // can still go dark, and closing the lid still sleeps it. Quitting the app lets it sleep again.
   powerSaveBlocker.start("prevent-app-suspension");
+  // emplio:// links come to this app (run from source, Electron also has to be told which app to start)
+  app.setAsDefaultProtocolClient("emplio", process.execPath, app.isPackaged ? [] : [app.getAppPath()]);
   const file = join(app.getPath("userData"), "config.json");
   config = loadConfig(file, vault);
   if (arg("url")) config.appUrl = arg("url");
@@ -435,6 +499,8 @@ app.whenReady().then(() => {
   // a Mac's menu bar shows the tray's title (● / ○); Linux shows only an icon, so it gets the logo
   tray = new Tray(process.platform === "darwin" ? nativeImage.createEmpty() : nativeImage.createFromPath(join(import.meta.dirname, "logo.png")).resize({ width: 22 }));
   tray.setToolTip("Emplio");
+  // Windows: a left click opens the window (the menu is on right click)
+  if (process.platform === "win32") tray.on("click", showWindow);
   // Chrome profiles of earlier runs hold sign-in cookies and are never reused: clear them
   try {
     const home = join(homedir(), "Emplio");

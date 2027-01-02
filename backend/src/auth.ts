@@ -84,6 +84,11 @@ const PHONE_OK = "phone_ok";
 // ponytail: same one-process memory as verifiedPhones
 const phoneTries = new Map<string, number>();
 const verifiedPhones = new Map<string, { phone: string; until: number }>();
+// The desktop app's Google sign-in: it happens in the person's own browser (Google refuses one inside an app), which
+// hands the app a code through an emplio:// link. The code works once, for two minutes, and only with the secret whose
+// hash the app sent when it started, so a link or code on its own signs no one in.
+// ponytail: same one-process memory as verifiedPhones
+const desktopCodes = new Map<string, { userId: string; challenge: string; to: string; until: number }>();
 const verifiedPhone = (req: FastifyRequest) => {
   const v = verifiedPhones.get(hash(req.cookies[PHONE_OK] ?? ""));
   return v && v.until > Date.now() ? v.phone : null;
@@ -528,14 +533,15 @@ export async function authRoutes(app: FastifyInstance) {
   // what the login page can offer besides the emailed code
   app.get("/auth/options", async () => ({ google: !!googleSignIn(), phone: phoneLogin() }));
 
-  app.get<{ Querystring: { next?: string } }>("/auth/google", async (req, reply) => {
+  app.get<{ Querystring: { next?: string; desktop?: string } }>("/auth/google", async (req, reply) => {
     const g = googleSignIn();
     const frontend = process.env.FRONTEND_URL ?? "http://localhost:3000";
     if (!g) return reply.redirect(`${frontend}/login`);
     const state = randomBytes(24).toString("base64url");
     loginEvent("login_started", state, "google");
     // ten minutes to pick an account; lax so it comes back on Google's redirect
-    reply.setCookie(GOOGLE_STATE, JSON.stringify({ state, next: safeNext(req.query.next) }), {
+    const desktop = /^[0-9a-f]{64}$/.test(req.query.desktop ?? "") ? req.query.desktop : undefined;
+    reply.setCookie(GOOGLE_STATE, JSON.stringify({ state, next: safeNext(req.query.next), desktop }), {
       path: "/",
       httpOnly: true,
       sameSite: "lax",
@@ -549,7 +555,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>("/auth/google/callback", async (req, reply) => {
     const frontend = process.env.FRONTEND_URL ?? "http://localhost:3000";
     const g = googleSignIn();
-    let saved: { state?: string; next?: string } = {};
+    let saved: { state?: string; next?: string; desktop?: string } = {};
     try {
       saved = JSON.parse(req.cookies[GOOGLE_STATE] ?? "{}");
     } catch {}
@@ -586,13 +592,47 @@ export async function authRoutes(app: FastifyInstance) {
     // a new person, or one the owner added without a name: Google's name, else the start of the email
     const joined = !user.name;
     const googleName = (info.name?.trim() || email.split("@")[0]!).slice(0, 100);
-    // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
-    await joinVerifiedPhone(req, reply, user.id);
-    await startSession(reply, user.id);
     loginEvent("login_done", saved.state, "google");
     const next = safeNext(saved.next);
     // a new person gives their name (Google's filled in) and number in the sign-up chat, which makes their business
-    return reply.redirect(`${frontend}/chat?${new URLSearchParams({ next, ...(joined ? { name: googleName } : {}) })}`);
+    const to = `${frontend}/chat?${new URLSearchParams({ next, ...(joined ? { name: googleName } : {}) })}`;
+    // started by the desktop app: this browser isn't signed in; the app is, when it brings the code to /auth/desktop
+    if (saved.desktop) {
+      const code = randomBytes(32).toString("base64url");
+      for (const [key, v] of desktopCodes) if (v.until < Date.now()) desktopCodes.delete(key);
+      desktopCodes.set(hash(code), { userId: user.id, challenge: saved.desktop, to, until: Date.now() + 120_000 });
+      const link = `emplio://auth?code=${code}`;
+      return reply
+        .type("text/html; charset=utf-8")
+        .header("cache-control", "no-store")
+        .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="0;url=${link}"><title>Signed in · Emplio</title><link rel="icon" href="${frontend}/icon.svg">
+<style>
+:root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box;font:15px/1.5 system-ui,sans-serif;background:light-dark(oklch(.985 .003 85),oklch(.17 .004 85));color:light-dark(oklch(.21 .006 85),oklch(.94 .004 85))}
+main{max-width:360px;width:100%;box-sizing:border-box;padding:40px 32px;text-align:center;border-radius:24px;border:1px solid light-dark(oklch(.91 .006 85),oklch(1 0 0/10%));background:light-dark(#fff,oklch(.205 .005 85))}
+h1{font-size:22px;margin:20px 0 8px}
+p{margin:0 0 28px;color:light-dark(oklch(.52 .008 85),oklch(.69 .008 85))}
+a{display:block;padding:12px;border-radius:999px;font-weight:600;text-decoration:none;background:light-dark(oklch(.44 .09 158),oklch(.64 .11 158));color:light-dark(#fff,oklch(.17 .004 85))}
+</style>
+<main><img src="${frontend}/icon.svg" alt="" width="56" height="56"><h1>You're signed in</h1><p>Go back to the Emplio app. You can close this tab.</p><a href="${link}">Open Emplio</a></main>`);
+    }
+    // with phone sign-in on, a new account needs a number too: the login page asks, Google's name filled in
+    await joinVerifiedPhone(req, reply, user.id);
+    await startSession(reply, user.id);
+    return reply.redirect(to);
+  });
+
+  // the desktop app's own window, after Google in the browser: the code from the emplio:// link and the app's secret
+  app.get<{ Querystring: { code?: string; secret?: string } }>("/auth/desktop", async (req, reply) => {
+    const frontend = process.env.FRONTEND_URL ?? "http://localhost:3000";
+    const key = hash(req.query.code ?? "");
+    const held = desktopCodes.get(key);
+    desktopCodes.delete(key);
+    if (!held || held.until < Date.now() || hash(req.query.secret ?? "") !== held.challenge) return reply.redirect(`${frontend}/chat?error=failed`);
+    // the number confirmed before "sign in with that email" is in this window's cookies, not the browser's
+    await joinVerifiedPhone(req, reply, held.userId);
+    await startSession(reply, held.userId);
+    return reply.redirect(held.to);
   });
 
   app.get("/auth/me", async (req, reply) => {
