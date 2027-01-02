@@ -45,17 +45,29 @@ async function inLine<T>(signal: AbortSignal | undefined, go: () => Promise<T>):
 const ROOM = readFileSync(new URL("./code-room.js", import.meta.url), "utf8");
 
 // each saved tool a program calls, put in the room under its area (toolset/<area>.js, saved-tools.ts)
-export type Area = { area: string; source: string; tools: { name: string }[] };
+export type Area = { area: string; source: string; tools: { name: string; signature?: string }[] };
 const withTools = (areas: Area[]) =>
-  areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
+  areas.map((a) => `try { __tools[${JSON.stringify(a.area)}] = (() => {\n${a.source}\nreturn { ${a.tools.map((t) => `${t.name}: { run: ${t.name}, how: ${JSON.stringify(t.signature ?? t.name)} }`).join(", ")} };\n})(); } catch (e) { print("the saved tools of ${a.area} can't be read: " + e.message); }`).join("\n");
 
 const MB = 1024 * 1024;
+// text out of the room, as it comes (code-room.js __pack)
+type Packed = string | Uint8Array | Uint16Array;
+const unpack = (t: Packed) => (typeof t === "string" ? t : Buffer.from(t.buffer, t.byteOffset, t.byteLength).toString(t instanceof Uint16Array ? "utf16le" : "latin1"));
 // store: puts away a value too big for the next step's front, and gives the id emplio.output finds it by. Its name works
 // in the next steps like any other: told only where it was, the AI used the name anyway
 export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: number; signal?: AbortSignal; timezone?: string; areas?: Area[]; store?: (json: string) => Promise<string>; printer?: (print: (text: string) => void) => void }): Promise<Ran> {
   let out = "";
   const print = (text: string) => void (out.length < 5 * MB && (out += `${text}\n`));
   o.printer?.(print);
+  // big answers go in as JSON text, each with its number: what a program keeps as it came is taken from here
+  const gave: string[] = [];
+  const give = (v: unknown) => {
+    if (!v || (typeof v !== "object" && (typeof v !== "string" || v.length < 2048))) return v;
+    const text = JSON.stringify(v);
+    if (!text || text.length < 2048 || text.length > 8 * MB || (typeof v === "object" && !Bun.deepEquals(JSON.parse(text), v, true))) return v;
+    return { __n: gave.push(text) - 1, __text: text };
+  };
+  const taken = (t: Packed | number) => (typeof t === "number" ? gave[t]! : unpack(t));
   const { host } = o;
   const timeZone = o.timezone || "UTC";
   const until = Date.now() + o.seconds * 1000;
@@ -66,7 +78,7 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
   const runner = createRunner({
     syncHostFunctions: {
       __s: {
-        print: ((text: string) => print(text)) as never,
+        print: ((text: Packed) => print(unpack(text))) as never,
         now: (() => {
           const d = new Date();
           const f = (x: Intl.DateTimeFormatOptions) => d.toLocaleString("sv-SE", { timeZone, ...x });
@@ -99,15 +111,15 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
   }
   try {
     const got = await inLine(o.signal, () =>
-      runner.run<{ out: string; wrong: { line: number; name: string; message: string } | null; kept: Record<string, string | null>; big: Record<string, string> }>({
+      runner.run<{ out: Packed; wrong: { line: number; name: string; message: string } | null; kept: Record<string, Packed | number | null>; big: Record<string, Packed | number> }>({
         source,
         abortSignal: o.signal,
         limits: { timeoutMs: Math.max(1000, until - Date.now()), cpuTimeoutMs: 30_000, memoryLimitBytes: 256 * MB, maxResultBytes: 16 * MB, maxSourceBytes: 8 * MB, maxHostFunctionArgumentsBytes: 16 * MB, maxHostFunctionOutputBytes: 32 * MB, maxBridgeRequests: 20_000, maxInFlightBridgeRequests: 200 },
         hostFunctions: {
           __h: {
-            call: (async (what: string, args: never[]) => {
+            call: (async (what: string, args: never[] | Packed) => {
               try {
-                return await does[what]!(...args);
+                return give(await does[what]!(...(Array.isArray(args) ? args : (JSON.parse(unpack(args)) as never[]))));
               } catch (e) {
                 // of any other error the program would only hear that something failed
                 throw RunError.isInstance(e) || o.signal?.aborted ? e : new RunError((e as Error).message, "CALL");
@@ -118,13 +130,18 @@ export async function runCode(js: string, o: { kept: Kept; host: Host; seconds: 
       }),
     );
     if (got.status !== "completed") throw new Error("stopped partway");
-    const { out: value, wrong, kept: all, big } = got.value;
-    const { kept, lost } = keepable(all);
-    Object.assign(kept, untouched(o.kept, all));
+    const { wrong, big } = got.value;
+    const value = unpack(got.value.out);
+    const all = Object.fromEntries(Object.entries(got.value.kept).map(([n, t]) => [n, t === null ? null : taken(t)]));
+    const unused = untouched(o.kept, all);
+    const { kept: now, lost } = keepable(all, unused);
+    // in the order they were, so a step that changes nothing saves nothing
+    const after = { ...unused, ...now };
+    const kept: Kept = Object.fromEntries([...new Set([...Object.keys(o.kept), ...Object.keys(now)])].filter((n) => Object.hasOwn(after, n)).map((n) => [n, after[n]!]));
     if (value) print(value);
     const stored = new Set<string>();
     for (const [name, json] of Object.entries(big)) {
-      const id = await o.store?.(json).catch((e) => void console.error("a big value wasn't stored:", e));
+      const id = await o.store?.(taken(json)).catch((e) => void console.error("a big value wasn't stored:", e));
       if (!id) continue;
       stored.add(name);
       kept[name] = storedAs(id);

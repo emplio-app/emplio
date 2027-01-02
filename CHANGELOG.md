@@ -2,6 +2,39 @@
 
 The newest version is at the top, and its heading is where Emplio's version number lives. "What's new" is shown to people in the app, so keep it in everyday words. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing-a-new-version).
 
+## 1.4.93 (2027-01-01)
+
+### What's new
+
+- **Emplio is quicker between steps**, most of all when it's working through big lists, long email threads and large files.
+- **Emplio checks a job before telling you.** When a job you started from a chat finishes, Emplio reads the result first. If something is missing it sends the job back, otherwise you get a short answer with the files.
+- **Fewer hiccups**: what Emplio sets aside in one step is there in the next, and it finds the right saved tool sooner.
+
+## 1.4.92 (2026-12-31)
+
+### What's new
+
+- **See what Emplio did, in plain words.** Open a reply's actions and each thing it did is its own line, like "Checking emails in Gmail", with no code to read.
+
+## 1.4.91 (2026-12-31)
+
+### What's new
+
+- **Better-looking slides and Word files.** Presentations are fully designed, and Word files keep their design while you can still edit the text.
+- **Your logo comes out right**: its own colours and letters, never stretched, on every page.
+- **One question at a time.** When Emplio needs a few answers, you tap one and the next comes up.
+- **A chat shows as Working** in the list while a job you started from it is still going, and as Needs you when it's waiting for you.
+- Steps that only read what Emplio is already holding are faster.
+
+## 1.4.90 (2026-12-31)
+
+### What's new
+
+- **Long jobs move faster.** When Emplio is working through a lot of data, each small step no longer slows down because of everything it's holding.
+- **Tasks shows today first.** What's for later is one tap away, under Show upcoming.
+- **A new date picker** that makes it quicker to set when a task is due.
+- **Find a job** is always on Home, however few jobs you have, and every search has an X to clear it.
+
 ## 1.4.89 (2026-12-30)
 
 ### What's new

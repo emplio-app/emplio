@@ -11,6 +11,11 @@ export type Kept = Record<string, string>;
 export const storedAs = (id: string) => `await emplio.output(${JSON.stringify(id)})`;
 const STORED = /^await emplio\.output\("[^"]*"\)$/;
 const MOST = 400_000;
+// what a step made always has this much room, whatever is kept already, so a function (which can't be stored elsewhere)
+// isn't lost to old data; up to ALL in total. What's kept and not used costs a step next to nothing
+const ALWAYS = 50_000;
+const ALL = 2_000_000;
+const roomBeside = (unused: number) => Math.max(0, MOST - unused, Math.min(ALWAYS, ALL - unused));
 // and of what's too big for that, kept in our storage instead (sandbox.ts): a run's whole answer may be 16 MB, up to 3 bytes a character
 const MOST_STORED = 4_500_000;
 
@@ -30,12 +35,24 @@ const namesIn = (p: Pattern | null): string[] => {
 type Any = Node & Record<string, unknown>;
 const isNode = (v: unknown): v is Any => !!v && typeof v === "object" && typeof (v as Any).type === "string";
 const childrenOf = (n: Any) => Object.values(n).flatMap((v) => (Array.isArray(v) ? v.filter(isNode) : isNode(v) ? [v] : []));
+const isGlobal = (n: Any) => n.type === "Identifier" && n.name === "globalThis";
+// what's set as globalThis.rows = …: meant for the steps after, and told nowhere that it wasn't kept
+function setOnGlobal(n: Any, found: string[] = []): string[] {
+  const to = n.left as Any;
+  if (n.type === "AssignmentExpression" && to.type === "MemberExpression" && !to.computed && isGlobal(to.object as Any)) found.push((to.property as Any).name as string);
+  childrenOf(n).forEach((c) => setOnGlobal(c, found));
+  return found;
+}
 // every name a piece of code reads (not the names of properties)
 export function namesUsed(source: string): Set<string> {
   const found = new Set<string>();
   const go = (n: Any) => {
     if (n.type === "Identifier") found.add(n.name as string);
-    if (n.type === "MemberExpression" && !n.computed) return go(n.object as Any);
+    if (n.type === "MemberExpression" && !n.computed) {
+      // globalThis.rows is rows
+      if (isGlobal(n.object as Any)) found.add((n.property as Any).name as string);
+      return go(n.object as Any);
+    }
     if (n.type === "Property" && !n.computed && !n.shorthand) return go(n.value as Any);
     childrenOf(n).forEach(go);
   };
@@ -73,6 +90,8 @@ function slips(program: Program, source: string) {
 
 // Runs in the room: a value as the source that makes it again. Throws for what can't be
 const SHOW = `const __show = (v, deep = 0) => {
+  const __j = deep ? undefined : __json(v);
+  if (__j !== undefined) return __j;
   if (deep > 30) throw 0;
   if (typeof v === "function") { const s = String(v); if (/\\[native code\\]|__host\\b/.test(s)) throw 0; return s; }
   if (typeof v === "bigint") return v + "n";
@@ -89,6 +108,16 @@ const SHOW = `const __show = (v, deep = 0) => {
 };`;
 
 export class Unreadable extends Error {}
+
+// Plain data, as most of what's kept is: read by the engine itself, in the room too, far faster than as source
+const isJson = (source: string) => {
+  if (!/^[[{"\d\-tfn]/.test(source)) return false;
+  try {
+    return JSON.parse(source), true;
+  } catch {
+    return false;
+  }
+};
 
 // The step with what was kept in front, answering { out, kept, big, wrong }. big: what's too big to put in front, as JSON
 export function withKept(js: string, kept: Kept): string {
@@ -119,16 +148,24 @@ export function withKept(js: string, kept: Kept): string {
     it = read(source);
   }
   const text = (n: Node) => it.source.slice(n.start, n.end);
-  // of the stored ones, only what this step uses, itself or through a function kept from before
+  // only what this step uses, itself or through a function kept from before: putting all of it in front, and taking it
+  // out again, cost every step of a chat with much data seconds. The rest stays as it is (untouched)
   const used = new Set<string>();
-  if (Object.values(kept).some((v) => STORED.test(v)))
+  let all = false;
+  try {
     for (const next = [...namesUsed(it.source)]; next.length; ) {
       const n = next.pop()!;
       if (used.has(n)) continue;
       used.add(n);
-      if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
+      if (Object.hasOwn(kept, n) && !STORED.test(kept[n]!) && !isJson(kept[n]!)) next.push(...namesUsed(`(${kept[n]}\n)`));
     }
-  const names = new Set(Object.keys(kept).filter((n) => !STORED.test(kept[n]!) || used.has(n)));
+    // code made from text can use any name
+    all = used.has("eval") || used.has("Function");
+  } catch {
+    all = true;
+  }
+  const names = new Set(Object.keys(kept).filter((n) => used.has(n) || (all && !STORED.test(kept[n]!))));
+  const unused = Object.entries(kept).reduce((sum, [n, v]) => sum + (names.has(n) ? 0 : v.length), 0);
   const first: string[] = [];
   const rest: string[] = [];
   for (const s of it.body) {
@@ -145,29 +182,38 @@ export function withKept(js: string, kept: Kept): string {
       rest.push(`;${at}return await (${text(s.expression)}\n);`);
     } else rest.push(`;${at}${text(s)}`);
   }
+  for (const n of setOnGlobal(it.program as unknown as Any)) names.add(n);
   for (const n of names) if (n.startsWith("__")) names.delete(n);
   // Emplio's own names stay Emplio's in the steps after
   const list = [...names].filter((n) => !CALLS.has(n));
   const own = [...names].filter((n) => CALLS.has(n));
   return `${SHOW}
 let __line = 0;
+const __was = {};
 ${list.length ? `let ${list.join(", ")};` : ""}
-${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${n} = (${source}\n); } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
-const __sources = () => { const all = {}; ${list.map((n) => `try { all.${n} = __show(${n}); } catch { all.${n} = null; }`).join(" ")} return all; };
+${Object.entries(kept).filter(([n]) => list.includes(n)).map(([n, source]) => `try { ${isJson(source) ? `${n} = JSON.parse(__was.${n} = ${JSON.stringify(source)})` : `${n} = (${source}\n); __was.${n} = ${STORED.test(source) ? `__show(${n})` : JSON.stringify(source)}`}; } catch {${STORED.test(source) ? ` print("(${n}, set in an earlier step, couldn't be fetched: make it again)"); ` : ""}}`).join("\n")}
+${used.has("globalThis") ? list.map((n) => `try { Object.defineProperty(globalThis, "${n}", { get: () => ${n}, set: (v) => { ${n} = v; }, configurable: true }); } catch {}`).join("\n") : ""}
+const __sources = () => { const __a = {}; ${list.map((n) => `try { __a.${n} = __show(${n}); } catch { __a.${n} = null; }`).join(" ")} return __a; };
 __host.sources = __sources;
 const __kept = () => {
-  const kept = __sources(), big = {}, now = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
-  let left = ${MOST}, room = ${MOST_STORED};
-  for (const [n, s] of Object.entries(kept)) {
-    if (s === null) continue;
+  const __k = __sources(), __b = {}, __v = { ${list.map((n) => `${n}: () => ${n}`).join(", ")} };
+  // read and not changed: it's kept as it was, as what's not used is (untouched). Handing it all out again is the slow part
+  const __size = { ${list.filter((n) => Object.hasOwn(kept, n)).map((n) => `${n}: ${kept[n]!.length}`).join(", ")} };
+  let unused = ${unused};
+  for (const n in __was) if (__k[n] === __was[n]) delete __k[n], (unused += __size[n]);
+  let left = Math.max(0, ${MOST} - unused, Math.min(${ALWAYS}, ${ALL} - unused)), room = ${MOST_STORED};
+  // the smallest first: functions stay, and what goes to storage is the biggest
+  for (const [n, s] of Object.entries(__k).filter((x) => x[1] !== null).sort((x, y) => x[1].length - y[1].length)) {
     if (s.length <= left) { left -= s.length; continue; }
-    kept[n] = null;
+    __k[n] = null;
     try {
-      const text = JSON.stringify(now[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
-      if (text.length <= room) (big[n] = text), (room -= text.length);
+      const text = __json(__v[n]()) ?? JSON.stringify(__v[n](), (k, v) => { if (typeof v === "function" || v instanceof Map || v instanceof Set || v instanceof RegExp) throw 0; return v; });
+      if (text.length <= room) (__b[n] = text), (room -= text.length);
     } catch {}
   }
-  return { kept, big };
+  // one that's as the server gave it: by its number, the server has the text
+  const out = (all) => { for (const n in all) if (all[n] !== null) all[n] = __came.get(all[n]) ?? __pack(all[n]); return all; };
+  return { kept: out(__k), big: out(__b) };
 };
 let __out, __wrong = null;
 try {
@@ -179,21 +225,21 @@ ${rest.join("\n")}
   await __host.settled();
 } catch (e) { __wrong = { line: __line, name: e?.name ?? "Error", message: String(e?.message ?? e) }; }
 if (__wrong) await __host.settled(true);
-return { out: __host.text(__out), wrong: __wrong, ...__kept() };`;
+return { out: __pack(__host.text(__out)), wrong: __wrong, ...__kept() };`;
 }
 
-// The stored ones a step didn't use: still there for the next
-export const untouched = (kept: Kept, all: Record<string, unknown>): Kept => Object.fromEntries(Object.entries(kept).filter(([n, v]) => STORED.test(v) && !Object.hasOwn(all, n)));
+// What a step didn't use: still there for the next, as it was
+export const untouched = (kept: Kept, all: Record<string, unknown>): Kept => Object.fromEntries(Object.entries(kept).filter(([n]) => !Object.hasOwn(all, n)));
 
 // What to keep of what came back, and the names of what couldn't be
-export function keepable(all: Record<string, string | null>): { kept: Kept; lost: string[] } {
+export function keepable(all: Record<string, string | null>, unused: Kept = {}): { kept: Kept; lost: string[] } {
   const kept: Kept = {};
   const lost: string[] = [];
-  let left = MOST;
+  let left = roomBeside(Object.values(unused).reduce((sum, v) => sum + v.length, 0));
   for (const [name, source] of Object.entries(all)) {
     try {
       if (source === null || source.length > left) throw 0;
-      parse(`(${source}\n)`, { ecmaVersion: "latest", allowAwaitOutsideFunction: false });
+      if (!isJson(source)) parse(`(${source}\n)`, { ecmaVersion: "latest", allowAwaitOutsideFunction: false });
       kept[name] = source;
       left -= source.length;
     } catch {

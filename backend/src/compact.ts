@@ -4,7 +4,7 @@
 // (summary, summaryUpto), so each stretch of chat is summarised once, and the next fold updates them.
 // Checked before every step of a reply, so a long run of commands can't outgrow the window either.
 // ponytail: no re-read of the files the chat had open; the notes say to read them again before relying on them
-import { MODEL_IDS, modelFor, type Settings } from "@emplio/shared";
+import { JOBS_DONE_PREFIX, MODEL_IDS, modelFor, type Settings } from "@emplio/shared";
 import type { Bill } from "./credit";
 import { model } from "./models";
 import { generateText, type LanguageModel, type ModelMessage, type SystemModelMessage, type ToolSet, type UIMessage } from "ai";
@@ -109,7 +109,7 @@ export const JOB_MARK = "[Job result.";
 const isTheirs = (m: { role: string; content?: unknown }) => {
   if (m.role !== "user") return false;
   const first = typeof m.content === "string" ? m.content : (m.content as { text?: unknown }[] | undefined)?.[0]?.text;
-  return !(typeof first === "string" && first.startsWith(JOB_MARK));
+  return !(typeof first === "string" && (first.startsWith(JOB_MARK) || first.startsWith(JOBS_DONE_PREFIX)));
 };
 
 // The transcript as tagged text rather than a chat: laid out as a chat, a model tends to carry it on.

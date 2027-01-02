@@ -137,3 +137,94 @@ test("a value too big for the next step is stored, and its name works in the nex
   // far too big to store: the step itself still ends well
   expect(await run("const h = 'x'.repeat(6000000);", { store })).toMatchObject({ exitCode: 0, output: "(not kept for your next step, only plain values and functions are: h)\n" });
 }, 30_000);
+
+test("what a step doesn't use is kept as it was, and found through a function, eval or a tool being saved", async () => {
+  kept = {};
+  await run('const big = Array.from({ length: 3000 }, (_, i) => ({ i, name: "row " + i }));\nconst rate = 3;\nconst times = (n) => n * rate;\nconst twice = (n) => times(n) * 2;\nlet count = 1;');
+  const was = { ...kept };
+  expect((await run("console.log(1)")).kept).toEqual(was);
+  expect(JSON.stringify(kept)).toBe(JSON.stringify(was));
+  // through two functions, by shorthand, in a template, and by a name only put together as it runs
+  expect((await run("twice(2)")).output).toBe("12\n");
+  expect((await run("console.log({ count }, `${big.length}`)")).output).toBe('{"count":1} 3000\n');
+  const { output } = await run('eval("big.le" + "ngth")');
+  expect(output).toMatch(/3000|eval/);
+  // changed in place, and by a function that isn't handed it
+  await run('big.push("last"); const up = () => { count++; };');
+  await run("up()");
+  expect((await run("[big.length, big.at(-1), count]")).output).toBe('[3001,"last",2]\n');
+  // a step that fails loses nothing it didn't touch
+  const failed = await run("twice(1); throw new Error('no')");
+  expect(failed.exitCode).toBe(1);
+  expect(Object.keys(kept).sort()).toEqual(["big", "count", "rate", "times", "twice", "up"]);
+  await run("emplio.tools.save(twice, { area: 'sums', about: 'x' })");
+  expect(Object.keys((calls.find((c) => c[0] === "save")![4] ?? {}) as object).sort()).toEqual(["rate", "times", "twice"]);
+});
+
+test("what's kept has one limit, used or not", async () => {
+  kept = {};
+  const store = async () => "11111111-1111-1111-1111-111111111111";
+  await run('const one = "a".repeat(300000);', { store });
+  await run('const two = "b".repeat(300000);', { store });
+  expect(kept.one!.length).toBe(300002);
+  expect(kept.two).toContain("emplio.output(");
+  // full: a new function still stays, and the big value goes to storage before it
+  await run('const three = "c".repeat(99000);', { store });
+  expect((await run('const four = "d".repeat(90000); const help = () => 4;', { store })).output).toBe("");
+  expect(kept.help).toBe("() => 4");
+  expect(kept.four).toContain("emplio.output(");
+  expect((await run("help()", { store })).output).toBe("4\n");
+});
+
+test("what a step only reads stays as it was, not handed out or stored again; any change to it is kept", async () => {
+  kept = {};
+  let stored = 0;
+  const store = async () => `id${++stored}`;
+  await run('const rows = [{ n: 1 }], seen = new Map([[1, 2]]), day = new Date(5), count = (x) => x + rows.length;');
+  await run('const big = "a".repeat(450000);', { store });
+  const before = kept;
+  await run("count(1) + seen.size + day.getTime() + big.length", { store });
+  expect(kept).toEqual(before);
+  expect(stored).toBe(1);
+  await run("rows[0].n = 2; const add = () => seen.set(3, 4); add(); day.setTime(9);");
+  expect(kept).toMatchObject({ rows: '[{"n":2}]', seen: "new Map([[1,2],[3,4]])", day: "new Date(9)" });
+}, 60_000);
+
+test("any name a step picks is kept, ours never in its way", async () => {
+  kept = {};
+  const names = ["all", "big", "left", "room", "text", "n", "s", "k", "v", "sources", "used"];
+  await run(names.map((n, i) => `const ${n} = [${i}];`).join("\n"));
+  expect((await run(`[${names.join(", ")}].map((x) => x[0]).join()`)).output).toBe(`${names.map((_, i) => i).join()}\n`);
+  const store = async (json: string) => (expect(JSON.parse(json).length).toBe(450000), "id1");
+  for (const n of ["all", "big", "kept"]) (kept = {}), await run(`const ${n} = "a".repeat(450000);`, { store }), expect(kept[n]).toContain("emplio.output(");
+}, 60_000);
+
+test("what's set on globalThis is there for the next steps too, by either name, and in functions", async () => {
+  kept = {};
+  await run("globalThis.total = 5; globalThis.add = (n) => (globalThis.total += n); if (false) globalThis.later = 1; 1");
+  expect(Object.keys(kept).sort()).toEqual(["add", "later", "total"]);
+  expect((await run("add(2); [total, globalThis.total, typeof later]")).output).toBe('[7,7,"undefined"]\n');
+  expect((await run("const total = globalThis.total ?? 0; const one = (total) => globalThis.total + total; [total, one(1)]")).output).toBe("[7,8]\n");
+  kept = { rows: "[1,2]" };
+  expect((await run("const r = globalThis.rows; r.length")).output).toBe("2\n");
+});
+
+test("big data comes and goes whole: letters of every kind, dates, gaps, and what's changed in it", async () => {
+  kept = {};
+  const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, t: 'say "é ₹ 😀" \u2028 \\ ' + i, none: null }));
+  const text = "ab\n\ud83d ₹".repeat(900);
+  const wrote: string[] = [];
+  const big = { host: { ...host, emplio: async () => rows, readFile: async () => text, writeFile: async (_: string, t: string) => (wrote.push(t), "ok") } as unknown as Host };
+  await run("const rows = await emplio.x.list(), t = await readFile('a'); await writeFile('b', t + '!'); await writeFile('c', JSON.stringify(rows)); 1", big);
+  expect(wrote).toEqual([`${text}!`, JSON.stringify(rows)]);
+  expect(kept).toEqual({ rows: JSON.stringify(rows), t: JSON.stringify(text) });
+  await run("rows[0].when = new Date(7); rows[1].n = NaN; rows[2].f = () => 3; 1", big);
+  expect((await run("[rows[0].when.getTime(), String(rows[1].n), rows[2].f(), rows[199].t, rows.length].join('|')")).output).toBe(`7|NaN|3|${rows[199]!.t}|200\n`);
+  const out = await run("console.log(t); t");
+  expect(out.output).toBe(`${text}\n${text}\n`);
+});
+
+test("a saved tool that isn't there: told which its area has", async () => {
+  const areas = [{ area: "wa", source: "const chatLines = async (chat) => chat;", tools: [{ name: "chatLines", signature: "chatLines(chat)" }] }];
+  expect((await run("await emplio.tools.wa.read_chat('x')", { areas })).output).toContain('no saved tool wa.read_chat. In wa: chatLines(chat): emplio.tools.search(');
+});
