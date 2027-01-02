@@ -1,5 +1,5 @@
 #!/bin/sh
-# Emplio.dmg from a packed app (npm run pack, or pack:older for macOS 11 and 12): the installer window with the app and the
+# Emplio.dmg from a packed app (bun run pack, or pack:older for macOS 11 and 12): the installer window with the app and the
 # Applications shortcut. Usage: make-dmg.sh APP [older]
 # Signs app and dmg, notarizes the dmg (Apple's ticket covers the app inside it too, so one wait, not two) and staples
 # both (build/sign-notarize.sh; SKIP_NOTARIZE=1 to sign only). Safe to run for both builds at once (desktop/package.json).
@@ -7,7 +7,7 @@
 set -e
 cd "$(dirname "$0")/.."
 APP="${1:?usage: make-dmg.sh APP [older]}"
-[ -d "$APP" ] || { echo "run npm run pack first" >&2; exit 1; }
+[ -d "$APP" ] || { echo "run bun run pack first" >&2; exit 1; }
 DMGBUILD="${DMGBUILD:-$(command -v dmgbuild || echo "$HOME/.emplio-dmg/bin/dmgbuild")}"
 VERSION=$(node -p "require('./package.json').version")
 OUT="out/Emplio-$VERSION${2:+-$2}.dmg"

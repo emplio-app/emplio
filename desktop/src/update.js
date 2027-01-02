@@ -12,7 +12,7 @@ import { run } from "./tools.js";
 
 const HOURS = 6;
 
-// which build this is: the Mac's has two (macOS 11 and 12 get an older Electron, desktop `npm run pack:older`)
+// which build this is: the Mac's has two (macOS 11 and 12 get an older Electron, desktop `bun run pack:older`)
 export function kind(platform = process.platform, electron = process.versions.electron) {
   if (platform === "darwin") return Number(electron.split(".")[0]) < 40 ? "darwin-older" : "darwin";
   return platform === "win32" || platform === "linux" ? platform : null;
@@ -36,6 +36,9 @@ Remove-Item -LiteralPath ${q(old)} -Recurse -Force -ErrorAction SilentlyContinue
 $moved = $false
 for ($i = 0; $i -lt 30 -and -not $moved; $i++) { try { Move-Item -LiteralPath ${q(install)} -Destination ${q(old)}; $moved = $true } catch { Start-Sleep -Seconds 1 } }
 if ($moved) { try { Move-Item -LiteralPath ${q(fresh)} -Destination ${q(install)} } catch { Move-Item -LiteralPath ${q(old)} -Destination ${q(install)} } }
+# the new folder has neither: the installer's uninstaller, and the label that keeps it readable (build/installer.nsh)
+Get-ChildItem -LiteralPath ${q(old)} -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Copy-Item -Destination ${q(install)} -ErrorAction SilentlyContinue
+& "$env:SystemRoot\\System32\\icacls.exe" ${q(install)} /setintegritylevel '(OI)(CI)M' /T /C /Q | Out-Null
 Start-Process -FilePath ${q(open)}
 Remove-Item -LiteralPath ${q(old)} -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath ${q(dirname(fresh))} -Recurse -Force -ErrorAction SilentlyContinue

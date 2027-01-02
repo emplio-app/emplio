@@ -25,6 +25,8 @@ export function hiddenOnWindows(home = homedir(), env = process.env) {
 export const LOW_TREE = "S:(ML;OICI;NW;;;LW)";
 export const LOW_FILE = "S:(ML;;NW;;;LW)";
 export const HIDDEN = "S:(ML;OICI;NRNW;;;ME)";
+// The app's own folder, which may sit under a hidden one (unzipped in Downloads): readable, or Electron won't start
+export const APP_TREE = "S:(ML;OICI;NW;;;ME)";
 
 const quoted = (s) => `'${String(s).replace(/'/g, "''")}'`;
 // PowerShell, through Windows' own SetNamedSecurityInfo (icacls sets Low, but has no way to say No-Read-Up)

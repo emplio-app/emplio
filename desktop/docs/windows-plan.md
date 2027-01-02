@@ -31,6 +31,9 @@ Commands run at Low integrity, the way Chrome fences its tabs. No admin rights n
 - Try it on a real Windows 10 and 11 PC: the fence test, a chat's commands, the browser pane, Chrome sign-in.
   Unknown until then: whether Git Bash's runtime is happy at Low integrity (the fence test says so if it isn't).
 - `fetchChrome` for Windows (Chrome for Testing `win64`); Chrome or Edge already installed is used today.
-- Packaging: `npm run win` makes a zip of the app. An icon (`build/icon.ico`, needs `rcedit`, so Windows or wine), an
-  installer, auto-update and an Authenticode certificate (without it Windows warns "unknown publisher") come next.
+- Packaging: `bun run setup:win` makes `out/Emplio-Setup.exe`, which installs for the person and keeps the folder
+  readable: the fence hides Downloads from low-integrity processes, and Electron won't start from a folder it can't read
+  that way (`build/installer.nsh`, the updater and the fence each label it). `bun run win`
+  still makes the zip the updater fetches. An Authenticode certificate comes next (without it Windows warns
+  "unknown publisher").
 - The Downloads page (emplio-cloud) shows Windows as "On its way" until it's tried.

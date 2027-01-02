@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fenceHolds, fenceTest, hiddenOnWindows, HIDDEN, label, LOW_FILE, LOW_TREE } from "./fence-win.js";
+import { APP_TREE, fenceHolds, fenceTest, hiddenOnWindows, HIDDEN, label, LOW_FILE, LOW_TREE } from "./fence-win.js";
 import { folderName, localPath, shellPath, toLocal, toRemote } from "./paths.js";
 import { Tools } from "./tools.js";
 
@@ -83,6 +83,8 @@ export class Boxes {
         await writeFile(once, "");
       }
       await label([
+        // after the hidden ones, which it may have inherited from (not under bun, whose folder isn't ours)
+        ...(process.versions.electron ? [[dirname(process.execPath), APP_TREE]] : []),
         [this.tools.bash(), LOW_FILE],
         [test, LOW_TREE],
       ]);
